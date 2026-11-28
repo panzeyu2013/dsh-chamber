@@ -145,8 +145,10 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   // git flags 与 viewPrefs 的共享订阅走同一道闸：隐藏壳冻结快照，reveal 时补一次。
   const SIDEBAR_PAINTED = stripComments(read('../../src/client/sidebar-painted.ts'))
   assert.match(SIDEBAR_PAINTED, /export const HIDDEN_GIT_FLAGS_VERSION = -1/)
-  assert.match(PROJ, /painted \? getWorkspaceGitFlagsVersion\(\) : HIDDEN_GIT_FLAGS_VERSION/,
-    'a hidden shell must report a frozen git-flags version')
+  assert.match(PROJ, /usePaintedGitFlagsVersion\(painted\)/,
+    'the projection reads the version through the shared painted gate')
+  assert.match(SIDEBAR_PAINTED, /painted \? getWorkspaceGitFlagsVersion\(\) : HIDDEN_GIT_FLAGS_VERSION/,
+    'the single gate freezes the version while hidden')
   assert.match(PROJ, /const pendingViewPrefsRef = useRef<ChamberSidebarViewPrefs \| null>\(null\)/)
   assert.match(PROJ, /setViewPrefs\(prev => \(prev === pending \? prev : pending\)\)/,
     'the deferred view prefs must land in a layout effect before paint')
@@ -163,8 +165,8 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   const SECTION = stripComments(read('../../src/client/ServerSection.tsx'))
   assert.match(SECTION, /usePaintedExternalStore\(subscribeSearch, getSearchStates\)/,
     'the section search snapshot must defer behind the painted gate')
-  assert.match(SECTION, /painted \? getWorkspaceGitFlagsVersion\(\) : HIDDEN_GIT_FLAGS_VERSION/,
-    'the section git-flags version must freeze while hidden')
+  assert.match(SECTION, /const gitFlagsVersion = usePaintedGitFlagsVersion\(\)/,
+    'the section git-flags version must ride the same shared gate')
   const MENUS = stripComments(read('../../src/client/sidebar-root-menus.ts'))
   assert.match(MENUS, /usePaintedExternalStore\(subscribeSearch, getSearchStates, painted\)/,
     'the menus snapshot rides the explicit gate (it runs above the provider)')

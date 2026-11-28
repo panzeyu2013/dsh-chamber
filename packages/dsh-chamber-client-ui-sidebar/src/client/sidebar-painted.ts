@@ -8,6 +8,7 @@
  * Fail-open like the projection: unknown painted fact = visible.
  */
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
+import { getWorkspaceGitFlagsVersion, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
 
 /**
@@ -37,8 +38,28 @@ export function useSidebarPainted(): boolean {
  *   unchanged (the standard useSyncExternalStore contract) — an allocating reader would
  *   make every comparison fail and render in a loop.
  * @param paintedOverride - gate value for callers above the provider (shell-level hooks).
+ * @remarks The frozen value belongs to this component INSTANCE: callers that can re-target
+ *   the reader (a source id changing without unmount) must key the component by that id so
+ *   the instance is remounted; the freeze is never keyed by reader identity because inline
+ *   readers change identity on every render (that would unfreeze hidden shells).
  * @returns the visible-value snapshot.
  */
+/**
+ * Painted-gated git-flags version — the one consumer of the layout channel that must
+ * freeze while hidden (design 06 §2.5). The version store is monotonic, so the frozen
+ * value is -1: it can never collide with a published version and keeps the hidden
+ * snapshot identity-stable. Callers above the provider pass their own gate value.
+ */
+export function usePaintedGitFlagsVersion(paintedOverride?: boolean): number {
+  const contextPainted = useSidebarPainted()
+  const painted = paintedOverride ?? contextPainted
+  return useSyncExternalStore(
+    subscribeWorkspaceGitFlags,
+    () => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION),
+    () => getWorkspaceGitFlagsVersion(),
+  )
+}
+
 export function usePaintedExternalStore<T>(
   subscribe: (listener: () => void) => () => void,
   read: () => T,

@@ -41,14 +41,14 @@ test('flat pseudo-account view state is namespaced apart from a real __flat__ wo
 })
 
 test('git flags reach the tree memo reactively (subscription + exact dep, painted-gated)', () => {
-  // 订阅位：flags 通道不产生新 server 身份，不订阅就冻结到下一次无关渲染。
-  assert.ok(SECTION.includes('subscribeWorkspaceGitFlags,'), 'the git-flags channel stays subscribed')
-  // 快照：可见壳读实时版本，隐藏壳读冻结版本 -1（design 06 §2.5 的 painted 闸；闸自身的
-  // 行为与扩面锁在 row-render-cost.test.ts）。
-  assert.ok(SECTION.includes('() => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION)'),
-    'the section reads the live git-flags version only while painted')
-  assert.ok(SECTION.includes('() => getWorkspaceGitFlagsVersion(),'),
-    'the server snapshot stays the live version')
+  // 订阅位：flags 通道不产生新 server 身份，不订阅就冻结到下一次无关渲染。订阅与快照现在
+  // 都在 sidebar-painted.ts 的同一个 hook 里（单闸单源）。
+  const PAINTED = read('../../src/client/sidebar-painted.ts')
+  assert.ok(PAINTED.includes('subscribeWorkspaceGitFlags,'), 'the git-flags channel stays subscribed inside the shared gate')
+  // 快照：可见壳读实时版本，隐藏壳读冻结版本 -1；闸的单源是 sidebar-painted.ts 的
+  // usePaintedGitFlagsVersion（design 06 §2.5；闸的行为与扩面锁在 row-render-cost.test.ts）。
+  assert.ok(SECTION.includes('const gitFlagsVersion = usePaintedGitFlagsVersion()'),
+    'the section reads the version through the shared painted gate')
   // 树 memo 的依赖仍必须含 git flags 版本，否则 flags 变化不重算家族锚点。
   assert.ok(SECTION.includes('[server.workspaces, server.id, groupByMode, gitFlagsVersion]'),
     'the tree memo must still depend on the git-flags version')

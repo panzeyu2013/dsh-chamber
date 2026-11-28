@@ -18,6 +18,23 @@ const preflightSource = readFileSync(new URL('./release-preflight.mjs', import.m
 const desktopPackage = JSON.parse(
   readFileSync(new URL('../../../packages/desktop/package.json', import.meta.url), 'utf8'))
 
+/** Brace-matched body of one function (source-text discipline: a substring match can be
+ *  satisfied by a comment, a nested block or a dead branch). */
+function functionBodyBlock(source, signature) {
+  const start = source.indexOf(signature)
+  assert.notEqual(start, -1, 'missing function: ' + signature)
+  const open = source.indexOf('{', start)
+  let depth = 0
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === '{') depth += 1
+    else if (source[index] === '}') {
+      depth -= 1
+      if (depth === 0) return source.slice(open + 1, index)
+    }
+  }
+  assert.fail('unbalanced braces for ' + signature)
+}
+
 function between(startMarker, endMarker) {
   const start = workflow.indexOf(startMarker)
   const end = workflow.indexOf(endMarker, start + startMarker.length)
@@ -1304,8 +1321,16 @@ test('the preflight forces the vendor-admission gate into release mode (no manua
     'the check names its forced mode so a failure is diagnosable')
   assert.match(preflightSource, /'scripts\/gates\/checks\/verify-vendor-admission\.mjs'/,
     'the gate script is the single implementation the preflight spawns')
-  assert.match(preflightSource, /checkVendorAdmission\(\); ran\.push\('vendor patch admission'\)/,
-    'the check runs in the main preflight flow and is reported in the passed list')
+  // 位置锁：必须是 runPreflight 的顶层语句（两空格缩进），且之前没有提前 return——
+  // 否则“完整 preflight 不再跑该门”时上面的存在性断言仍然绿（条件执行/early return）。
+  const preflightBody = functionBodyBlock(preflightSource, 'async function runPreflight()')
+  assert.match(preflightBody, /^  checkVendorAdmission\(\); ran\.push\('vendor patch admission'\)$/m,
+    'the gate must be a top-level statement of runPreflight, never behind a flag')
+  const callAt = preflightBody.indexOf('checkVendorAdmission()')
+  assert.ok(!/\breturn\b/.test(preflightBody.slice(0, callAt)),
+    'no early return may precede the gate (a skipped preflight must not look gated)')
+  assert.ok(callAt < preflightBody.indexOf('printFullBatteryNotice()'),
+    'the gate runs before the full-battery notice and the pass message')
   // 同一道门也必须在发布 workflow 的 validation 里跑（不能只靠本地预检）：install 前、
   // 强制 release 档；pending 候选因此无法进入 tag 运行。
   assert.match(validation, /- name: Vendor patch admission \(no ADMISSION PENDING on a release build\)/,

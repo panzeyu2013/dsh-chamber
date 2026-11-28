@@ -10,7 +10,7 @@
  * composition and the sort-menu anchor-cleanup; the header, search surface,
  * rows and pure helpers live in the sibling ServerSection* / server-section-*.
  */
-import { Fragment, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import clsx from 'clsx'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
@@ -32,8 +32,8 @@ import { FLAT_ACCOUNT_KEY, flatAccountKey } from '@dsh-chamber/dsh-chamber-clien
 import { partitionPinnedSessions } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
 import { createPrewarmIntent, type PrewarmIntent } from '@dsh-chamber/dsh-chamber-client-core/prewarm-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
-import { getWorkspaceGitFlagsVersion, hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
-import { HIDDEN_GIT_FLAGS_VERSION, usePaintedExternalStore, useSidebarPainted } from './sidebar-painted.ts'
+import { hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
+import { usePaintedExternalStore, usePaintedGitFlagsVersion } from './sidebar-painted.ts'
 import { resolveWorkspaceDrop } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
 import { workspaceTreeDepths, workspaceTreeParents } from '@dsh-chamber/dsh-chamber-client-core/workspace-tree'
 import {
@@ -108,13 +108,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   // git flags 是独立于 servers 投影的通道（flags 更新不产生新 server 身份）：**订阅**它，
   // 否则 ctxValue 稳定后树家族锚点 / main-fold 隐藏 / worktree 字形会冻结到下一次无关渲染。
   // 隐藏壳读冻结版本（-1）：git 布局发布不得让后台 section 重渲；reveal 时读到当前版本
-  // 补一次（design 06 §2.5 的同一道闸，与投影自身的 git 版本冻结同源）。
-  const painted = useSidebarPainted()
-  const gitFlagsVersion = useSyncExternalStore(
-    subscribeWorkspaceGitFlags,
-    () => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION),
-    () => getWorkspaceGitFlagsVersion(),
-  )
+  // 补一次（design 06 §2.5 的同一道闸，与投影共用 sidebar-painted.ts 的同一个 hook）。
+  const gitFlagsVersion = usePaintedGitFlagsVersion()
   // 「按工作区树」：父级/深度一次算好（家族优先；无家族信息 = 上游纯前缀），与渲染解耦。
   // 依赖 = 工作区集合 / 轴 / git flags 版本（flags 变化必须重算家族锚点）；非树态零成本。
   // 树家族锚点：真实 workspace 读 git flag；**派生 checkout 行**带自己的 familyMainId

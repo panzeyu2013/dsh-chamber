@@ -2642,6 +2642,39 @@ test('chunks cut only on step boundaries when a step carries several messages (e
     'every entry is published exactly once, in order')
 })
 
+/** Rendered text characters of one entry (mirrors the patched body's rule). */
+function renderedChars(entry) {
+  const content = entry?.event?.data?.message?.content
+  if (!Array.isArray(content)) return 0
+  return content.reduce((sum, part) => sum + (typeof part?.text === 'string' ? part.text.length : 0), 0)
+}
+
+test('the tail keeps at least 16k rendered characters and chunks stay near the 40k budget (executed patched body)', () => {
+  // 变异覆盖：16000 → 0 会把尾部缩成「最近两步」（小步长窗口里远小于 16k，首帧仍要解析更多），
+  // 40000 → 0 会退化成「每一步一片」（任务数暴涨）。两条阈值此前没有执行锁。
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const small = stagedEntries(40, 1000)
+  const smallHarness = stagedHarness(patched.code, { initialEntries: small })
+  smallHarness.binding.start()
+  smallHarness.runAll()
+  const smallChunks = smallHarness.calls.filter((call) => call.kind === 'prepend')
+  assert.ok(smallChunks.length > 0, 'a 40-step small window must still stage')
+  const tailSmall = smallHarness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries
+  const tailChars = tailSmall.reduce((sum, entry) => sum + renderedChars(entry), 0)
+  assert.ok(tailChars >= 16000, 'the first paint folds at least 16k rendered characters (tail lower bound), got ' + tailChars)
+  const big = stagedEntries(12)
+  const bigHarness = stagedHarness(patched.code, { initialEntries: big })
+  bigHarness.binding.start()
+  bigHarness.runAll()
+  const chunks = bigHarness.calls.filter((call) => call.kind === 'prepend')
+  const totalChars = big.reduce((sum, entry) => sum + renderedChars(entry), 0)
+  const tailRendered = bigHarness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries
+    .reduce((sum, entry) => sum + renderedChars(entry), 0)
+  const bound = Math.ceil((totalChars - tailRendered) / 40000) + 1
+  assert.ok(chunks.length <= bound,
+    'chunks stay near the 40k budget (a threshold of 0 would emit one chunk per step): ' + chunks.length + ' > ' + bound)
+})
+
 test('the staged tail never claims the window is complete (fold and cold-open replace) (executed patched body)', () => {
   // 回归：尾部只带「最近的几步」时若把 hasMore 报成 false，上游会把窗口当成完整历史（不再取更早页）。
   // rebuild/replace 的 hasMore 之前没有被 harness 记录，这条断言原来不可观测。

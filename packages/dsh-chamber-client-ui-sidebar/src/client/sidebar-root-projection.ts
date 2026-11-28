@@ -13,9 +13,8 @@ import {
   clearSourceBookkeeping, flushScheduledActivityWrites, getViewPrefs, peekScheduledActivityWrites, scheduleUpdatedOrderWrite,
   subscribeViewPrefs, updateViewPrefs, type ChamberSidebarViewPrefs,
 } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
-import { getWorkspaceGitFlagsVersion, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
-import { HIDDEN_GIT_FLAGS_VERSION } from './sidebar-painted.ts'
+import { usePaintedGitFlagsVersion } from './sidebar-painted.ts'
 import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
 import { isCheckoutRow, sessionFullOrder } from './checkout-row.ts'
 
@@ -49,12 +48,8 @@ export function useSidebarProjection(chamberInstanceId?: string) {
   // fold-button swap / create-from-main gating). The flags store's MONOTONIC
   // VERSION is the snapshot: a constant snapshot would never trigger React.
   // 隐藏壳读一个冻结版本（-1）：后台 flags 变化不重渲染；reveal 时 painted 换真、
-  // 快照读到当前版本自然补一次（与侧栏投影同一道闸）。
-  useSyncExternalStore(
-    subscribeWorkspaceGitFlags,
-    () => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION),
-    () => getWorkspaceGitFlagsVersion(),
-  )
+  // 快照读到当前版本自然补一次——闸的单源是 sidebar-painted.ts（与 section 同一 hook）。
+  usePaintedGitFlagsVersion(painted)
 
   // View preferences (folded groups + ungrouped session order) live in ONE
   // shared in-memory store backed by localStorage; every ctx's sidebar reads
