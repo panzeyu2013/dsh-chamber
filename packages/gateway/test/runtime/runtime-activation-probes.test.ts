@@ -97,7 +97,7 @@ test('applyNow runs the version-switch activation transaction in stop → transa
 test('real manager: the B1 16 MiB settings/describe cap reaches the wire carrier (seam forwarding)', async () => {
   // No probeCandidate injection: the REAL runRuntimeActivationProbes runs
   // through the manager's call seam against a fake dsh host answering the
-  // reduced activation set (no seed cache → hostDomains=false, 4 rows). The
+  // reduced activation set (no seed cache → PROBE_NAMES_WITHOUT_HOST_DOMAINS, 4 rows). The
   // settings/describe answer carries ~1.3 MiB of namespaces payload — over
   // the default 1 MiB unary cap, under the B1 16 MiB per-call cap. The
   // activation only passes when the seam forwards

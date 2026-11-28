@@ -5,7 +5,9 @@
  */
 
 import type { SettingsConnectionsKey } from '../locales.ts'
+import type { ChamberSeedCacheProjection } from './control-plane.ts'
 import type { PluginFiberPhase, PluginInventorySnapshot } from './plugin-inventory-api.ts'
+import { RESTARTABLE_RUNTIME_STATES, STARTABLE_RUNTIME_STATES } from './runtime-states.ts'
 
 /** The chamber-injected host package names: the registry-derived expected rows the
  *  plugin view surfaces. CLIENT-side mirror of the control-plane registry
@@ -247,7 +249,7 @@ export function remoteChamberBadge(
 /* ---- Gateway chamber seed-cache drift (A0 read side) ----
  * The manual chamber sync reads the desktop's own local chamber versions (the versions
  * it would upload) against the gateway's seed cache; the comparison below is the pure
- * drift the view renders and the「立即同步」action resolves. */
+ * drift the view renders and the「重新同步 chamber 组件」action resolves. */
 
 /** Per-package local ↔ gateway-cache comparison state. */
 export type ChamberSeedDriftState = 'drift' | 'match' | 'absent-cache' | 'absent-local'
@@ -270,6 +272,89 @@ export function chamberSeedDrift(
   return Object.fromEntries(
     local.map(pkg => [pkg.name, chamberSeedState(pkg.version, cached[pkg.name] ?? null)]),
   )
+}
+
+/* ---- Gateway seed-cache projection + row apply state (design 21 §6.2/§6.6) ----
+ * The reader hands over the WHOLE GET /chamber/plugins body: the cache versions plus the
+ * gateway's additive hostState and per-package restartPending comparison. Both additive
+ * fields are ABSENT on an old gateway; absent/null is UNKNOWN, never "applied". */
+
+/** The GET /chamber/plugins body as the view consumes it. hostState undefined =
+ *  old gateway (field absent = unknown). */
+export type ChamberSeedCacheState = Pick<ChamberSeedCacheProjection, 'hostState' | 'items'>
+
+/** One gateway chamber row's apply state (design 21 §6.6). Every arm is derived from the
+ *  gateway's own facts — an upload result NEVER proves a running dsh loaded a copy. */
+export type ChamberApplyState =
+  /** hostState ready/degraded + the seeded copy differs: an explicit restart applies it. */
+  | 'restart-pending'
+  /** hostState ready/degraded + the seeded copy is identical: the running dsh loaded it. */
+  | 'applied'
+  /** hostState stopped/error/restart-exhausted + the seeded copy differs: the next spawn
+   *  applies it. */
+  | 'synced-next-start'
+  /** hostState stopped/error/restart-exhausted + the copy is identical: nothing to apply. */
+  | 'seeded'
+  /** hostState starting/restarting: the state is still being confirmed, no claim yet. */
+  | 'transitional'
+  /** hostState/restartPending absent, null or unrecognized: no claim, never "applied". */
+  | 'unknown'
+  /** Cache drift (local version ≠ cache version) dominates: upload first, no restart claim. */
+  | 'drift'
+  /** The cache holds no copy of this package: nothing to apply yet (existing 未同步 state). */
+  | 'not-synced'
+
+/**
+ * Derive one gateway chamber row's apply state (design 21 §6.6 matrix). Precedence: a
+ * non-gateway target or an UNREAD cache claims nothing (null); a cache that does not hold
+ * the package is 'not-synced'; drift DOMINATES (upload first, no restart prompt); then the
+ * hostState/restartPending pair. Absent/null restartPending is unknown (never "applied");
+ * absent/null/unrecognized hostState is unknown. Only ready/degraded may claim 'applied';
+ * 'starting'/'restarting' is transitional even while restartPending is still unknown.
+ */
+export function chamberApplyState(input: {
+  readonly target: ChamberTarget
+  readonly cacheRead: boolean
+  readonly hostState: string | null | undefined
+  readonly restartPending: boolean | null | undefined
+  readonly driftState: ChamberSeedDriftState | null
+  readonly cacheNotSynced: boolean
+  readonly cacheAbsent: boolean
+}): ChamberApplyState | null {
+  if (input.target !== 'gateway' || !input.cacheRead) return null
+  // The existing copy markers own these rows: no apply claim and no restart prompt.
+  if (input.cacheAbsent || input.cacheNotSynced) return 'not-synced'
+  if (input.driftState === 'drift') return 'drift'
+  if (input.hostState === 'starting' || input.hostState === 'restarting') return 'transitional'
+  if (input.restartPending !== true && input.restartPending !== false) return 'unknown'
+  const hostState = input.hostState
+  if (hostState !== null && hostState !== undefined && RESTARTABLE_RUNTIME_STATES.has(hostState)) {
+    return input.restartPending ? 'restart-pending' : 'applied'
+  }
+  if (hostState !== null && hostState !== undefined && STARTABLE_RUNTIME_STATES.has(hostState)) {
+    return input.restartPending ? 'synced-next-start' : 'seeded'
+  }
+  // Anything else (an unrecognized future state, or the literal 'none' that has no
+  // ConnectionState producer) is unknown — never guessed into a group.
+  return 'unknown'
+}
+
+/** The row's apply-state marker: a localized label + tone, or null for the two copy states
+ *  the version cell already renders ('drift' / 'not-synced') — no second claim, no restart
+ *  prompt. Only a proven false restartPending reaches the positive 'applied' arm, so the
+ *  marker can never infer "applied" from an upload. */
+export function chamberApplyBadge(state: ChamberApplyState | null): ChamberBadge | null {
+  switch (state) {
+    case 'restart-pending': return { labelKey: 'chamberRestartPending', tone: 'warn' }
+    // A DISTINCT label: the Loader's live badge is a different fact (room for both, no
+    // duplicate "已生效" in adjacent cells). Proven by hostState + an equal seeded copy.
+    case 'applied': return { labelKey: 'chamberApplied', tone: 'ok' }
+    case 'synced-next-start': return { labelKey: 'chamberNextStart', tone: 'muted' }
+    case 'seeded': return { labelKey: 'chamberSeeded', tone: 'muted' }
+    case 'transitional': return { labelKey: 'chamberApplyTransitional', tone: 'muted' }
+    case 'unknown': return { labelKey: 'chamberApplyUnknown', tone: 'muted' }
+    default: return null
+  }
 }
 
 /* ---- Chamber table row derivation ----
@@ -304,6 +389,37 @@ export interface ChamberRowDescriptor {
   readonly cacheAbsent: boolean
   /** Gateway arm: this package's local ↔ cache comparison (null = not read). */
   readonly driftState: ChamberSeedDriftState | null
+  /** Gateway arm: the row's apply state (design 21 §6.6) — the ONLY place the view may claim
+   *  a synced copy took effect. null = no gateway apply dimension / the cache was never read. */
+  readonly applyState: ChamberApplyState | null
+}
+
+/**
+ * The ONE apply hint the chamber zone renders below the manual-sync row (design 21 §6.6),
+ * or null. Priority: proven pending work first, then unknown — the arm names its ACTION or
+ * CAUSE, never a generic "unknown":
+ * - 'restart-pending' row (running host) => the existing restart entries: connection card
+ *   「重启 dsh」 or the source's dsh-runtime section restart (both carry the multi-user
+ *   interruption disclosure);
+ * - 'synced-next-start' row (host down) => the connection card's 「启动实例」 start action;
+ * - 'unknown' rows: the CAUSE decides. hostState ABSENT = an old gateway that cannot report
+ *   the loaded version at all (upgrade the gateway); a present hostState = the gateway
+ *   answered but could not read/distinguish the seeded copy (refresh). Neither names a
+ *   restart.
+ * Drift / not-synced rows ask for a sync and applied / seeded / transitional rows ask for
+ * nothing, so they never produce a hint.
+ */
+export function chamberApplyHintKey(
+  rows: readonly Pick<ChamberRowDescriptor, 'applyState'>[],
+  hostState: string | null | undefined,
+): SettingsConnectionsKey | null {
+  const states = new Set(rows.map(row => row.applyState))
+  if (states.has('restart-pending')) return 'chamberApplyHint'
+  if (states.has('synced-next-start')) return 'chamberStartHint'
+  if (!states.has('unknown')) return null
+  // A present-but-null/unrecognized hostState is a NEW gateway's unanswerable answer
+  // (refresh); only an ABSENT field is the old-gateway face (upgrade).
+  return hostState === undefined ? 'chamberOldGatewayHint' : 'chamberApplyUnknownHint'
 }
 
 /** One chamber host package's state as the desktop projects it (structural SUBSET of
@@ -388,6 +504,7 @@ function chamberClientRows(entries: readonly ChamberInventoryEntry[] | null): Ch
       cacheNotSynced: false,
       cacheAbsent: false,
       driftState: null,
+      applyState: null,
     })
   }
   return rows
@@ -454,8 +571,9 @@ export interface ChamberRowsInput {
   readonly remoteChamber: ChamberProbeState | null
   /** The managed instance's Loader inventory (remote badge + gateway client rows). null = not read yet / read failed. */
   readonly inventory: { readonly entries: readonly ChamberInventoryEntry[] } | null
-  /** The gateway seed cache: package name → version | null. null = never read. */
-  readonly seedCache: Record<string, string | null> | null
+  /** The whole gateway seed-cache projection (versions + additive hostState/restartPending).
+   *  null = never read. Absent additive fields = an old gateway = unknown. */
+  readonly seedCache: ChamberSeedCacheState | null
   /** The LOCAL manifest read failed (a degradation → warn, never a silent "not injected"). */
   readonly localSideFailed: boolean
 }
@@ -489,13 +607,21 @@ export function deriveChamberRows(input: ChamberRowsInput): ChamberRowDescriptor
   const localByName = new Map((localList ?? []).map(pkg => [pkg.name, pkg]))
   const remoteByName = new Map((remoteExpected ?? []).map(pkg => [pkg.name, pkg]))
   const entries = inventory === null ? null : inventory.entries
+  // The projection's cache half, keyed by package name; a stray entry for a local-only row
+  // never reaches the accounting below because the expected list was applicability-filtered.
+  const cacheItems = seedCache === null
+    ? null
+    : new Map(seedCache.items.map(item => [item.name, item] as const))
+  const cacheVersions = cacheItems === null
+    ? null
+    : Object.fromEntries([...cacheItems].map(([name, item]): [string, string | null] => [name, item.version ?? null]))
   // A KNOWN, non-empty expected set is a precondition: an unreadable manifest must never
   // claim "the gateway has nothing synced". Read over the APPLICABLE rows — a local-only
   // row is never cached, so a stray cache entry for one must not suppress this claim.
-  const cacheAbsent = isGateway && seedCache !== null && expectedList.length > 0
-    && expectedList.every(pkg => (seedCache[pkg.name] ?? null) === null)
-  const driftStates = isGateway && seedCache !== null && localList !== null
-    ? chamberSeedDrift(localList, seedCache)
+  const cacheAbsent = isGateway && cacheVersions !== null && expectedList.length > 0
+    && expectedList.every(pkg => (cacheVersions[pkg.name] ?? null) === null)
+  const driftStates = isGateway && cacheVersions !== null && localList !== null
+    ? chamberSeedDrift(localList, cacheVersions)
     : null
   const unknownBadge: ChamberBadge = { labelKey: 'chamberBadgeUnknown', tone: 'muted' }
   const versionTextOf = (version: string | null): string | null => version === null ? null : `v${version}`
@@ -503,7 +629,10 @@ export function deriveChamberRows(input: ChamberRowsInput): ChamberRowDescriptor
   const rows = expectedList.map((pkg): ChamberRowDescriptor => {
     const local = localByName.get(pkg.name)
     const remote = remoteByName.get(pkg.name)
-    const cached = seedCache === null ? null : (seedCache[pkg.name] ?? null)
+    const cacheItem = cacheItems?.get(pkg.name)
+    const cached = cacheItem?.version ?? null
+    const cacheNotSynced = isGateway && cacheVersions !== null && cached === null && !cacheAbsent
+    const driftState = isGateway ? (driftStates?.[pkg.name] ?? null) : null
     return {
       key: pkg.insertId,
       name: pkg.name,
@@ -519,9 +648,20 @@ export function deriveChamberRows(input: ChamberRowsInput): ChamberRowDescriptor
       versionText: versionTextOf(isSsh ? (remote?.version ?? null) : (local?.version ?? null)),
       versionHintKey: null,
       cacheVersionText: isGateway ? versionTextOf(cached) : null,
-      cacheNotSynced: isGateway && seedCache !== null && cached === null && !cacheAbsent,
+      cacheNotSynced,
       cacheAbsent,
-      driftState: isGateway ? (driftStates?.[pkg.name] ?? null) : null,
+      driftState,
+      applyState: isGateway
+        ? chamberApplyState({
+          target,
+          cacheRead: seedCache !== null,
+          hostState: seedCache?.hostState,
+          restartPending: cacheItem?.restartPending,
+          driftState,
+          cacheNotSynced,
+          cacheAbsent,
+        })
+        : null,
     }
   })
   if (isGateway) rows.push(...chamberClientRows(entries))

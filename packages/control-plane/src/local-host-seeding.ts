@@ -12,6 +12,7 @@ import {
   ensureSeedPackage,
   HOST_GRAPH_PATCH_FILENAME,
   HOST_OPEN_IN_INSERT_ID,
+  HOST_PACKAGE_SEED_FILES,
   missingHostPackageInserts,
   OFFICIAL_OPEN_IN_DISABLE,
   removeLegacySeedCopy,
@@ -228,6 +229,21 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   }
   const available = entries
     .filter(entry => entry.sourceDir !== null && existsSync(join(entry.sourceDir, 'dist', 'index.js')))
+    // A desktop-synced cache dir can be an INCOMPLETE PUBLISH RESIDUE: the cache writes
+    // artifacts first and the manifest (the commit mark) last, so a crash between the two
+    // leaves dist/index.js without package.json. That residue must never block a spawn
+    // (the preflight below only gates PACKAGED defects), so it is warned + skipped like a
+    // first-sync miss. The cached version stays null for this package, so the desktop's
+    // version gate re-uploads BOTH files on its next ready edge.
+    .filter(entry => {
+      // Completeness is derived from the shared seed tuple (HOST_PACKAGE_SEED_FILES), not from
+      // the two file names: a third declared file must not pass this filter and then throw in
+      // the seeder (provisioning state never stops a spawn).
+      if (entry.source !== 'desktop-synced'
+        || HOST_PACKAGE_SEED_FILES.every(relative => existsSync(join(entry.sourceDir as string, relative)))) return true
+      warn(`seed entry '${entry.insert.id}' (${entry.insert.name}): desktop sync incomplete (a declared seed file is missing); skipped — the next desktop sync re-uploads`)
+      return false
+    })
     .map(entry => ({
       label: entry.insert.id,
       sourceDir: entry.sourceDir as string,
@@ -289,7 +305,9 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
     return null
   }
   // Preflight every declared package before writing any of them. A damaged
-  // second artifact must not leave the first package partially refreshed.
+  // second artifact must not leave the first package partially refreshed. The availability
+  // filter above already excluded the incomplete desktop-synced residue, so only a PACKAGED
+  // defect can reach this throw: provisioning state never stops the managed dsh starting.
   for (const entry of available) {
     const manifest = join(entry.sourceDir, 'package.json')
     if (!existsSync(manifest)) {

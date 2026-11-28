@@ -15,6 +15,7 @@ import {
   type Logger,
 } from '@dsh-chamber/control-plane'
 import type { ChamberPlugins } from './plugins.ts'
+import type { ChamberPluginsApply } from './plugins-apply.ts'
 import type { ChamberInstalled } from './plugins-installed.ts'
 import { sanitizeRouteError } from './sanitize-route-error.ts'
 import { CHAMBER_APP_HTML, CHAMBER_APP_JS } from './chamber-assets.ts'
@@ -27,6 +28,15 @@ export interface ChamberSurfaceDeps {
   plugins: ChamberPlugins
   /** The managed web-profile plugin read projection (read-only). */
   installed: ChamberInstalled
+  /** Optional LIVE apply projection for the synced seed cache: the managed dsh
+   *  connectionState plus ONE snapshot per syncable package (cache version + the
+   *  restartPending disk fact from the same read). Absent (an older embedder or a test
+   *  fake) → GET /chamber/plugins answers the legacy `{ items }` body exactly; present →
+   *  the additive `{ hostState, items: [{ name, version, restartPending }] }` shape. A
+   *  throwing projection is a READ FAILURE (dispatch answers 500, the view shows the read
+   *  error) — never a synthesized 200 body; the projection only returns nulls for facts it
+   *  could not prove (absent/torn cache, unreadable seeded copy, safe mode). */
+  seedApply?: ChamberPluginsApply
   /** The read-only session-state watcher: snapshot and SSE deltas under
    * /chamber/session-state*. Optional so the surface stays additive; when
    * absent the prefix falls through to this surface's own 404. */
@@ -96,12 +106,24 @@ export function createChamberSurface(deps: ChamberSurfaceDeps): ChamberSurface {
   const { logger } = deps
   async function handleRoute(req: ApiRequest, res: ApiResponse, pathname: string): Promise<boolean> {
     // /chamber/plugins: the desktop-synced host-package seed cache. GET = the
-    // non-secret projection (name + version); PUT = upload one syncable host
-    // package (validated + atomically cached; the next dsh spawn re-seeds it,
-    // and the syncing desktop triggers /chamber/runtime/restart to refresh).
+    // non-secret provisioning projection (name + version) plus, when the embedder
+    // wires the optional apply projection, the live `hostState` and per-package
+    // `restartPending` disk facts; PUT = upload one syncable host package
+    // (validated + atomically cached; the next dsh spawn re-seeds it). PROVISIONING
+    // NEVER RESTARTS the managed dsh: the sync leg only fills this cache, and an
+    // operator's explicit POST /chamber/runtime/restart is the only action that makes
+    // a RUNNING instance load an updated copy.
     if (pathname === '/chamber/plugins' || pathname === '/chamber/plugins/') {
       if (req.method === 'GET') {
-        jsonResponse(res, 200, { items: deps.plugins.list() })
+        if (deps.seedApply === undefined) {
+          jsonResponse(res, 200, { items: deps.plugins.list() })
+          return true
+        }
+        // One snapshot: the projection's items (cache version + disk fact from ONE cache
+        // read) plus its hostState. It either answers or the read fails: an unsafe/tampered
+        // cache leaf throws (dispatch answers 500, the view shows the read error) and is
+        // never degraded into a synthesized 200 body.
+        jsonResponse(res, 200, deps.seedApply())
         return true
       }
       if (req.method === 'PUT') {

@@ -73,7 +73,7 @@ test('local: expected + local column + version all come from the instance own pr
 
 test('local: an unreadable own manifest yields NO rows and never claims a seed-cache state', () => {
   const rows = deriveChamberRows({ target: 'local', expected: null, localManifestChamber: LOCAL_MANIFEST,
-    remoteChamber: null, inventory: null, seedCache: {}, localSideFailed: true })
+    remoteChamber: null, inventory: null, seedCache: { items: [] }, localSideFailed: true })
   assert.deepEqual(rows, [], 'an empty expected list must not fabricate rows from another source')
 })
 
@@ -133,7 +133,11 @@ test('gateway: an unread seed cache renders no cache columns at all', () => {
 
 test('gateway: cache match / drift / per-row absent / whole-cache absent are four distinct states', () => {
   const match = byName(gatewayRows({
-    seedCache: { [HOST_GRAPH_PACKAGE]: '1.2.3', [GIT_WORKTREE_PACKAGE]: '1.2.3', [ARCHIVE_CLEANUP_PACKAGE]: '1.2.3' },
+    seedCache: { items: [
+      { name: HOST_GRAPH_PACKAGE, version: '1.2.3' },
+      { name: GIT_WORKTREE_PACKAGE, version: '1.2.3' },
+      { name: ARCHIVE_CLEANUP_PACKAGE, version: '1.2.3' },
+    ] },
   }), HOST_GRAPH_PACKAGE)
   assert.equal(match.cacheVersionText, 'v1.2.3')
   assert.equal(match.driftState, 'match')
@@ -141,7 +145,11 @@ test('gateway: cache match / drift / per-row absent / whole-cache absent are fou
   assert.equal(match.cacheAbsent, false)
 
   const drift = byName(gatewayRows({
-    seedCache: { [HOST_GRAPH_PACKAGE]: '1.2.4', [GIT_WORKTREE_PACKAGE]: '1.2.3', [ARCHIVE_CLEANUP_PACKAGE]: '1.2.3' },
+    seedCache: { items: [
+      { name: HOST_GRAPH_PACKAGE, version: '1.2.4' },
+      { name: GIT_WORKTREE_PACKAGE, version: '1.2.3' },
+      { name: ARCHIVE_CLEANUP_PACKAGE, version: '1.2.3' },
+    ] },
   }), HOST_GRAPH_PACKAGE)
   assert.equal(drift.cacheVersionText, 'v1.2.4')
   assert.equal(drift.driftState, 'drift')
@@ -149,7 +157,10 @@ test('gateway: cache match / drift / per-row absent / whole-cache absent are fou
 
   // One package missing from a NON-empty cache: per-row 未同步.
   const partial = gatewayRows({
-    seedCache: { [HOST_GRAPH_PACKAGE]: '1.2.3', [GIT_WORKTREE_PACKAGE]: '1.2.3' },
+    seedCache: { items: [
+      { name: HOST_GRAPH_PACKAGE, version: '1.2.3' },
+      { name: GIT_WORKTREE_PACKAGE, version: '1.2.3' },
+    ] },
   })
   const absentRow = byName(partial, ARCHIVE_CLEANUP_PACKAGE)
   assert.equal(absentRow.cacheVersionText, null)
@@ -160,7 +171,7 @@ test('gateway: cache match / drift / per-row absent / whole-cache absent are fou
   // The WHOLE cache absent: the zone status line speaks instead of three
   // per-row 未同步 markers. (Registry rows only — the derived client row has
   // no cache dimension.)
-  const wholeAbsent = gatewayRows({ seedCache: {} }).filter(row => row.name !== null)
+  const wholeAbsent = gatewayRows({ seedCache: { items: [] } }).filter(row => row.name !== null)
   assert.equal(wholeAbsent.length, LOCAL_MANIFEST.length)
   for (const row of wholeAbsent) {
     assert.equal(row.cacheAbsent, true)
@@ -177,7 +188,7 @@ test('gateway: an unknown LOCAL version beside a cached row is absent-local, nev
       pkg(GIT_WORKTREE_PACKAGE, INJECTED),
       pkg(ARCHIVE_CLEANUP_PACKAGE, INJECTED),
     ],
-    seedCache: { [HOST_GRAPH_PACKAGE]: '1.2.3' },
+    seedCache: { items: [{ name: HOST_GRAPH_PACKAGE, version: '1.2.3' }] },
   })
   const row = byName(rows, HOST_GRAPH_PACKAGE)
   assert.equal(row.driftState, 'absent-local', 'no local version = no drift claim')
@@ -198,7 +209,7 @@ test('gateway: an unknown LOCAL version beside a cached row is absent-local, nev
 })
 
 test('gateway: an EMPTY expected list never claims the seed cache is absent', () => {
-  const rows = gatewayRows({ expected: null, localManifestChamber: null, seedCache: {} })
+  const rows = gatewayRows({ expected: null, localManifestChamber: null, seedCache: { items: [] } })
   assert.deepEqual(rows.filter(row => row.name !== null), [],
     'no expected packages = no registry rows, and no "nothing synced" claim')
   // The derivation-level flag is what the zone line reads.
@@ -354,7 +365,11 @@ test('gateway: the omitted localOnly row is outside the cache accounting too', (
   const rows = gatewayRows({
     expected: FOUR_ROWS,
     localManifestChamber: FOUR_ROWS,
-    seedCache: { [HOST_GRAPH_PACKAGE]: '1.2.3', [GIT_WORKTREE_PACKAGE]: '1.2.3', [ARCHIVE_CLEANUP_PACKAGE]: '1.2.3' },
+    seedCache: { items: [
+      { name: HOST_GRAPH_PACKAGE, version: '1.2.3' },
+      { name: GIT_WORKTREE_PACKAGE, version: '1.2.3' },
+      { name: ARCHIVE_CLEANUP_PACKAGE, version: '1.2.3' },
+    ] },
   })
   assert.equal(rows.some(row => row.name === OPEN_IN_PACKAGE), false)
   const row = byName(rows, HOST_GRAPH_PACKAGE)

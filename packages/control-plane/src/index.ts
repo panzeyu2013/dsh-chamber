@@ -77,8 +77,7 @@ const CONTROL_PLANE_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.
   'x-frame-options': 'DENY',
 })
 
-// DEFAULT_STATE_DIR and the state-root resolution live in state-root-lease.ts
-// (the single source re-exported below) so every shape resolves one root alike.
+// DEFAULT_STATE_DIR + the state-root resolution live in state-root-lease.ts (the single source re-exported below).
 
 /**
  * Default for the control plane's own HTTP bind: desktop, CLI and frontend URLs
@@ -1334,14 +1333,15 @@ export {
   HOST_ARCHIVE_CLEANUP_INSERT,
   HOST_GIT_WORKTREE_INSERT,
   HOST_GRAPH_INSERT,
-  // The seeded file set + overlay filename, forwarded so every naming of either fact
-  // derives from host-graph-seed.ts instead of re-typing a literal.
+  // Forwarded so each naming of the seeded file set/overlay filename derives from host-graph-seed.ts.
   HOST_GRAPH_PATCH_FILENAME,
   HOST_OPEN_IN_INSERT,
   HOST_PACKAGE_SEED_FILES,
   HOST_SEED_PACKAGE_PREFIX,
+  seededHostPackageDirs,
 } from './host-graph-seed.ts'
 export type { ChamberHostPackageDescriptor, HostPackageInsert, HostPackageSeedFile } from './host-graph-seed.ts'
+export { isSafeModeEnabled } from './safe-mode.ts'
 export type { ApiCorsEvaluator, ApiRequest, ApiResponse } from './api.ts'
 // Shared forwarding core: the Host/Origin rewrite + WS splice + limits/errors
 // shared by instance-proxy.ts and gateway-proxy.ts without forking.

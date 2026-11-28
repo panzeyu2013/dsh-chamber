@@ -143,11 +143,25 @@ function desktopSsh() {
 export type LocalPluginListResult = { ok: true; manifest: LocalPluginManifest } | { ok: false; error: string }
 export type RemotePluginListResult = { ok: true; manifest: RemotePluginManifest } | { ok: false; error: string }
 
-/** GET /chamber/plugins seed-cache projection: name + version per synced chamber host
- *  package; version null = never synced onto the gateway yet. */
-export interface ChamberSeedCacheProjection {
+/** One GET /chamber/plugins seed-cache item (design 21 §6.2): the cached version plus the
+ *  gateway's additive disk comparison. version null = never synced onto the gateway yet.
+ *  restartPending true = the copy the running dsh loads differs from the cached one (a restart
+ *  or the next spawn would change what it executes); false = byte/resolution-equal; null =
+ *  undeterminable (cache/copy unreadable, torn cache, safe mode); ABSENT = an old gateway that
+ *  omits the field — unknown, never "applied". */
+export interface ChamberSeedCacheItem {
   name: string
   version: string | null
+  restartPending?: boolean | null
+}
+
+/** GET /chamber/plugins seed-cache projection: the cache items plus the managed dsh's state
+ *  (design 21 §6.2/§6.6). hostState = the managed dsh connectionState at request time; both
+ *  additive facts are ABSENT on an old gateway, and absent/null is unknown — the view must
+ *  never claim a synced copy took effect without them. */
+export interface ChamberSeedCacheProjection {
+  hostState?: string | null
+  items: ChamberSeedCacheItem[]
 }
 
 /** GET /chamber/plugins/installed projection: the managed web profile's (masked) dependency
@@ -199,10 +213,26 @@ export function seedHostGraph(id: string): Promise<SshSeedHostGraphResult> {
  * the registry key). Every value is non-secret: package names/versions, statuses, and an id-only
  * sync intent — never a URL or credential. */
 
-/** GET /chamber/plugins seed cache: name+version per synced chamber host package (version
- *  null = never synced). A non-2xx answer throws the shared ApiError — never a silent empty list. */
-export async function gatewayChamberSeedCache(id: string): Promise<{ items: ChamberSeedCacheProjection[] }> {
-  return request<{ items: ChamberSeedCacheProjection[] }>(`/api/i/gateway-${id}/chamber/plugins`)
+/** GET /chamber/plugins seed cache: the whole projection (versions + additive
+ *  hostState/restartPending; fields absent = old gateway). A non-2xx answer throws the shared
+ *  ApiError AND a malformed 200 body throws a loud response error (missing items array or a
+ *  bad item): a broken projection must surface as the read error, never be read as an empty
+ *  cache, crash the derivation or render a non-string version. */
+export async function gatewayChamberSeedCache(id: string): Promise<ChamberSeedCacheProjection> {
+  const body: unknown = await request(`/api/i/gateway-${id}/chamber/plugins`)
+  if (body === null || typeof body !== 'object' || !Array.isArray((body as { items?: unknown }).items)) {
+    throw new TypeError('gateway chamber seed cache: malformed response (missing items array)')
+  }
+  for (const item of (body as { items: unknown[] }).items) {
+    const candidate = item as { name?: unknown; version?: unknown; restartPending?: unknown } | null
+    if (candidate === null || typeof candidate !== 'object'
+      || typeof candidate.name !== 'string' || candidate.name === ''
+      || (candidate.version !== undefined && candidate.version !== null && typeof candidate.version !== 'string')
+      || (candidate.restartPending !== undefined && candidate.restartPending !== null && typeof candidate.restartPending !== 'boolean')) {
+      throw new TypeError('gateway chamber seed cache: malformed response (invalid item)')
+    }
+  }
+  return body as ChamberSeedCacheProjection
 }
 
 /** The read fence's bounded retry budget: the fence is released at the mutation's terminal

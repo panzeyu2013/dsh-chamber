@@ -29,15 +29,15 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-settings-connections/src/client/PluginDialog.tsx",
-      "lines": 966,
+      "lines": 950,
       "target": 700,
-      "note": "plugin dialog controller/render mix（2026-12 P1-6 上游 parity 取件：官方 Plugins 页能力门 +27 行，实现形体与 backup/v016-alpha1-pre-reset 逐字一致；+28（2026-12 §22.4.3）能力门按 source phase 重探 + SSH live 判词（对 dsh-<id> 读 pluginInventory/list 合并展示）；重构目标 700 不变）"
+      "note": "plugin dialog controller/render mix（2026-12 P1-6 上游 parity 取件：官方 Plugins 页能力门 +27 行，实现形体与 backup/v016-alpha1-pre-reset 逐字一致；+28（2026-12 §22.4.3）能力门按 source phase 重探 + SSH live 判词（对 dsh-<id> 读 pluginInventory/list 合并展示）；重构目标 700 不变；-16（provision≠apply，2026-11）= 抽出 ChamberVersionCell 并加 gateway apply 态徽标，棘轮重录为 950）"
     },
     {
       "path": "packages/desktop/gateway-plugin-sync.ts",
-      "lines": 492,
+      "lines": 463,
       "target": 492,
-      "note": "gateway chamber host-package sync 的唯一执行腿（目标绑定围栏 + per-id 单飞）；为过 gateway-provider 只降不升棘轮从 provider 迁出；+15（pre-merge 收尾）= uploaded 跨失败路径保留 + 成功 pass 越过最后检查点的拨号目标移动也走一次有界重跑（failed pass 另按 recordGen 作重跑判据，design 21 §6.5）+ 目标缺失语义注释；+11（终验正确性 P2-1）= 成功 pass 的重跑轴补 InstanceState 对象身份（与围栏同轴；删除/重加可复用数值代）+ 该判据的注释与 failed/completed 轴命名；棘轮随两次收尾重录为 492"
+      "note": "gateway chamber host-package sync 的唯一执行腿（目标绑定围栏 + per-id 单飞）；为过 gateway-provider 只降不升棘轮从 provider 迁出；+15（pre-merge 收尾）= uploaded 跨失败路径保留 + 成功 pass 越过最后检查点的拨号目标移动也走一次有界重跑（failed pass 另按 recordGen 作重跑判据，design 21 §6.5）+ 目标缺失语义注释；+11（终验正确性 P2-1）= 成功 pass 的重跑轴补 InstanceState 对象身份（与围栏同轴；删除/重加可复用数值代）+ 该判据的注释与 failed/completed 轴命名；棘轮随两次收尾重录为 492；-26（provision≠apply，2026-11）= 去掉上传后的受控重启/C3 检查点/forceRestart 与旧 uploaded 合并，棘轮重录为 466；−3（R4 简洁化）= 失败 pass 的 uploaded 死标记删除（失败一律 uploaded:false，fenceFailure 去参），棘轮重录为 463"
     },
     {
       "path": "packages/desktop/gateway-provider.ts",
@@ -55,9 +55,9 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx",
-      "lines": 1680,
+      "lines": 1677,
       "target": 900,
-      "note": "connections page + form flow；+10（P0-3）= hostkey 终态的 HostKeyTrust 面板挂载（指纹 + 信任并连接）；面板本体在 HostKeyTrust.tsx 独立文件，connections 只做一行挂载。"
+      "note": "connections page + form flow；+10（P0-3）= hostkey 终态的 HostKeyTrust 面板挂载（指纹 + 信任并连接）；面板本体在 HostKeyTrust.tsx 独立文件，connections 只做一行挂载。−3（R4 简洁化）= STARTABLE_RUNTIME_STATES 移入 runtime-states.ts 叶子（与插件 apply 矩阵 single-source），棘轮重录为 1677。"
     },
     {
       "path": "packages/dsh-chamber-client-core/src/derive.ts",
@@ -307,9 +307,9 @@
     },
     {
       "path": "packages/gateway/src/plugins.ts",
-      "lines": 226,
+      "lines": 223,
       "target": 226,
-      "note": "FROZEN: desktop-synced seed cache (PUT /chamber/plugins) — registry-derived whitelist + size caps + atomic 0600/0700 writes + probe-name derivation. Cohesive module registered with the gateway family so a new gateway duty cannot grow unguarded."
+      "note": "FROZEN: desktop-synced seed cache (PUT /chamber/plugins) — registry-derived whitelist + size caps + atomic 0600/0700 writes + probe-name derivation. Cohesive module registered with the gateway family so a new gateway duty cannot grow unguarded. 2026-11 provision≠apply: the publish order lives in seed-publish.ts (SEED_PUBLISH_ORDER + the pure publishOrder(); dist/index.js lands BEFORE package.json; manifest = commit mark); an interrupted PUT leaves old-manifest+new-dist (the desktop version gate re-uploads) instead of new-version+old-code. −3 (pre-merge review) = the order const/helper moved to the pure seed-publish.ts, leaving 223."
     },
     {
       "path": "packages/dsh-runtime/src/runtime-installer.ts",

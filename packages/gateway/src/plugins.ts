@@ -23,6 +23,7 @@ import {
 import type { HostPackageSeedFile, Logger } from '@dsh-chamber/control-plane'
 import { HOST_DOMAIN_PROBE_NAMES } from '@dsh-chamber/dsh-runtime'
 import { readPrivateTextOrNull } from './private-read.ts'
+import { publishOrder } from './seed-publish.ts'
 
 /** Cache root under the gateway stateDir. */
 export const SYNCED_PLUGIN_DIR = 'chamber-plugins'
@@ -31,8 +32,7 @@ export const SYNCED_PLUGIN_DIR = 'chamber-plugins'
  *  authoritative registry, never a hand-maintained parallel list. */
 export const SYNCABLE_HOST_PACKAGES = CHAMBER_HOST_PACKAGES.map(descriptor => descriptor.insert)
 
-// Fail-fast naming pin: this list gates PUT /chamber/plugins, the cache slug
-// and the probe derivation, so a non-canonical name aborts the gateway at load.
+// Fail-fast naming pin: this list gates the PUT route, the cache slug and the probe derivation.
 assertHostSeedInsertNaming(SYNCABLE_HOST_PACKAGES)
 
 /** The activation-probe domain each syncable host package backs (derived from the seeded set). */
@@ -56,17 +56,14 @@ export const SYNCED_PACKAGE_MAX_BYTES = 64 * 1024
 export const SYNCED_ARTIFACT_MAX_BYTES = 4 * 1024 * 1024
 export const SYNCED_VERSION_MAX_CHARS = 128
 
-/**
- * The upload/cache file set — DERIVED from the control-plane seed tuple
- * (`HOST_PACKAGE_SEED_FILES`), so desktop and cache speak one set.
- */
+/** The upload/cache file set — DERIVED from the control-plane seed tuple (`HOST_PACKAGE_SEED_FILES`). */
 export const SYNCED_PLUGIN_FILES: readonly HostPackageSeedFile[] = HOST_PACKAGE_SEED_FILES
 
 /** Wire shape of one upload, keyed by package-relative seed path (a new tuple member without a carrier fails to compile). */
 export type SyncedPluginFiles = { [K in HostPackageSeedFile]: string }
 
 /** Per-file cache size bound: a new declared file with no bound here is a compile error. */
-const SYNCED_FILE_MAX_BYTES: Record<HostPackageSeedFile, number> = {
+export const SYNCED_FILE_MAX_BYTES: Record<HostPackageSeedFile, number> = {
   'package.json': SYNCED_PACKAGE_MAX_BYTES,
   'dist/index.js': SYNCED_ARTIFACT_MAX_BYTES,
 }
@@ -77,7 +74,8 @@ const MANIFEST_SEED_FILE: HostPackageSeedFile = 'package.json'
 export interface ChamberPlugins {
   /** Non-secret cached projection: name + version per synced host package. */
   list(): Array<{ name: string; version: string | null }>
-  /** Validate + atomically cache one upload; throws on invalid input (route 400) or persistence failure (500). */
+  /** Validate + atomically cache one upload; throws on invalid input (route 400) or
+   *  persistence failure (500); artifacts publish before the manifest (the commit mark). */
   put(name: string, files: SyncedPluginFiles): Promise<{ changed: boolean }>
 }
 
@@ -166,8 +164,7 @@ export function createChamberPlugins(stateDir: string, logger: Logger): ChamberP
       }
       const dir = packageDir(name)
       if (dir === null) throw invalidInput(unsyncableMessage(name), [name])
-      // Atomic 0600 publication under the 0700 cache root (no-follow; pnpm may
-      // prune the profile target, never this cache). Parents become real dirs.
+      // Atomic 0600 publication under the 0700 cache root (no-follow; the pnpm profile tree is never touched).
       mkdirSync(cacheRoot, { recursive: true, mode: 0o700 })
       ensurePrivateDirectoryNoFollow(cacheRoot, 0o700, { existingMode: 'preserve' })
       ensurePrivateDirectoryNoFollow(dir, 0o700, { existingMode: 'preserve' })
@@ -185,7 +182,7 @@ export function createChamberPlugins(stateDir: string, logger: Logger): ChamberP
       }))
       const changed = targets.some(entry => entry.current !== entry.text)
       if (!changed) return { changed }
-      for (const entry of targets) {
+      for (const entry of publishOrder(targets)) {
         atomicWritePrivateFileNoFollow(entry.target, entry.text, { mode: 0o600 })
       }
       logger.log(`chamber-plugins: synced ${name} v${manifest.version}`)
@@ -194,12 +191,12 @@ export function createChamberPlugins(stateDir: string, logger: Logger): ChamberP
   }
 }
 
-/** Chamber host domains whose synced package is actually present in the seed
- *  cache: per-package presence for partial syncs. Empty list = a plain dsh
- *  (reduced probe set); the full list = all chamber domains. Fail-loud drift
- *  check: a syncable package with no domain in HOST_PACKAGE_PROBE_DOMAINS throws
- *  instead of being silently skipped, which would let a mounted chamber domain
- *  pass activation unprobed. */
+/** Chamber host domains whose synced package is present in the seed cache
+ *  ("present" = every declared seed file, so a future third file cannot count as
+ *  synced while the seeder calls the dir an incomplete residue). Per-package
+ *  presence for partial syncs; empty = a plain dsh (reduced probe set); full = all
+ *  chamber domains. Fail-loud drift check: a syncable package with no domain in
+ *  HOST_PACKAGE_PROBE_DOMAINS throws instead of passing activation unprobed. */
 export function syncedHostDomainProbeNames(
   stateDir: string,
   packages: readonly { id: string; name: string }[] = SYNCABLE_HOST_PACKAGES,
@@ -214,7 +211,7 @@ export function syncedHostDomainProbeNames(
       )
     }
     const dir = join(cacheRoot, entry.name.slice('@dsh-chamber/'.length))
-    if (existsSync(join(dir, 'dist', 'index.js'))) names.push(domain)
+    if (SYNCED_PLUGIN_FILES.every(relative => existsSync(join(dir, relative)))) names.push(domain)
   }
   return names
 }

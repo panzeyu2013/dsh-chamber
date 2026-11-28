@@ -71,6 +71,7 @@ import {
   runtimeRefusalText,
   type RuntimeRefusalKey,
 } from './managed-restart.ts'
+import { STARTABLE_RUNTIME_STATES } from './runtime-states.ts'
 import { PluginDialog, type PluginDialogTarget } from './PluginDialog.tsx'
 import { PluginDiagnosticLine } from './plugin-diagnostic.tsx'
 import type { PluginDiagnostic, ServerBootGap } from './plugin-diagnostic.ts'
@@ -131,10 +132,6 @@ const MIN_GATEWAY_TOKEN_CHARS = 32
  *  cards re-read /chamber/runtime/status at this interval so the「启动实例」action tracks
  *  the managed dsh's own state (a host-side crash needs no user action here). */
 const GATEWAY_RUNTIME_PROBE_INTERVAL_MS = 20_000
-
-/** Runtime connection states the「启动实例」action applies to (the /chamber/runtime/start
- *  route's own gate in runtime-routes.ts). */
-const STARTABLE_RUNTIME_STATES = new Set(['stopped', 'error', 'restart-exhausted'])
 
 /** 启动 409 拒绝的本地化键：启动只有一族（当前状态不可启动或运行时正忙）；重启那一族
  *  在 restart-action.ts（MANAGED_RESTART_REFUSAL_KEYS），两个入口共用。 */
