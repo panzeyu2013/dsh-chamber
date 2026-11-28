@@ -1331,6 +1331,21 @@ test('the preflight forces the vendor-admission gate into release mode (no manua
     'no early return may precede the gate (a skipped preflight must not look gated)')
   assert.ok(callAt < preflightBody.indexOf('printFullBatteryNotice()'),
     'the gate runs before the full-battery notice and the pass message')
+  // 条件包裹也算「没跑」：同缩进的 `if (...) { call }` 不会改变调用的缩进，上面的顶层
+  // 断言看不见它。这里从主 try 块起做花括号栈扫描，断言调用不在任何控制流块内。
+  const mainTryAt = preflightBody.lastIndexOf('try {', callAt)
+  assert.notEqual(mainTryAt, -1, 'the preflight flow keeps its main try block')
+  const scan = preflightBody.slice(mainTryAt + 'try {'.length, callAt)
+  const openers = []
+  for (let index = 0; index < scan.length; index += 1) {
+    if (scan[index] === '{') openers.push(scan.lastIndexOf('\n', index) + 1)
+    else if (scan[index] === '}') openers.pop()
+  }
+  for (const lineStart of openers) {
+    const opener = scan.slice(lineStart, scan.indexOf('\n', lineStart))
+    assert.doesNotMatch(opener, /\b(if|for|while|switch|catch)\s*\(/,
+      'the gate must not sit inside a control-flow block: ' + opener.trim())
+  }
   // 同一道门也必须在发布 workflow 的 validation 里跑（不能只靠本地预检）：install 前、
   // 强制 release 档；pending 候选因此无法进入 tag 运行。
   assert.match(validation, /- name: Vendor patch admission \(no ADMISSION PENDING on a release build\)/,
