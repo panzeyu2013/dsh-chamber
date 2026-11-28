@@ -127,7 +127,7 @@ sidebar 包声明座位（kind single / scope root / `{wide}` owner）与 `hookC
 - **签名**：生产者 `instanceSnapshotSignature` 包含 `workingDirectory`；App `serversProjectionSignature` 编码派生行（kind/repoKey/title/sessions）。dirty/locked 由 occupant 自读，不进聚合签名（避免每轮 dirty 变化重发整份投影）。
 - **flag 查找**：派生行不在 flags store（`retainSourceWorkspaceFlags` 会剪掉非 workspace key），sidebar 的 flag 查找回落到派生行自带的 `repoKey/familyMainId/isMain`； `derivedCheckoutFlag` 是唯一查找口，不发布合成 flag。
 - **标题与健康**：分支名优先，detached/unborn 用目录名；**行内不展示健康徽标**（上游没有 worktree 清单面；健康只作动作门控/诊断）：`status` 非 ready 的行仍按 §5/§8 的门控拒绝删除/新建会话，原因由动作错误面给出； `headState/attention/upstream/ahead/behind` 不进行内（保留给删除门控、创建对话框的 unborn 过滤与未来管理页）。facts 未到时回落源行，不声称 ready。
-- **动作**：宽栏 hover 揭示（与主行同一 `data-git-action` 钩子、键盘焦点同一 `.rowActionsVisible` 路径）；派生行动作 = 新建会话、复制路径、删除；**没有 kebab / rename**，但**有独立折叠钮**（与旧 worktree 行同形：branch 字形 ↔ chevron，`viewPrefs.folded` 按行自己的 id）；主行折叠仍隐藏整族。**行尾静息态只有中性信息**（用户裁决 B+C，对齐上游 dsh 的会话行形态）：中性分支字形 + 计数徽标，**不含状态词**；计数徽标仍是行尾（保每行共享右列），**不显示「无改动」占位**。状态词（`有改动/已锁定/状态未知`）是**揭示簇内成员** ——渲染在 occupant 容器（`data-git-occupant`）**内部**、三个动作**之前**（簇的 2px gap 就是全部间距），`data-git-checkout-status` 只留作 DOM/测试钩子：容器静息 `display:none`， hover / 键盘焦点（`.rowActionsVisible`）揭示时 `inline-flex`，所以状态词静息不可见、随 `+`/复制/删除一起换入，揭示前后动作簇位置不变（design 06 §7）。删除阻断理由（dirty/locked）仍由这条揭示面（状态词 + 删除钮 title）与删除对话框的 dirty 确认承载。 **取舍**：①静息文本胶囊（否决：静息常驻噪声，用户裁决 hover-only）；②状态词与动作簇分两处 state-slot 换出（否决：同一行两套揭示路径，且静态计数徽标仍是行尾、机制重复）；③静息只留一个无文本色点/图标（否决：又引入一个需 hover 才解释的符号；上游静息形态本身就是中性分支字形）。会话行**不画** checkout 分支 glyph。命中盒=视觉盒（20px 动作钮的 24px 偏差与主行同一既有取舍）。occupant 容器 rest 态零布局占用（`data-git-occupant`，只住揭示簇成员：状态词 + 三个动作；**不得**再塞入静息可见元素——那会破坏零占用），与主行同一揭示规则；对话框是 body portal。
+- **动作**：宽栏 hover 揭示（与主行同一 `data-git-action` 钩子、键盘焦点同一 `.rowActionsVisible` 路径）；派生行动作 = 新建会话、复制路径、删除；**没有 kebab / rename**，但**有独立折叠钮**（与旧 worktree 行同形：branch 字形 ↔ chevron，`viewPrefs.folded` 按行自己的 id）；主行折叠仍隐藏整族。**行静息态只有中性信息**（用户裁决 B+C，对齐上游 dsh 的会话行形态）：行首折叠槽的分支字形 + 行尾计数徽标（有会话时）；计数徽标仍是行尾（保每行共享右列），**不显示「无改动」占位**。**行内不画任何状态词或状态符号**（用户裁决，2026-11-28）：上游 sidebar 没有 worktree 清单面，也就没有 `有改动/已锁定/状态未知` 胶囊，也不以静息色点/图标替代；dirty 是 worktree 常态，删除钮仍可点但删除需在确认框显式勾选丢弃（§5.3），其后果由删除钮 title（丢弃措辞）与删除对话框的丢弃确认承载；locked/未知状态由删除钮的禁用态与 title（`blockLabel`/`checkoutRemoveTitle`）承载（title 是指针面，见 §6.4），行内不再复制一份。揭示簇（occupant 容器 `data-git-occupant` 内部）只有三个动作：新建会话、复制路径、删除；容器静息 `display:none`， hover / 键盘焦点（`.rowActionsVisible`）揭示时 `inline-flex`，揭示前后动作簇位置不变（design 06 §7）。 **取舍**：①行内状态词胶囊（否决：上游 sidebar 无 worktree 清单面；dirty 常驻噪声，locked/未知与 dirty 的原因分别由删除钮 title 与删除确认承载；用户裁决，2026-11-28）；②行内状态符号（静息色点/图标，否决：又引入一个需 hover 才解释的符号，且等同换壳的状态词；上游静息形态本身就是中性分支字形）。会话行**不画** checkout 分支 glyph。命中盒=视觉盒（20px 动作钮的 24px 偏差与主行同一既有取舍）。occupant 容器 rest 态零布局占用（`data-git-occupant`，只住揭示簇成员：三个动作；**不得**再塞入静息可见元素——那会破坏零占用），与主行同一揭示规则；对话框是 body portal。
 - **可访问性**：动作有键盘等价入口（Tab 可达的揭示），拖动有非拖动替代（菜单移动）， aria 名称/描述覆盖分支、路径与动作。
 
 ### 3.3 家族、折叠、树、拖动与会话拖动
@@ -137,7 +137,7 @@ sidebar 包声明座位（kind single / scope root / `{wide}` owner）与 `hookC
 - **会话拖动**：`accountKey = source workspace id`；锚点用 **source full order**（放置前的 `snapshot.workspaces[].sessionIds`，作为源行非渲染字段 `allSessionIds` 随 derive 输出、参与签名）；before=target、after=full order 中 target 的下一个、无=append； `insertSessionBefore(sourceId, dragged, anchor)`；跨 checkout 行 no-op；pinned/blank/ archived 门不变。
 - **pin/归档/计数**：placed session 随行进入 checkout 行分区；源行只显示未放置；宿主集合不变；归档集/可见性仍按源 workspace。
 - **flat/窄栏**：flat 不渲染 checkout 行（会话在 flat 列表）；窄栏无 Git 动作。
-- **0 会话行（空态）**：行照常渲染（行头 / 折叠钮 / 动作簇 / 计数徽标显示 0），会话区为空且 **不出现任何占位文案**——与 0 会话的宿主 workspace 行同形；整源空态仍只由源级 `empty` 键承担（0..N 会话是行的合法形态，不是来源为空）。**取舍**：①保留「该工作树暂无会话」提示（否决：计数徽标已表达「0 合法」，静态占位只增噪）；②整行不渲染（否决：该行同时是折叠钮、家族锚点、Git 动作面与 0 会话创建会话的入口，Git 事实就挂在它上面）；③改用源级空态框（否决：它是某来源下的一行，不是空来源）。
+- **0 会话行（空态）**：行照常渲染（行头 / 折叠钮 / 动作簇；计数徽标只在有会话时渲染），会话区为空且 **不出现任何占位文案**——与 0 会话的宿主 workspace 行同形；整源空态仍只由源级 `empty` 键承担（0..N 会话是行的合法形态，不是来源为空）。**取舍**：①保留「该工作树暂无会话」提示（否决：计数徽标已表达「0 合法」，静态占位只增噪）；②整行不渲染（否决：该行同时是折叠钮、家族锚点、Git 动作面与 0 会话创建会话的入口，Git 事实就挂在它上面）；③改用源级空态框（否决：它是某来源下的一行，不是空来源）。
 - **行激活**：有独立折叠钮；无 kebab/rename；动作 hover 揭示；与主行共用同一套家族树缩进变量（`--chamber-tree-depth`）。
 
 ### 3.4 池内边界、去重与旧池
@@ -245,6 +245,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **unary 抛错期间孤儿入口缺席**：一轮 unary 直接抛错时客户端拿不到新快照，新出现的 `path-unavailable` 无从合并出 `orphaned`，直到下一轮成功快照或重启来源。空快照分支由 `effectiveSnapshot` 合并 errors 收口。
 - **池外 worktree 不可见**：只报池内是发布前提的反面；用户若在池外手工建树，它不会出现在侧栏（可从主 checkout 的 git 命令或 forge 自身视图查看）。这是“旧池不提示”的必要代价。
 - **restore 不对称**：仅 forge record 可 restore，seed 树无 restore（§4.3）。
+- **locked / 未知状态的解释只在指针面**：行内不再有状态词，原因由删除钮的禁用态与 `title` 承载；禁用钮不进 Tab 序，无 AT 的纯键盘用户看不到原因（WKWebView 对 disabled 控件 tooltip 的行为未实测）。需要键盘可达的解释面 = 重新引入行内状态面，按 2026-11-28 用户裁决不做。
 
 ## 7. 工程接线、P5b 与发布
 ### 7.1 包与接线

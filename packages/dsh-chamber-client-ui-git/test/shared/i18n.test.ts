@@ -46,9 +46,6 @@ test('the PR2 checkout row actions have translated copy in both languages', () =
     'checkoutCopyPath',
     'checkoutCopied',
     'checkoutFactsUnavailable',
-    'checkoutLockedBadge',
-    'checkoutDirtyBadge',
-    'checkoutStatusUnknownBadge',
   ] as const) {
     assert.match(zh[key], CJK, 'zh.' + key + ' must be translated')
     assert.doesNotMatch(en[key], CJK, 'en.' + key + ' must not be Chinese')
