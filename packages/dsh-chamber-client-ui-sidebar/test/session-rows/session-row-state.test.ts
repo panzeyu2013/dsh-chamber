@@ -76,6 +76,11 @@ test('the source names where the displayed reading came from', () => {
   assert.equal(sessionRowState({ running: true, stale: true }).source, 'stale')
   // 运行中被遮蔽的 completed 不改读数出处：这一拍呈现的是运行位（wire），不是被压掉的完成。
   assert.equal(sessionRowState({ completed: true, running: true }).source, 'wire')
+  // 子代理档的出处是 channel（子代理活动本身来自通道事实），同样不被被压掉的 completed 改写。
+  const subagentsMasking = sessionRowState({ completed: true, runningSubagents: 2 })
+  assert.equal(subagentsMasking.state, 'subagents:2')
+  assert.equal(subagentsMasking.suppressedBy, 'subagents')
+  assert.equal(subagentsMasking.source, 'channel', 'the subagent reading is the channel fact, not the masked completion')
   assert.equal(sessionRowState({ completed: true, running: true, stale: true }).source, 'stale')
 })
 

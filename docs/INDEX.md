@@ -28,7 +28,7 @@
 | commit / push(PR) | [阶段矩阵](./checklists/README.md) + [`CONTRIBUTING.md`](../CONTRIBUTING.md) / [`.agents/skills/chamber-pre-push`](../.agents/skills/chamber-pre-push/SKILL.md) |
 | release | [`release/release-checklist.md`](./checklists/release/release-checklist.md) + [`release/packaging-closure-checklist.md`](./checklists/release/packaging-closure-checklist.md) |
 | upstream upgrade | [`upgrade/dsh-upgrade-checklist.md`](./checklists/upgrade/dsh-upgrade-checklist.md) + [`upgrade/upstream-touchpoints.md`](./checklists/upgrade/upstream-touchpoints.md) + [`upgrade/pin-alignment-checklist.md`](./checklists/upgrade/pin-alignment-checklist.md) |
-| acceptance | [`acceptance/gui-acceptance-checklist.md`](./checklists/acceptance/gui-acceptance-checklist.md) + [`acceptance/remote-browser-acceptance.md`](./checklists/acceptance/remote-browser-acceptance.md) + [`acceptance/session-authority-calibration.md`](./checklists/acceptance/session-authority-calibration.md) |
+| acceptance | [`acceptance/gui-acceptance-checklist.md`](./checklists/acceptance/gui-acceptance-checklist.md) + [`acceptance/remote-browser-acceptance.md`](./checklists/acceptance/remote-browser-acceptance.md) + [`acceptance/session-authority-calibration.md`](./checklists/acceptance/session-authority-calibration.md) + [`acceptance/render-perf-acceptance.md`](./checklists/acceptance/render-perf-acceptance.md) |
 | ops | [`deploy/`](./deploy/deploy-gateway.md) |
 
 ## 进度、证据与冻结面

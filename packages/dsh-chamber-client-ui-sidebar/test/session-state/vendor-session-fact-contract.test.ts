@@ -204,7 +204,7 @@ vendorTest('上游：status 投影行形状（alpha.1 迁包：running 可为 un
 })
 
 vendorTest('对齐锁：chamber 生产者消费官方 completionUnread/completionFailed（读投影 → 第 6/7 参 → 稀疏行字段）', () => {
-  // vendor 只给事实（内存 Set）；chamber 侧必须真的把它读出来、写进通道行——
+  // vendor 只给事实（宿主 reading record 的客户端投影）；chamber 侧必须真的把它读出来、写进通道行——
   // 生产者的唯一入口是 projectRuntimeFacts 的第 6/7 参，行字段稀疏（true 才写）。
   const producer = stripComments(readFileSync(fileURLToPath(new URL('../../src/client/index.ts', import.meta.url)), 'utf8'))
   assert.match(producer, /const readStatusCompleted = \(\): ReadonlySet<string> => \{/,

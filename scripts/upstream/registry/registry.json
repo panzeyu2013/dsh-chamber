@@ -620,7 +620,7 @@
         "packages/dsh-chamber-client-ui-sidebar/src/client/status-write-face.ts#CONTRACT_STATUS_WRITE_METHODS",
         "packages/dsh-chamber-client-ui-sidebar/src/client/status-write-face.ts#detectStatusWriteFace"
       ],
-      "evidence": "人工登记（无 C 编号门）：升级 pin 时按 docs/checklists/upgrade/upstream-touchpoints.md §7 第 6 步复验 pin 住的 ISessions 契约；契约长出 status 写面即扩 CONTRACT_STATUS_WRITE_METHODS 并翻转探测（vendor-session-fact-contract.test.ts 的契约锁先红）。上游本代起官方已提供公开的 unary sessionStatus/mark（ui-session-status 宿主半）与嵌套 uiSession.sessionStatus 读面：chamber 的行菜单 mark 走页面级 unary sessionStatus/mark（session-status-marks.ts，direction 取行当前位、read 以 throughTurn=MAX_SAFE_INTEGER 由 Host clamp；session-status-alpha1.test.ts 钉住），本 mirror 面只覆盖 tier-3 running 位自愈写回（官方内存 Set 权威、非 ISessions 契约成员）。",
+      "evidence": "人工登记（无 C 编号门）：升级 pin 时按 docs/checklists/upgrade/upstream-touchpoints.md §7 第 6 步复验 pin 住的 ISessions 契约；契约长出 status 写面即扩 CONTRACT_STATUS_WRITE_METHODS 并翻转探测（vendor-session-fact-contract.test.ts 的契约锁先红）。上游本代起官方已提供公开的 unary sessionStatus/mark（ui-session-status 宿主半）与嵌套 uiSession.sessionStatus 读面：chamber 的行菜单 mark 走页面级 unary sessionStatus/mark（session-status-marks.ts，direction 取行当前位、read 以 throughTurn=MAX_SAFE_INTEGER 由 Host clamp；session-status-alpha1.test.ts 钉住），本 mirror 面只覆盖 tier-3 running 位自愈写回（官方读记录位权威：宿主 reading records 的客户端投影，非 ISessions 契约成员）。",
       "status": "accepted",
       "rationale": "tier-3 写回押在「上游公开但非 ISessions 契约」的 ClientSessions.handleSessionStatus 上：探测三分（contract / concrete+WARN-once / none 只读阶梯）把这一事实收成一个可测叶面，契约一旦长出写面即按 contract 支走，不再依赖具体成员名（I-10）。上游本代的官方 sessionStatus/mark unary 是另一条独立写面（读记录 mark），不替代本面（本面只写 running=false 的自愈位）；两面的方向与 clamp 语义分别由 status-write-face.test.ts 与 session-status-alpha1.test.ts 钉住。"
     },

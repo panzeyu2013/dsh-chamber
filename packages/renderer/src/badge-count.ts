@@ -3,7 +3,8 @@
  * node:test runnable (see test/aggregate/badge-count.test.ts).
  *
  * The count is a PROJECTION of the merged completion set — the vendor's official
- * completion-unread bit (channel rows, memory-only in the owning ctx) ∪ the
+ * completion-unread bit (channel rows; host reading records held in the owning ctx's client
+ * memory, 06 §4.1) ∪ the
  * App-owned N-ctx correction arm (`correctionArms`, App.tsx / 06 §4.1) — never a
  * second state machine: the same official arming/clearing rules that drive the
  * in-window dots drive the OS badge, so the two surfaces can never disagree.

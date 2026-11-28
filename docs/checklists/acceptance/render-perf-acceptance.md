@@ -20,12 +20,16 @@ vendor 候选补丁（渲染器内的分级上屏、摘要门控、parse 缓存�
 
 ## 2. 四阶段交互窗口（脚本化）
 
+前置：重建并启动本地构建的 app，窗口置前台，确认无回合在流式；记录相位事实（`pmset -g` 的 powermode/电池/最后一行的 lowpowermode 等）——相位不符时读数不可作判据。
+
+每段用现成工具取数，脚本不另存：
+
 ```sh
-# 前置：重建并启动本地构建的 app，窗口置前台，确认无回合在流式；然后按提示操作（约 50 s）
-bash <evidence-dir>/verify-batch.sh after-fix    # 输出 verify-after-fix.jsonl + 汇总表 + PASS/WARN/FAIL
+# 采样器：每 100 ms 取 renderer + GPU 进程的 CPU 累积（proc_pid_rusage，无需 sudo）
+node scripts/perf/render-interaction-probe.js --sample-ms 100 --out /tmp/perf-batch.jsonl
 ```
 
-四段：① 前台静止 10 s → ② 主输入框打 20 字再删（不发送）12 s → ③ 点侧栏切 3 个 session 12 s → ④ 切到别的 app（遮挡）10 s。判据见 §1；脚本同时打印相位事实（powermode/电池/最后一条可见性），相位不符时读数不可作判据。
+四段：① 前台静止 10 s → ② 主输入框打 20 字再删（不发送）12 s → ③ 点侧栏切 3 个 session 12 s → ④ 切到别的 app（遮挡）10 s。判据见 §1；每段开始/结束在页面上按一次 §3 的 probe 标记（`__perfProbe.mark('<phase>')`），JSONL 与标记对齐后按段汇总。证据（JSONL + 汇总）随 PR 归档、不提交进仓库。
 
 ## 3. 渲染计数（Web Inspector，脚本测不到）
 
@@ -41,7 +45,7 @@ __perfProbe.arm('typing', 15000)  // 15 s 内打 20 字再删；report 自动打
 ## 4. 稀疏/后台相位（长窗）
 
 - 遮挡：切到别的 app 10 s，页面功率应低于 §1 的修前线；
-- 隐藏：⌘H 后 5 min，mux 对账从 30 s 放宽到 5 min（远端 RPC 计数可验；本机能量差 ≤1%）；
+- 隐藏：⌘H 后 5 min，隐藏期不再跑 30 s 每源对账（相位关闭时定时器只重臂、不开基线），只保留 5 min 相位复检兜底；恢复边沿由前台补偿补跑一轮（远端 RPC 计数可验：隐藏 5 min 内每源 follow ≈ 0，恢复后 = 1 轮）；
 - 刷新率：`globalThis.__dshChamberPageTickMode = 'timer' | 'off'`（缺省 raf）可量化显示刷新率泵的聚焦空闲成本，是本批「120→60」裁决的测量杠杆，出货页面不设置。
 
 ## 5. 证据归档

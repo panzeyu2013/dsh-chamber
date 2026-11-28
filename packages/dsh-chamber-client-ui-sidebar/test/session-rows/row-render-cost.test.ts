@@ -166,7 +166,8 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.match(SECTION, /painted \? getWorkspaceGitFlagsVersion\(\) : HIDDEN_GIT_FLAGS_VERSION/,
     'the section git-flags version must freeze while hidden')
   const MENUS = stripComments(read('../../src/client/sidebar-root-menus.ts'))
-  assert.match(MENUS, /usePaintedExternalStore\(subscribeSearch, getSearchStates\)/)
+  assert.match(MENUS, /usePaintedExternalStore\(subscribeSearch, getSearchStates, painted\)/,
+    'the menus snapshot rides the explicit gate (it runs above the provider)')
   const HEADER = stripComments(read('../../src/client/ServerSectionHeader.tsx'))
   assert.match(HEADER, /usePaintedExternalStore\(subscribePanelAxes/)
   const TODO = stripComments(read('../../src/client/SessionTodoArea.tsx'))
@@ -175,7 +176,23 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.match(READING, /usePaintedExternalStore\(subscribeReadingSeats/)
   const ROOT = stripComments(read('../../src/client/SidebarRoot.tsx'))
   assert.match(ROOT, /<SidebarPaintedContext\.Provider value=\{painted\}>/,
-    'SidebarRoot must provide the painted fact around the list')
+    'SidebarRoot must provide the painted fact')
+  // 闸的快照必须**在 getSnapshot 里做实时读**：React 的订阅处理器拿存储的 getSnapshot 与上次值
+  // 比对，渲染期捕获的常量闭包会吞掉每一次 publish——连 painted 壳都会冻结（回归）。
+  assert.match(PAINTED, /const getSnapshot = \(\): T => paintedSnapshot\(painted, lastVisibleRef, read\)/,
+    'the gate snapshot must be the live read-through rule (never a render-captured constant)')
+  assert.match(PAINTED, /useSyncExternalStore\(subscribe, getSnapshot, getSnapshot\)/,
+    'the subscription must compare against the live getSnapshot in both slots')
+  assert.doesNotMatch(PAINTED, /const snapshot = lastVisibleRef\.current\.value/,
+    'a captured constant would swallow every publish')
+  // provider 必须罩住待办区（它在列表上方、同一壳），否则 todo prefs 闸恒真。
+  assert.ok(ROOT.indexOf('<SidebarPaintedContext.Provider value={painted}>') < ROOT.indexOf('<SessionTodoArea'),
+    'the provider must wrap the todo area, not only the list')
+  // 壳级 hook 在 provider 之上：painted 必须显式传入（不能靠 context 默认 true）。
+  assert.match(ROOT, /useSidebarMenus\(\{ servers, runAction, painted \}\)/,
+    'the shell-level menus hook receives the gate explicitly')
+  assert.match(MENUS, /usePaintedExternalStore\(subscribeSearch, getSearchStates, painted\)/,
+    'the menus search snapshot must ride the explicit gate')
 })
 import { paintedSnapshot } from '../../src/client/painted-snapshot.ts'
 

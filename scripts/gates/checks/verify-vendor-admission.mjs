@@ -7,8 +7,9 @@
  * reach a tagged release by forgetting to re-read the checklist.
  *
  * Usage: `DSH_CHAMBER_RELEASE=1 node scripts/gates/checks/verify-vendor-admission.mjs`
- * (the release preflight runs it with that env; a normal branch build is advisory-only and
- *  prints the candidates for visibility).
+ * — the release checklist runs it MANUALLY with that exact env value (it is not wired into
+ * an automated step yet; `true`/`yes` stay advisory). A normal branch build is advisory-only
+ * and prints the candidates for visibility.
  */
 import { VENDOR_PATCHES } from '../../../packages/renderer/scripts/vendor-patches.mjs'
 

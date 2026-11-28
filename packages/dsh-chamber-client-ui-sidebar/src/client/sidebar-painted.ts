@@ -8,6 +8,7 @@
  * Fail-open like the projection: unknown painted fact = visible.
  */
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
+import { paintedSnapshot } from './painted-snapshot.ts'
 
 /**
  * Git-flags version a hidden shell reports: a monotonic version store starts at 0, so -1 can
@@ -26,17 +27,25 @@ export function useSidebarPainted(): boolean {
 /**
  * Subscribe to a page-level store with a painted gate.
  * While hidden the snapshot stays at its last visible value (so a publish cannot re-render
- * the hidden shell); on reveal the live value is read in the same render.
+ * the hidden shell); while painted every store publish re-renders this consumer.
+ * The snapshot rule is `paintedSnapshot` — the SAME pure read-through the projection uses.
+ * getSnapshot must perform the live read: React's subscription handler compares its stored
+ * snapshot against getSnapshot(), so a captured constant would swallow every publish (the
+ * gate would freeze the PAINTED shell too).
  * @param subscribe - store subscription.
  * @param read - live snapshot reader.
+ * @param paintedOverride - gate value for callers above the provider (shell-level hooks).
  * @returns the visible-value snapshot.
  */
-export function usePaintedExternalStore<T>(subscribe: (listener: () => void) => () => void, read: () => T): T {
-  const painted = useSidebarPainted()
-  const lastVisibleRef = useRef<{ value: T } | undefined>(undefined)
-  if (painted) lastVisibleRef.current = { value: read() }
-  if (lastVisibleRef.current === undefined) lastVisibleRef.current = { value: read() }
-  const snapshot = lastVisibleRef.current.value
-  return useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
+export function usePaintedExternalStore<T>(
+  subscribe: (listener: () => void) => () => void,
+  read: () => T,
+  paintedOverride?: boolean,
+): T {
+  const contextPainted = useSidebarPainted()
+  const painted = paintedOverride ?? contextPainted
+  const lastVisibleRef = useRef<T | undefined>(undefined)
+  const getSnapshot = (): T => paintedSnapshot(painted, lastVisibleRef, read)
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 

@@ -91,6 +91,12 @@ test('completed-but-unread rides the merged dot state (vendor/App union) and its
   // facts-only（无壳）来源同规：合并事实行没有 running，行尾环取聚合位——条带读同一位。
   const factsOnly = server('gw', [workspace('w', [session('s1', { running: true })])], { sessions: { s1: { completed: true } } })
   assert.deepEqual(run([factsOnly]), [], 'a running projection row keeps the strip silent even without a channel bit')
+  // 运行中的行**仍可**产出等待条目：pending/waiting 分支在 running 跳过之前返回，
+  // 条带不得把「正在跑但在等用户回答」的会话一起吞掉（与行尾 pending 徽标同档）。
+  const runningAsking = server('r1', [workspace('w', [session('s1', { running: true })])],
+    { sessions: { s1: { running: true, pending: 'question', completed: true } } })
+  assert.deepEqual(run([runningAsking]).map(entry => entry.kind), ['question'],
+    'a running row waiting on the user keeps its waiting entry (pending outranks running)')
   // …a live background-subagent count does suppress the completed dot
   // (official Rows priority pending > runningSubagents > completed).
   const withSubagents = server('r1', [workspace('w', [session('s1')])], { sessions: { s1: { completed: true, runningSubagents: 2 } } })

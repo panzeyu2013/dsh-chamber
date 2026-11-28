@@ -245,7 +245,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **unary 抛错期间孤儿入口缺席**：一轮 unary 直接抛错时客户端拿不到新快照，新出现的 `path-unavailable` 无从合并出 `orphaned`，直到下一轮成功快照或重启来源。空快照分支由 `effectiveSnapshot` 合并 errors 收口。
 - **池外 worktree 不可见**：只报池内是发布前提的反面；用户若在池外手工建树，它不会出现在侧栏（可从主 checkout 的 git 命令或 forge 自身视图查看）。这是“旧池不提示”的必要代价。
 - **restore 不对称**：仅 forge record 可 restore，seed 树无 restore（§4.3）。
-- **locked / 未知状态的解释只在指针面**：行内不再有状态词，原因由删除钮的禁用态与 `title` 承载；禁用钮不进 Tab 序，无 AT 的纯键盘用户看不到原因（WKWebView 对 disabled 控件 tooltip 的行为未实测）。需要键盘可达的解释面 = 重新引入行内状态面，按 2026-11-28 用户裁决不做。
+- **locked / 未知状态的解释只在指针面**：行内不再有状态词，原因由删除钮的禁用态与 `title` 承载；禁用钮不进 Tab 序，无 AT 的纯键盘用户看不到原因（WKWebView 对 disabled 控件 tooltip 的行为未实测）。**判据** = 「无 AT 的纯键盘用户能否在读屏之外拿到删除阻断原因」——当前答否，接受原因是替代面（行内状态词/符号）已被 2026-11-28 用户裁决否掉；**重开触发** = 用户裁决重开行内状态面，或上游 sidebar 出现 worktree 清单面可对齐。
 
 ## 7. 工程接线、P5b 与发布
 ### 7.1 包与接线

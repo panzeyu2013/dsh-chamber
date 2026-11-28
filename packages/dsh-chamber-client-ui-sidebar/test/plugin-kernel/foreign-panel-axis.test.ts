@@ -175,8 +175,13 @@ test('each source header subscribes to the page-level axis per source (no shared
   // 行为锁在 row-render-cost.test.ts。
   assert.match(normalize(header), /import \{ usePaintedExternalStore \} from '\.\/sidebar-painted\.ts'/,
     'the page snapshot rides the painted gate (a render source)')
-  assert.match(normalize(painted), /useSyncExternalStore\(subscribe, \(\) => snapshot, \(\) => snapshot\)/,
-    'the gate itself must stay a useSyncExternalStore subscription, never an effect-only read')
+  // React 的订阅处理器用「存储的 getSnapshot()」与上次值比对：闸必须在 getSnapshot 里做实时读
+  // （渲染期捕获的常量会吞掉每一次 publish，painted 壳也会冻结）；规则单源 = paintedSnapshot。
+  assert.match(normalize(painted),
+    /const getSnapshot = \(\): T => paintedSnapshot\(painted, lastVisibleRef, read\)/,
+    'the gate snapshot must be the live read-through rule')
+  assert.match(normalize(painted), /useSyncExternalStore\(subscribe, getSnapshot, getSnapshot\)/,
+    'both snapshot slots must be the live getSnapshot')
   const axisImport = packageImports(header, '@dsh-chamber/dsh-chamber-client-core')
     .find(names => names.includes('getPanelAxesSnapshot'))
   assert.ok(axisImport !== undefined && axisImport.includes('subscribePanelAxes'),

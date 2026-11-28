@@ -6,7 +6,7 @@
  * 们调用的纯函数检测/去重实现（连同其测试专有孤岛）已删除，本模块只剩类型。
  *
  * `running` 已由生产者按官方 `status?.running ?? row.running` 解析；`completed` 是官方
- * `sessionStatus.completionUnread`（内存 Set），由侧栏生产者写进通道行；App 只在
+ * `sessionStatus.completionUnread`（宿主 reading record，客户端投影内存），由侧栏生产者写进通道行；App 只在
  * `mergeRuntimeFacts` 追加 N-ctx 修正臂（design 06 §4，通知观察面不读该位）。
  *
  * 契约镜像是类型级契约（design 19 §3.2.7 的 `corrected` 域），当前仓内无消费者，故不进

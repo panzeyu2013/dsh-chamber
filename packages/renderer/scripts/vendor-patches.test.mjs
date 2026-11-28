@@ -2582,6 +2582,20 @@ function stagedEntries(steps, charsPerStep = 28000) {
   return entries
 }
 
+/** One window where a step carries SEVERAL text-bearing messages (uneven sizes), so a
+ *  chunk cut that ignored the step boundary would land inside a step. */
+function stagedEntriesMultiBody(steps, bodiesPerStep = 2, charsPerBody = 15000) {
+  const entries = []
+  let seq = 0
+  for (let index = 0; index < steps; index += 1) {
+    entries.push({ event: { seq: seq++, type: 'step/start', data: {} } })
+    for (let body = 0; body < bodiesPerStep; body += 1) {
+      entries.push({ event: { seq: seq++, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'x'.repeat(charsPerBody) }] } } } })
+    }
+  }
+  return entries
+}
+
 /** Replay recorded publications through the prepend contract (older page first). */
 function reconstructedSeqs(calls) {
   const lastReplace = calls.filter((call) => call.kind === 'replace' || call.kind === 'rebuild').at(-1)
@@ -2607,6 +2621,54 @@ test('the staged window publishes every entry exactly once, in order, cutting on
   for (const chunk of chunks) {
     assert.equal(chunk.entries[0].event.type, 'step/start', 'a prepended chunk starts at a step boundary')
   }
+})
+
+test('chunks cut only on step boundaries when a step carries several messages (executed patched body)', () => {
+  // 夹具：每 step 两条正文、每条约 15k 字符——未按 step/start 对齐的“凑够 40k 就切”会落在
+  // step 中间（切点前一条是 assistant/message），分片边界锁因此不再被“每步只有一条”蒙住。
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntriesMultiBody(12)
+  const harness = stagedHarness(patched.code, { initialEntries: entries })
+  harness.binding.start()
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  const chunks = harness.calls.filter((call) => call.kind === 'prepend')
+  assert.ok(chunks.length > 1, 'a multi-message-per-step window must still be staged')
+  for (const chunk of chunks) {
+    assert.equal(chunk.entries[0].event.type, 'step/start',
+      'a chunk may never open inside a step: the boundary entry must be included')
+  }
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map((entry) => entry.event.seq),
+    'every entry is published exactly once, in order')
+})
+
+test('a window that still has older pages keeps hasMore true on every chunk (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = stagedHarness(patched.code, { initialEntries: stagedEntries(12), hasMore: true })
+  harness.binding.start()
+  harness.runAll()
+  const flags = harness.calls.filter((call) => call.kind === 'prepend').map((call) => call.hasMore)
+  assert.ok(flags.length > 1, 'the window must be staged')
+  assert.deepEqual(flags, flags.map(() => true),
+    'the tail chunk reports the loaded window hasMore; a fully loaded window never publishes false')
+})
+
+test('a competing older-page arrival re-folds the new window exactly once (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const harness = stagedHarness(patched.code, { initialEntries: entries })
+  harness.binding.start()
+  assert.ok(harness.pending() > 0, 'staging must be in flight')
+  const rebuildsBefore = harness.calls.filter((call) => call.kind === 'rebuild').length
+  const older = [{ event: { seq: -1, type: 'step/start', data: {} } }]
+  const full = [...older, ...entries]
+  harness.emit({ kind: 'prepend' }, full, true)
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').length, rebuildsBefore + 1,
+    'the competing arrival invalidates the cut and re-folds the complete window')
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  assert.deepEqual(reconstructedSeqs(harness.calls), full.map((entry) => entry.event.seq),
+    'the re-fold publishes the new window exactly once and in order (no stale chunk survives)')
 })
 
 test('the pinned upstream body folds the whole window in one pass (negative control)', () => {

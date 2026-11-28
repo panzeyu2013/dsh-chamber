@@ -10,9 +10,11 @@ import { renameWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/w
 import type { RenameTarget } from './sidebar-context.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
 
-export function useSidebarMenus({ servers, runAction }: {
+export function useSidebarMenus({ servers, runAction, painted }: {
   servers: readonly ChamberServerAggregate[]
   runAction: RunAction
+  /** Shell-level hook: it runs ABOVE SidebarPaintedContext, so the gate is passed in. */
+  painted: boolean
 }) {
   // Hover-action state: the inline rename target and the open kebab menus (keyed by workspace/session).
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
@@ -39,7 +41,7 @@ export function useSidebarMenus({ servers, runAction }: {
   // state leaks and the menu pops open unprompted on reconnect. Shell-wide, because
   // the per-source sections are UNMOUNTED on the collapsed rail.
   // 隐藏壳冻结搜索态快照：菜单不在屏上时不需要随每次击键重渲（design 06 §2.5）。
-  const searchStates = usePaintedExternalStore(subscribeSearch, getSearchStates)
+  const searchStates = usePaintedExternalStore(subscribeSearch, getSearchStates, painted)
   useEffect(() => {
     if (sortMenuOpen === null) return
     const server = servers.find(candidate => candidate.id === sortMenuOpen)

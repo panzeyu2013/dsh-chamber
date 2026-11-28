@@ -441,7 +441,7 @@ export default function App() {
   // gateway 来源的托管 dsh connectionState（managed-runtime.ts）。null = 探不到（fail open），键随来源生命周期收敛。
   // 托管 dsh 探针簇（状态 + 15s 前台探针 + 退役收敛）在 host/use-managed-runtime.ts。
   const { managedRuntime, probeRef: probeManagedRuntimeRef, retireManagedRuntime } = useManagedRuntime(remoteInstances)
-  // 完成未读的唯一权威是官方 uiSession.sessionStatus.completionUnread（vendor 内存 Set，
+  // 完成未读的唯一权威是官方 uiSession.sessionStatus.completionUnread（宿主 reading record，
   // 经 sidebar 生产者进通道行 completed）。App 只补一条 N-ctx 修正臂（client-core
   // completion-arm.ts）：有壳隐藏来源的 current 行 ∪ 无壳 facts-only 来源的逐行 host
   // 运行边沿（design 06 §4.1/§4.2、design 19 §3.2）；纯内存、不落盘、无水位、无播种。

@@ -144,7 +144,7 @@ export function SidebarRoot({
   const { clearOpenRowError } = useSidebarOpenOutcomes({ setRowErrors })
   const {
     renaming, setRenaming, menuOpen, toggleMenu, closeMenu, sortMenuOpen, setSortMenuOpen, commitRename,
-  } = useSidebarMenus({ servers, runAction })
+  } = useSidebarMenus({ servers, runAction, painted })
   // 对话框状态先于会话动作：归档的两段式确认层归 dialogs 所有（单层规则在
   // 那里执行一次），行级归档入口只在宿主拒绝后代 dialogs.openArchiveConfirm 武装它。
   const dialogs = useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors })
@@ -411,6 +411,9 @@ export function SidebarRoot({
             （纯投影派生）。在 region boundary 内：派生异常不得拖垮整个壳。 */}
         {wide ? (
           <>
+          {/* 页面级 painted 闸覆盖壳内**所有**页面级订阅（待办区与菜单 hook 同样在列，
+              design 06 §2.5「同闸覆盖」）：provider 必须包住待办区，不能只包列表。 */}
+          <SidebarPaintedContext.Provider value={painted}>
           <SessionTodoArea
             servers={orderedServers}
             chamberInstanceId={chamberInstanceId ?? ''}
@@ -420,7 +423,6 @@ export function SidebarRoot({
         {/* chamber（scroll sync）：滚动容器带 data-chamber-sidebar-scroll、每行带
             data-chamber-row，供 renderer 的 sidebar-scroll-sync 在 N-ctx 切换时锚定/恢复滚动位置。 */}
           <div className={cc.chamberList} data-chamber-sidebar-scroll="">
-            <SidebarPaintedContext.Provider value={painted}>
             <SidebarGhostTickContext.Provider value={ghostTick}>
             <SidebarSectionContext.Provider value={ctxValue}>
             {orderedServers.map((server) => (
@@ -432,8 +434,8 @@ export function SidebarRoot({
             )}
             </SidebarSectionContext.Provider>
             </SidebarGhostTickContext.Provider>
-            </SidebarPaintedContext.Provider>
           </div>
+          </SidebarPaintedContext.Provider>
           </>
         ) : (
           /* rail 为每个来源渲染一个有名字、可操作的按钮：彩色来源点与当前来源 accent 环画在
