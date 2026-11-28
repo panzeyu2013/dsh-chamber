@@ -94,10 +94,23 @@ test('the instruments publish once and stay live views', () => {
 })
 
 test('the badge hook publishes the dispatched count next to the projection', () => {
-  // goal-aware v5 §4：投影输入是**合并后**的 runtime（badgeSuppressionFacts 把
-  // goalActive / subagentActivity 从行上归一），发布点仍必须紧邻同一次投影。
+  // goal-aware v5 §4：投影输入是**合并后**的 runtime（badgeSuppressionFacts 把它折成
+  // 行脸的 presented），发布点仍必须紧邻同一次投影。
   // 归档排除集同批过桥（归档行永不呈现完成未读，design 19 §3.7）。
-  assert.match(BADGE_HOOK, /const count = projectBadgeCount\(correctionArms, badgeSuppressionFacts\(runtimeFacts\), archivedSessions\)[\s\S]{0,220}?publishBadgeCount\(count\)/)
+  assert.match(BADGE_HOOK, /const count = projectBadgeCount\(correctionArms, badgeSuppressionFacts\(runtimeFacts, runningSessions\), archivedSessions\)[\s\S]{0,220}?publishBadgeCount\(count\)/)
+  // 压制位只有一个来源：行脸的 completedVisible（徽标不复述 pending/运行/子代理/goal 阶梯）。
+  assert.match(BADGE_HOOK, /presented: sessionRowState\(\{/, 'the suppression bit IS the row face answer')
+  assert.doesNotMatch(BADGE_HOOK, /goalActive:|subagentActivity: subagentActivityOf/, 'no second copy of the priority ladder in the badge path')
+  // 运行中压制读**与行尾同一位**：聚合投影的 session.running（facts-only 来源的合并行没有
+  // running）——直接读 report 行的 running 会把那一类来源的运行期蓝点点亮成 Dock 气泡。
+  assert.match(BADGE_HOOK, /runningSessions: Record<string, ReadonlySet<string>>/,
+    'the running set is a first-class input, never read off the merged row')
+  assert.match(BADGE_HOOK, /\[correctionArms, runtimeFacts, runningSessions, archivedSessions, badgeRetry, retryLimit, retryMs\]/,
+    'running-only flips must re-run the projection effect (a missing dep silently freezes the badge)')
+  assert.doesNotMatch(BADGE_HOOK, /row\.running === true \? \{ running: true \}/,
+    'the channel running bit must not be the suppression source (row/badge parity)')
+  assert.match(APP, /projectRunningSessionIds\(servers\)/, 'App derives the running set from the same projection the rows read')
+  assert.match(APP, /runningSessions: badgeRunning,/, 'the hook receives it')
 })
 
 test('every notification decision is recorded — including the no-bridge case', () => {

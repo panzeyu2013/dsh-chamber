@@ -122,6 +122,10 @@ test('the row menu offers the upstream mark item, gated by the source seat and t
     'archived rows offer no reading mark (their reminders are suppressed)')
   assert.match(ROWS, /onMarkSessionRead\(server, session\.id, !unread\)/u,
     'the action carries the DESIRED state (upstream markSession(id, !unread))')
+  // 方向读**原始合并位**，绝不读呈现态：运行中的未读行行尾显示运行环（running 压 completed），
+  // 但菜单必须仍提供「标为已读」——否则用户无法从菜单清掉那一条未读。
+  assert.match(ROWS, /const unread = server\.runtime\?\.sessions\[session\.id\]\?\.completed === true/u,
+    'the menu direction reads the raw merged completion bit')
   assert.match(LOCALES, /'menu\.markRead': '标为已读'/u)
   assert.match(LOCALES, /'menu\.markUnread': '标为未读'/u)
   assert.match(LOCALES, /'menu\.markRead': 'Mark as read'/u)

@@ -9,9 +9,13 @@
  *
  * Mirror-of-the-mirror discipline: an entry appears/disappears exactly when
  * the corresponding row indicator would — the rules below replicate the
- * sessionStateDot priority (pending > runningSubagents > completed >
- * running) so the strip can never claim attention the rows themselves do not
- * show, and vice versa.
+ * sessionStateDot priority (pending > runningSubagents > running > completed)
+ * so the strip can never claim attention the rows themselves do not show, and
+ * vice versa. A RUNNING row is excluded from the completed group: the pinned
+ * Host reading record keeps `completedTurn > readTurn` across a new turn
+ * (`turn/start` never advances `readTurn`), so the official bit stays true
+ * while the session works; the row presents its running ring instead, and the
+ * strip must go silent in the same beat.
  *
  * - An entry exists only while its session row is IN the projection. A
  *   disconnected source carries no LIVE runtime facts (unknown ≠ attention);
@@ -115,6 +119,9 @@ export function deriveTodoAttention(
           waiting.push(entry)
           continue
         }
+        // 运行中不收完成条目：与行尾同一优先级、同一位（聚合投影的 session.running；见
+        // session-row-state 头注），运行期只遮蔽呈现、不清位。
+        if (session.running === true) continue
         // completed 与行尾蓝点同一条件：pending 无、子代理不存活、合并 completed 为真（官方位 ∪
         // 修正臂）。只有**确证在跑**的子代理压制未读；unknown（stale/索引缺席）不压制。
         if (subagentActivityOf(facts, factsStale) === 'running') continue

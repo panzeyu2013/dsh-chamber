@@ -71,7 +71,7 @@
 - 现状：gateway watcher 需无界面进程观察完成边沿；当前靠 `$events` + 每条边沿一次 `session/follow` 读尾巴。
 - 诉求：①`updatedAt` 语义契约（任意 durable 产出推进 ⇒ 可用内容水位判未读；或明确只用户消息推进）；②`turn/end`
   冻结 + 纳入 `API_REMOTE_FORWARDED_EVENTS`；③observer 角色或 `session/list` pending 投影（避免只读方撞瀑布）； ④宿主持久 per-session unread/pending 投影。
-- 下游现状：权威 = 官方内存 `completionUnread`（重载即忘）；只读镜像协议
+- 下游现状：权威 = 宿主 reading records 的 `completionUnread`（页面 reload 经 baseline 重取，宿主重启即忘）；只读镜像协议
   单源 `packages/dsh-chamber-wire/src/session-state.ts`（浏览器经 client-core 具名面），watcher `packages/gateway/src/session-state.ts`。
 - 退出：上游 1–4 落地后删 watcher 的补洞逻辑。
 

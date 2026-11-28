@@ -2,15 +2,18 @@
  * N-ctx completion-arm correction — the ONLY chamber-side state in the
  * completed-unread model.
  *
- * Authority is the vendor's own `uiSession.sessionStatus.completionUnread`
- * (memory-only; armed on a running→idle edge while the session is NOT retained
- * by this ctx's main view; cleared on re-running, on becoming main-retained, or
- * when the row leaves a ready list). The chamber keeps every mounted instance
- * view alive with its own mainView retention across source switches (session
- * keep-alive, design 06 §4.2), so a HIDDEN source's last-opened session keeps
- * `isMain === true` forever and every completion in it is silently never armed.
- * That session is exactly the one the user just left — the most likely
- * background completion.
+ * Authority is the vendor's own `uiSession.sessionStatus.completionUnread`, a
+ * Host reading-record comparison (`completedTurn > readTurn` while the row is
+ * not the visible, focused main view; memory-only in the Host). A new turn moves
+ * neither counter (`turn/start` is not a reading event), so a re-running Session
+ * KEEPS its unread bit until a client marks/acknowledges it — the completion dot
+ * is masked only by the presentation priority (running outranks completed), not
+ * dropped from the facts. The chamber keeps every mounted instance view alive
+ * with its own mainView retention across source switches (session keep-alive,
+ * design 06 §4.2), so a HIDDEN source's last-opened session is the visible main
+ * view of its own ctx: that ctx's acknowledgement advances ITS Host read record,
+ * so the official bit is never armed there. That session is exactly the one the
+ * user just left — the most likely background completion.
  *
  * This pure step fills ONLY that hole, plus the case the vendor never covers at all:
  * each fresh running→idle edge can arm the ctx's mainView-retained `current` row of a
@@ -21,14 +24,17 @@
  * provenance; never inferred from `current === undefined`), every row with a fresh host
  * running→idle edge. It is ROW-keyed and never sweeps — reading one row clears only that
  * row — so a source whose `current` moved on can hold one arm per distinct completed row
- * (exactly the upstream "N unread sessions" semantics). Disarmed by re-running, by reading
- * it (the ATTENDED source with that row as its current, or the App's open intent for a
- * no-ctx source), or by leaving an authoritative list. Source retirement is the App
+ * (exactly the upstream "N unread sessions" semantics). Disarmed by reading it (the
+ * ATTENDED source with that row as its current, or the App's open intent for a no-ctx
+ * source), or by leaving an authoritative list; re-running KEEPS the arm (the
+ * presentation masks it while the row runs, so the dot returns when the run ends —
+ * the same terminal state an official-bit row has). Source retirement is the App
  * dropping the whole per-source table, so this step never sees it.
  *
  * Deliberately NOT a second ledger: no persistence, no watermark, no clock, no
  * facts track. When the official bit is true the arm is irrelevant —
- * `mergeRuntimeFacts` ORs them, and the vendor clears its own bit on reading.
+ * `mergeRuntimeFacts` ORs them; reading it clears both (the vendor's own bit on
+ * the Host record, this arm by the attention/open-intent rule).
  */
 
 /** Fresh-channel rows of one source (the per-session facts slice the channel reports). */
@@ -105,11 +111,8 @@ export function stepCompletionArm(
     if (row !== undefined && row.running !== undefined) nextRunning[id] = row.running
   }
   const arms: Record<string, boolean> = { ...prevArms }
-  // Re-running disarms (the vendor deletes its own bit on the same edge). The memory table
-  // now carries observed `false` too, so the edge must still key on running === true.
-  for (const id of Object.keys(nextRunning)) {
-    if (nextRunning[id] === true && arms[id] === true) delete arms[id]
-  }
+  // Re-running does NOT disarm (head note): the host bit survives the turn, and the running-first
+  // presentation masks the arm while the row works, so arm-only rows end in the same state.
   // 2 元注意力谓词：事实级单一出处是页面的 pageForeground，本步只消费它 + painted。
   // 屏上但应用在后台（foreground=false）不算在读——恰是本修正臂要覆盖的那一类完成。
   const attended = input.painted && input.foreground
