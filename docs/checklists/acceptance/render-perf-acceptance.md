@@ -20,16 +20,13 @@ vendor 候选补丁（渲染器内的分级上屏、摘要门控、parse 缓存�
 
 ## 2. 四阶段交互窗口（脚本化）
 
-前置：重建并启动本地构建的 app，窗口置前台，确认无回合在流式；记录相位事实（`pmset -g` 的 powermode/电池/最后一行的 lowpowermode 等）——相位不符时读数不可作判据。
+前置：重建并启动本地构建的 app，窗口置前台，确认无回合在流式；记录相位事实（`pmset -g` 的 powermode/电池/最后一行）——相位不符时读数不可作判据。
 
-每段用现成工具取数，脚本不另存：
+页内渲染计数由仓库内的**控制台探针**取（不是 CLI 脚本）：把 [`scripts/perf/render-interaction-probe.js`](../../../scripts/perf/render-interaction-probe.js) 整段粘进 Web Inspector 控制台得到 `__perfProbe`；每段开始前 `__perfProbe.arm('<phase>', <段时长ms>)`，段结束自动打印 report（qSA / 每键存储写 / 帧分布 / ghost 到期 / 渲染计数），把 `console.table` 的输出贴进证据。
 
-```sh
-# 采样器：每 100 ms 取 renderer + GPU 进程的 CPU 累积（proc_pid_rusage，无需 sudo）
-node scripts/perf/render-interaction-probe.js --sample-ms 100 --out /tmp/perf-batch.jsonl
-```
+CPU / 能量按 §1 的 `proc_pid_rusage` 口径在同一时间窗内采（≥1 s 均值）；采样器与其 JSON 随 PR 归档、不提交进仓库。
 
-四段：① 前台静止 10 s → ② 主输入框打 20 字再删（不发送）12 s → ③ 点侧栏切 3 个 session 12 s → ④ 切到别的 app（遮挡）10 s。判据见 §1；每段开始/结束在页面上按一次 §3 的 probe 标记（`__perfProbe.mark('<phase>')`），JSONL 与标记对齐后按段汇总。证据（JSONL + 汇总）随 PR 归档、不提交进仓库。
+四段：① 前台静止 10 s（`arm('idle', 10000)`）→ ② 主输入框打 20 字再删、不发送 12 s（`arm('typing', 12000)`）→ ③ 点侧栏切 3 个 session 12 s（`arm('switch', 12000)`）→ ④ 切到别的 app（遮挡）10 s（`arm('occluded', 10000)`）。判据见 §1；四段 probe report 与 CPU/能量窗按相位对齐后汇总。
 
 ## 3. 渲染计数（Web Inspector，脚本测不到）
 
