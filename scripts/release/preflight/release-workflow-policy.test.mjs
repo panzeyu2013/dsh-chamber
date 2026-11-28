@@ -1306,4 +1306,12 @@ test('the preflight forces the vendor-admission gate into release mode (no manua
     'the gate script is the single implementation the preflight spawns')
   assert.match(preflightSource, /checkVendorAdmission\(\); ran\.push\('vendor patch admission'\)/,
     'the check runs in the main preflight flow and is reported in the passed list')
+  // 同一道门也必须在发布 workflow 的 validation 里跑（不能只靠本地预检）：install 前、
+  // 强制 release 档；pending 候选因此无法进入 tag 运行。
+  assert.match(validation, /- name: Vendor patch admission \(no ADMISSION PENDING on a release build\)/,
+    'release validation must carry the vendor-admission step')
+  assert.match(validation, /run: node scripts\/gates\/checks\/verify-vendor-admission\.mjs/,
+    'the step runs the single gate implementation')
+  assert.match(validation, /DSH_CHAMBER_RELEASE: '1'/,
+    'the CI step forces release mode (advisory mode would pass)')
 })

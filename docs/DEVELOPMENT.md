@@ -110,7 +110,7 @@ pnpm run build:desktop       # host 包 → renderer → 控制面/host 包复�
 
 - `.github/workflows/ci.yml`：分支 push/PR 跑验证链（代码变更全跑；纯文档只跑 file-only 门，判类器 `scripts/gates/registry/classify-ci-changes.mjs`）；macOS 腿 `test-macos`（Swift 构建/测试）与 `test-macos-pack`（`test:macos` + compiled sidecar / native GUI 装配）在 macos-latest 跑。
 - `.github/workflows/release.yml`：`v*` tag 或手动触发产出可分发版本（仅 stable `X.Y.Z` 与 beta `X.Y.Z-beta.N`）；发布正文 = `CHANGELOG.md` 的 `## [<version>]` 段；`validation` 跑 `scripts/release/preflight/verify-release-ci-proof.mjs` 证明该提交在 `main` 上有成功 `ci.yml` 运行；`build-gateway` 发布经干净前缀冒烟的 `.tgz` 与同名 `.sha256`。
-- 发布机械门禁：`pnpm run release:preflight <版本>`（版本统一性、changelog 双语、i18n、actions SHA、冲突标记、git 干净、frozen install、test:release-workflow）；commit 前与 push 前各跑一次（发布 checklist §2/§7）。
+- 发布机械门禁：`pnpm run release:preflight <版本>`（版本统一性、changelog 双语、i18n、actions SHA、冲突标记、git 干净、frozen install、test:release-workflow、vendor 补丁准入）；commit 前与 push 前各跑一次（发布 checklist §1.5/§7）。`release.yml` 的 `validation` job 在 install 前以 `DSH_CHAMBER_RELEASE=1` 跑同一条 vendor 准入门。
 - 发布流程：本地 preflight + 精确提交全量套件 → commit+tag → `workflow_dispatch` dry-run（新增/修改的 workflow、脚本路径、action SHA 必须先过一次）→ 正式 tag push；详细步骤与 proof/判类口径见发布 checklist。
 - 两个 workflow 均在 install 前按 `harness.commit` 引导 vendor；`ci.yml` 以 `concurrency` 串行化同 ref 的推送，`release.yml` 不取消可能已建 draft 的发布。
 

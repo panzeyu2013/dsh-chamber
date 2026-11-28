@@ -17,7 +17,7 @@
 
 ## 1.5 机械预检（承接 §1/§2/§4/§5 的机械项）
 
-- [ ] `pnpm run release:preflight <版本>`（完整跑；逃生舱 `--offline` / `--skip-install` 只用于网络受限场景，且必须打印 SKIP 提示）。它机械承接：版本统一性、运行时/源码双线 pin、CHANGELOG 段存在、双语与 i18n 记录、actions SHA 解析（网络）、冲突标记、`FIXME` 门（发布阻断；`--allow-fixme` 是需记录的裁决）、git 干净、frozen install、release workflow 策略（`test:release-workflow`）；版本 bump 后、commit 前跑一次；push/tag 前再跑一次（同 §7）。CI 侧动作：`.github/workflows/release.yml` 的 `validation-metadata` job 会跑 `release-preflight --actions-only`（网络 SHA 解析）；`create-release` 在触碰任何 Release 前校验 macOS 凭据并重跑 `--versions-only`。
+- [ ] `pnpm run release:preflight <版本>`（完整跑；逃生舱 `--offline` / `--skip-install` 只用于网络受限场景，且必须打印 SKIP 提示）。它机械承接：版本统一性、运行时/源码双线 pin、CHANGELOG 段存在、双语与 i18n 记录、actions SHA 解析（网络）、冲突标记、`FIXME` 门（发布阻断；`--allow-fixme` 是需记录的裁决）、git 干净、frozen install、release workflow 策略（`test:release-workflow`）、**vendor 补丁准入**（以 `DSH_CHAMBER_RELEASE=1` 运行 `verify-vendor-admission`，任何 `ADMISSION PENDING` 条目即阻断）；版本 bump 后、commit 前跑一次；push/tag 前再跑一次（同 §7）。CI 侧动作：`.github/workflows/release.yml` 的 `validation` job 在 install 前以 `DSH_CHAMBER_RELEASE=1` 跑 `verify-vendor-admission`（机械拦截 pending 候选），`validation-metadata` job 会跑 `release-preflight --actions-only`（网络 SHA 解析）；`create-release` 在触碰任何 Release 前校验 macOS 凭据并重跑 `--versions-only`。
 
 ## 2. 依赖、锁文件与生成物面
 

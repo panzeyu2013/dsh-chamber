@@ -325,6 +325,13 @@ jobs:
       - name: Upstream touchpoint registry (C1/C3/C4/C5/C6/C7/C9/C10 + C11–C15)
         run: node scripts/upstream/verify/verify-upstream-touchpoints.mjs --no-artifact-rebuild
       # GENERATED:gates:release.validation.pre:end
+      # Vendor-patch admission (design 09 §3.6): a build-time patch whose reason still
+      # says ADMISSION PENDING must never ride a release. File-only, so it runs before
+      # the install; the local release-preflight runs the same gate in the same mode.
+      - name: Vendor patch admission (no ADMISSION PENDING on a release build)
+        run: node scripts/gates/checks/verify-vendor-admission.mjs
+        env:
+          DSH_CHAMBER_RELEASE: '1'
       - run: pnpm install --frozen-lockfile
       # 构建期产物不入 git：C8 默认模式先快照再就地重建-比对，clean checkout
       # 必须在它之前自举这 5 组构建期产物（缺席会被判成 stale）。

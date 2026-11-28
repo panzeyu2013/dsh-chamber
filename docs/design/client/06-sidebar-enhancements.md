@@ -67,9 +67,9 @@
 
 - **问题**：投影（`chamberBridge`）是页面级的，一次发布通知**每个常驻壳**的侧栏；N-ctx keep-all 下这等于每次发布 N 份侧栏渲染，而屏上只有一份。切会话、facts 抖动、流式更新都走这条通道。
 - **契约**：renderer 的 view store 是 `painted`（屏上来源）的唯一权威，经 `dsh-chamber-client-core/painted-source` 的页面级 store 发布；每个壳的侧栏（`useSidebarProjection(chamberInstanceId)`）经 `paintedSnapshot` 的 read-through 快照（`painted-snapshot.ts`）取投影：可见壳读实时 store，**非 painted** 壳保持最后一次可见快照（publish 不会重渲它），reveal 时同一次 render 直接读到实时值——没有 deferred flush、也没有揭示时多出的一次 render。未知 id / `undefined` 视为可见——绝不冻结无法证明隐藏的壳。
-- **边界**：与侧栏投影同一道闸的还有投影自身读的 git 布局版本（隐藏壳读冻结版本 `-1`，reveal 读到当前版本）与 viewPrefs 共享订阅（隐藏壳只记 latest，reveal 时 layout 阶段落定）；两者都在 reveal 的同一次 render 内生效，不闪旧内容。ghost 到期版本已走独立 `SidebarGhostTickContext`（§2.2），不在此闸内。**同闸覆盖**：`sidebar-painted.ts` 的 `useSidebarPainted`/`usePaintedExternalStore` 把同一事实下发给其余页面级订阅——git flags 版本（隐藏读 `-1`）、search-state、面板轴、todo 偏好、reading seat：隐藏壳只保留最后一次可见快照，reveal 读实时值。
+- **边界**：与侧栏投影同一道闸的还有投影自身读的 git 布局版本（隐藏壳读冻结版本 `-1`，reveal 读到当前版本——同一次 render 生效）与 viewPrefs 共享订阅（隐藏壳只记 latest，reveal 由 layout effect 以一次 `setState` 落定，在 paint 之前 ⇒ 不闪旧值；它**不是**「同一次 render」，可观察为一次额外 render）。ghost 到期版本已走独立 `SidebarGhostTickContext`（§2.2），不在此闸内。**同闸覆盖**：`sidebar-painted.ts` 的 `useSidebarPainted`/`usePaintedExternalStore` 把同一事实下发给其余页面级订阅——git flags 版本（隐藏读 `-1`）、search-state、面板轴、todo 偏好、reading seat：隐藏壳只保留最后一次可见快照，reveal 读实时值。
 - **落点**：`packages/dsh-chamber-client-core/src/painted-source.ts`、`packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-root-projection.ts`、`packages/renderer/src/App.tsx`（`setPaintedSource(paintedView)`）。
-- **Rejected alternatives（隐藏壳冻结）**：① 非屏上壳停挂/卸载（否决：会话保活与预热都依赖壳常驻，卸载会丢跨壳状态并让 reveal 重新 boot）；② deferred store flush（隐藏期积压、reveal 时 setState 补一次——否决：reveal 多一次 render 且先画冻结旧值）；③ 每个页面级 store 各自写门控（否决：五处以上重复实现、漏一个面就退回放大器，且与新面加入时的默认错误方向相反——漏改即静默退化）。判据 = 闸的单源是 `painted-snapshot.ts` 的 read-through（投影与 `usePaintedExternalStore` 共用同一规则），且 reveal 不增加 render。
+- **Rejected alternatives（隐藏壳冻结）**：① 非屏上壳停挂/卸载（否决：会话保活与预热都依赖壳常驻，卸载会丢跨壳状态并让 reveal 重新 boot）；② deferred store flush（隐藏期积压、reveal 时 setState 补一次——否决：reveal 多一次 render 且先画冻结旧值）；③ 每个页面级 store 各自写门控（否决：五处以上重复实现、漏一个面就退回放大器，且与新面加入时的默认错误方向相反——漏改即静默退化）。判据 = 闸的单源是 `painted-snapshot.ts` 的 read-through（投影与 `usePaintedExternalStore` 共用同一规则）；read-through 路径（投影快照、git 版本、`usePaintedExternalStore` 的面板轴/search/todo 偏好/reading seat）reveal 不增加 render，viewPrefs 走的是 reveal 时 layout effect 的一次 `setState`（paint 前落定，允许一次额外 render）。
 
 ## 3. 视图偏好持久化
 
@@ -183,7 +183,7 @@
 
 **问题**：agent 状态是二元的——`status = phase.kind === 'idle' | 'maintenance' ? 'idle' : 'running'`，driver 在工具调用 await 期间不释放 running 相位；会话 running 位 = agent.status === 'running'。subagent 工具两种运行模式：**one-shot（默认，前台等待）**——父回合 await 子 agent，父 running 保持 true；**后台（run_in_background: true / continuable 默认）**——工具立即返回，父回合先结束（running=false），子 agent 继续在后台工作。官方 `completed` 提醒在父 running→idle 边沿武装（manager.ts syncCompletedNotifications），官方 UI 的 sessionStatuses 把「有运行中子 agent」（runningSubagentCount > 0）排在 node.completed 之前——官方保证「子 agent 在跑就显示 ongoing」，即使父会话自身已 completed。
 
-**缺口**：侧边栏状态链当时只有 pending > completed > running 三档，无 subagent 信号——后台模式下父回合结束即武装完成蓝点，子 agent 仍在干活时蓝点就亮了（当时该点会保持到用户阅读或父再次运行；现行规则是运行期只被呈现遮蔽、事实不清位，见 §4.2/§4.3）。
+**缺口**：状态链缺少 subagent 信号（档位顺序的现行契约见 §4.3）——后台模式下父回合结束即武装完成蓝点，子 agent 仍在干活时蓝点就亮了；蓝点的武装/遮蔽/清除规则见 §4.2/§4.3。
 
 **修复**：
 - 插件（vendor 边界）在每次快照投影时调用 chamber 纯函数 `indexSubagentDescendants(snapshot.byId)`，把每父会话的 runningCount（>0 稀疏）并入事实通道。**镜像范围**：子行运行位与官方 tree.ts `runningChildCount` 同规则（`status?.running ?? row.running`，经 `resolveSessionRunning` 一处解析）；**行集与归属不同**——官方读 `list.projectionsBySession[parentId].values.subagentCatalog`（该父的**直接**子行），本函数按 `parentId` 链把每个后代归给**全部**祖先，故嵌套委派（子代理再生子代理）时祖辈也会被计入：这是比官方更宽的压制面（祖辈回合结束后、孙辈仍在跑时，官方 nav 已显示 completed 而侧栏仍显示运行环）。差异的裁决与失效判据见 §4.5；`packages/dsh-chamber-client-core/src/derive.ts projectRuntimeFacts` 保持纯（计数经参数注入，import 图不引入未构建 vendor 包）。
