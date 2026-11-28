@@ -40,12 +40,23 @@
  * the shipping Swift shell measures via Activity Monitor/ps plus Web Inspector
  * Layout counts, while the frozen Electron leg named `app.getAppMetrics`) and is
  * held to the same C9 anchor gate as a correctness patch, so a pin bump
- * re-derives it loudly instead of silently dropping it. An entry whose reason
- * says ADMISSION PENDING is a worktree candidate only: it must not ride a
- * release build until the A/B is recorded (gate = release checklist; the admission
- * is recorded in design 09 §3.6).
+ * re-derives it loudly instead of silently dropping it. An entry, or the edit
+ * group its reason names, whose text says ADMISSION PENDING must not ride a
+ * release build until the A/B is recorded (gate = release checklist; admission
+ * and protocol live in design 09 §3.6). Dev builds and the tree itself are not
+ * gated: the marker gates release, not landing.
  * Never widen this class for a perf change that a chamber package or a
  * visibility gate can already express.
+ *
+ * SECOND ADMITTED FORM of the same class (open-time fold cost, admitted
+ * 2026-11-28): a one-shot open cost — the whole loaded window folded and parsed
+ * in one task before the first paint — is admissible when the fold is
+ * module-private and no chamber seam can defer it. Granularity is the EDIT
+ * GROUP: one entry may carry an admitted group and a group whose `reason` names
+ * it `ADMISSION PENDING`; only the pending group is gated, while the admitted
+ * group of the same entry stays releasable. The A/B protocol for this form
+ * (first-row paint plus the worst main-thread hole after it) is stated once in
+ * design 09 section 3.6, never restated in a checklist.
  *
  * THIRD ADMITTED CLASS (logic defect in a module-private state machine, admitted
  * by maintainer ruling): an upstream behaviour that is observable in the shipped
@@ -409,7 +420,7 @@ export const VENDOR_PATCHES = Object.freeze([
       note: 'Upstream replaces the three-paint chain with a rate-limited/sliced publication path. Delete this entry + its artifact marker and move the alternative scheduler shape into RETIRED_PATCHES.',
     }),
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
-    reason: 'measured 120 Hz re-render cost: the upstream three-paint publication chain is pinned at 40 flushes/s under a saturated stream (3 frames x 8.3ms) and each flush commits the whole transcript. A/B executing the REAL upstream and patched method bodies verbatim (1500-row React tree, Electron 43.4.0 / Chromium 150 / M5 Pro 120 Hz): 100 events/s 40 flush/s / 22.5% renderer before → 11 flush/s / 9.5% after (-58%); 25 events/s 25 / 16.6% → 14 / 9.6% (-42%); 8 events/s 8 / 5.8% → 8 / 7.4% (same cadence, difference within run noise). The scheduler is module-private; no chamber package can gate it, and hidden-window stalling alone does not cover the visible-but-streaming case.',
+    reason: 'measured 120 Hz re-render cost: the upstream three-paint publication chain is pinned at 40 flushes/s under a saturated stream (3 frames x 8.3ms) and each flush commits the whole transcript. A/B executing the REAL upstream and patched method bodies verbatim (1500-row React tree, Electron 43.4.0 / Chromium 150 / M5 Pro 120 Hz): 100 events/s 40 flush/s / 22.5% renderer before → 11 flush/s / 9.5% after (-58%); 25 events/s 25 / 16.6% → 14 / 9.6% (-42%); 8 events/s 8 / 5.8% → 8 / 7.4% (same cadence, difference within run noise). The scheduler is module-private; no chamber package can gate it, and hidden-window stalling alone does not cover the visible-but-streaming case. The staged-window edits of this entry (tail fold + step-aligned backfill for fold and replace, kill switch globalThis.__dshChamberStagedWindow) are ADMISSION PENDING (this edit group only): measured on this machine (12-40 real sessions, pinned micromark grammar: whole-window parse 68-111 ms, per-step 3-8 ms, chunk 3.7-8.1 ms) but the shipping-shell A/B named in design 09 section 3.6 has not been recorded; the scheduler edits of the same entry keep their own recorded A/B.',
     edits: Object.freeze([
       Object.freeze({
         expect: '  private frame: number | undefined',
@@ -476,6 +487,36 @@ export const VENDOR_PATCHES = Object.freeze([
           + '    this.lastFlushAt = performance.now()\n'
           + '    this.publishing(() => this.assembler.flush())\n'
           + '  }',
+      }),
+      // chamber patch: staged-window (open-time fold cost) - staged-fields
+      Object.freeze({
+        expect: "  private folded = false",
+        replace: "  private folded = false\n  /** chamber patch: staged window fill state (open-time fold cost). */\n  private staged: { readonly chunks: readonly (readonly SessionEventWindow['entries'][number][])[]; index: number } | null = null\n  private stagedHasMore = false\n  private stagedTimer: ReturnType<typeof setTimeout> | undefined",
+      }),
+      // chamber patch: staged-window (open-time fold cost) - staged-fold
+      Object.freeze({
+        expect: "    const window = this.feed.getSnapshot()\n    this.folded = false\n    this.cancelFrame()\n    this.publishing(() => {\n      this.assembler.rebuildRegistry(window.entries, window.hasMore)\n      this.revision = window.revision\n      this.folded = true\n      return this.assembler.flush()\n    })\n  }",
+        replace: "    const loaded = this.feed.getSnapshot()\n    this.folded = false\n    this.cancelFrame()\n    this.cancelStaged()\n    // chamber patch: staged window (open-time fold cost). Fold the tail first so\n    // the first paint and the composer never wait for the whole window parse; the\n    // older steps follow one task at a time. Kill switch:\n    // globalThis.__dshChamberStagedWindow = false (sampled per fold and per chunk).\n    const plan = this.stagedEnabled() ? this.stagedPlan(loaded.entries) : null\n    if (plan === null) {\n      this.foldFullWindow()\n      return\n    }\n    try {\n      this.publishing(() => {\n        this.assembler.rebuildRegistry(plan.tail, true)\n        this.revision = loaded.revision\n        this.folded = true\n        return this.assembler.flush()\n      })\n    } catch (error) {\n      this.recoverFullWindow(error)\n    }\n    this.startStaged(plan.chunks, loaded.hasMore)\n  }\n  /** chamber patch: fold the complete window once (the upstream shape). */\n  private foldFullWindow(): void {\n    const loaded = this.feed.getSnapshot()\n    this.publishing(() => {\n      this.assembler.rebuildRegistry(loaded.entries, loaded.hasMore)\n      this.revision = loaded.revision\n      this.folded = true\n      return this.assembler.flush()\n    })\n  }\n  /** chamber patch: a staged cut failed; restore the complete window, then rethrow the original failure. */\n  private recoverFullWindow(error: unknown): never {\n    this.cancelStaged()\n    this.folded = false\n    try {\n      this.foldFullWindow()\n    } catch (fallback) {\n      if (error instanceof Error) (error as { cause?: unknown }).cause = fallback\n    }\n    throw error\n  }\n  /** chamber patch: staged-window kill switch. */\n  private stagedEnabled(): boolean {\n    return (globalThis as { __dshChamberStagedWindow?: boolean }).__dshChamberStagedWindow !== false\n  }\n  /** chamber patch: rendered text characters of one entry (O(parts)). */\n  private stagedEntryChars(entry: SessionEventWindow['entries'][number]): number {\n    const event: { type?: string, data?: unknown } = entry.event\n    const data = event.data\n    if (data === null || typeof data !== 'object') return 0\n    const record: { message?: unknown, content?: unknown } = data\n    const message = record.message\n    const content = event.type === 'assistant/message' && message !== null && typeof message === 'object'\n      ? (message as { content?: unknown }).content\n      : record.content\n    if (!Array.isArray(content)) return 0\n    let length = 0\n    for (const part of content) {\n      if (part === null || typeof part !== 'object' || !('text' in part)) continue\n      if (typeof part.text === 'string') length += part.text.length\n    }\n    return length\n  }\n  /** chamber patch: tail fold plus backward step-aligned chunks; null when staging does not apply. */\n  private stagedPlan(entries: readonly SessionEventWindow['entries'][number][]): { tail: readonly SessionEventWindow['entries'][number][], chunks: readonly (readonly SessionEventWindow['entries'][number][])[] } | null {\n    const groups: { start: number, end: number, chars: number }[] = []\n    for (let index = 0; index < entries.length; index++) {\n      if (entries[index]?.event.type !== 'step/start') continue\n      const previous = groups[groups.length - 1]\n      if (previous !== undefined) previous.end = index\n      groups.push({ start: index, end: entries.length, chars: 0 })\n    }\n    if (groups.length < 4) return null\n    for (const group of groups) {\n      let chars = 0\n      for (let index = group.start; index < group.end; index++) chars += this.stagedEntryChars(entries[index]!)\n      group.chars = chars\n    }\n    let tailGroups = 0\n    let tailChars = 0\n    for (let index = groups.length - 1; index >= 0; index--) {\n      const group = groups[index]!\n      if (tailGroups >= 2 && tailChars >= 16000) break\n      tailGroups += 1\n      tailChars += group.chars\n    }\n    if (tailGroups >= groups.length) return null\n    const tailStart = groups[groups.length - tailGroups]!.start\n    const chunks: readonly (readonly SessionEventWindow['entries'][number][])[] = []\n    let end = tailStart\n    let chars = 0\n    for (let index = tailStart - 1; index >= 0; index--) {\n      if (entries[index]?.event.type === 'step/start' && chars >= 40000) {\n        chunks.push(entries.slice(index, end))\n        end = index\n        chars = 0\n      }\n      chars += this.stagedEntryChars(entries[index]!)\n    }\n    if (end > 0) chunks.push(entries.slice(0, end))\n    if (chunks.length === 0) return null\n    return { tail: entries.slice(tailStart), chunks }\n  }\n  /** chamber patch: publish staged chunks one task at a time, newest first. */\n  private startStaged(chunks: readonly (readonly SessionEventWindow['entries'][number][])[], hasMore: boolean): void {\n    this.staged = { chunks, index: 0 }\n    this.stagedHasMore = hasMore\n    this.scheduleStagedStep()\n  }\n  private scheduleStagedStep(): void {\n    if (this.stagedTimer !== undefined || this.staged === null) return\n    this.stagedTimer = setTimeout(() => {\n      this.stagedTimer = undefined\n      this.stepStaged()\n    }, 0)\n  }\n  private stepStaged(): void {\n    const staged = this.staged\n    if (staged === null) return\n    if (!this.stagedEnabled()) {\n      this.cancelStaged()\n      this.folded = false\n      this.foldFullWindow()\n      return\n    }\n    if (!this.following || !this.folded) {\n      this.staged = null\n      return\n    }\n    const chunk = staged.chunks[staged.index]\n    if (chunk === undefined) {\n      this.staged = null\n      return\n    }\n    const last = staged.index === staged.chunks.length - 1\n    this.staged = { chunks: staged.chunks, index: staged.index + 1 }\n    try {\n      this.publish(this.assembler.prepend(chunk, last ? this.stagedHasMore : true))\n    } catch (error) {\n      this.recoverFullWindow(error)\n    }\n    this.scheduleStagedStep()\n  }\n  /** chamber patch: drop in-flight staging (replacement, teardown, competing prepend). */\n  private cancelStaged(): void {\n    if (this.stagedTimer !== undefined) {\n      clearTimeout(this.stagedTimer)\n      this.stagedTimer = undefined\n    }\n    this.staged = null\n  }",
+      }),
+      // chamber patch: staged-window (open-time fold cost) - staged-replace
+      Object.freeze({
+        expect: "  private replace(window: SessionEventWindow): void {\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n  }",
+        replace: "  private replace(window: SessionEventWindow): void {\n    this.cancelStaged()\n    this.revision = window.revision\n    // chamber patch: a replace is the cold-open path (the session window arrives\n    // after the binding already follows an empty window); stage it exactly like a fold.\n    const plan = this.stagedEnabled() ? this.stagedPlan(window.entries) : null\n    if (plan === null) {\n      this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n      return\n    }\n    try {\n      this.publish(this.assembler.replaceWindow(plan.tail, true))\n    } catch (error) {\n      this.recoverFullWindow(error)\n    }\n    this.folded = true\n    this.startStaged(plan.chunks, window.hasMore)\n  }",
+      }),
+      // chamber patch: staged-window (open-time fold cost) - staged-follow-cancel
+      Object.freeze({
+        expect: "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.folded = false",
+        replace: "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.cancelStaged()\n      this.folded = false",
+      }),
+      // chamber patch: staged-window (open-time fold cost) - staged-dispose-cancel
+      Object.freeze({
+        expect: "  dispose(): void {\n    this.following = false",
+        replace: "  dispose(): void {\n    this.cancelStaged()\n    this.following = false",
+      }),
+      // chamber patch: staged-window (open-time fold cost) - staged-accept-prepend
+      Object.freeze({
+        expect: "      case 'prepend':\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
+        replace: "      case 'prepend':\n        // chamber patch: a competing older-page arrival invalidates the staged cut.\n        if (this.staged !== null) {\n          this.cancelStaged()\n          this.foldWindow()\n          return\n        }\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
       }),
     ]),
   }),
@@ -1163,6 +1204,119 @@ export const VENDOR_PATCHES = Object.freeze([
       }),
     ]),
   }),
+
+
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
+      'packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
+    ]),
+    noRetireForm: 'no stable upstream text shape: the fix is upstream computing the running reasoning summary incrementally or memoizing it (a memo, a cached selector or a reducer all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
+    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Static symptom: while a reasoning block streams, ReasoningRow recomputes its collapsed summary by scanning the WHOLE reasoning text (latestCompletedParagraphFirstLine) on every render; React re-renders this row on every streamed delta (3x rAF flush), so one long reasoning accumulates O(n^2) scan work. This edit gates the running summary to at most one scan per 120ms (the settled row still takes the exact first line). Accepted trade-off: during streaming the preview can lag up to 120ms and repeats the previous value inside the gate window; no upstream behaviour changes once the row settles. A/B protocol (before release): rebuild, verify-batch.sh typing segment + probe.js framesOver32/renderCounters on the same machine, record renderer+GPU CPU deltas here.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "import { memo, useMemo } from 'react'",
+        replace: "import { memo, useMemo, useRef } from 'react'",
+      }),
+      Object.freeze({
+        expect: '  const summaryText = running ? latestCompletedParagraphFirstLine(text) : firstLine(text)',
+        replace: '  // chamber patch: the running summary scans the WHOLE reasoning text; under streaming\n'
+          + '  // that is O(n) per delta (O(n^2) cumulative over one long reasoning). A 120ms\n'
+          + '  // trailing gate keeps the preview visually live (~8 updates/s) and cuts the scans\n'
+          + '  // by an order of magnitude; a settled row still takes the exact first line.\n'
+          + '  const summaryGate = useRef<{ text: string; at: number; value: string }>({ text: \'\', at: 0, value: \'\' })\n'
+          + '  const summaryText = (() => {\n'
+          + '    if (!running) return firstLine(text)\n'
+          + '    const gate = summaryGate.current\n'
+          + '    if (gate.text === text) return gate.value\n'
+          + '    const now = Date.now()\n'
+          + '    if (gate.at !== 0 && now - gate.at < 120) return gate.value\n'
+          + '    const value = latestCompletedParagraphFirstLine(text)\n'
+          + '    summaryGate.current = { text, at: now, value }\n'
+          + '    return value\n'
+          + '  })()',
+      }),
+      Object.freeze({
+        expect: '/**\n * Render one assistant reasoning block collapsed until the reader opens it.',
+        replace: '/* chamber patch marker (verify-vendor-patch-applied.mjs): the streaming summary\n'
+          + ' * gate is at most one whole-text scan per 120ms. */\n'
+          + ';(globalThis as { __dshChamberReasoningSummaryGateMs?: number }).__dshChamberReasoningSummaryGateMs = 120\n'
+          + '\n'
+          + '/**\n * Render one assistant reasoning block collapsed until the reader opens it.',
+      }),
+    ]),
+  }),
+
+
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
+      'packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx',
+    ]),
+    noRetireForm: 'no stable upstream text shape: the fix is upstream narrowing its own input subscription (a selector split, a memoized slot element, or moving the dock into a child component all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
+    reason: 'SECOND ADMITTED CLASS (measured render cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Static symptom: ConversationContent subscribes to the WHOLE input state (const inputState = useInput(s => s)) to build the conversation.input.dock zone, so every keystroke re-renders the transcript parent and re-creates the conversation.session slot element tree; the transcript subtree reconciliation is O(visible entries) per key even when the dock is the only consumer that changed. This edit memoizes the Views slot element on its own (stable) component identity, so the per-key render stops at the memoized element while the dock keeps receiving the live input state. Accepted trade-off: none visible - the slot element identity is internal; a session change still remounts the transcript through the official scoped-slots generation. A/B protocol (before release): rebuild, probe.js renderCounters (ConversationContent/ChatView per key) + framesOver32 while typing, same machine; record renderer CPU delta here.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "import { useCallback, useEffect, useRef, useState } from 'react'",
+        replace: "import { useCallback, useEffect, useMemo, useRef, useState } from 'react'",
+      }),
+      Object.freeze({
+        expect: "  const Views = useFactorySlot('views', ConversationSessionView)\n  const WidthControls = useFactorySlot('widthControls', NoConversationWidthControls)",
+        replace: "  const Views = useFactorySlot('views', ConversationSessionView)\n  const WidthControls = useFactorySlot('widthControls', NoConversationWidthControls)\n  // chamber patch: the input subscription below serves the dock zone only; memoizing the\n  // transcript slot element keeps the per-keystroke render out of the transcript subtree\n  // (the official scoped-slots generation still remounts it on a session change).\n  const views = useMemo(() => <Views />, [Views])",
+      }),
+      Object.freeze({
+        expect: "            {sessionId === undefined ? null : <Views />}",
+        replace: "            {sessionId === undefined ? null : views}",
+      }),
+      Object.freeze({
+        expect: "function ConversationSessionView({ renderSlot }: ConversationViewsProps) {",
+        replace: "/* chamber patch marker (verify-vendor-patch-applied.mjs): the transcript slot element is\n * memoized off the per-keystroke input subscription. */\n;(globalThis as { __dshChamberConversationViewsMemo?: number }).__dshChamberConversationViewsMemo = 1\n\nfunction ConversationSessionView({ renderSlot }: ConversationViewsProps) {",
+      }),
+    ]),
+  }),
+
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+      'packages/client/ui-primitives/src/markdown/MarkdownText.tsx',
+    ]),
+    noRetireForm: 'no stable upstream text shape: the fix is upstream caching its own settled parse (a module cache, a memoized parse layer or a retained-document cache all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    vendorFile: 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Static symptom: every settled MarkdownText mount re-parses its full source with parseGfmWithMath (micromark + math extensions) even when the identical text was parsed a moment earlier; switching sessions remounts the official scoped-slots generation, so the visible window of a long transcript re-parses the same messages on every switch back. This edit keeps a bounded LRU (128 entries / 1M source chars) of settled parse trees keyed by source text - the parse is pure and the render step only reads the tree, so a remount reuses the tree and skips parse+alloc. Accepted trade-off: up to ~1M chars of retained mdast trees stay in page memory (bounded by count and chars, evicted LRU); rendered elements/KaTeX are still rebuilt per mount (a cross-mount element cache would bake in per-session vocab resolvers and is deliberately not done). A/B protocol (before release): rebuild, probe.js framesOver32 + page CPU while switching to the same long session twice, same machine; record the second-switch delta here. Upstream fix = cache the settled parse itself (retireCheck shape: an upstream parse cache keyed by text).',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "/** One settled full render: parse with math, resolve references, append the footnote section. */",
+        replace: "/* chamber patch marker (verify-vendor-patch-applied.mjs): settled parse trees are cached. */\n;(globalThis as { __dshChamberSettledParseCache?: number }).__dshChamberSettledParseCache = 128\n\n/**\n * chamber patch: bounded LRU over settled parse trees (key = exact source text). The\n * parse is pure and render only reads the tree, so a remount (session switch back)\n * reuses the tree instead of re-running micromark over the whole message.\n * Bounds: entries and total source chars; render elements are NOT cached.\n */\nconst SETTLED_PARSE_CACHE_MAX_ENTRIES = 128\nconst SETTLED_PARSE_CACHE_MAX_CHARS = 1_000_000\nconst settledParseCache = new Map<string, ReturnType<typeof parseGfmWithMath>>()\nlet settledParseChars = 0\nfunction parseSettledMemoized(text: string): ReturnType<typeof parseGfmWithMath> {\n  const hit = settledParseCache.get(text)\n  if (hit !== undefined) {\n    settledParseCache.delete(text)\n    settledParseCache.set(text, hit)\n    return hit\n  }\n  const parsed = parseGfmWithMath(text)\n  settledParseCache.set(text, parsed)\n  settledParseChars += text.length\n  while (settledParseCache.size > SETTLED_PARSE_CACHE_MAX_ENTRIES\n    || (settledParseChars > SETTLED_PARSE_CACHE_MAX_CHARS && settledParseCache.size > 1)) {\n    const oldest = settledParseCache.keys().next().value\n    if (oldest === undefined) break\n    settledParseCache.delete(oldest)\n    settledParseChars -= oldest.length\n  }\n  return parsed\n}\n\n/** One settled full render: parse with math, resolve references, append the footnote section. */",
+      }),
+      Object.freeze({
+        expect: "  const root = parseGfmWithMath(text)",
+        replace: "  const root = parseSettledMemoized(text)",
+      }),
+    ]),
+  }),
+
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-shortcuts/src/client/dom.ts',
+      'packages/client/shortcuts/src/client/dom.ts',
+    ]),
+    noRetireForm: 'no stable upstream text shape: the fix is upstream invalidating its own modal cache only on records that can change the modal set (a selector-aware predicate or a targeted observer), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    vendorFile: 'dsh-client-shortcuts/src/client/dom.ts',
+    reason: 'SECOND ADMITTED CLASS (measured main-thread cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Measured symptom: changedModals cleared the cached dialog NodeList on EVERY mutation record, and a streaming conversation mutates the DOM continuously, so each keydown re-ran document.querySelectorAll(modalSelector) over the whole page (injected probe: 1.45-1.78ms per key with 5 shells, 20-request/200-keystroke fan-out). This edit keeps the invalidate-and-reset edge but fires it only when a record can actually change the modal set: an attribute record (data-menu-popup, or an old role of dialog/menu/aria-modal=true), or a subtree that matches/contains the modal selector. Accepted trade-off: a record that mutates only the node TEXT of a non-modal subtree no longer resets the fixed-input sequence state - the modal set itself cannot change in that case, which is what the cache is for; a style-only change that toggles visibility of the modal root is covered by the role/aria-modal attributes upstream sets when a layer opens/closes. A/B protocol (before release): probe.js qsaCalls/keystroke while typing in a streaming session, same machine; record renderer CPU delta here.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "  const changedModals = (records: MutationRecord[]): void => {\n    if (records.length > 0) dialogs = undefined\n    if (records.some(record => record.type === 'attributes'\n      ? record.attributeName === 'data-menu-popup' || record.oldValue === 'dialog' || record.oldValue === 'true' || containsModal(record.target)\n      : [...record.addedNodes, ...record.removedNodes].some(containsModal))) reset()\n  }",
+        replace: "  const changedModals = (records: MutationRecord[]): void => {\n    // chamber patch: only a record that can change the modal set invalidates the cache.\n    // Upstream cleared it on EVERY mutation, re-running the full-document modal query\n    // per keystroke while a streaming conversation keeps the DOM dirty.\n    const modalChanged = records.some(record => record.type === 'attributes'\n      ? record.attributeName === 'data-menu-popup' || record.oldValue === 'dialog' || record.oldValue === 'true' || record.oldValue === 'menu' || containsModal(record.target)\n      : [...record.addedNodes, ...record.removedNodes].some(containsModal))\n    if (!modalChanged) return\n    dialogs = undefined\n    reset()\n  }",
+      }),
+      Object.freeze({
+        expect: "/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.",
+        replace: "/** chamber patch marker (verify-vendor-patch-applied.mjs): the modal cache is invalidated\n * only by records that can change the modal set (upstream cleared it on every mutation). */\n;(globalThis as { __dshChamberShortcutModalCache?: number }).__dshChamberShortcutModalCache = 1\n" + "/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.",
+      }),
+    ]),
+  }),
+
 
 ])
 

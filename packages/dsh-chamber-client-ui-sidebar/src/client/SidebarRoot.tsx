@@ -23,7 +23,8 @@ import { setSearchFetcher } from '@dsh-chamber/dsh-chamber-client-core/search-st
 import { SessionTodoArea } from './SessionTodoArea.tsx'
 import { ServerSection } from './ServerSection.tsx'
 import { sourceHeaderActivatable, sourceHeaderTitle } from './server-section-model.ts'
-import { SidebarSectionContext, sourceAccentStyle, type SidebarSectionContextValue } from './sidebar-context.ts'
+import { SidebarGhostTickContext, SidebarSectionContext, sourceAccentStyle, type SidebarSectionContextValue } from './sidebar-context.ts'
+import { SidebarPaintedContext } from './sidebar-painted.ts'
 import { ChamberListBoundary, PanelRow, sourceDotStyle, type PanelsHook } from './sidebar-root-chrome.tsx'
 import { useSidebarCollapse } from './sidebar-root-collapse.ts'
 import { useSidebarProjection } from './sidebar-root-projection.ts'
@@ -121,9 +122,9 @@ export function SidebarRoot({
     if (opener != null && !isBehindModal(opener)) focusWithoutRing(opener, { preventScroll: true })
   }, [drawer, collapsed])
   const {
-    servers, viewPrefs, orderedServers, toggleWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
+    servers, viewPrefs, painted, orderedServers, toggleWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
     sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
-  } = useSidebarProjection()
+  } = useSidebarProjection(chamberInstanceId)
   const { rowErrors, setRowErrors, runAction, runActionWithOutcome } = useSidebarActions(t)
   // 来源级普通警示（点击归档行不可打开，upstream RowActionToast 的 N-ctx 实例化）：
   // per-shell 瞬态。servers 参与：断连来源的警示与其计时器一并清除（TTL 内重连不得弹回）。
@@ -228,8 +229,7 @@ export function SidebarRoot({
     checkoutDropCommitted,
     serverDropCommitted,
     ghostExpiry,
-    // ghost 到期版本：ref 身份不变，memo(ServerSection)/行只能靠 ctxValue 换新才重算到期门。
-    ghostTick,
+    // ghost 到期版本不进这份值：它走 SidebarGhostTickContext，只让会话行表重算到期门。
     rowErrors,
     menuOpen,
     sortMenuOpen,
@@ -247,7 +247,7 @@ export function SidebarRoot({
     checkoutDrag, setCheckoutDrag, serverDrag, setServerDrag,
     suppressClickRef,
     dragPressOnButtonRef, sessionDropCommitted, workspaceDropCommitted, checkoutDropCommitted, serverDropCommitted,
-    ghostExpiry, ghostTick, rowErrors, menuOpen, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
+    ghostExpiry, rowErrors, menuOpen, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
     openSession, notices, showNotice,
   ])
 
@@ -420,6 +420,8 @@ export function SidebarRoot({
         {/* chamber（scroll sync）：滚动容器带 data-chamber-sidebar-scroll、每行带
             data-chamber-row，供 renderer 的 sidebar-scroll-sync 在 N-ctx 切换时锚定/恢复滚动位置。 */}
           <div className={cc.chamberList} data-chamber-sidebar-scroll="">
+            <SidebarPaintedContext.Provider value={painted}>
+            <SidebarGhostTickContext.Provider value={ghostTick}>
             <SidebarSectionContext.Provider value={ctxValue}>
             {orderedServers.map((server) => (
               <ServerSection key={server.id} server={server} />
@@ -429,6 +431,8 @@ export function SidebarRoot({
               <div className={cc.empty}>{t('list.empty')}</div>
             )}
             </SidebarSectionContext.Provider>
+            </SidebarGhostTickContext.Provider>
+            </SidebarPaintedContext.Provider>
           </div>
           </>
         ) : (

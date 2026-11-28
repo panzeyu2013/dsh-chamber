@@ -585,3 +585,11 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
   align-items: center;
   flex-wrap: wrap;
 }
+/* 前台相位门（design 14 §D1）的 CSS 投影：窗口隐藏/完全遮挡时暂停所有纯 CSS 动画
+   （WebKit 遮挡态只节流 rAF，动画时间线照跑）。只读页面属性，不改任何组件样式；
+   恢复可见时属性被移除，动画从当前位置继续。 */
+html[data-chamber-phase='background'] *,
+html[data-chamber-phase='background'] *::before,
+html[data-chamber-phase='background'] *::after {
+  animation-play-state: paused !important;
+}

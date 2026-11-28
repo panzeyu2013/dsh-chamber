@@ -4,11 +4,11 @@
  * A session row is rendered by every shell, but its mark menu is only actionable
  * when the row's OWN source has a mounted shell whose status service received the
  * Host reading baseline. Seat publication/retirement and the readiness flip both
- * notify page-level subscribers, so one `useSyncExternalStore` per row is enough;
+ * notify page-level subscribers, so one `usePaintedExternalStore` per row is enough;
  * seat changes are rare (mount/unmount/baseline), so the shared listener set is
  * cheap even with a full list of rows.
  */
-import { useSyncExternalStore } from 'react'
+import { usePaintedExternalStore } from './sidebar-painted.ts'
 import { readingReadyOf, subscribeReadingSeats } from './reading-seat.ts'
 
 /**
@@ -17,9 +17,5 @@ import { readingReadyOf, subscribeReadingSeats } from './reading-seat.ts'
  * @returns true only when that source's shell published a ready seat.
  */
 export function useReadingReady(sourceId: string): boolean {
-  return useSyncExternalStore(
-    subscribeReadingSeats,
-    () => readingReadyOf(sourceId),
-    () => readingReadyOf(sourceId),
-  )
+  return usePaintedExternalStore(subscribeReadingSeats, () => readingReadyOf(sourceId))
 }

@@ -78,6 +78,10 @@ const FILES = {
   iconSprite: VENDOR + 'dsh-client-ui-theme/src/client/icon-sprite.ts',
   documentStyles: VENDOR + 'dsh-client-ui-renderer/src/client/styles/document-styles.ts',
   chatViewport: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
+  reasoningRow: VENDOR + 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
+  conversationContent: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
+  markdownText: VENDOR + 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+  shortcutsDom: VENDOR + 'dsh-client-shortcuts/src/client/dom.ts',
 }
 
 /** Module ids in both forms: the symlinked vendor path and the realpath'd submodule path. */
@@ -106,6 +110,10 @@ const IDS = {
   iconSpriteReal: '/x/vendor/harness-checkout/packages/client/ui-theme/src/client/icon-sprite.ts',
   documentStylesReal: '/x/vendor/harness-checkout/packages/client/ui-renderer/src/client/styles/document-styles.ts',
   chatViewportReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-viewport.ts',
+  reasoningRowReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
+  conversationContentReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx',
+  markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/markdown/MarkdownText.tsx',
+  shortcutsDomReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/dom.ts',
 }
 
 /** Strip a leading export keyword so a sliced declaration can run inline. */
@@ -1439,6 +1447,10 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts', key: 'iconSprite', real: IDS.iconSpriteReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/styles/document-styles.ts', key: 'documentStyles', real: IDS.documentStylesReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts', key: 'chatViewport', real: IDS.chatViewportReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx', key: 'reasoningRow', real: IDS.reasoningRowReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-shortcuts/src/client/dom.ts', key: 'shortcutsDom', real: IDS.shortcutsDomReal, loader: 'ts', route: '' },
   ]
   assert.deepEqual(
     [...new Set(sources.map((source) => source.vendorFile))].sort(),
@@ -2373,4 +2385,378 @@ test('an owner refresh re-attaches detached sheets and a full withdraw/re-add re
   assert.equal(document.head.childNodes.length, 2, 'the surviving shell keeps the re-added sheets')
   second.dispose()
   assert.equal(document.head.childNodes.length, 0)
+})
+
+test('the settled markdown parse cache reuses identical text and evicts by bound (executed patched cache)', () => {
+  const source = readFileSync(FILES.markdownText, 'utf8')
+  const patched = applyVendorPatches(IDS.markdownTextReal, source)
+  assert.notEqual(patched, undefined, 'the MarkdownText patch applies')
+  let parses = 0
+  const cache = evaluateSlice(patched.code, {
+    from: 'const SETTLED_PARSE_CACHE_MAX_ENTRIES = 128',
+    to: '\n\n/** One settled full render',
+    loader: 'ts',
+    params: { parseGfmWithMath: (text) => { parses += 1; return { text } } },
+    binding: '({ parseSettledMemoized, size: () => settledParseCache.size })',
+  })
+  const first = cache.parseSettledMemoized('same text')
+  const second = cache.parseSettledMemoized('same text')
+  assert.equal(parses, 1, 'identical text must reuse the cached parse')
+  assert.equal(second, first, 'the cached tree is the same object')
+  cache.parseSettledMemoized('other text')
+  assert.equal(parses, 2, 'different text parses again')
+  for (let index = 0; index < 140; index += 1) cache.parseSettledMemoized('text-' + index)
+  assert.ok(cache.size() <= 128, 'the entry bound holds (' + cache.size() + ')')
+  const beforeReuse = parses
+  cache.parseSettledMemoized('same text')
+  assert.equal(parses, beforeReuse + 1, 'the oldest entry was evicted (the first text re-parses)')
+})
+
+test('the streaming reasoning summary scans at most once per gate window (executed patched gate)', () => {
+  const source = readFileSync(FILES.reasoningRow, 'utf8')
+  const patched = applyVendorPatches(IDS.reasoningRowReal, source)
+  assert.notEqual(patched, undefined, 'the ReasoningRow patch applies')
+  let scans = 0
+  let firstLines = 0
+  const gateRef = { current: { text: '', at: 0, value: '' } }
+  const run = (running, text) => evaluateSlice(patched.code, {
+    from: '  // chamber patch: the running summary scans the WHOLE reasoning text;',
+    to: '  const summary = useMemo',
+    loader: 'tsx',
+    params: {
+      useRef: () => gateRef,
+      running,
+      text,
+      firstLine: () => { firstLines += 1; return 'first-line' },
+      latestCompletedParagraphFirstLine: () => { scans += 1; return 'scan-' + scans },
+    },
+    binding: 'summaryText',
+  })
+  const firstValue = run(true, 'long reasoning alpha')
+  assert.equal(scans, 1, 'the first running render scans once')
+  assert.equal(firstValue, 'scan-1')
+  for (let index = 0; index < 8; index += 1) run(true, 'long reasoning alpha ' + index)
+  assert.equal(scans, 1, 'a burst inside the gate window reuses the previous value')
+  const settled = run(false, 'settled text')
+  assert.equal(settled, 'first-line', 'a settled row takes the exact first line')
+  assert.equal(firstLines, 1)
+})
+
+test('the modal-cache invalidation ignores non-modal mutations but catches role=menu removal (executed patched predicate)', () => {
+  const source = readFileSync(FILES.shortcutsDom, 'utf8')
+  const patched = applyVendorPatches(IDS.shortcutsDomReal, source)
+  assert.notEqual(patched, undefined, 'the shortcuts dom patch applies')
+  const containsModal = (node) => node !== undefined && node.modal === true
+  const invalidates = (records) => evaluateSlice(patched.code, {
+    from: '    const modalChanged = records.some(',
+    to: '    if (!modalChanged) return',
+    loader: 'ts',
+    params: { containsModal, records },
+    binding: 'modalChanged',
+  })
+  const textNode = { modal: false }
+  const nonModal = { modal: false }
+  const modalNode = { modal: true }
+  assert.equal(invalidates([{ type: 'childList', addedNodes: [textNode], removedNodes: [] }]), false,
+    'a non-modal text mutation must not invalidate the cache (the streaming case)')
+  assert.equal(invalidates([{ type: 'attributes', attributeName: 'role', oldValue: 'menu', target: nonModal }]), true,
+    'removing role=menu must invalidate the cache (context menu dismissal)')
+  assert.equal(invalidates([{ type: 'attributes', attributeName: 'aria-modal', oldValue: 'true', target: nonModal }]), true,
+    'closing an aria-modal dialog must invalidate the cache')
+  assert.equal(invalidates([{ type: 'childList', addedNodes: [modalNode], removedNodes: [] }]), true,
+    'inserting a modal subtree must invalidate the cache')
+})
+test('the transcript slot element is memoized on the slot factory only (executed patched code)', () => {
+  const source = readFileSync(FILES.conversationContent, 'utf8')
+  const patched = applyVendorPatches(IDS.conversationContentReal, source)
+  assert.notEqual(patched, undefined, 'the ConversationContent patch applies')
+  function Views() {}
+  const seenDeps = []
+  const React = { createElement: (type) => ({ type }) }
+  const views = evaluateSlice(patched.code, {
+    from: '  const views = useMemo(() => <Views />, [Views])',
+    to: '\n',
+    loader: 'tsx',
+    params: { React, Views, useMemo: (factory, deps) => { seenDeps.push(deps); return factory() } },
+    binding: 'views',
+  })
+  assert.equal(views.type, Views, 'the memoized element renders the slot factory')
+  assert.equal(seenDeps.length, 1)
+  assert.deepEqual(seenDeps[0], [Views],
+    'the memo must depend on the slot factory only - never on the live input state')
+})
+/**
+ * A staged-window host over a REAL module body: the fake feed dispatches
+ * window changes to the bound listener, setTimeout callbacks are queued for
+ * the test to run, and the fake assembler records every rebuild/replace/
+ * prepend with its entries - so partitioning, ordering and the failure
+ * fallbacks are observed behaviour, not substrings.
+ * @param {string} code - module source (patched or pinned upstream).
+ * @param {{ initialEntries?: readonly object[], hasMore?: boolean, hooks?: { onRebuild?: Function, onPrepend?: Function } }} [options]
+ */
+function stagedHarness(code, options = {}) {
+  const { initialEntries = [], hasMore = true, hooks = {} } = options
+  const start = code.indexOf('class BoundConversation')
+  const end = code.indexOf('interface BindingRecord')
+  assert.notEqual(start, -1)
+  assert.notEqual(end, -1)
+  const js = esbuild.transformSync(code.slice(start, end), { loader: 'ts' }).code
+  const timers = new Map()
+  let nextTimer = 0
+  const calls = []
+  const errors = []
+  class ConversationUpdateError extends Error {
+    constructor(message, rebuilt = false) {
+      super(message)
+      this.rebuilt = rebuilt
+    }
+  }
+  const BoundConversation = new Function(
+    'createSnapshotStore', 'requestAnimationFrame', 'cancelAnimationFrame',
+    'setTimeout', 'clearTimeout', 'ConversationUpdateError',
+    js + NL + 'return BoundConversation',
+  )(
+    () => ({ getSnapshot: () => ({}), set: () => {}, update: (mutate) => mutate({}) }),
+    (callback) => { callback(); return 1 },
+    () => {},
+    (callback) => { nextTimer += 1; timers.set(nextTimer, callback); return nextTimer },
+    (handle) => { timers.delete(handle) },
+    ConversationUpdateError,
+  )
+  const assembler = {
+    flush: () => true,
+    openTurn: () => 1,
+    activateTarget: () => false,
+    activityTargets: () => [],
+    rebuildRegistry: (loaded) => { calls.push({ kind: 'rebuild', entries: loaded }); hooks.onRebuild?.(loaded); return 'none' },
+    replaceWindow: (loaded) => { calls.push({ kind: 'replace', entries: loaded }); return 'none' },
+    prepend: (loaded, nextHasMore) => { calls.push({ kind: 'prepend', entries: loaded, hasMore: nextHasMore }); hooks.onPrepend?.(loaded); return 'none' },
+    append: () => 'none',
+    settleAssistant: () => 'none',
+  }
+  let revision = 0
+  let window = { revision: 0, change: { kind: 'replace' }, entries: initialEntries, hasMore }
+  let feedListener
+  let retained = true
+  const retentionListeners = new Set()
+  const feed = { getSnapshot: () => window, subscribe: (callback) => { feedListener = callback; return () => { feedListener = undefined } } }
+  const retention = {
+    getSnapshot: () => retained,
+    subscribe: (callback) => { retentionListeners.add(callback); return () => { retentionListeners.delete(callback) } },
+  }
+  const binding = new BoundConversation(feed, assembler, retention)
+  /** Drive one window change through the binding's real subscription. */
+  const emit = (change, entries = window.entries, nextHasMore = window.hasMore) => {
+    revision += 1
+    window = { revision, change, entries, hasMore: nextHasMore }
+    feedListener?.()
+  }
+  const dropFollow = () => {
+    retained = false
+    for (const listener of [...retentionListeners]) listener()
+  }
+  const runAll = () => {
+    let guard = 0
+    while (timers.size > 0 && guard < 500) {
+      guard += 1
+      const [handle, callback] = timers.entries().next().value
+      timers.delete(handle)
+      try {
+        callback()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+  }
+  return { binding, calls, errors, emit, dropFollow, runAll, pending: () => timers.size }
+}
+
+/** One window of `steps` steps, each with a step/start and one text-bearing message. */
+function stagedEntries(steps, charsPerStep = 28000) {
+  const entries = []
+  let seq = 0
+  for (let index = 0; index < steps; index += 1) {
+    entries.push({ event: { seq: seq++, type: 'step/start', data: {} } })
+    entries.push({ event: { seq: seq++, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'x'.repeat(charsPerStep) }] } } } })
+  }
+  return entries
+}
+
+/** Replay recorded publications through the prepend contract (older page first). */
+function reconstructedSeqs(calls) {
+  const lastReplace = calls.filter((call) => call.kind === 'replace' || call.kind === 'rebuild').at(-1)
+  let seqs = lastReplace.entries.map((entry) => entry.event.seq)
+  for (const call of calls.filter((item) => item.kind === 'prepend')) {
+    seqs = [...call.entries.map((entry) => entry.event.seq), ...seqs]
+  }
+  return seqs
+}
+
+test('the staged window publishes every entry exactly once, in order, cutting only on step boundaries (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  assert.notEqual(patched, undefined)
+  const entries = stagedEntries(12)
+  const harness = stagedHarness(patched.code, { initialEntries: entries })
+  harness.binding.start()
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  const chunks = harness.calls.filter((call) => call.kind === 'prepend')
+  assert.ok(chunks.length > 1, 'a 12-step window must be staged into the tail plus older chunks')
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map((entry) => entry.event.seq),
+    'the prepend contract rebuilds the exact original order')
+  for (const chunk of chunks) {
+    assert.equal(chunk.entries[0].event.type, 'step/start', 'a prepended chunk starts at a step boundary')
+  }
+})
+
+test('the pinned upstream body folds the whole window in one pass (negative control)', () => {
+  const harness = stagedHarness(readFileSync(FILES.assembly, 'utf8'), { initialEntries: stagedEntries(12) })
+  harness.binding.start()
+  harness.runAll()
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0,
+    'without the patch nothing is staged, so the tests above cannot pass by accident')
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries.length, 24)
+})
+
+test('the staged window keeps hasMore true until the last chunk reports the loaded window (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = stagedHarness(patched.code, { initialEntries: stagedEntries(12), hasMore: false })
+  harness.binding.start()
+  harness.runAll()
+  const flags = harness.calls.filter((call) => call.kind === 'prepend').map((call) => call.hasMore)
+  assert.ok(flags.length > 1, 'the window must be staged')
+  assert.deepEqual(flags, [...flags.slice(0, -1).map(() => true), false],
+    'intermediate chunks keep hasMore true; the last chunk reports the loaded window')
+})
+
+test('a cold open stages the replace that carries the loaded window (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const harness = stagedHarness(patched.code)
+  harness.binding.start()
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries.length, 0,
+    'the binding starts on an empty window while the session loads')
+  harness.emit({ kind: 'replace' }, entries)
+  harness.runAll()
+  const tail = harness.calls.filter((call) => call.kind === 'replace').at(-1)
+  assert.ok(tail !== undefined, 'the loaded window must arrive through replace')
+  assert.ok(tail.entries.length < entries.length, 'the first replace carries only the tail')
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map((entry) => entry.event.seq),
+    'the cold-open path must publish the same window exactly once and in order')
+})
+
+test('a window replacement during staging cancels the older chunks (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = stagedHarness(patched.code, { initialEntries: stagedEntries(12) })
+  harness.binding.start()
+  assert.ok(harness.pending() > 0, 'staging must be in flight')
+  const shortWindow = stagedEntries(3)
+  harness.emit({ kind: 'replace' }, shortWindow)
+  assert.equal(harness.pending(), 0, 'the replacement clears the scheduled chunk')
+  harness.runAll()
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0,
+    'no older chunk may land after the window was replaced')
+  assert.equal(harness.calls.filter((call) => call.kind === 'replace').at(-1).entries.length, shortWindow.length)
+})
+
+test('dropping the follow cancels in-flight staging (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = stagedHarness(patched.code, { initialEntries: stagedEntries(12) })
+  harness.binding.start()
+  assert.ok(harness.pending() > 0, 'staging must be in flight')
+  harness.dropFollow()
+  assert.equal(harness.pending(), 0, 'losing retention clears the scheduled chunk')
+  harness.runAll()
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0,
+    'no older chunk may land after the binding stops following')
+})
+
+test('a failed staged fold restores the complete window before the error surfaces (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const harness = stagedHarness(patched.code, {
+    initialEntries: entries,
+    hooks: { onRebuild: (loaded) => { if (loaded.length < entries.length) throw new Error('staged fold failed') } },
+  })
+  assert.throws(() => harness.binding.start(), /staged fold failed/)
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries.length, entries.length,
+    'the fallback folds the whole window instead of leaving the tail alone')
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0,
+    'no staging starts after a failed fold')
+})
+
+test('a failed chunk restores the complete window and stops staging (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  let failed = false
+  const harness = stagedHarness(patched.code, {
+    initialEntries: entries,
+    hooks: { onPrepend: () => { if (failed) return; failed = true; throw new Error('chunk failed') } },
+  })
+  harness.binding.start()
+  harness.runAll()
+  assert.equal(harness.errors.length, 1, 'the chunk failure surfaces once')
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries.length, entries.length,
+    'the failure falls back to folding the complete window')
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 1, 'staging stops after the failed chunk')
+})
+
+test('the staged-window kill switch folds the complete window in one publication (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const previous = globalThis.__dshChamberStagedWindow
+  globalThis.__dshChamberStagedWindow = false
+  try {
+    const harness = stagedHarness(patched.code, { initialEntries: entries })
+    harness.binding.start()
+    harness.runAll()
+    assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0, 'the kill switch must not stage anything')
+    const rebuilds = harness.calls.filter((call) => call.kind === 'rebuild')
+    assert.equal(rebuilds.length, 1)
+    assert.equal(rebuilds[0].entries.length, entries.length, 'the switch folds the whole window at once')
+  } finally {
+    if (previous === undefined) delete globalThis.__dshChamberStagedWindow
+    else globalThis.__dshChamberStagedWindow = previous
+  }
+})
+
+test('flipping the kill switch mid-flight folds the complete window and stops staging (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const previous = globalThis.__dshChamberStagedWindow
+  try {
+    const harness = stagedHarness(patched.code, { initialEntries: entries })
+    harness.binding.start()
+    globalThis.__dshChamberStagedWindow = false
+    harness.runAll()
+    assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0, 'a switched-off staging must not prepend another chunk')
+    assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries.length, entries.length,
+      'switching off restores the complete window instead of leaving the cut')
+  } finally {
+    if (previous === undefined) delete globalThis.__dshChamberStagedWindow
+    else globalThis.__dshChamberStagedWindow = previous
+  }
+})
+
+test('disposing the binding cancels in-flight staging (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = stagedHarness(patched.code, { initialEntries: stagedEntries(12) })
+  harness.binding.start()
+  assert.ok(harness.pending() > 0, 'the first chunk must be scheduled after the tail fold')
+  harness.binding.dispose()
+  assert.equal(harness.pending(), 0, 'dispose clears the scheduled task')
+  harness.runAll()
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0, 'no chunk may reach the assembler after disposal')
+})
+
+test('windows below four steps fold in one publication (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(3)
+  const harness = stagedHarness(patched.code, { initialEntries: entries })
+  harness.binding.start()
+  harness.runAll()
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0)
+  const rebuilds = harness.calls.filter((call) => call.kind === 'rebuild')
+  assert.equal(rebuilds.length, 1)
+  assert.equal(rebuilds[0].entries.length, entries.length)
 })

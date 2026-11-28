@@ -49,6 +49,7 @@ import {
   type IntentPrewarmBudget,
   type PluginGraphDiagnostic,
 } from '@dsh-chamber/dsh-chamber-client-core'
+import { setPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 // Desktop-observed stall evidence：桌面帧/输入探针的打击计数进页内注册表，供恢复阶梯同源消费。
 import { publishRendererStallObservation } from './renderer-stall-evidence.ts'
 // native 投递 journal（唯一 native 调用层的 durable 队列；run 身份 key + 稳定 eventKey）。
@@ -265,6 +266,11 @@ export default function App() {
    * 关闭、常驻释放的"展示中"保护、`projectableCurrent` 高亮、常驻阀的 lastActive 时钟。
    */
   const paintedView = view.painted
+  // 页面级「屏上来源」事实（N-ctx 隐藏壳侧栏冻结的输入，design 06 §2.5）：只有 renderer 知道
+  // painted；client-core 的页面级 store 把它交给每个壳的侧栏，隐藏壳据此推迟投影渲染。
+  // useLayoutEffect（不是 useEffect）：揭示在 App 的 flushSync 里 commit；这一发布若落在 paint
+  // 之后，目标壳的侧栏要等下一帧才 flush，违背「reveal 前完成、不闪旧内容」的设计契约。
+  useLayoutEffect(() => { setPaintedSource(paintedView) }, [paintedView])
   const [mountedViews, setMountedViews] = useState<string[]>([LOCAL_INSTANCE_ID])
   // 来源生命周期账本 + 派发 + 四个 live view（预热抑制 / 收割 / 隐藏窗）：实现在
   // app-hooks/use-source-lifecycle.ts；hook 次序与内部声明次序不变。
@@ -1062,8 +1068,10 @@ export default function App() {
       unsubscribeResume?.()
       unsubscribeNotifications?.()
     }
-    // openSession 依赖链稳定到 []，enqueueNotificationOpen 仅包装该稳定引用与页面级 serial tail；
-    // effect 单次订阅捕获的闭包永不过期。两者声明在其后，不能列入此处立即求值的 deps（TDZ）。
+    // openSession 的依赖（viewStore/stepCompletionArmFor/shellStates）声明在其后，不能列入此处
+    // 立即求值的 deps（TDZ）；本 effect 单次订阅捕获的是订阅时那次渲染的闭包——shellStates
+    // 会在壳 settle 后换新，因此通知打开的 hotOpen 恒 false（永远走完整 intent，fail-safe）。
+    // 若要让通知路径也命中热开，应在 effect 内读每次渲染刷新的 ref，而不是把会变的回调塞进单次订阅。
   }, [
     sshBridgeReady,
     acknowledgeNotificationOpen,
@@ -1180,8 +1188,10 @@ export default function App() {
 
   // 事实源生命周期簇：gateway 只读事实源与无壳观察者的创建/收敛/退订、
   // pagehide/hidden 落盘 flush（无返回值；调用面全在既有 ref/回调上）。
+  // 相位恢复补偿的单一 owner 是 useVisibilityCompensation；事实/mux 对账经这个 ref 注册进去。
+  const reconcileFactsRef = useRef<() => void>(() => {})
   useSessionFactsLifecycle({
-    servers, applySessionFacts, notificationImmediateSave,
+    servers, applySessionFacts, notificationImmediateSave, reconcileFactsRef,
     unverifiedSourcesRef, factsPullInFlightRef, refreshHintAtRef, refreshAggregateRef,
     mountedSources, factsStore, sessionFactsSourcesRef, sessionFactsTeardownRef,
     sourceMuxTeardownRef, sourceMuxIdentityRef, withdrawSource,
@@ -1237,7 +1247,7 @@ export default function App() {
 
   // 前台恢复补偿（hidden → visible）：实现在 app-hooks/use-visibility-compensation.ts（ref 注入）。
   useVisibilityCompensation({
-    runStalenessWatchdogRef, refreshConnectionsRef, refreshRemotesRef,
+    runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
   })
 
@@ -1365,10 +1375,24 @@ export default function App() {
       // read at throw time through the module's out-of-render reader.
       throw new Error(frameText(readDocumentLocale(), 'open.failed.sourceGone', { source: instanceId }))
     }
+    // 同源热开（目标就是屏上那个壳）：跳过 openIntent 的 arm/release。intent 服务的是
+    // 跨源/冷 boot 的两个门（projectableCurrent 防冷 boot 空行闪现、shouldHoldViewVeil
+    // 揭示门）与无壳来源的已读边沿；热壳上它只换来 App 两次 render + 两次全 fleet derive
+    // （current 未变时 projectableCurrent 本就返回原值）。已读边沿由下面的
+    // stepCompletionArmFor 显式步进（热开没有 intent 边沿），不依赖这次 arm。
+    // 「热」= 目标就是屏上壳**且该壳已 settle**：view store 的初值 painted 就是 initial，
+    // 冷 boot 期（壳仍在 await entry.run()）若只看 painted，会跳过 intent 的三道门——
+    // 启动期经通知 drain 的 open 正是这条路径，blank 会话会被投影成高亮行、boot 早开臂
+    // 也读不到意图（gate 要防的「先闪新会话」回归）。未 settle ⇒ 走完整 intent。
+    const targetShell = shellStates[instanceId]
+    const hotOpen = viewStore.getSnapshot().painted === instanceId
+      && targetShell !== undefined && isSettledShellState(targetShell)
     try {
-      armOpenIntent(instanceId, sessionId)
+      if (!hotOpen) armOpenIntent(instanceId, sessionId)
       selectView(instanceId)
       await openInstanceSession(instanceId, sessionId)
+      // 热开不发 intent ⇒ 没有 openIntents 边沿去驱动已读步进；显式补一次（点开即消点）。
+      if (hotOpen) stepCompletionArmFor(instanceId)
     } catch (err) {
       // Dictionary copy around a raw cause: `{detail}` is the underlying error text, still whatever
       // the crossing boundary produced (shell.ts's open-failure diagnostics and the dsh runtime's own
@@ -1376,9 +1400,9 @@ export default function App() {
       // The frame's half is dictionary copy; translating another module's error text would drift.
       throw new Error(frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(err) }))
     } finally {
-      releaseOpenIntent(instanceId, sessionId)
+      if (!hotOpen) releaseOpenIntent(instanceId, sessionId)
     }
-  }, [selectView, ensureRemoteConnected])
+  }, [selectView, ensureRemoteConnected, viewStore, shellStates, stepCompletionArmFor])
 
   type NotificationOpen = NotificationOpenDelivery & {
     phase: 'live' | 'held'

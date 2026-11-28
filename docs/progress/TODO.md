@@ -443,7 +443,7 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 **未闭环测试 / owner 登记**：⑤ A6/A7⑤ 签名缓存的行为测试需把 `reportSignatureOf`/`snapshotSignatureOf` 抽成纯工厂（当前仅源码锁）；⑥ Swift 纯函数缺 XCTest（macOS 测试 target；本机 NOT RUN）：`MainWindowController` 的 `shellVisibilityFacts`/`shellVisibilityScript` 与 `SwiftEdgeHostLegs` 的 keep-awake `desired = keepAwakeRequested && windowVisible` 判据；`pushShellVisibility` 接线（AppDelegate 4 处恢复入口 + 3 处 orderOut 双保险、SwiftEdgeHostLegs focusMainWindow 腿）同样缺 XCTest/源文本锁；⑦ W2 hairline `--dsh-hairline-width` 页面级 refcount（每个 ctx.effect 各自写/还原，A dispose 会删仍在的 B 的值；上游同形态，本补丁未扩大）；⑧ D2 恢复补偿 hook 行为测（当前源码锁；门序已改为先判统一相位门、后记 250ms 去重，仍缺行为测试）；⑨ A1 摘要行 key 与 `start()` 重置回归测试（同内容换 id 必须交付、新订阅寿命首帧必交付）；⑩ 1s 桶两份字面量（`source-mux-facts.ts` 的 `FACT_AT_PUBLISH_BUCKET_MS` 与 `derive.ts` 的 `FACT_AT_SIGNATURE_BUCKET_MS`）统一到单源；⑪ A3 打开态 A/B 必须包含「隐藏壳静默死亡 >~5min + 恢复」场景（mounted 为 sticky 权威位，observer 可能已不存在）。
 
-#### 3.7 交互卡顿：会话切换的 chamber 侧放大器（未排期）
+#### 3.7 交互卡顿：会话切换的 chamber 侧放大器
 
 **证据**：每次会话点击（含点已选中行的 noop）触发 openIntent arm+release 的 ≥2 次全 fleet 派生/发布（publishes 1–3、rowDerivations 26–110）；`retainedBy` 与 `current` 同处投影 cacheKey，变更时逐源重建；`selectView` 每次点会话都调 `ssh.reverify`（源码路径显示收益小，先测再定）。
 
@@ -451,9 +451,14 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 **触发**：右栏 docked track 按 design 06 §13 改为瞬时落位后，若仍反馈切 session 慢，或需把 settle 从 ~0.5–1.3s 继续压缩时。
 
-**验证**：运行页注入探针同口径 A/B（帧 p95/worst、≥50ms 帧、`__dshChamberRenderCounters` publishes/derivations）+ 相关包测试；真机生效需重建+重启（单独安排）。
+**验收判据（重建后）**：①同源热开不得在冷 boot 期跳过 intent（壳未 settle 必须走完整 intent）；②同源点击 publishes 增量 ≤1、无 profile 级 derive 峰；③若做 `openSession` 跳过 `ssh.reverify`：先证明探针不在点击同步路径上的收益（fire-and-forget IPC），并保证 ready-but-dead 来源恢复时延不高于基线。
+
+仍余：`retainedBy` 窄签名、行级成本（vendor 虚拟化/markdown 按需化）。
+
+**验证**：运行页注入探针同口径 A/B（帧 p95/worst、≥50ms 帧、__dshChamberRenderCounters publishes/derivations）+ 相关包测试；真机生效需重建+重启（单独安排）。
 
 #### 3.8 交互卡顿：同族未修项（左栏 track / 侧栏 M×N / recall watcher）
+
 
 **证据**：vendor `.frame[data-animating]` 的 300ms `grid-template-columns` 同样作用于左栏 collapse/expand（本仓 D1 只压右栏）；多源侧栏在每个常驻壳各渲一遍全部来源 section（`SidebarRoot.tsx` 常驻 policy 硬上限 12），每 section 挂 document 级 pointer 捕获/click 监听与 search 订阅，`setSearchQuery` 每击键 notify 全部监听者（壳数 M×来源数 N，上限 12×12）；`window-drag/recall.ts` 每壳一份 MutationObserver + document 监听 + 每行 ResizeObserver，行移动过渡期间逐帧全行测量。
 
@@ -467,7 +472,7 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 **证据（运行页实测）**：①**M2** 唤醒/online 扇出：N=5 壳 = 5 个来源（local+4 ssh），resume → 5 个 mux WS、online → 4 次 `ssh.reverify` 是 **per-source 必要成本**，不是冗余（无可合并对象）（设计读法见 [design 14 §D4](../design/runtime/14-sleep-background.md)）；可优化项只有「一次唤醒同时重连」的突发（隐藏壳延迟到下次激活/错峰），代价是隐藏源推送陈旧窗口。②**M3** 每键 20 次 → 105 次 `querySelectorAll(modalSelector)`（≈5/键 = 每壳 1 次，N=5；200 键 1005 次、单键 1.45–1.78ms）；机制 = vendor `shortcuts/dom.ts` 的 `changedModals` 在**任意** mutation 记录时清空 modal 缓存（应只对 modal 相关记录失效），live DOM churn 下每键每壳重查；修点属 vendor-patch 第二类准入（需同机 patched/unpatched A/B 写入 reason），且需先做 stack 归因区分 DOM/native 两条安装路径。③**M5** 同主题跨源切换实测≈0（3–5 次 getComputedStyle/切换、≈0ms），异主题整页 restyle 是换调色板固有成本；本机 5 源全 light/zh-CN，数百条 token 定义量级未测。④**M6** 右栏 docked 窗口已由 [design 06 §13](../design/client/06-sidebar-enhancements.md) 消除；剩余左栏 track 与 vendor RO 链见 §3.8①，不在本仓修。⑤**跨源隐藏壳 reveal/catch-up**：运行页注入实测跨源切换 worst 333–519ms、≥50ms 帧 10–13、阻塞 ~1.7s、settle ~6s（注入代理口径，未随仓归档）；当前无修复，触发=跨源切换用户反馈/右栏主项收敛后 A/B。⑥**D1 真机生效验证**：docked track 瞬时落位需重建 renderer + 重启 app 后验证；判据 = 开/关帧 p95/worst、≥50ms 帧、track 值/视觉；触发 = 合并后首轮真机验收。
 
-**设计**：M2 若做 = 页面定向派发（事件携带 targetSourceId）+ painted 变更补连，先注入 A/B 判收益再改；M3 = vendor patch 收窄 `changedModals` 的失效条件（先 stack 归因，`reason` 记录同机 A/B）；M5 = 需 light↔dark 或 zh↔en 来源 fixture，同值短路收益≈0，不排期；M6 = 只登记，vendor RO 链不在本仓修。
+**设计**：M2 若做 = 页面定向派发（事件携带 targetSourceId）+ painted 变更补连，先注入 A/B 判收益再改；M3 = 候选见 vendor-patches.mjs 的 ADMISSION PENDING 条目（不手抄 id；同机 A/B 记录后方可转正）：ui-shortcuts/dom.ts 收窄 changedModals 的失效条件（先 stack 归因，reason 记录同机 A/B）；M5 = 需 light↔dark 或 zh↔en 来源 fixture，同值短路收益≈0，不排期；M6 = 只登记，vendor RO 链不在本仓修。
 
 **触发**：按用户反馈排序（唤醒后卡顿 / 打字延迟 / 跨源主题切换 / 左栏折叠），先有运行页 A/B 数字再动代码。
 

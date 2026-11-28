@@ -1,0 +1,42 @@
+/**
+ * Painted-shell gate for the sidebar's page-level subscriptions (design 06 §2.5).
+ *
+ * The projection itself defers behind `painted-source`; every OTHER page-level store the
+ * sidebar reads (git flags, search state, panel axis, todo prefs, reading seats) is notified
+ * for every mounted shell too. A hidden shell cannot prove its DOM unfocused, so this gate
+ * freezes those snapshots: they keep their last visible value and resume on reveal.
+ * Fail-open like the projection: unknown painted fact = visible.
+ */
+import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
+
+/**
+ * Git-flags version a hidden shell reports: a monotonic version store starts at 0, so -1 can
+ * never collide, and the hidden snapshot stays identity-stable (no re-render on publish).
+ */
+export const HIDDEN_GIT_FLAGS_VERSION = -1
+
+/** Provided by SidebarRoot: whether THIS shell is the on-screen one. */
+export const SidebarPaintedContext = createContext(true)
+
+/** Whether this shell is painted (fail-open when the provider is absent). */
+export function useSidebarPainted(): boolean {
+  return useContext(SidebarPaintedContext)
+}
+
+/**
+ * Subscribe to a page-level store with a painted gate.
+ * While hidden the snapshot stays at its last visible value (so a publish cannot re-render
+ * the hidden shell); on reveal the live value is read in the same render.
+ * @param subscribe - store subscription.
+ * @param read - live snapshot reader.
+ * @returns the visible-value snapshot.
+ */
+export function usePaintedExternalStore<T>(subscribe: (listener: () => void) => () => void, read: () => T): T {
+  const painted = useSidebarPainted()
+  const lastVisibleRef = useRef<{ value: T } | undefined>(undefined)
+  if (painted) lastVisibleRef.current = { value: read() }
+  if (lastVisibleRef.current === undefined) lastVisibleRef.current = { value: read() }
+  const snapshot = lastVisibleRef.current.value
+  return useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
+}
+

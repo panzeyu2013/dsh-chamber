@@ -1,7 +1,8 @@
 /** Per-row/source menu state and inline-rename machine: the kebab-menu registry,
  *  the dedicated sort-menu id, the armed rename target and its commit. */
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
+import { usePaintedExternalStore } from './sidebar-painted.ts'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { getInstanceClient, renameSession } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { getSearchStates, subscribeSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
@@ -37,7 +38,8 @@ export function useSidebarMenus({ servers, runAction }: {
   // vanished, disconnected, or a snapshot error with no open search capsule), or the
   // state leaks and the menu pops open unprompted on reconnect. Shell-wide, because
   // the per-source sections are UNMOUNTED on the collapsed rail.
-  const searchStates = useSyncExternalStore(subscribeSearch, getSearchStates, getSearchStates)
+  // 隐藏壳冻结搜索态快照：菜单不在屏上时不需要随每次击键重渲（design 06 §2.5）。
+  const searchStates = usePaintedExternalStore(subscribeSearch, getSearchStates)
   useEffect(() => {
     if (sortMenuOpen === null) return
     const server = servers.find(candidate => candidate.id === sortMenuOpen)

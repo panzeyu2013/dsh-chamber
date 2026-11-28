@@ -128,6 +128,29 @@ export const VENDOR_PATCH_MARKERS = [
     present: /sidebar\.workspaces\.session\.row\.action":\{kind:"list",scope:"root"\}\},store:/,
   },
   {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
+    what: 'the streaming reasoning summary is gated to one whole-text scan per 120ms',
+    // Patched: the module-scope marker assignment is the only place this property name exists.
+    present: /__dshChamberReasoningSummaryGateMs\s*=\s*120/,
+  },
+  {
+    vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
+    what: 'the transcript slot element is memoized off the per-keystroke input subscription',
+    // Patched: the module-scope marker assignment is the only place this property name exists.
+    present: /__dshChamberConversationViewsMemo\s*=\s*1/,
+  },
+  {
+    vendorFile: 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+    what: 'settled Markdown parse trees are cached in a bounded LRU',
+    // Patched: the module-scope marker assignment is the only place this property name exists.
+    present: /__dshChamberSettledParseCache\s*=\s*128/,
+  },
+  {
+    vendorFile: 'dsh-client-shortcuts/src/client/dom.ts',
+    what: 'the modal cache is invalidated only by records that can change the modal set',
+    present: /__dshChamberShortcutModalCache\s*=\s*1/,
+  },
+  {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx',
     what: 'ui-chat node view forwards the file-API base prop',
     // Patched: the node view FORWARDS the base into the AssistantMarkdown element, as the prop that

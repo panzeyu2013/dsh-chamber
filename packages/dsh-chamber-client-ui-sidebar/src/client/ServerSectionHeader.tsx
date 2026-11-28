@@ -5,7 +5,8 @@
  * per-source source-note live region and the folded open-failure hoist. Shell
  * state comes from useSidebarSection().
  */
-import { useMemo, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useMemo, useState, type RefObject } from 'react'
+import { usePaintedExternalStore } from './sidebar-painted.ts'
 import clsx from 'clsx'
 import {
   IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
@@ -20,7 +21,7 @@ import { MANAGED_RUNTIME_TRANSIENT_STATES } from '@dsh-chamber/dsh-chamber-clien
 import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 // 非活动来源的面板轴（N-ctx）：点击 = 切到目标来源 + 一次性面板选中意图，由目标来源自己的
 // 壳消费（本壳不替别的 ctx 调 selectPanel）；未挂载来源的默认组合回落见 remote-panel-axis.ts。
-// 页面级快照在本组件按来源订阅（见下方 useSyncExternalStore）：不把整张页面快照放进 section
+// 页面级快照在本组件按来源订阅（见下方 usePaintedExternalStore）：不把整张页面快照放进 section
 // 共用 context——否则每个后台壳的挂载/面板注册都会换 ctxValue，令 memo(ServerSection)/
 // memo(SessionRow) 全部白算。
 import {
@@ -94,10 +95,8 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
   // 页面级面板轴的**按来源**订阅：getSnapshot 返回该来源自己的稳定数组引用（未发布 =
   // undefined），快照变化但本来源未变时 React 直接 bail out——只有受影响的 header 重渲染，
   // 后台壳的挂载/注册不会惊动整张列表（行 memo 与 section memo 保持有效）。
-  const foreignPanelAxis = useSyncExternalStore(
-    subscribePanelAxes,
-    () => getPanelAxesSnapshot()[server.id],
-  )
+  // 隐藏壳冻结面板轴快照（页面级 ledger，design 06 §2.5 同一道闸）。
+  const foreignPanelAxis = usePaintedExternalStore(subscribePanelAxes, () => getPanelAxesSnapshot()[server.id])
   // 默认组合回落条目按词典 memo：header 在 hover/搜索等局部状态变化时会重渲染，不必每次新建数组。
   const fallbackPanels = useMemo(() => defaultForeignPanelEntries(t), [t])
   // 非活动来源的面板轴入口：已挂载来源优先用页面级发布的真实条目（键存在即已发布，空数组

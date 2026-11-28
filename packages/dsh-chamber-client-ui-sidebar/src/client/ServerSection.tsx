@@ -34,6 +34,7 @@ import { partitionPinnedSessions } from '@dsh-chamber/dsh-chamber-client-core/pi
 import { createPrewarmIntent, type PrewarmIntent } from '@dsh-chamber/dsh-chamber-client-core/prewarm-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { getWorkspaceGitFlagsVersion, hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
+import { HIDDEN_GIT_FLAGS_VERSION, usePaintedExternalStore, useSidebarPainted } from './sidebar-painted.ts'
 import { resolveWorkspaceDrop } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
 import { workspaceTreeDepths, workspaceTreeParents } from '@dsh-chamber/dsh-chamber-client-core/workspace-tree'
 import {
@@ -107,8 +108,13 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   const flatGroupBy = groupByMode === 'flat'
   // git flags 是独立于 servers 投影的通道（flags 更新不产生新 server 身份）：**订阅**它，
   // 否则 ctxValue 稳定后树家族锚点 / main-fold 隐藏 / worktree 字形会冻结到下一次无关渲染。
+  // 隐藏壳读冻结版本（-1）：git 布局发布不得让后台 section 重渲；reveal 时读到当前版本
+  // 补一次（design 06 §2.5 的同一道闸，与投影自身的 git 版本冻结同源）。
+  const painted = useSidebarPainted()
   const gitFlagsVersion = useSyncExternalStore(
-    subscribeWorkspaceGitFlags, getWorkspaceGitFlagsVersion, getWorkspaceGitFlagsVersion,
+    subscribeWorkspaceGitFlags,
+    () => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION),
+    () => getWorkspaceGitFlagsVersion(),
   )
   // 「按工作区树」：父级/深度一次算好（家族优先；无家族信息 = 上游纯前缀），与渲染解耦。
   // 依赖 = 工作区集合 / 轴 / git flags 版本（flags 变化必须重算家族锚点）；非树态零成本。
@@ -134,8 +140,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   // jobs live in ONE shared controller, so a search survives view switches and
   // shells never duplicate fetches. This section only mirrors the state for
   // rendering and owns the capsule DOM refs (containment + focus).
-  const [searchState, setSearchState] = useState<ReadonlyMap<string, SourceSearchState>>(() => getSearchStates())
-  useEffect(() => subscribeSearch(() => { setSearchState(getSearchStates()) }), [])
+  // 搜索态同样过 painted 闸：隐藏壳不再随每次击键/搜索通知重渲（reveal 读实时快照）。
+  const searchState = usePaintedExternalStore(subscribeSearch, getSearchStates)
   const searchRoot = useRef<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement | null>(null)
   /** 展开搜索时聚焦输入框；必须在胶囊挂载后（见下方 effect）。 */

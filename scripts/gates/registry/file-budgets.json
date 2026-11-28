@@ -3,9 +3,9 @@
   "files": [
     {
       "path": "packages/renderer/src/App.tsx",
-      "lines": 1759,
+      "lines": 1783,
       "target": 1600,
-      "note": "App is the composition root: state containers + 28 named app-hooks + the view shell. Raised by 4 lines in the 2026-10-27 re-review to restore the missing withdrawSourceRef backfill (a text-locked INV-7 seam). Net 0 at the rebase onto the 0.4.3 line: +3 = the degraded-serviceability port (the isServiceableLocalStatus import and the note at the local link.ready arm, design 02 §3.5) −3 = the boot-effect docblock that no longer describes anything here became a two-line pointer (it moved with its hook). Target 1600 = after retireSources/refreshRemotes move; the JSX shell stays as the recorded boundary. +5 = retireSources 事件侧立即 pruneSourceLedger（同 id 换代不继承上一代 sessionListRefresh*/authoritativeArchiveSet；接线锁在 source-registry-wiring.test.ts）。refreshRemotes 已抽到 app-hooks/use-roster-commit.ts（净 -112 行）。；壳换届窄重挂的 sink 收窄与 boot 推迟集合（deferredBootIds）门（页面首连 effect 删除后净减）；目标 1600 保持不变，待 retireSources/refreshRemotes 后续搬迁；+13 = 2026-11 修复批：retireSources 同拍清 host facts（同 id 换代不显示上一代 dshVersion）与分叉标题预留账本退役；review-justified raise。；+3 = 2026-11 完成未读对齐批：运行中行不呈现完成点，运行中会话集由聚合投影派生（与行尾运行环同一位，facts-only 来源的合并行没有 running；design 06 §4.3；第 2 轮 review PASS 的 review-justified raise）。"
+      "note": "App is the composition root: state containers + 28 named app-hooks + the view shell. Raised by 4 lines in the 2026-10-27 re-review to restore the missing withdrawSourceRef backfill (a text-locked INV-7 seam). Net 0 at the rebase onto the 0.4.3 line: +3 = the degraded-serviceability port (the isServiceableLocalStatus import and the note at the local link.ready arm, design 02 §3.5) −3 = the boot-effect docblock that no longer describes anything here became a two-line pointer (it moved with its hook). Target 1600 = after retireSources/refreshRemotes move; the JSX shell stays as the recorded boundary. +5 = retireSources 事件侧立即 pruneSourceLedger（同 id 换代不继承上一代 sessionListRefresh*/authoritativeArchiveSet；接线锁在 source-registry-wiring.test.ts）。refreshRemotes 已抽到 app-hooks/use-roster-commit.ts（净 -112 行）。；壳换届窄重挂的 sink 收窄与 boot 推迟集合（deferredBootIds）门（页面首连 effect 删除后净减）；目标 1600 保持不变，待 retireSources/refreshRemotes 后续搬迁；+13 = 2026-11 修复批：retireSources 同拍清 host facts（同 id 换代不显示上一代 dshVersion）与分叉标题预留账本退役；review-justified raise。；+3 = 2026-11 完成未读对齐批：运行中行不呈现完成点，运行中会话集由聚合投影派生（与行尾运行环同一位，facts-only 来源的合并行没有 running；design 06 §4.3；第 2 轮 review PASS 的 review-justified raise）。24（2026-11-28 渲染性能批：painted layout 发布 + hotOpen 的壳已 settle 门 + 热开显式已读步进 + 相位恢复经 compensation 的 reconcile 注册）；review-justified raise"
     },
     {
       "path": "packages/desktop/plugin-sync.ts",
@@ -115,9 +115,9 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-sidebar/src/client/ServerSection.tsx",
-      "lines": 1399,
+      "lines": 1405,
       "target": 400,
-      "note": "sidebar section container (header + browsing region + rows + view options + pin partition); the 2026-09 pin merge added 198 net (view options, pin partition, flat and tree modes). Nearest extraction: the ordering/partition preparation block (394-469) into server-section-order.ts; −3 = the panel-axis mount moved into the source header (ServerSectionPanels deleted; design 06 §4.7); +30 = alpha.3 #6062 attention-watermark window (requiredAttentionIndex + monotonic per-workspace floor, upstream WorkspaceBrowser parity; feature, review-justified raise; recorded with the budget history (git)); +174 = PR2 derived checkout rows (design 11 §4-§5): the derived-row git-flag fallback + family fold/tree anchors, the checkout header (independent fold toggle — branch glyph at rest / chevron on hover —, branch/path title, health hint, 0-session empty state, no kebab/rename), the checkout Git-occupant mount with the source workspace id + display identity, the empty keyboard-reveal cluster, and the in-family checkout drag handlers/markers (+ the shared row-identity threading). Feature, review-justified raise; nearest extraction stays the ordering/partition preparation block, and the checkout header block is the next candidate (server-section-checkout.tsx); −16 = PR3 removed the legacy repo-scope unregistered-worktree mount (the derived checkout row owns that surface now)；−8 = 0 会话 checkout 空态提示退役（design 08 §3.2：行头照旧、行下不再有占位文案）；−11 = 行内 health 徽标退役（用户裁决：上游无 worktree 清单面，健康只留动作门控）"
+      "note": "sidebar section container (header + browsing region + rows + view options + pin partition); the 2026-09 pin merge added 198 net (view options, pin partition, flat and tree modes). Nearest extraction: the ordering/partition preparation block (394-469) into server-section-order.ts; −3 = the panel-axis mount moved into the source header (ServerSectionPanels deleted; design 06 §4.7); +30 = alpha.3 #6062 attention-watermark window (requiredAttentionIndex + monotonic per-workspace floor, upstream WorkspaceBrowser parity; feature, review-justified raise; recorded with the budget history (git)); +174 = PR2 derived checkout rows (design 11 §4-§5): the derived-row git-flag fallback + family fold/tree anchors, the checkout header (independent fold toggle — branch glyph at rest / chevron on hover —, branch/path title, health hint, 0-session empty state, no kebab/rename), the checkout Git-occupant mount with the source workspace id + display identity, the empty keyboard-reveal cluster, and the in-family checkout drag handlers/markers (+ the shared row-identity threading). Feature, review-justified raise; nearest extraction stays the ordering/partition preparation block, and the checkout header block is the next candidate (server-section-checkout.tsx); −16 = PR3 removed the legacy repo-scope unregistered-worktree mount (the derived checkout row owns that surface now)；−8 = 0 会话 checkout 空态提示退役（design 08 §3.2：行头照旧、行下不再有占位文案）；−11 = 行内 health 徽标退役（用户裁决：上游无 worktree 清单面，健康只留动作门控）；+6（2026-11-28 渲染性能批：section 的 git flags 版本与 search 快照改走 sidebar-painted 的 painted 闸，隐藏壳不再随布局发布/击键重渲；review-justified raise）"
     },
     {
       "path": "packages/gateway/src/session-state/sse.ts",
@@ -219,13 +219,13 @@
       "path": "packages/renderer/src/app-hooks/use-badge-count.ts",
       "lines": 288,
       "target": 283,
-      "note": "Badge count projection；+5 = 2026-11 完成未读对齐批：BadgeCountDeps 增加聚合投影的运行中会话集输入（与行尾环同一位，facts-only 来源的合并行没有 running）、该集合交给 projectBadgeCount 的第四参、pending 压制位；review-justified raise。"
+      "note": "Badge count projection；+5 = 2026-11 完成未读对齐批：BadgeCountDeps 增加聚合投影的运行中会话集输入（与行尾环同一位，facts-only 来源的合并行没有 running）、该集合交给 projectBadgeCount 的第四参、pending 压制位；review-justified raise。."
     },
     {
       "path": "packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts",
-      "lines": 366,
+      "lines": 375,
       "target": 270,
-      "note": "Session-facts lifecycle cluster (facts sources / shell-less observers / pagehide flush). 本文件仍不注册 focus/blur 监听；返回前台的补臂重步在 use-notifications 的 page-attention 订阅边沿（壳事件 + 页面 focus/blur）——facts/status 仍是主要驱动。；+94（2026-11 渲染 P0 批次4）= A3 调试开关（默认关）：dev-flag 读取器 + 期望态纯规划器 planSessionFactsSources/sessionFactsSpecSignature（把原先两份内联过滤合并成单一 owner）、mounted 表按开关条件订阅（useSyncExternalStore，关时 no-op）、两个 spec/effect 改吃同一份计划；默认路径产出字节不变（feature/调试面，review-justified raise；target 保持 270 作为重构债）；+2（pre-merge P2-1 / D2 事实接入，review-justified raise）= 行刷新提示的 visible 判定改传上游唯一门 shouldRunBackgroundPhase（页面可见 + 壳窗口可见/未遮挡）+ import/注释同步（与 T14 拆分边界重复 import 的一行已去重；默认无壳事实时等价旧行为；target 保持 270）"
+      "note": "Session-facts lifecycle cluster (facts sources / shell-less observers / pagehide flush). 本文件仍不注册 focus/blur 监听；返回前台的补臂重步在 use-notifications 的 page-attention 订阅边沿（壳事件 + 页面 focus/blur）——facts/status 仍是主要驱动。；+94（2026-11 渲染 P0 批次4）= A3 调试开关（默认关）：dev-flag 读取器 + 期望态纯规划器 planSessionFactsSources/sessionFactsSpecSignature（把原先两份内联过滤合并成单一 owner）、mounted 表按开关条件订阅（useSyncExternalStore，关时 no-op）、两个 spec/effect 改吃同一份计划；默认路径产出字节不变（feature/调试面，review-justified raise；target 保持 270 作为重构债）；+2（pre-merge P2-1 / D2 事实接入，review-justified raise）= 行刷新提示的 visible 判定改传上游唯一门 shouldRunBackgroundPhase（页面可见 + 壳窗口可见/未遮挡）+ import/注释同步（与 T14 拆分边界重复 import 的一行已去重；默认无壳事实时等价旧行为；target 保持 270）；（2026-11-28 渲染性能批：把 reconcile 面注册给相位恢复的唯一 owner（use-visibility-compensation），不再自建第二套相位边沿）；review-justified raise"
     },
     {
       "path": "packages/desktop/transport-health.ts",
@@ -415,10 +415,10 @@
     },
     {
       "path": "packages/renderer/scripts/vendor-patches.mjs",
-      "lines": 1813,
-      "target": 1900,
+      "lines": 1967,
+      "target": 2000,
       "kind": "ceiling",
-      "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton)."
+      "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton).；atch is admitted, so it is a ceiling rather than a refactor target - raising it is a deliberate admission decision. 2026-11-28: +51 = the assembly.ts open-time fold-cost edit group (second admitted form of class 2, ADMISSION PENDING until its A/B is recorded; admitted edit groups of the same entry are unaffected) merged from sync; the performance-candidate batch adds 4 more ADMISSION PENDING entries (V1b ui-shortcuts/dom, V3 ConversationContent, V4 MarkdownText, V5 ReasoningRow) and withdraws V1/V2 after review found defects. The table now has 5 pending entries; none may ride a release build, and verify-vendor-admission.mjs enforces it per entry (group-level exclusion needs a build-time mechanism). review-justified raise."
     },
     {
       "path": "packages/gateway/src/session-state/store-document.ts",

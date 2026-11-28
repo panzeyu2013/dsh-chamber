@@ -1,0 +1,51 @@
+# 渲染/功耗性能验收（切会话、打字、空闲、遮挡）
+
+本清单是 2026-11 渲染性能候选批的验收判据与取数方法的**可归档单源**；实现状态与逐项「已改/已证」记录在 PR 描述里，基线数值与判据阈值见下表。改动只有在重建后的真机 A/B 通过后才可标「已证」。
+
+## 1. 判据（修前基线 → 通过线）
+
+取数口径：`proc_pid_rusage`（CPU 按 mach ticks 换算、能量按 nJ），≥1 s 均值；采样窗必须同相位（同一 LPM 开关、同一刷新率、同一 AC/电池、无回合流式）。
+
+| 指标 | 修前基线 | PASS | WARN |
+|---|---|---|---|
+| 切 3 个 session 的尖峰数（bursts） | 同窗口 8（4–6 次点击） | ≤4 | 5–6 |
+| 切换段页面峰值 | 中位 2243 mW、最大 3611 mW | ≤1800 mW | ≤2600 mW |
+| 切换段页面能量（37 s 窗口） | 6.76 mWh | ≤2.5 mWh | ≤4.0 mWh |
+| 遮挡空闲页面功率 | 13.4 mW p50 | ≤15 mW | ≤30 mW |
+| 遮挡空闲页面 CPU | 旧探针口径 0.18%（真实 ≈7.5%） | 记录项，不作判据 | — |
+| 空闲（遮挡）页面能量占比 | 90 min 画像：84% 时间、≈13% 能量 | 记录项 | — |
+| 真实使用负载 | 45 min：流式 64% 时间、≈87% 能量；页面平均 ≈1.9 W | 记录项 | — |
+
+vendor 候选补丁（渲染器内的分级上屏、摘要门控、parse 缓存、modal 缓存收窄）的 A/B 协议单源 = [design 09 §3.6](../../design/client/09-client-plugin-runtime-loading.md)；未登记协议时回落到该节的默认口径（同机打/不打各 ≥3 次、以未打补丁版极差为噪声界、数值与条件随 PR 归档、无记录即未过）。
+
+## 2. 四阶段交互窗口（脚本化）
+
+```sh
+# 前置：重建并启动本地构建的 app，窗口置前台，确认无回合在流式；然后按提示操作（约 50 s）
+bash <evidence-dir>/verify-batch.sh after-fix    # 输出 verify-after-fix.jsonl + 汇总表 + PASS/WARN/FAIL
+```
+
+四段：① 前台静止 10 s → ② 主输入框打 20 字再删（不发送）12 s → ③ 点侧栏切 3 个 session 12 s → ④ 切到别的 app（遮挡）10 s。判据见 §1；脚本同时打印相位事实（powermode/电池/最后一条可见性），相位不符时读数不可作判据。
+
+## 3. 渲染计数（Web Inspector，脚本测不到）
+
+`scripts/perf/render-interaction-probe.js` 粘贴到控制台后：
+
+```js
+__perfProbe.arm('switch', 8000)   // 8 s 内切 3 次；report 自动打印
+__perfProbe.arm('typing', 15000)  // 15 s 内打 20 字再删；report 自动打印
+```
+
+看 `qsaCalls`（每键全文档 modal 查询）、`storageWrites`（每键同步写）、`framesOver32`/`frameP95`、`ghostSeenAtMs/ghostGoneAtMs`（450 ms 到期）、`renderCounters`（publishes/derivations）。
+
+## 4. 稀疏/后台相位（长窗）
+
+- 遮挡：切到别的 app 10 s，页面功率应低于 §1 的修前线；
+- 隐藏：⌘H 后 5 min，mux 对账从 30 s 放宽到 5 min（远端 RPC 计数可验；本机能量差 ≤1%）；
+- 刷新率：`globalThis.__dshChamberPageTickMode = 'timer' | 'off'`（缺省 raf）可量化显示刷新率泵的聚焦空闲成本，是本批「120→60」裁决的测量杠杆，出货页面不设置。
+
+## 5. 证据归档
+
+- 判级 JSONL（`verify-*.jsonl`）与 probe 输出随 PR 归档；**它们不提交进仓库**（体积与机器相关）。
+- 设备/系统/刷新率/LPM/是否 AC 必须写进 PR 的 Validation；跨环境绝对值不可比。
+- 未跑 A/B 时 Validation 必须写「未实测」，不得用静态推理代替。

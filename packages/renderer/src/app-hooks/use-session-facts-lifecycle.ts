@@ -96,6 +96,8 @@ export function sessionFactsSpecSignature(
 export interface SessionFactsLifecycleDeps {
   /** deriveServers 的当前投影（签名与收敛都从最新 servers 读）。 */
   servers: ChamberServerAggregate[]
+  /** 相位恢复补偿的注册点：use-visibility-compensation 的 compensate() 调它跑一轮 mux/facts 对账。 */
+  reconcileFactsRef: { current: () => void }
   applySessionFacts: (sourceId: string, snapshot: SessionFactsSnapshot | undefined) => void
   /** 通知落盘合并器（pagehide/hidden/unmount 走它的关键路径 flush；hook 只调用不拥有）。 */
   notificationImmediateSave: NotificationSaveCoalescer
@@ -133,7 +135,7 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
     unverifiedSourcesRef, factsPullInFlightRef, refreshHintAtRef, refreshAggregateRef,
     mountedSources,
     factsStore, sessionFactsSourcesRef, sessionFactsTeardownRef,
-    sourceMuxTeardownRef, sourceMuxIdentityRef, withdrawSource,
+    sourceMuxTeardownRef, sourceMuxIdentityRef, withdrawSource, reconcileFactsRef,
   } = deps
 
   /** servers 的渲染期镜像（facts effect 闭包不随每次 servers 重建）。 */
@@ -158,7 +160,14 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
       for (const observer of sourceMuxObserversRef.current.values()) observer.reconcile()
     }
     window.addEventListener('dsh-chamber:sidecar-ready', reconcile)
-    return () => window.removeEventListener('dsh-chamber:sidecar-ready', reconcile)
+    // 相位边沿不在这里订阅：唯一 owner 是 use-visibility-compensation（它的 compensate()
+    // 调 reconcileFactsRef.current()）；本 hook 只把同一条 reconcile 面注册出去，避免第二套
+    // 相位判定（接线锁 test/lifecycle/壳可见性接线锁.test.ts 强制）。
+    reconcileFactsRef.current = reconcile
+    return () => {
+      reconcileFactsRef.current = () => {}
+      window.removeEventListener('dsh-chamber:sidecar-ready', reconcile)
+    }
   }, [])
 
   /**

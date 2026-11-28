@@ -13,9 +13,12 @@
  * singleton on the same vite shared chunk as chamberBridge / pending-click —
  * every shell and the App share ONE slot.
  *
- * Lifecycle: armed by `App.openSession` (the only writer), released on settle
- * (success or terminal failure) guarded by session id, because a second click
- * REPLACES the intent and the older dispatch's `finally` must not clear the
+ * Lifecycle: armed by `App.openSession` (the only writer) for CROSS-SOURCE and cold
+ * opens; a same-source HOT open (target is the painted shell) skips the arm/release —
+ * the two gates only guard a view that is about to be revealed, and the hot path's
+ * arm/release otherwise costs two App renders plus two whole-fleet derives. Released
+ * on settle (success or terminal failure) guarded by session id, because a second
+ * click REPLACES the intent and the older dispatch's `finally` must not clear the
  * newer one; retirement clears the source's slot. Never persisted, never polled.
  */
 import { assertSingletonModule } from './singleton.ts'
