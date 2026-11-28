@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { compareReleaseVersions, releaseChannel } from './release-semver.mjs'
 import { NATIVE_BETA_ROLLING_TAG, NATIVE_STABLE_ZIP_PATTERN } from './release-artifacts.mjs'
 import { REQUIRED_JOB_STEPS, REQUIRED_JOBS, judgeCandidates, judgeRun, pickCandidateRuns } from './verify-release-ci-proof.mjs'
+import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
 
 /** Slice one job's text out of a workflow file (top-level job keys are 2-space indented). */
@@ -1323,7 +1324,8 @@ test('the preflight forces the vendor-admission gate into release mode (no manua
     'the gate script is the single implementation the preflight spawns')
   // 位置锁：必须是 runPreflight 的顶层语句（两空格缩进），且之前没有提前 return——
   // 否则“完整 preflight 不再跑该门”时上面的存在性断言仍然绿（条件执行/early return）。
-  const preflightBody = functionBodyBlock(preflightSource, 'async function runPreflight()')
+  // 注释里出现 "return" 不得让 early-return 扫描误红：先剥注释再判定。
+  const preflightBody = stripComments(functionBodyBlock(preflightSource, 'async function runPreflight()'))
   assert.match(preflightBody, /^  checkVendorAdmission\(\); ran\.push\('vendor patch admission'\)$/m,
     'the gate must be a top-level statement of runPreflight, never behind a flag')
   const callAt = preflightBody.indexOf('checkVendorAdmission()')

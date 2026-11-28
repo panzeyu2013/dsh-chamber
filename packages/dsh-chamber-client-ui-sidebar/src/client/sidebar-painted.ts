@@ -26,6 +26,22 @@ export function useSidebarPainted(): boolean {
 }
 
 /**
+ * Painted-gated git-flags version — the one consumer of the layout channel that must
+ * freeze while hidden (design 06 §2.5). The version store is monotonic, so the frozen
+ * value is -1: it can never collide with a published version and keeps the hidden
+ * snapshot identity-stable. Callers above the provider pass their own gate value.
+ */
+export function usePaintedGitFlagsVersion(paintedOverride?: boolean): number {
+  const contextPainted = useSidebarPainted()
+  const painted = paintedOverride ?? contextPainted
+  return useSyncExternalStore(
+    subscribeWorkspaceGitFlags,
+    () => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION),
+    () => getWorkspaceGitFlagsVersion(),
+  )
+}
+
+/**
  * Subscribe to a page-level store with a painted gate.
  * While hidden the snapshot stays at its last visible value (so a publish cannot re-render
  * the hidden shell); while painted every store publish re-renders this consumer.
@@ -44,22 +60,6 @@ export function useSidebarPainted(): boolean {
  *   readers change identity on every render (that would unfreeze hidden shells).
  * @returns the visible-value snapshot.
  */
-/**
- * Painted-gated git-flags version — the one consumer of the layout channel that must
- * freeze while hidden (design 06 §2.5). The version store is monotonic, so the frozen
- * value is -1: it can never collide with a published version and keeps the hidden
- * snapshot identity-stable. Callers above the provider pass their own gate value.
- */
-export function usePaintedGitFlagsVersion(paintedOverride?: boolean): number {
-  const contextPainted = useSidebarPainted()
-  const painted = paintedOverride ?? contextPainted
-  return useSyncExternalStore(
-    subscribeWorkspaceGitFlags,
-    () => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION),
-    () => getWorkspaceGitFlagsVersion(),
-  )
-}
-
 export function usePaintedExternalStore<T>(
   subscribe: (listener: () => void) => () => void,
   read: () => T,

@@ -42,6 +42,9 @@ test('the release gate decides on the exact env value and the literal marker (be
       assert.ok(release.stderr.includes(vendorFile), 'the failing entry is named in the gate output: ' + vendorFile)
     }
   } else {
+    // 当前候选表非空（见下方 CANDIDATES 锁）：空分支一旦被走到，说明候选全被准入——此时必须
+    // 同步更新本锁，否则行为锁会退化成只验 advisory（门恒过也绿）。
+    assert.ok(candidates.length > 0, 'the gate lists no pending candidate: update this lock when the last one is admitted')
     assert.equal(release.status, 0, 'with no pending entry the release gate passes')
   }
   const truthy = run({ DSH_CHAMBER_RELEASE: 'true' })
