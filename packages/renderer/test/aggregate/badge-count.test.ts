@@ -2,12 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { projectArchivedSessionIds, projectBadgeCount } from '../../src/badge-count.ts'
+import { projectArchivedSessionIds, projectBadgeCount, projectRunningSessionIds } from '../../src/badge-count.ts'
 // 徽标推送的有界重推链：hook 本体是 React 效果簇（node 测试不可渲染），链的调度
 // 语义由 use-badge-count.ts 的 createBadgePushRetry 承载（纯注入缝，fake timer 直驱）。
-import { createBadgePushRetry } from '../../src/app-hooks/use-badge-count.ts'
-// INV7 同拍对拍：徽标消费的 goalActive 就是侧栏唯一谓词的结果，输入用
-// subagentActivityOf 归一（零依赖叶模块，直测不引入 React）。
+import { badgeSuppressionFacts, createBadgePushRetry } from '../../src/app-hooks/use-badge-count.ts'
+// INV7 同拍对拍：徽标消费的 presented 就是侧栏唯一谓词（sessionRowState）的结果，
+// 经生产映射 badgeSuppressionFacts 喂入（纯函数，直测不引入 React 渲染）。
 import {
   deriveArchivedSessions,
   deriveServerWorkspaces,
@@ -19,7 +19,6 @@ import {
   type ChamberServerAggregate,
   type GoalFact,
   type InstanceRuntimeReport,
-  type SessionRowStateFacts,
 } from '@dsh-chamber/dsh-chamber-client-core'
 
 // ---- 空集 / 缺来源：0（清除）----
@@ -63,15 +62,93 @@ test('projectBadgeCount: same session id on different sources counts independent
   )
 })
 
-// ---- 阅读解除 / 重跑解除的镜像（蓝点状态怎么变，计数就怎么变）----
+// ---- 阅读解除的镜像（蓝点状态怎么变，计数就怎么变）----
 
-test('projectBadgeCount: reading-disarm and re-run disarm shrink the count', () => {
+test('projectBadgeCount: reading-disarm shrinks the count', () => {
   const before = projectBadgeCount({ local: { a: true, b: true } })
   assert.equal(before, 2)
   // 正在阅读 → 解除（蓝点删除该会话）→ 计数回落。
   assert.equal(projectBadgeCount({ local: { b: true } }), 1)
   // 全部解除 → 0 = 清除徽标。
   assert.equal(projectBadgeCount({ local: {} }), 0)
+})
+
+// ---- 运行期压制（与侧栏行尾同一优先级：running 压 completed）----
+
+test('a RUNNING row is not counted, and the count returns when it idles', () => {
+  const runtime = { local: { sessions: { s1: { completed: true } } } }
+  const running = { local: new Set(['s1']) }
+  assert.equal(projectBadgeCount(undefined, badgeSuppressionFacts(runtime, running)), 0,
+    'the row presents its running ring, never the dot: the badge must not light a bubble for it')
+  assert.equal(projectBadgeCount(undefined, badgeSuppressionFacts(runtime, {})), 1,
+    'idle again: the retained unread bit counts (the run only masked the presentation)')
+  // 修正臂行同规：臂在重跑期间保留（与官方位同终点），徽标只在运行期遮蔽。
+  assert.equal(projectBadgeCount({ local: { s1: true } }, badgeSuppressionFacts(runtime, running)), 0)
+  assert.equal(projectBadgeCount({ local: { s1: true } }, badgeSuppressionFacts(runtime, {})), 1)
+})
+
+test('a pending interaction suppresses the older unread completion', () => {
+  // 行尾优先级 pending > running > completed：等待用户回答的行不呈现完成点，徽标同规。
+  const armed = { local: { s1: true } }
+  const asking = badgeSuppressionFacts({ local: { sessions: { s1: { completed: true, pending: 'question' } } } }, {})
+  assert.equal(projectBadgeCount(armed, asking), 0)
+  const idle = badgeSuppressionFacts({ local: { sessions: { s1: { completed: true } } } }, {})
+  assert.equal(projectBadgeCount(armed, idle), 1)
+})
+
+test('the projection running set is per source: one source running never masks another', () => {
+  const runtime = {
+    'dsh-a': { sessions: { s: { completed: true } } },
+    'dsh-b': { sessions: { s: { completed: true } } },
+  }
+  const facts = badgeSuppressionFacts(runtime, { 'dsh-a': new Set(['s']) })
+  assert.equal(projectBadgeCount({ 'dsh-a': { s: true }, 'dsh-b': { s: true } }, facts), 1,
+    'only dsh-a is running; the same id on dsh-b keeps its dot')
+})
+
+test('projectRunningSessionIds: the aggregate running bit is the badge suppression source', () => {
+  const ids = projectRunningSessionIds([
+    { id: 'grid', workspaces: [{ sessions: [{ id: 'a', running: true }, { id: 'b', running: false }, { id: 'c' }] }] },
+    { id: 'idle', workspaces: [{ sessions: [{ id: 'x', running: false }] }] },
+  ])
+  assert.deepEqual([...ids.grid], ['a'])
+  assert.equal('idle' in ids, false, 'a source with no running rows carries no key (absent = no suppression)')
+})
+
+test('facts-only provenance: the running row is masked through the projection bit', () => {
+  // facts-only：合并 runtime 行只有 completed（overlay 不供 running），行尾环取聚合位。
+  const merged = mergeRuntimeFacts(undefined, { s1: true }, { s1: { subagentActivity: 'idle' } })
+  assert.equal(merged?.sessions?.s1?.running, undefined, 'no channel running on a facts-only row')
+  assert.equal(merged?.sessions?.s1?.completed, true)
+  const runningIds = projectRunningSessionIds([{ id: 'gw', workspaces: [{ sessions: [{ id: 's1', running: true }] }] }])
+  const runtime = { gw: merged }
+  assert.equal(projectBadgeCount({ gw: { s1: true } }, badgeSuppressionFacts(runtime, runningIds)), 0,
+    'the row presents its running ring; the Dock must not bubble for it')
+  assert.equal(projectBadgeCount({ gw: { s1: true } }, badgeSuppressionFacts(runtime, {})), 1, 'idle again ⇒ counted')
+})
+
+test('row/badge parity: the badge reads the row face answer (INV7 across every gate)', () => {
+  const active: GoalFact = { goalId: 'g', revision: 1, phase: 'active' }
+  const goals: Array<GoalFact | null | undefined> = [undefined, null, active, { ...active, phase: 'paused' }]
+  for (const goal of goals) {
+    for (const running of [true, false]) {
+      for (const pending of [undefined, 'question'] as const) {
+        for (const subagentActivity of ['none', 'running', 'unknown'] as const) {
+          for (const stale of [false, true]) {
+            const row = sessionRowState({ running, completed: true, pending, subagentActivity, stale, goal })
+            const runtime = { local: { sessions: { s1: { completed: true, pending, subagentActivity, ...(goal === undefined ? {} : { goal }) } }, ...(stale ? { stale: true } : {}) } }
+            const count = projectBadgeCount(
+              { local: { s1: true } },
+              badgeSuppressionFacts(runtime, running ? { local: new Set(['s1']) } : {}),
+            )
+            assert.equal(count, row.completedVisible ? 1 : 0,
+              'badge/row diverged for running=' + String(running) + ' pending=' + String(pending)
+                + ' subagents=' + subagentActivity + ' stale=' + String(stale) + ' goal=' + JSON.stringify(goal))
+          }
+        }
+      }
+    }
+  }
 })
 
 // ---- 来源退役（channel clear 删除整来源）----
@@ -85,88 +162,60 @@ test('projectBadgeCount: a retired source drops its dots from the count', () => 
   assert.equal(projectBadgeCount({ local: { a: true } }), 1)
 })
 
-// ---- 子代理压制（design 06 §4.5 / design 19 §3.7）：父回合结束但后台子代理
-// 仍存活（调用方归一的 subagentActivity === 'running'）的会话不是完成未读——
-// 窗口内蓝点被运行环压制、complete 通知被过滤，徽标必须同样不计（否则主分支闲置
-// 等子代理时 Dock 误亮）。归一在 use-badge-count（subagentActivityOf：stale 的残留
-// running 降 unknown、无子代理为 none）；子代理全部结束（none）后 armed 蓝点正常浮现。
+// ---- 行脸压制位（presented）：子代理与失败关闭 busy（design 06 §4.5、19 §3.7）----
+// 父回合结束但后台子代理仍存活时，行尾呈现子代理环而非蓝点；徽标读行脸的同一答案，
+// 不再自己复述优先级阶梯——阶梯的单源是 session-row-state.ts。
 
-test('projectBadgeCount: an armed session whose background subagents still run is not counted', () => {
-  const completed = { local: { a: true, b: true } }
-  // a 的父回合已结束但 2 个后台子代理仍在干活（06 §4.5 后台模式的源行
-  // running=false + runningSubagents=2，经 subagentActivityOf 归一为 running）；
-  // b 真完成（none）。只计 b。
-  const facts = {
+test('an armed session whose background subagents still run is not counted', () => {
+  const armed = { local: { a: true, b: true } }
+  const runtime = {
     local: {
       sessions: {
-        a: { subagentActivity: subagentActivityOf({ running: false, runningSubagents: 2 }, false) },
-        b: { subagentActivity: subagentActivityOf({ running: false }, false) },
+        a: { completed: true, runningSubagents: 2, subagentActivity: subagentActivityOf({ running: false, runningSubagents: 2 }, false) },
+        b: { completed: true, subagentActivity: 'none' as const },
       },
     },
   }
-  assert.equal(projectBadgeCount(completed), 2)
-  assert.equal(projectBadgeCount(completed, facts), 1)
+  assert.equal(projectBadgeCount(armed), 2)
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts(runtime, {})), 1, 'only b is a presented completion')
 })
 
-test('projectBadgeCount: suppression is per session and per source', () => {
-  const completed = {
-    local: { a: true, b: true },
-    'dsh-abc123': { x: true, y: true },
-  }
-  const facts = {
-    local: { sessions: { a: { subagentActivity: subagentActivityOf({ runningSubagents: 1 }, false) } } },
+test('suppression is per session and per source', () => {
+  const armed = { local: { a: true, b: true }, 'dsh-abc123': { x: true, y: true } }
+  const runtime = {
+    local: { sessions: { a: { completed: true, subagentActivity: 'running' as const } } },
     // x 有事实行且子代理存活 → 压制；y 无事实行 → 无压制信息不臆测，照计。
-    'dsh-abc123': { sessions: { x: { subagentActivity: subagentActivityOf({ runningSubagents: 1 }, false) } } },
-    // 无运行时事实通道快照的来源（gateway-xyz789）整体照常计入。
+    'dsh-abc123': { sessions: { x: { completed: true, subagentActivity: 'running' as const } } },
   }
-  assert.equal(projectBadgeCount(completed, facts), 2) // b + y
-  assert.equal(
-    projectBadgeCount(completed, { ...facts, 'gateway-xyz789': { sessions: { z: { subagentActivity: subagentActivityOf({ runningSubagents: 3 }, false) } } } }),
-    2, // b + y（z 未武装，无关）
-  )
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts(runtime, {})), 2, 'b + y')
+  // 无运行时事实快照的来源（gateway-xyz789）整体照常计入。
+  const withGhost = { ...runtime, 'gateway-xyz789': { sessions: { z: { completed: true, subagentActivity: 'running' as const } } } }
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts(withGhost, {})), 2, 'z 未武装，无关')
 })
 
-test('projectBadgeCount: armed dot counts again once all subagents finished (or the arg is omitted)', () => {
-  const completed = { local: { a: true } }
-  const whileRunning = { local: { sessions: { a: { subagentActivity: subagentActivityOf({ runningSubagents: 1 }, false) } } } }
-  assert.equal(projectBadgeCount(completed, whileRunning), 0)
-  // 子代理全部结束：稀疏计数归零 → 归一为 none → 蓝点正常浮现。
-  const finished = { local: { sessions: { a: { subagentActivity: subagentActivityOf({ running: false }, false) } } } }
-  assert.equal(projectBadgeCount(completed, finished), 1)
-  // 无运行时事实参数 = 不压制（无压制通道的调用点不臆测）。
-  assert.equal(projectBadgeCount(completed), 1)
+test('the count follows the presented bit across subagent start/finish', () => {
+  // 同一武装账本在「子代理运行 → 结束」间 0 → 1：没有重新武装工作，纯投影随行事实收敛。
+  const armed = { local: { a: true } }
+  const at = (activity: 'running' | 'none') => badgeSuppressionFacts(
+    { local: { sessions: { a: { completed: true, subagentActivity: activity } } } }, {})
+  assert.deepEqual([at('running'), at('none')].map(facts => projectBadgeCount(armed, facts)), [0, 1])
+  assert.equal(projectBadgeCount(armed), 1, 'no runtime facts = no suppression information')
 })
 
-test('projectBadgeCount: suppressed rows are still armed (count returns without re-arming work)', () => {
-  // 同一武装账本在「子代理运行 → 结束」间的计数 0 → 1，状态机无任何变化：
-  // 纯投影在行事实变化时自行收敛。
-  const completed = { local: { a: true } }
-  const reports = [
-    { local: { sessions: { a: { subagentActivity: subagentActivityOf({ runningSubagents: 3 }, false) } } } },
-    { local: { sessions: { a: { subagentActivity: subagentActivityOf({ runningSubagents: 1 }, false) } } } },
-    { local: { sessions: { a: { subagentActivity: subagentActivityOf({}, false) } } } },
-  ]
-  assert.deepEqual(reports.map(report => projectBadgeCount(completed, report)), [0, 0, 1])
-})
-
-test('projectBadgeCount: an explicit zero runningSubagents row is NOT suppressed', () => {
-  // 生产投影是稀疏的——derive.ts 只在 >0 时写 runningSubagents 键，显式 0 行
-  // 不可达；但实现的 `?? 0` 兜底把 0 语义定为「无子代理存活 = 不压制」，此
-  // 用例钉住该文档语义，防未来改判（0 必须照常计入）。
-  const completed = { local: { a: true } }
-  const none = { local: { sessions: { a: { subagentActivity: subagentActivityOf({ runningSubagents: 0 }, false) } } } }
+test('an explicit zero count or an unknown activity is NOT suppressed', () => {
+  const armed = { local: { a: true } }
+  const plain = badgeSuppressionFacts({ local: { sessions: { a: { completed: true } } } }, {})
+  assert.equal(projectBadgeCount(armed, plain), 1)
+  const unknown = badgeSuppressionFacts({ local: { sessions: { a: { completed: true, subagentActivity: 'unknown' } } } }, {})
+  assert.equal(projectBadgeCount(armed, unknown), 1, 'unknown 中性（stale 的残留计数不是「正在干活」）')
   assert.equal(subagentActivityOf({ runningSubagents: 0 }, false), 'none')
-  assert.equal(projectBadgeCount(completed, none), 1)
-  const unknown = { local: { sessions: { a: { subagentActivity: 'unknown' as const } } } }
-  assert.equal(projectBadgeCount(completed, unknown), 1)
 })
 
 test('I-12: a declared running activity suppresses even without a positive count (known busy)', () => {
-  const completed = { local: { a: true } }
-  // facts overlay 的 fail-closed busy（subagentKnown、count 仍 0）也压低徽标——与判定侧 hold
-  // 及 sessionRowState 的同一分支同拍，不因缺少可展示计数而分叉。
-  const knownBusy = { local: { sessions: { a: { subagentActivity: 'running' as const } } } }
-  assert.equal(projectBadgeCount(completed, knownBusy), 0)
+  const armed = { local: { a: true } }
+  const knownBusy = badgeSuppressionFacts(
+    { local: { sessions: { a: { completed: true, subagentActivity: 'running', runningSubagents: 0 } } } }, {})
+  assert.equal(projectBadgeCount(armed, knownBusy), 0)
 })
 
 // ---- 合并投影（裁决 14）：官方通道行 completed（无修正臂条目）必须计入，
@@ -184,11 +233,11 @@ test('projectBadgeCount: the union never double-counts one session', () => {
   assert.equal(projectBadgeCount(correctionArms, facts), 1, '臂 ∨ 行 completed 是并集，不是一个会话两条')
 })
 
-test('projectBadgeCount: vendor-only rows obey the same subagent suppression', () => {
-  const facts = {
+test('vendor-only rows obey the same presented gate', () => {
+  const runtime = {
     local: { sessions: { a: { completed: true, subagentActivity: subagentActivityOf({ runningSubagents: 2 }, false) }, b: { completed: true } } },
   }
-  assert.equal(projectBadgeCount({}, facts), 1, 'only b is a finished completion')
+  assert.equal(projectBadgeCount({}, badgeSuppressionFacts(runtime, {})), 1, 'only b is a presented completion')
 })
 
 test('projectBadgeCount: an explicit false vendor flag does not arm', () => {
@@ -196,61 +245,46 @@ test('projectBadgeCount: an explicit false vendor flag does not arm', () => {
   assert.equal(projectBadgeCount({ local: {} }, facts), 0)
 })
 
-// ---- goal 呈现门（design 19 §3.2.1/§3.2.5）：目标相位 active（含
-// activation unknown）期间被压制的完成不得点亮 Dock：呈现面看不到的蓝点，徽标
-// 也不能计数。goalActive 由 use-badge-count 用 sidebar 的唯一谓词预计算传入
-// （badge-count 保持零 import）。
+// ---- goal 呈现门（design 19 §3.2.1/§3.2.5）：目标相位 active（含 activation
+// unknown）期间被压制的完成不得点亮 Dock——goal 走行脸的同一派生，徽标读 presented。
 
-test('projectBadgeCount: an active goal suppresses the armed completion (v5 §4)', () => {
-  const completed = { local: { a: true, b: true } }
-  const facts = {
+test('an active goal suppresses the armed completion (v5 §4)', () => {
+  const armed = { local: { a: true, b: true } }
+  const active: GoalFact = { goalId: 'g', revision: 1, phase: 'active' }
+  const runtime: Record<string, InstanceRuntimeReport> = {
     local: {
       sessions: {
-        a: { goalActive: true },
-        b: { goalActive: false },
+        a: { completed: true, goal: active },
+        b: { completed: true, goal: { ...active, phase: 'paused' } },
       },
     },
   }
-  assert.equal(projectBadgeCount(completed), 2, 'no suppression information = no suppression')
-  assert.equal(projectBadgeCount(completed, facts), 1)
+  assert.equal(projectBadgeCount(armed), 2, 'no suppression information = no suppression')
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts(runtime, {})), 1)
   // vendor-only 完成（无蓝点账本条目）同样受 goal 门压制。
-  assert.equal(projectBadgeCount({}, { local: { sessions: { a: { completed: true, goalActive: true } } } }), 0)
-  // goalActive 缺席（该来源没有 goal 通路 / goal unknown）= 无压制信息，照常计入。
-  assert.equal(projectBadgeCount({ local: { a: true } }, { local: { sessions: { a: {} } } }), 1)
+  assert.equal(projectBadgeCount({}, badgeSuppressionFacts({ local: { sessions: { a: { completed: true, goal: active } } } }, {})), 0)
+  // goal 缺席（该来源没有 goal 通路 / unknown）= 不压制，照常计入。
+  assert.equal(projectBadgeCount({ local: { a: true } }, badgeSuppressionFacts({ local: { sessions: { a: {} } } }, {})), 1)
 })
 
-test('projectBadgeCount: goal suppression is per session and per source', () => {
-  const completed = { local: { a: true }, 'dsh-abc': { x: true, y: true } }
-  const facts = {
-    local: { sessions: { a: { goalActive: true } } },
-    'dsh-abc': { sessions: { x: { goalActive: true } } },
+test('goal suppression is per session and per source', () => {
+  const armed = { local: { a: true }, 'dsh-abc': { x: true, y: true } }
+  const active: GoalFact = { goalId: 'g', revision: 1, phase: 'active' }
+  const runtime = {
+    local: { sessions: { a: { completed: true, goal: active } } },
+    'dsh-abc': { sessions: { x: { completed: true, goal: active } } },
   }
-  assert.equal(projectBadgeCount(completed, facts), 1, 'only the goal-free y is visible')
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts(runtime, {})), 1, 'only the goal-free y is visible')
 })
 
-test('projectBadgeCount: a stale source never suppresses through the sparse count (stale guard)', () => {
-  const completed = { local: { a: true } }
-  // 断连来源的残留计数不是「正在干活」的证据：归一（subagentActivityOf）把同一源行
-  // 在 stale 下报成 unknown，徽标只对 running 压制 → unknown 照常计入。
-  const staleRow = { running: false, runningSubagents: 2 }
-  assert.equal(subagentActivityOf(staleRow, true), 'unknown')
-  const stale = { local: { sessions: { a: { subagentActivity: subagentActivityOf(staleRow, true) } } } }
-  assert.equal(projectBadgeCount(completed, stale), 1)
-  // 在线来源的同一残留计数归一为 running，仍压制。
-  assert.equal(subagentActivityOf(staleRow, false), 'running')
-  const live = { local: { sessions: { a: { subagentActivity: subagentActivityOf(staleRow, false) } } } }
-  assert.equal(projectBadgeCount(completed, live), 0)
-})
-
-test('projectBadgeCount: a stale source keeps the goal presentation gate', () => {
-  // stale 只把子代理残留计数降为 unknown；goal 呈现门按相位（active 即压制），
-  // 断连不自愈——归一后的 stale 行仍带 goalActive: true，不因 unknown 而重现。
-  const staleActivity = subagentActivityOf({ runningSubagents: 2 }, true)
-  assert.equal(staleActivity, 'unknown')
-  const staleActive = { local: { sessions: { a: { completed: true, goalActive: true, subagentActivity: staleActivity } } } }
-  assert.equal(projectBadgeCount({ local: { a: true } }, staleActive), 0)
-  const staleGoalFree = { local: { sessions: { a: { completed: true, goalActive: false, subagentActivity: staleActivity } } } }
-  assert.equal(projectBadgeCount({ local: { a: true } }, staleGoalFree), 1)
+test('a stale source keeps the goal gate and drops the residual subagent count', () => {
+  // stale 只把子代理残留计数降为 unknown（中性）；goal 门按相位，断连不自愈。
+  const armed = { local: { a: true } }
+  const active: GoalFact = { goalId: 'g', revision: 1, phase: 'active' }
+  const staleRow = { local: { sessions: { a: { completed: true, runningSubagents: 2, goal: active } }, stale: true } }
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts(staleRow, {})), 0)
+  const staleGoalFree = { local: { sessions: { a: { completed: true, runningSubagents: 2 } }, stale: true } }
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts(staleGoalFree, {})), 1)
 })
 
 // ---- F6 回归：stale-only 上报的去重链（签名 → 合并 → 徽标压制守卫）----
@@ -268,58 +302,14 @@ test('F6: a stale-only flip survives the runtime-report dedupe and keeps the bad
   const merged = mergeRuntimeFacts(staleChannel, { a: true })
   assert.equal(merged?.stale, true)
   assert.equal(merged?.sessions.a?.subagentActivity, 'unknown')
-  // 徽标侧只消费归一三值（use-badge-count 的 subagentActivityOf(row, stale)），
-  // 这里用同一映射把 merge 后的报告折成压制输入；不再直传 stale/稀疏计数本身。
-  const badgeFacts = (report: InstanceRuntimeReport) => ({
-    local: { sessions: { a: { subagentActivity: subagentActivityOf(report.sessions.a, report.stale) } } },
-  })
-  assert.equal(projectBadgeCount({ local: { a: true } }, badgeFacts(merged!)), 1)
-  // ③对照：未提交新 report（App 仍持 live）时同一账本被错误压制 —— F6 的可见后果。
-  assert.equal(projectBadgeCount({ local: { a: true } }, badgeFacts(liveChannel)), 0)
+  // 徽标侧读行脸派生：stale 的残留计数归一为 unknown（中性）⇒ presented 真；
+  // 未提交新 report 时 App 仍持 live 行 ⇒ 归一为 running ⇒ presented 假（F6 的可见后果）。
+  const armed = { local: { a: true } }
+  const liveMerged = mergeRuntimeFacts(liveChannel, { a: true })
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts({ local: merged }, {})), 1)
+  assert.equal(projectBadgeCount(armed, badgeSuppressionFacts({ local: liveMerged }, {})), 0)
 })
 
-test('projectBadgeCount agrees with sessionRowState on the completed row across goal/subagent/stale (INV7)', () => {
-  const goals: Array<GoalFact | null | undefined> = [
-    undefined,
-    null,
-    { goalId: 'g', revision: 1, phase: 'active' },
-    { goalId: 'g', revision: 1, phase: 'active', activation: 'armed' },
-    { goalId: 'g', revision: 1, phase: 'active', activation: 'disarmed' },
-    { goalId: 'g', revision: 1, phase: 'complete' },
-    { goalId: 'g', revision: 1, phase: 'paused' },
-  ]
-  for (const goal of goals) {
-    for (const runningSubagents of [undefined, 1] as const) {
-      for (const stale of [undefined, true] as const) {
-        const rowFacts: SessionRowStateFacts = {
-          running: false,
-          completed: true,
-          ...(runningSubagents === undefined ? {} : { runningSubagents }),
-          ...(stale === undefined ? {} : { stale }),
-          ...(goal === undefined ? {} : { goal }),
-        }
-        const row = sessionRowState(rowFacts)
-        const badge = projectBadgeCount({ src: { s1: true } }, {
-          src: {
-            sessions: {
-              s1: {
-                completed: true,
-                goalActive: row.goalActive,
-                subagentActivity: subagentActivityOf(rowFacts, rowFacts.stale),
-              },
-            },
-          },
-        })
-        assert.equal(
-          badge,
-          row.completedVisible ? 1 : 0,
-          'badge/row diverged for goal=' + JSON.stringify(goal)
-            + ' subagents=' + String(runningSubagents) + ' stale=' + String(stale),
-        )
-      }
-    }
-  }
-})
 
 // ---- 归档行排除（design 06 §3.4/§8.1、design 19 §3.7）----
 // 归档行在任何窗口内呈现面上都不呈现「完成未读」：列表/搜索/悬停的状态槽留空、待办区

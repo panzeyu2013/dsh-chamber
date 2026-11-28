@@ -225,6 +225,29 @@ vendorTest('对齐锁：chamber 生产者消费官方 completionUnread/completio
   assert.doesNotMatch(derive, /row\.failed = false/, '失败位同样绝不写 false 字段')
 })
 
+vendorTest('对齐锁：上游行状态优先级（live activity outranks completion reminders）', () => {
+  // 官方未读位是宿主 reading record 的回合数比较：新 turn/start 不推进 readTurn，所以
+  // running 与 completionUnread 可以同时为真。上游自己的行状态机把实时活动排在完成提醒之前
+  // （primary=ongoing，unread 只作次级状态、状态本身保留）——chamber 的“running 压 completed、
+  // 事实不清位”以此为据（design 06 §4.3）。上游翻转该优先级时本锁变红，须按 design 重推。
+  const rows = readVendorSourceProviding('dsh-client-ui-workspace', 'function sessionStatuses(')
+  // 断言**顺序**而不是「字样存在」：把 completed 的 return 挪到 running 之前（优先级真翻转、
+  // 字面全保留）时本锁必须变红。函数体取到面函数为止，避免整文件里其它同名片段误中。
+  const start = rows.indexOf('function sessionStatuses(')
+  assert.notEqual(start, -1, '上游行状态机的面函数仍在')
+  const body = rows.slice(start, rows.indexOf('\n}\n', start) + 3)
+  const runningAt = body.indexOf('if (node.running) {')
+  const completedAt = body.indexOf('if (node.completed) return [completion]')
+  const unreadAt = body.indexOf('const unread: SessionStatus[] = node.completed ? [completion] : []')
+  assert.ok(runningAt !== -1 && completedAt !== -1 && unreadAt !== -1, '三段语义仍在函数体里')
+  assert.ok(runningAt < completedAt,
+    'running 分支必须先于 completed 的单独呈现（实时活动压过完成提醒）')
+  assert.ok(unreadAt < runningAt,
+    'unread 事实在 running 之前就已算出并保留（次级状态，遮蔽而非清除）')
+  assert.match(body, /\[primary, \.\.\.unread\]/,
+    'running 期间 unread 只作 SECONDARY 状态（点仍是运行环）')
+})
+
 vendorTest('对齐锁：客户端 store 行没有 completed —— 官方 completionUnread 才是唯一来源', () => {
   const list = readVendorSourceProviding('dsh-api-session-controller', 'id: entry.sessionId')
   // 断言锚刻意不同于定位符（否则是自证）：parentId 的改名才是 ambient 模型的另一半依据。

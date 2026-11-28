@@ -24,7 +24,7 @@ export function useServerSectionSessionState() {
   // official StateDot ongoing RING; completed-but-unread shows the chamber brand-blue
   // 6px dot (`.stateCompleted`), distinct from the connection green. Pending
   // (approval / plan-review / question) renders a 14px icon badge INSTEAD of the ring.
-  // Priority: pending > runningSubagents > completed > running — a parent's running
+  // Priority: pending > runningSubagents > running > completed — a parent's running
   // bit goes false while background subagents still work, and the two reports may
   // land one commit apart, so the fixed priority keeps that skew from hiding state.
   // The one resolved input is handed to sessionRowState — the shared leaf that also

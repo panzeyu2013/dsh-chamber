@@ -11,10 +11,13 @@
  *      source (`factsOnly`, never inferred from `current === undefined`) arms every
  *      row with a fresh host running→idle edge, still one arm per distinct row;
  *   3. memory-only signature (no storage, no clock, no watermarks, no facts);
- *   4. no second clearing rule: re-running, reading (the ATTENDED ctx source — painted ∧
+ *   4. no second clearing rule: reading (the ATTENDED ctx source — painted ∧
  *      pageForeground — with that row as current, or the App's open intent for a
  *      facts-only source), or leaving an authoritative list (source retirement drops the
- *      whole table upstream);
+ *      whole table upstream); re-running KEEPS the arm — the pinned Host keeps
+ *      `completedTurn > readTurn` across a new turn, so an official-bit row's dot
+ *      returns when the run ends and the arm must land in the same state (the
+ *      running-first presentation masks it while the row works);
  *   5. fail-closed: a stale report never arms, an absent report freezes both tables.
  *
  * 注意力 2 元（v3 注意力模型）：attended = painted && foreground。屏上但应用在后台不算
@@ -143,11 +146,16 @@ test('stale / freeze / list-departure / re-running invariants hold unchanged und
   // 离表：权威列表删行（后台亦然）。
   const dropped = step({ s1: true }, { s1: true }, { painted: true, foreground: false, rows: {}, listComplete: true })
   assert.deepEqual(dropped.arms, {})
-  // re-running：重跑清臂（后台亦然）。
+  // re-running：重跑保留臂（运行期由呈现层遮蔽；后台亦然）。
   const rerunning = step({ s1: true }, { s1: true }, {
     painted: true, foreground: false, rows: { s1: { running: true } },
   })
-  assert.deepEqual(rerunning.arms, {})
+  assert.deepEqual(rerunning.arms, { s1: true })
+  // 再回到 idle：同一臂仍在（点自然回来，与官方位同终点）。
+  const ended = step(rerunning.arms, rerunning.running, {
+    painted: true, foreground: false, rows: { s1: { running: false } },
+  })
+  assert.deepEqual(ended.arms, { s1: true })
 })
 
 test('reading does not sweep arms of OTHER rows (no second clearing rule)', () => {
@@ -160,11 +168,11 @@ test('reading does not sweep arms of OTHER rows (no second clearing rule)', () =
   assert.deepEqual(next.arms, { s2: true })
 })
 
-test('re-running clears the arm', () => {
+test('re-running keeps the arm (masked while the run is live, not dropped)', () => {
   const next = step({ s1: true }, { s1: true }, { rows: { s1: { running: true } } })
-  assert.deepEqual(next.arms, {})
+  assert.deepEqual(next.arms, { s1: true }, 'the unread completion survives the new run')
   assert.deepEqual(next.running, { s1: true })
-  assert.equal(next.changed, true)
+  assert.equal(next.changed, false, 'only the running memory moved, and it was already true')
 })
 
 test('only the mainView-retained current row can arm (a non-current completion never arms)', () => {

@@ -13,8 +13,10 @@
  * These are the PERMANENT negative assertions for the 2-shell case:
  *  A. a hidden shell's ack cannot clear the correction arm — the arm has NO ack /
  *     official-bit input at all (row type = running/beforeBaseline only); its only
- *     clears are the documented row-keyed ones (re-running, being read by the painted
- *     source / open intent, leaving an authoritative list). Reading one shell never
+ *     clears are the documented row-keyed ones (being read by the painted source /
+ *     open intent, leaving an authoritative list). A RE-RUN keeps the arm: the pinned
+ *     Host keeps `completedTurn > readTurn` across a turn, so the official bit survives
+ *     it too and the dot returns when the run ends (masked while running). One shell never
  *     sweeps the other shell's row, and `mergeRuntimeFacts` keeps rendering the dot.
  *  B. chamber synthesizes no ack: the single arm-table writer is the pure step's exit;
  *     the only reading WRITE chamber performs is the user-invoked row-menu mark through
@@ -87,11 +89,11 @@ test('2 shells: reading the painted shell never sweeps the hidden shell row (row
   assert.deepEqual(readB.arms, { a: true }, 'reading shell B (attended) clears only its own current row')
 })
 
-test('2 shells: only the documented clears touch a hidden arm (re-run / painted read / list leave)', () => {
+test('2 shells: only the documented clears touch a hidden arm (painted read / list leave; a re-run keeps it)', () => {
   const armed = { b: true }
   const running = { b: true }
-  assert.deepEqual(stepCompletionArm(armed, running, { ...HIDDEN_B, rows: { b: { running: true } } }).arms, {},
-    'a re-running row disarms (the vendor deletes its own bit on the same edge)')
+  assert.deepEqual(stepCompletionArm(armed, running, { ...HIDDEN_B, rows: { b: { running: true } } }).arms, armed,
+    'a re-running row keeps the arm (the pinned Host keeps the unread bit across a new turn; the dot is masked by the running-first presentation)')
   assert.deepEqual(stepCompletionArm(armed, running, { ...HIDDEN_B, painted: true }).arms, {},
     'the attended shell reading that row is the documented clear')
   assert.deepEqual(stepCompletionArm(armed, running, { ...HIDDEN_B, painted: true, foreground: false }).arms, armed,

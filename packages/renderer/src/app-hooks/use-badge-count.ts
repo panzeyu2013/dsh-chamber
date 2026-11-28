@@ -1,29 +1,27 @@
 /**
  * 未读徽标推送的 effect 簇（design 19 §3.7）。
  *
- * 输入是三个事实源（correctionArms 修正臂 / **合并后** runtimeFacts / 归档行排除集）与
- * LISTENER_READY 重试预算；桥面经 window.dshChamber 读取。App 只传当前事实与预算常量——
- * **合并投影**（含 facts overlay 与 stale）保证徽标与侧栏六面（sessionRowState）同源。
+ * 输入是四个事实源（correctionArms 修正臂 / **合并后** runtimeFacts / 运行中会话集 /
+ * 归档行排除集）与 LISTENER_READY 重试预算；桥面经 window.dshChamber 读取。**合并投影**
+ * （含 facts overlay 与 stale）保证徽标与侧栏六面（sessionRowState）同源；运行中会话集取
+ * 聚合投影的 `session.running`（行尾环的同一位），因为 facts-only 来源的合并行没有 running。
  */
 import { useEffect, useRef } from 'react'
 import { projectBadgeCount, type BadgeSuppressionFacts } from '../badge-count.ts'
 import { recordIncident } from '../incident.ts'
 import { publishBadgeCount } from '../notification-ledger.ts'
-import {
-  sessionRowState,
-  subagentActivityOf,
-  type InstanceRuntimeReport,
-} from '@dsh-chamber/dsh-chamber-client-core'
+import { sessionRowState, type InstanceRuntimeReport } from '@dsh-chamber/dsh-chamber-client-core'
 
 export interface BadgeCountDeps {
   /** App 的 N-ctx 完成修正臂（行键控，读一行不清另一行）；官方位在 runtimeFacts 行里。 */
   correctionArms: Record<string, Record<string, boolean>>
   /**
-   * **合并后**的运行时事实（App 的 servers[].runtime：通道报告 ∪ 修正臂 ∪ facts
-   * overlay ∪ stale）。子代理压制、goal 压制与计数归零都读它——与侧栏六面同源，
-   * 而不是原始通道报告（无壳来源的 goal 只在 facts overlay 里）。
+   * **合并后**的运行时事实（App 的 servers[].runtime：通道报告 ∪ 修正臂 ∪ facts overlay ∪
+   * stale）——行脸派生（presented）与计数归零都读它，而不是原始通道报告。
    */
   runtimeFacts: Record<string, InstanceRuntimeReport | undefined>
+  /** 运行中会话集（与行尾环同一位：聚合投影的 `session.running`；运行期不呈现完成未读）。 */
+  runningSessions: Record<string, ReadonlySet<string>>
   /** 归档行排除集（与投影同一出处：权威归档集 ∪ 本页归档回声；六面均不呈现其完成未读）。 */
   archivedSessions: Record<string, ReadonlySet<string>>
   /** LISTENER_READY 重试间隔（与通知就绪 handshake 同源常量）。 */
@@ -33,30 +31,37 @@ export interface BadgeCountDeps {
 }
 
 /**
- * 合并投影 → 徽标压制输入（纯映射，语义由 sidebar 的单源谓词给出）：
- *  - `goalActive` = `goalSuppressesPresentation(row.goal)`（active 相位即压制，含
- *    activation unknown）——badge-count.ts 保持零 import，只消费这个布尔；
- *  - `subagentActivity` = `subagentActivityOf(row, stale)`（stale 的 running 降
- *    unknown：断连来源的残留计数不是「正在干活」）。
- * 行只带渲染/压制相关的布尔与三值，判定字段（updatedAt/completedAt）不过桥；stale
- * 不单独过桥——它只在上面这一步把残留 running 降为 unknown。
+ * 合并投影 → 徽标压制输入（纯映射）：`presented` 就是行尾蓝点自己的答案
+ * （`sessionRowState(...).completedVisible`），pending / 运行 / 子代理 / goal / stale
+ * 全在那一处派生——徽标不复述优先级阶梯，任何一档变化跟着同一次派生走。运行位取
+ * 聚合投影（与行尾环同一位；facts-only 来源的合并行没有 running）。
  */
-function badgeSuppressionFacts(
+export function badgeSuppressionFacts(
   runtimeFacts: Record<string, InstanceRuntimeReport | undefined>,
+  runningSessions: Record<string, ReadonlySet<string>>,
 ): Record<string, BadgeSuppressionFacts | undefined> {
   const facts: Record<string, BadgeSuppressionFacts | undefined> = {}
   for (const [sourceId, report] of Object.entries(runtimeFacts)) {
     if (report === undefined) continue
     const stale = report.stale === true
+    const running = runningSessions[sourceId]
     const sessions: NonNullable<BadgeSuppressionFacts['sessions']> = {}
     for (const [sessionId, row] of Object.entries(report.sessions)) {
-      sessions[sessionId] = {
-        ...(row.completed === true ? { completed: true } : {}),
-        // goal 呈现门走 sessionRowState 的单一谓词（goalSuppressesPresentation 未进 client-core
-        // barrel；sessionRowState().goalActive 就是它的结果），徽标与侧栏六面同源。
-        goalActive: sessionRowState({ goal: row.goal }).goalActive,
-        subagentActivity: subagentActivityOf(row, stale),
-      }
+      sessions[sessionId] = row.completed === true
+        ? {
+            completed: true,
+            // 只有真的带着完成事实的行才有「呈现与否」；其余行保持无压制信息（照常计入）。
+            presented: sessionRowState({
+              running: running?.has(sessionId) === true,
+              completed: true,
+              pending: row.pending,
+              runningSubagents: row.runningSubagents,
+              subagentActivity: row.subagentActivity,
+              stale,
+              goal: row.goal,
+            }).completedVisible,
+          }
+        : {}
     }
     facts[sourceId] = { sessions }
   }
@@ -188,7 +193,7 @@ export function createBadgePushRetry(options: BadgePushRetryOptions): BadgePushR
 }
 
 export function useBadgeCount(deps: BadgeCountDeps): void {
-  const { correctionArms, runtimeFacts, archivedSessions, retryMs, retryLimit } = deps
+  const { correctionArms, runtimeFacts, runningSessions, archivedSessions, retryMs, retryLimit } = deps
 
   // 未读徽标（design 19 §3.7）：correctionArms（N-ctx 补臂）∪ 合并行的官方 completed
   // 是徽标计数的输入——跨来源求未读会话数（projectBadgeCount，纯函数），推给主进程
@@ -237,7 +242,7 @@ export function useBadgeCount(deps: BadgeCountDeps): void {
   }
   const badgeRetry = badgeRetryRef.current
   useEffect(() => {
-    const count = projectBadgeCount(correctionArms, badgeSuppressionFacts(runtimeFacts), archivedSessions)
+    const count = projectBadgeCount(correctionArms, badgeSuppressionFacts(runtimeFacts, runningSessions), archivedSessions)
     badgeCountRef.current = count
     // 把 renderer 派发的计数发布成只读回读值，可在测试中比对
     // 「徽标数 == 蓝点集合大小」，无需 IPC 或读主进程状态。
@@ -246,7 +251,7 @@ export function useBadgeCount(deps: BadgeCountDeps): void {
     // 只有真的派发出去才提交闸：没推出去（桥缺失/版本偏斜）时不提交，下一次 effect 提交
     // 同一计数还会再试（首个计数含重载复位的 0 永不丢）。
     if (badgeRetry.start(count, retryLimit, retryMs)) pushedCountRef.current = count
-  }, [correctionArms, runtimeFacts, archivedSessions, badgeRetry, retryLimit, retryMs])
+  }, [correctionArms, runtimeFacts, runningSessions, archivedSessions, badgeRetry, retryLimit, retryMs])
 
   // 桥迟到的兜底（同 LISTENER_READY 重试纪律，见通知就绪 handshake）：窗口重载/
   // 重建后 correctionArms 复位为 {}，必须向主进程推 0 清除遗留徽标——桥经

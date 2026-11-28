@@ -8,9 +8,15 @@
  *     pending:plan-review | pending:question | completed
  *   `data-chamber-state-source`  = wire | channel | derived | stale
  *
- * 优先级与行尾圆点**同一套**（pending > 子代理 > completed > running > 空槽），
- * 否则仪表会与用户看到的状态互相矛盾。P5：子代理档要求**确证在跑**（stale 或
- * 索引不可用时读数是 `unknown`，中性呈现，见 {@link subagentActivityOf}）。
+ * 优先级与行尾圆点**同一套**（pending > 子代理 > running > completed > 空槽），
+ * 否则仪表会与用户看到的状态互相矛盾。**running 压过 completed**：现行 pin 的官方
+ * 未读位是宿主 reading record 的回合数比较（`completedTurn > readTurn`），新 `turn/start`
+ * 不推进 `readTurn`，所以同一条未读回合在会话重新运行期间仍为真；本机已武装的完成
+ * 在运行期只遮蔽呈现、不丢事实（行菜单方向仍读原始位），与上游「live activity
+ * outranks completion reminders」同规（vendor `ui-workspace/src/client/rows/Rows.tsx`
+ * 的 `sessionStatuses`：running 时 primary=ongoing、unread 只作次级状态）。
+ * P5：子代理档要求**确证在跑**（stale 或索引不可用时读数是 `unknown`，中性呈现，
+ * 见 {@link subagentActivityOf}）。
  *
  * SOURCE 是「这个读数从哪来」，四值各有确切含义（验收要据此区分"显示的是刚发生
  * 的事实"还是"断连后残留的旧事实"）：
@@ -209,10 +215,11 @@ export interface SessionRowStateResult {
    *     含无正计数可展示的 fail-closed busy——state 落 running/none，绝不报 completed）；
    *   - `goal`：goal 呈现门（相位 active，activation 已知）；
    *   - `unknown`：同一呈现门但 activation 仍未知（§2.2 静默窗口——通知层同态
-   *     unknown-hold）。
+   *     unknown-hold）；
+   *   - `running`：该行正在运行（见模块头注）——实时活动压过完成提醒，蓝点不亮。
    * pending 档不在本联合内：等待输入不是「压制」，故不标。
    */
-  suppressedBy?: 'goal' | 'subagents' | 'unknown'
+  suppressedBy?: 'goal' | 'subagents' | 'unknown' | 'running'
 }
 
 export function sessionRowState(facts: SessionRowStateFacts | undefined): SessionRowStateResult {
@@ -224,7 +231,8 @@ export function sessionRowState(facts: SessionRowStateFacts | undefined): Sessio
   const running = facts?.running === true
   const goal = facts?.goal
   const goalActive = goalSuppressesPresentation(goal)
-  const source: SessionRowStateSource = facts?.stale === true
+  const stale = facts?.stale === true
+  const source: SessionRowStateSource = stale
     ? 'stale'
     : pending !== undefined || completed
       ? 'channel'
@@ -233,7 +241,7 @@ export function sessionRowState(facts: SessionRowStateFacts | undefined): Sessio
         : 'wire'
   if (facts?.archived === true) {
     // 归档行不呈现任何活状态：仪表读 none、文案缺席、点不点亮（design 06 §3.4）。
-    // 早于 pending/subagents/completed/running 四个分支，任何读数都不得漏出。
+    // 早于 pending/subagents/running/completed 四个分支，任何读数都不得漏出。
     return { state: 'none', source, completedVisible: false, goalActive: false }
   }
   if (pending !== undefined) {
@@ -249,11 +257,25 @@ export function sessionRowState(facts: SessionRowStateFacts | undefined): Sessio
       ...(completed ? { suppressedBy: 'subagents' as const } : {}),
     }
   }
+  if (running) {
+    // 实时活动压过完成提醒（见模块头注）：官方位在重跑期间仍为真，遮蔽而不清除，
+    // idle 后 completed 位仍在则点自然回来；事实本身留给行菜单方向与 a11y。
+    // pending/subagents 分支已先返回，这里的读数出处是运行位——被遮蔽的 completed
+    // 不得把 source 报成 channel（`data-chamber-state-source` 描述的是**呈现的读数**）。
+    return {
+      state: 'running',
+      source: stale ? 'stale' : 'wire',
+      completedVisible: false,
+      goalActive,
+      ...(completed ? { suppressedBy: 'running' as const } : {}),
+    }
+  }
   if (completed) {
     if (goalActive) {
-      // 压制时状态落 running/none（R2-K）：仪表绝不报一个用户看不到的 completed。
+      // 压制时状态落 none（R2-K）：仪表绝不报一个用户看不到的 completed。
+      // （running 已在上面的运行档早退，此处必为空闲。）
       return {
-        state: running ? 'running' : 'none',
+        state: 'none',
         source,
         completedVisible: false,
         goalActive,
@@ -264,10 +286,9 @@ export function sessionRowState(facts: SessionRowStateFacts | undefined): Sessio
       // fail-closed busy 而没有正计数可展示（subagentKnown 的保留子代，count 仍为 0）：
       // 与 goal 门同规落 running/none 并标注压制者——徽标按同一 declared activity 压制，
       // 两面不分叉；下一份可判基线证明子代清空即自愈回 completed。
-      return { state: running ? 'running' : 'none', source, completedVisible: false, goalActive, suppressedBy: 'subagents' }
+      return { state: 'none', source, completedVisible: false, goalActive, suppressedBy: 'subagents' }
     }
     return { state: 'completed', source, completedVisible: true, goalActive }
   }
-  if (running) return { state: 'running', source, completedVisible: false, goalActive }
   return { state: 'none', source, completedVisible: false, goalActive }
 }

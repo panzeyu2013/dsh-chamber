@@ -421,8 +421,8 @@ export interface TurnEndFact {
  * projection, and `completed`/`failed` are the OFFICIAL completion-unread and
  * completion-failed bits (`sessionStatus.completionUnread`/
  * `completionFailed`, passed as `statusCompleted`/`statusFailed`) — the
- * vendor's own facts, memory-only in the ctx that owns the session. The App adds only the
- * N-ctx correction arm at merge time ({@link mergeRuntimeFacts},
+ * vendor's own facts, memory-only in the ctx that owns the session. The official fact rides
+ * a run and is masked by the running-first presentation. The App adds only the N-ctx correction arm at merge time ({@link mergeRuntimeFacts},
  * `completion-arm.ts`). `subagentRunning` (running descendant count per parent)
  * and `pendingInteractions` are INJECTED by the plugin (the pending vocabulary
  * mirrors the official `visiblePendingKind`, unknown kinds stay undefined) so

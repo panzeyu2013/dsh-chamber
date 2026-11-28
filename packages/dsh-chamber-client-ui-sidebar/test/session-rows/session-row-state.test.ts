@@ -34,10 +34,14 @@ const SECTION = [
 const HOOK = read('../../src/client/server-section-session-state.tsx')
 const TODO = read('../../src/client/SessionTodoArea.tsx')
 
-test('the marker mirrors the dot priority exactly (pending > subagents > completed > running)', () => {
+test('the marker mirrors the dot priority exactly (pending > subagents > running > completed)', () => {
   assert.deepEqual(sessionRowState({ pending: 'approval', runningSubagents: 2, completed: true, running: true }).state, 'pending:approval')
   assert.deepEqual(sessionRowState({ runningSubagents: 2, completed: true, running: true }).state, 'subagents:2')
-  assert.deepEqual(sessionRowState({ completed: true, running: true }).state, 'completed')
+  // 运行压过完成：官方未读位跨回合存在（新 turn/start 不清），运行期只遮蔽呈现。
+  const live = sessionRowState({ completed: true, running: true })
+  assert.equal(live.state, 'running')
+  assert.equal(live.completedVisible, false, 'a running row never paints the blue dot')
+  assert.equal(live.suppressedBy, 'running', 'the armed completion is masked by live activity, not lost')
   assert.deepEqual(sessionRowState({ running: true }).state, 'running')
   assert.deepEqual(sessionRowState({}).state, 'none')
   assert.deepEqual(sessionRowState(undefined).state, 'none')
@@ -70,6 +74,9 @@ test('the source names where the displayed reading came from', () => {
   assert.equal(sessionRowState({ completed: true, stale: true }).source, 'stale')
   assert.equal(sessionRowState({ pending: 'approval', stale: true }).source, 'stale')
   assert.equal(sessionRowState({ running: true, stale: true }).source, 'stale')
+  // 运行中被遮蔽的 completed 不改读数出处：这一拍呈现的是运行位（wire），不是被压掉的完成。
+  assert.equal(sessionRowState({ completed: true, running: true }).source, 'wire')
+  assert.equal(sessionRowState({ completed: true, running: true, stale: true }).source, 'stale')
 })
 
 test('P5: subagent activity is tri-state, and unknown never claims the subagent ring', () => {
@@ -136,10 +143,11 @@ test('goal-active suppression: the suppressed state never reports completed and 
   assert.equal(suppressed.completedVisible, false)
   assert.equal(suppressed.goalActive, true)
   assert.equal(suppressed.suppressedBy, 'unknown', 'active + activation unknown is the §2.2 silent window')
-  // running 是压制后的落点；不允许报 completed。
+  // running 是压制后的落点；不允许报 completed。运行优先级高于 goal 门（先落 running）。
   const running = sessionRowState({ completed: true, running: true, goal: active })
   assert.equal(running.state, 'running')
-  assert.equal(running.suppressedBy, 'unknown')
+  assert.equal(running.goalActive, true)
+  assert.equal(running.suppressedBy, 'running', 'live activity is the masking fact that wins; goalActive still rides')
   // activation 已知（armed 或 disarmed）→ 压制者标注为 goal。
   assert.equal(sessionRowState({ completed: true, goal: { ...active, activation: 'armed' } }).suppressedBy, 'goal')
   assert.equal(sessionRowState({ completed: true, goal: { ...active, activation: 'disarmed' } }).suppressedBy, 'goal')

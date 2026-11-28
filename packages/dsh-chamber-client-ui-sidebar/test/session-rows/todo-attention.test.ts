@@ -1,6 +1,6 @@
 /**
  * deriveTodoAttention tests (sidebar todo area) — node:test. The derivation mirrors the row-level
- * state indicators exactly (pending > runningSubagents > completed > running), gates per-kind on
+ * state indicators exactly (pending > runningSubagents > running > completed), gates per-kind on
  * the filters, excludes the session being read (viewing source only), and orders waiting entries
  * before completed ones while preserving the projection scan order.
  */
@@ -79,14 +79,18 @@ test('completed-but-unread rides the merged dot state (vendor/App union) and its
   // No merged completed (no official bit, no correction arm) → no entry.
   const idle = server('r1', [workspace('w', [session('s1')])], { sessions: { s1: {} } })
   assert.deepEqual(run([idle]), [])
-  // wire running true alone is NOT a suppress: completed outranks the ring
-  // in the row indicators (sessionStateDot order pending > subagents >
-  // completed > running) — the vendor-completed/wire-running channel-skew
-  // window must not be under-claimed.
+  // a running row never claims the completed entry: the pinned Host keeps the
+  // unread bit across a new turn (`turn/start` does not advance readTurn), so the
+  // row presents its running ring (sessionStateDot order pending > subagents >
+  // running > completed) and the strip goes silent in the same beat.
   const runningRow = server('r1', [workspace('w', [session('s1', { running: true })])], { sessions: { s1: { running: true, completed: true } } })
-  const runningEntries = run([runningRow])
-  assert.equal(runningEntries.length, 1)
-  assert.equal(runningEntries[0]?.kind, 'completed')
+  assert.deepEqual(run([runningRow]), [])
+  // …the same bit comes back the moment the row is idle again (masked, not cleared).
+  const idleAgain = server('r1', [workspace('w', [session('s1')])], { sessions: { s1: { running: false, completed: true } } })
+  assert.equal(run([idleAgain])[0]?.kind, 'completed')
+  // facts-only（无壳）来源同规：合并事实行没有 running，行尾环取聚合位——条带读同一位。
+  const factsOnly = server('gw', [workspace('w', [session('s1', { running: true })])], { sessions: { s1: { completed: true } } })
+  assert.deepEqual(run([factsOnly]), [], 'a running projection row keeps the strip silent even without a channel bit')
   // …a live background-subagent count does suppress the completed dot
   // (official Rows priority pending > runningSubagents > completed).
   const withSubagents = server('r1', [workspace('w', [session('s1')])], { sessions: { s1: { completed: true, runningSubagents: 2 } } })
