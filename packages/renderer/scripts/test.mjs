@@ -190,6 +190,12 @@ export const GROUPS = {
     'test/session-state/notification-ledger.test.ts',
     // SSH/dsh 远端的无壳观察者（$events + 每边沿一次 session/follow）。
     'test/session-state/source-mux-facts.test.ts',
+    // 前台相位门：mux 30s 基线在隐藏/遮挡期只留 5 分钟兜底，恢复边沿补偿一轮。
+    'test/session-state/mux-phase-gate.test.ts',
+    // 发布门机械半边：本批 vendor 候选必须保持 ADMISSION PENDING（按 reason 判定）。
+    'test/session-state/vendor-admission-pending.test.ts',
+    // 同源热开的 openIntent 合并（C3）：热壳跳过 arm/release，冷/跨源保留。
+    'test/session-state/open-session-hot-path.test.ts',
     // 事实权威门（design 19 §3.5）：producer 在位时观察者 degraded 不得投影为来源能力。
     'test/session-state/facts-authority.test.ts',
     // 页面级会话恢复：整页 reload 后的会话流健康座位与恢复入口（我方可靠性轮）。
@@ -277,6 +283,8 @@ export const GROUPS = {
     // 错误文案助手的敌意值边界。
     'test/frame-chrome/status-error-text.test.ts',
     'test/frame-chrome/theme-fallback.test.ts',
+    // 前台相位门 → DOM 投影：遮挡/隐藏期暂停纯 CSS 动画（design 14 §D1）。
+    'test/frame-chrome/phase-attribute.test.ts',
     'test/frame-chrome/frame-locale.test.ts',
     'test/frame-chrome/page-language-hook.test.ts',
     // 桌面宿主路径面的范围门控：文档根 data-chamber-painted-source 的写/读与 App 接线。

@@ -10,7 +10,8 @@
  * +「还有 N 项」toggle，展开侧 BOUNDED（.todoRows 内部滚动）不挤压列表。
  * Accepted risk: mount 移动布局一次，在途按压可能多打开一个有效 session。
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { usePaintedExternalStore } from './sidebar-painted.ts'
 import clsx from 'clsx'
 import {
   IconChecklistOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, Tooltip,
@@ -45,7 +46,8 @@ export function SessionTodoArea({
   t: TodoTranslate
 }) {
   // chamber-global sessionTodo 设置的只读镜像；未注水 = 默认全开。
-  const prefs = useSyncExternalStore(subscribeTodoPrefs, getTodoPrefs, getTodoPrefs)
+  // 隐藏壳冻结设置镜像：页面级设置发布不重渲后台待办区。
+  const prefs = usePaintedExternalStore(subscribeTodoPrefs, getTodoPrefs)
 
   const entries = useMemo(() => {
     if (!prefs.enabled) return []

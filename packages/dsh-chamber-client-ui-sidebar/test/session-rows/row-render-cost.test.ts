@@ -117,3 +117,80 @@ test('empty query and empty rowErrors short-circuit at the call site', () => {
   assert.match(MODEL, /export function projectionHasSession\(/)
   assert.match(SECTION, /!projectionHasSession\(server, failure\.sessionId\)/)
 })
+test('the sidebar projection freezes behind the page-level painted source (read-through snapshot)', () => {
+  // N-ctx 放大器：投影是页面级的，一次 publish 通知每个常驻壳；只有屏上（painted）壳的侧栏
+  // 需要立刻渲染。闸 = paintedSnapshot 的 read-through：可见读实时、隐藏保持最后可见值，
+  // reveal 同一次 render 读到实时值（无 deferred flush、无额外 render）。
+  const PROJ = read('../../src/client/sidebar-root-projection.ts')
+  const STORE = read('../../../../packages/dsh-chamber-client-core/src/painted-source.ts')
+  const APP = read('../../../../packages/renderer/src/App.tsx')
+  assert.match(STORE, /export function setPaintedSource\(/)
+  assert.match(STORE, /export function getPaintedSource\(/)
+  assert.match(STORE, /export function subscribePaintedSource\(/)
+  assert.match(PROJ, /export function useSidebarProjection\(chamberInstanceId\?: string\)/)
+  // 谓词必须三条 fail-open（本壳 id 未知 / 页面事实未发布 / 本壳就是 painted）。
+  assert.match(PROJ, /const isHidden = useCallback\(\(\): boolean => \{/)
+  assert.match(PROJ, /if \(chamberInstanceId === undefined \|\| chamberInstanceId === ''\) return false/)
+  assert.match(PROJ, /const visible = getPaintedSource\(\)/)
+  assert.match(PROJ, /return visible !== undefined && visible !== chamberInstanceId/)
+  // read-through 快照：没有 deferred ref、没有 servers store 的额外 setState。
+  assert.match(PROJ, /paintedSnapshot\(painted, lastVisibleServersRef, \(\) => chamberBridge\.getServers\(\)\)/,
+    'the projection snapshot must be the painted-gated read-through value')
+  assert.doesNotMatch(PROJ, /deferredRef/, 'no deferred snapshot may exist (single render on reveal)')
+  assert.doesNotMatch(PROJ, /serversStore\.set/, 'the projection must not schedule a second render on reveal')
+  assert.doesNotMatch(PROJ, /const \[serversStore\]/, 'the frozen store is replaced by the snapshot rule')
+  assert.match(ROOT, /useSidebarProjection\(chamberInstanceId\)/, 'the shell must hand its own instance id to the gate')
+  assert.match(APP, /useLayoutEffect\(\(\) => \{ setPaintedSource\(paintedView\) \}, \[paintedView\]\)/,
+    'the painted fact must be published before paint on a reveal commit')
+  // git flags 与 viewPrefs 的共享订阅走同一道闸：隐藏壳冻结快照，reveal 时补一次。
+  const SIDEBAR_PAINTED = stripComments(read('../../src/client/sidebar-painted.ts'))
+  assert.match(SIDEBAR_PAINTED, /export const HIDDEN_GIT_FLAGS_VERSION = -1/)
+  assert.match(PROJ, /painted \? getWorkspaceGitFlagsVersion\(\) : HIDDEN_GIT_FLAGS_VERSION/,
+    'a hidden shell must report a frozen git-flags version')
+  assert.match(PROJ, /const pendingViewPrefsRef = useRef<ChamberSidebarViewPrefs \| null>\(null\)/)
+  assert.match(PROJ, /setViewPrefs\(prev => \(prev === pending \? prev : pending\)\)/,
+    'the deferred view prefs must land in a layout effect before paint')
+})
+test('every page-level store the sidebar reads also rides the painted gate', () => {
+  // C1b 扩面：投影之外，section/header 仍直接订阅页面级 store（git flags / search / panel
+  // axis / todo prefs / reading seat）。它们必须经 sidebar-painted.ts 的同一道闸，否则隐藏壳
+  // 仍会随每次布局发布/搜索击键重渲（design 06 §2.5 的「同闸覆盖」）。
+  const PAINTED = read('../../src/client/sidebar-painted.ts')
+  assert.match(PAINTED, /export const SidebarPaintedContext = createContext\(true\)/)
+  assert.match(PAINTED, /export function useSidebarPainted\(\): boolean/)
+  assert.match(PAINTED, /export function usePaintedExternalStore<T>/)
+  assert.match(PAINTED, /export const HIDDEN_GIT_FLAGS_VERSION = -1/)
+  const SECTION = stripComments(read('../../src/client/ServerSection.tsx'))
+  assert.match(SECTION, /usePaintedExternalStore\(subscribeSearch, getSearchStates\)/,
+    'the section search snapshot must defer behind the painted gate')
+  assert.match(SECTION, /painted \? getWorkspaceGitFlagsVersion\(\) : HIDDEN_GIT_FLAGS_VERSION/,
+    'the section git-flags version must freeze while hidden')
+  const MENUS = stripComments(read('../../src/client/sidebar-root-menus.ts'))
+  assert.match(MENUS, /usePaintedExternalStore\(subscribeSearch, getSearchStates\)/)
+  const HEADER = stripComments(read('../../src/client/ServerSectionHeader.tsx'))
+  assert.match(HEADER, /usePaintedExternalStore\(subscribePanelAxes/)
+  const TODO = stripComments(read('../../src/client/SessionTodoArea.tsx'))
+  assert.match(TODO, /usePaintedExternalStore\(subscribeTodoPrefs, getTodoPrefs\)/)
+  const READING = stripComments(read('../../src/client/use-reading-seat.ts'))
+  assert.match(READING, /usePaintedExternalStore\(subscribeReadingSeats/)
+  const ROOT = stripComments(read('../../src/client/SidebarRoot.tsx'))
+  assert.match(ROOT, /<SidebarPaintedContext\.Provider value=\{painted\}>/,
+    'SidebarRoot must provide the painted fact around the list')
+})
+import { paintedSnapshot } from '../../src/client/painted-snapshot.ts'
+
+test('paintedSnapshot: hidden keeps the last visible value, reveal returns the live one (behaviour)', () => {
+  // 纯函数行为测（无 DOM/React）：隐藏期 publish 保持快照身份（不重渲）；reveal 的同一次读取
+  // 返回实时值（因此不再需要 deferred flush 的第二次 render）。
+  let live = ['a']
+  const last: { current: string[] | undefined } = { current: undefined }
+  assert.deepEqual(paintedSnapshot(true, last, () => live), ['a'], 'first visible read stores the live value')
+  live = ['b']
+  assert.deepEqual(paintedSnapshot(true, last, () => live), ['b'], 'visible reads are live')
+  live = ['c']
+  const frozenA = paintedSnapshot(false, last, () => live)
+  const frozenB = paintedSnapshot(false, last, () => live)
+  assert.equal(frozenA, frozenB, 'hidden reads are identity-stable (no re-render)')
+  assert.deepEqual(frozenA, ['b'], 'hidden keeps the last visible value')
+  assert.deepEqual(paintedSnapshot(true, last, () => live), ['c'], 'reveal reads the live value in the same call')
+})

@@ -56,6 +56,16 @@ const GROUPS = {
   'fork-titles': [
     'test/fork-titles.test.ts',
   ],
+  // painted-source: the page-level "on-screen source" fact the hidden-shell sidebar
+  // freeze reads (N-ctx render amplifier, design 06 §2.5).
+  'painted-source': [
+    'test/painted-source.test.ts',
+  ],
+  // page-schedule: the devtools heartbeat A/B switch (raf/timer/off) — measurement only;
+  // the shipped page never sets the globals, so the default stays the rAF evidence source.
+  'page-schedule': [
+    'test/page-schedule-tick-mode.test.ts',
+  ],
 }
 
 runTestManifest({

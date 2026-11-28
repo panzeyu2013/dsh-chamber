@@ -1,6 +1,7 @@
 /** Blank-row GHOST 本地过期时钟（design 06 §2.2）：纯 helper 的重臂/旧 timer 迟到/到期三态，
  *  hook 三条真实回归的接线锁（unmount 清理、blank-current 门、timer 自剪），以及到期能
- *  重渲染行的最小契约——tick 进 ctxValue（对象 + 依赖数组）而行的门读同一 source-scoped 槽。
+ *  重渲染行的最小契约——tick 走**独立的** SidebarGhostTickContext（不进主 ctxValue，否则
+ *  每个消费主 ctx 的行组件都会随到期重渲染）而行的门读同一 source-scoped 槽。
  *
  *  本包测试跑在 plain node 下（无 DOM/React 渲染环境），hook 无法真渲染；hook 级回归用
  *  「精确函数体文本锁」：从唯一锚点按花括号配对截出目标函数/回调/effect 的函数体再匹配。
@@ -97,16 +98,22 @@ test('the expiry timer expires the slot AND bumps the tick', () => {
   assert.doesNotMatch(HOOK, /ghostExpiry\.current\.delete\(/u, 'the hook must expire through the pure helper')
 })
 
-test('the shell publishes the tick through the ctxValue object and its dependency array', () => {
-  // 行在 memo(ServerSection) + 稳定 ctxValue 之后：ghostExpiry 是稳定 ref，只有 ctxValue
-  // 身份变化才会让消费方重算到期门。tick 漏出值对象 = 消费者看不到版本；漏出 deps = 端旧值。
+test('the tick rides a dedicated context so only the row lists re-render', () => {
+  // 回归：把 tick 塞回主 ctxValue 会让每个消费主 ctx 的行组件（SessionRow）随到期一起
+  // 重渲染；ghostExpiry 是稳定 ref，行表只需一个版本号。独立 context 让重渲染止于行表。
   const block = /const ctxValue: SidebarSectionContextValue = useMemo\(\(\) => \(\{([\s\S]*?)\}\), \[([\s\S]*?)\]\)/u.exec(ROOT)
   assert.ok(block !== null, 'the memoized ctxValue block must exist')
-  assert.match(block[1], /^\s*ghostTick,$/mu, 'the tick must be a ctxValue field')
+  assert.doesNotMatch(block[1], /ghostTick/u, 'the tick must NOT be a ctxValue field')
   const deps = block[2].split(',').map(part => part.trim())
-  assert.ok(deps.includes('ghostTick'), 'the tick must be a ctxValue memo dependency')
-  // 类型面是同一契约的编译期孪生（值对象漏字段时 tsc 会红，这条锁运行期也可见）。
-  assert.match(CONTEXT, /ghostTick: number/u, 'the context value type must declare the tick')
+  assert.ok(!deps.includes('ghostTick'), 'the tick must NOT be a ctxValue memo dependency')
+  assert.match(CONTEXT, /export const SidebarGhostTickContext = createContext\(0\)/u,
+    'the narrow tick context must exist')
+  assert.match(CONTEXT, /export function useSidebarGhostTick\(\): number/u,
+    'the narrow tick hook must exist')
+  assert.match(ROOT, /<SidebarGhostTickContext\.Provider value=\{ghostTick\}>/u,
+    'the shell must provide the narrow tick above the sections')
+  assert.match(ROWS, /useSidebarGhostTick\(\)/u,
+    'the row list must subscribe to the narrow tick')
 })
 
 test('unmount clears every armed expiry timer', () => {

@@ -1164,6 +1164,119 @@ export const VENDOR_PATCHES = Object.freeze([
     ]),
   }),
 
+
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
+      'packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
+    ]),
+    noRetireForm: 'no stable upstream text shape: the fix is upstream computing the running reasoning summary incrementally or memoizing it (a memo, a cached selector or a reducer all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
+    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Static symptom: while a reasoning block streams, ReasoningRow recomputes its collapsed summary by scanning the WHOLE reasoning text (latestCompletedParagraphFirstLine) on every render; React re-renders this row on every streamed delta (3x rAF flush), so one long reasoning accumulates O(n^2) scan work. This edit gates the running summary to at most one scan per 120ms (the settled row still takes the exact first line). Accepted trade-off: during streaming the preview can lag up to 120ms and repeats the previous value inside the gate window; no upstream behaviour changes once the row settles. A/B protocol (before release): rebuild, verify-batch.sh typing segment + probe.js framesOver32/renderCounters on the same machine, record renderer+GPU CPU deltas here.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "import { memo, useMemo } from 'react'",
+        replace: "import { memo, useMemo, useRef } from 'react'",
+      }),
+      Object.freeze({
+        expect: '  const summaryText = running ? latestCompletedParagraphFirstLine(text) : firstLine(text)',
+        replace: '  // chamber patch: the running summary scans the WHOLE reasoning text; under streaming\n'
+          + '  // that is O(n) per delta (O(n^2) cumulative over one long reasoning). A 120ms\n'
+          + '  // trailing gate keeps the preview visually live (~8 updates/s) and cuts the scans\n'
+          + '  // by an order of magnitude; a settled row still takes the exact first line.\n'
+          + '  const summaryGate = useRef<{ text: string; at: number; value: string }>({ text: \'\', at: 0, value: \'\' })\n'
+          + '  const summaryText = (() => {\n'
+          + '    if (!running) return firstLine(text)\n'
+          + '    const gate = summaryGate.current\n'
+          + '    if (gate.text === text) return gate.value\n'
+          + '    const now = Date.now()\n'
+          + '    if (gate.at !== 0 && now - gate.at < 120) return gate.value\n'
+          + '    const value = latestCompletedParagraphFirstLine(text)\n'
+          + '    summaryGate.current = { text, at: now, value }\n'
+          + '    return value\n'
+          + '  })()',
+      }),
+      Object.freeze({
+        expect: '/**\n * Render one assistant reasoning block collapsed until the reader opens it.',
+        replace: '/* chamber patch marker (verify-vendor-patch-applied.mjs): the streaming summary\n'
+          + ' * gate is at most one whole-text scan per 120ms. */\n'
+          + ';(globalThis as { __dshChamberReasoningSummaryGateMs?: number }).__dshChamberReasoningSummaryGateMs = 120\n'
+          + '\n'
+          + '/**\n * Render one assistant reasoning block collapsed until the reader opens it.',
+      }),
+    ]),
+  }),
+
+
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
+      'packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx',
+    ]),
+    noRetireForm: 'no stable upstream text shape: the fix is upstream narrowing its own input subscription (a selector split, a memoized slot element, or moving the dock into a child component all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
+    reason: 'SECOND ADMITTED CLASS (measured render cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Static symptom: ConversationContent subscribes to the WHOLE input state (const inputState = useInput(s => s)) to build the conversation.input.dock zone, so every keystroke re-renders the transcript parent and re-creates the conversation.session slot element tree; the transcript subtree reconciliation is O(visible entries) per key even when the dock is the only consumer that changed. This edit memoizes the Views slot element on its own (stable) component identity, so the per-key render stops at the memoized element while the dock keeps receiving the live input state. Accepted trade-off: none visible - the slot element identity is internal; a session change still remounts the transcript through the official scoped-slots generation. A/B protocol (before release): rebuild, probe.js renderCounters (ConversationContent/ChatView per key) + framesOver32 while typing, same machine; record renderer CPU delta here.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "import { useCallback, useEffect, useRef, useState } from 'react'",
+        replace: "import { useCallback, useEffect, useMemo, useRef, useState } from 'react'",
+      }),
+      Object.freeze({
+        expect: "  const Views = useFactorySlot('views', ConversationSessionView)\n  const WidthControls = useFactorySlot('widthControls', NoConversationWidthControls)",
+        replace: "  const Views = useFactorySlot('views', ConversationSessionView)\n  const WidthControls = useFactorySlot('widthControls', NoConversationWidthControls)\n  // chamber patch: the input subscription below serves the dock zone only; memoizing the\n  // transcript slot element keeps the per-keystroke render out of the transcript subtree\n  // (the official scoped-slots generation still remounts it on a session change).\n  const views = useMemo(() => <Views />, [Views])",
+      }),
+      Object.freeze({
+        expect: "            {sessionId === undefined ? null : <Views />}",
+        replace: "            {sessionId === undefined ? null : views}",
+      }),
+      Object.freeze({
+        expect: "function ConversationSessionView({ renderSlot }: ConversationViewsProps) {",
+        replace: "/* chamber patch marker (verify-vendor-patch-applied.mjs): the transcript slot element is\n * memoized off the per-keystroke input subscription. */\n;(globalThis as { __dshChamberConversationViewsMemo?: number }).__dshChamberConversationViewsMemo = 1\n\nfunction ConversationSessionView({ renderSlot }: ConversationViewsProps) {",
+      }),
+    ]),
+  }),
+
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+      'packages/client/ui-primitives/src/markdown/MarkdownText.tsx',
+    ]),
+    noRetireForm: 'no stable upstream text shape: the fix is upstream caching its own settled parse (a module cache, a memoized parse layer or a retained-document cache all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    vendorFile: 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Static symptom: every settled MarkdownText mount re-parses its full source with parseGfmWithMath (micromark + math extensions) even when the identical text was parsed a moment earlier; switching sessions remounts the official scoped-slots generation, so the visible window of a long transcript re-parses the same messages on every switch back. This edit keeps a bounded LRU (128 entries / 1M source chars) of settled parse trees keyed by source text - the parse is pure and the render step only reads the tree, so a remount reuses the tree and skips parse+alloc. Accepted trade-off: up to ~1M chars of retained mdast trees stay in page memory (bounded by count and chars, evicted LRU); rendered elements/KaTeX are still rebuilt per mount (a cross-mount element cache would bake in per-session vocab resolvers and is deliberately not done). A/B protocol (before release): rebuild, probe.js framesOver32 + page CPU while switching to the same long session twice, same machine; record the second-switch delta here. Upstream fix = cache the settled parse itself (retireCheck shape: an upstream parse cache keyed by text).',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "/** One settled full render: parse with math, resolve references, append the footnote section. */",
+        replace: "/* chamber patch marker (verify-vendor-patch-applied.mjs): settled parse trees are cached. */\n;(globalThis as { __dshChamberSettledParseCache?: number }).__dshChamberSettledParseCache = 128\n\n/**\n * chamber patch: bounded LRU over settled parse trees (key = exact source text). The\n * parse is pure and render only reads the tree, so a remount (session switch back)\n * reuses the tree instead of re-running micromark over the whole message.\n * Bounds: entries and total source chars; render elements are NOT cached.\n */\nconst SETTLED_PARSE_CACHE_MAX_ENTRIES = 128\nconst SETTLED_PARSE_CACHE_MAX_CHARS = 1_000_000\nconst settledParseCache = new Map<string, ReturnType<typeof parseGfmWithMath>>()\nlet settledParseChars = 0\nfunction parseSettledMemoized(text: string): ReturnType<typeof parseGfmWithMath> {\n  const hit = settledParseCache.get(text)\n  if (hit !== undefined) {\n    settledParseCache.delete(text)\n    settledParseCache.set(text, hit)\n    return hit\n  }\n  const parsed = parseGfmWithMath(text)\n  settledParseCache.set(text, parsed)\n  settledParseChars += text.length\n  while (settledParseCache.size > SETTLED_PARSE_CACHE_MAX_ENTRIES\n    || (settledParseChars > SETTLED_PARSE_CACHE_MAX_CHARS && settledParseCache.size > 1)) {\n    const oldest = settledParseCache.keys().next().value\n    if (oldest === undefined) break\n    settledParseCache.delete(oldest)\n    settledParseChars -= oldest.length\n  }\n  return parsed\n}\n\n/** One settled full render: parse with math, resolve references, append the footnote section. */",
+      }),
+      Object.freeze({
+        expect: "  const root = parseGfmWithMath(text)",
+        replace: "  const root = parseSettledMemoized(text)",
+      }),
+    ]),
+  }),
+
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-shortcuts/src/client/dom.ts',
+      'packages/client/shortcuts/src/client/dom.ts',
+    ]),
+    noRetireForm: 'no stable upstream text shape: the fix is upstream invalidating its own modal cache only on records that can change the modal set (a selector-aware predicate or a targeted observer), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    vendorFile: 'dsh-client-shortcuts/src/client/dom.ts',
+    reason: 'SECOND ADMITTED CLASS (measured main-thread cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Measured symptom: changedModals cleared the cached dialog NodeList on EVERY mutation record, and a streaming conversation mutates the DOM continuously, so each keydown re-ran document.querySelectorAll(modalSelector) over the whole page (injected probe: 1.45-1.78ms per key with 5 shells, 20-request/200-keystroke fan-out). This edit keeps the invalidate-and-reset edge but fires it only when a record can actually change the modal set: an attribute record (data-menu-popup, or an old role of dialog/menu/aria-modal=true), or a subtree that matches/contains the modal selector. Accepted trade-off: a record that mutates only the node TEXT of a non-modal subtree no longer resets the fixed-input sequence state - the modal set itself cannot change in that case, which is what the cache is for; a style-only change that toggles visibility of the modal root is covered by the role/aria-modal attributes upstream sets when a layer opens/closes. A/B protocol (before release): probe.js qsaCalls/keystroke while typing in a streaming session, same machine; record renderer CPU delta here.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "  const changedModals = (records: MutationRecord[]): void => {\n    if (records.length > 0) dialogs = undefined\n    if (records.some(record => record.type === 'attributes'\n      ? record.attributeName === 'data-menu-popup' || record.oldValue === 'dialog' || record.oldValue === 'true' || containsModal(record.target)\n      : [...record.addedNodes, ...record.removedNodes].some(containsModal))) reset()\n  }",
+        replace: "  const changedModals = (records: MutationRecord[]): void => {\n    // chamber patch: only a record that can change the modal set invalidates the cache.\n    // Upstream cleared it on EVERY mutation, re-running the full-document modal query\n    // per keystroke while a streaming conversation keeps the DOM dirty.\n    const modalChanged = records.some(record => record.type === 'attributes'\n      ? record.attributeName === 'data-menu-popup' || record.oldValue === 'dialog' || record.oldValue === 'true' || record.oldValue === 'menu' || containsModal(record.target)\n      : [...record.addedNodes, ...record.removedNodes].some(containsModal))\n    if (!modalChanged) return\n    dialogs = undefined\n    reset()\n  }",
+      }),
+      Object.freeze({
+        expect: "/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.",
+        replace: "/** chamber patch marker (verify-vendor-patch-applied.mjs): the modal cache is invalidated\n * only by records that can change the modal set (upstream cleared it on every mutation). */\n;(globalThis as { __dshChamberShortcutModalCache?: number }).__dshChamberShortcutModalCache = 1\n" + "/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.",
+      }),
+    ]),
+  }),
+
+
 ])
 
 /** Normalize a module id: drop vite query/hash and force POSIX separators. */

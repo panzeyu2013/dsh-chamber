@@ -25,6 +25,7 @@ paint/resource，buffered），boot/eval 每个 run 还执行 `Page.reload`（sw
 | `switch-frame-probe.mjs` | 切源帧判据采集：注入 `perf-marks` 标记 → 采样帧 → 用 `switchFrameVerdict` 判「无可见视图帧 / 平色 #fff 帧 / 主题不匹配进度面」三形态白帧（Leg A rAF + Leg B 屏幕录制 `--screencast`） |
 | `collect-boot.mjs` | **启动账采集（现行 Swift 腿）**：`[perf] boot` 的壳侧 6 锚点（`logConfigured`/`webViewReady`/`sidecarSpawned`/`sidecarReady`/`controlPlaneReady`/`firstFrame`）+ `[perf] sidecar` 的 7 分段标记与 `pageReady`（renderer handshake）。**`firstFrame` = document commit（窗口呈现），`pageReady` = 页面可用**，两者分开汇报。按每次重启的字节偏移切片（轮转安全），p50/p95 用 nearest-rank。会重启 app：必须 `--yes`；退出先等进程真正退出（最多 15s，优雅清理最坏 ~7s），再 SIGTERM，SIGKILL 另需 `--force-quit`；`--self-test` 跑解析/轮转/分位自检 |
 | `budget-check.mjs` | **分档预算验收判据**（plan 决定 9）：读入基线 A 与候选 B 两份采集 JSON，对「每壳 DOM + p95 帧时 + 长任务 + 堆 + 档位一致性」逐项给上限与判决，超限 exit 1；`--warn-only` 只看不拦，`--self-test` 跑内置 6 例 |
+| `render-interaction-probe.js` | **交互渲染计数探针（现行 Swift 腿）**：页面控制台粘贴，`__perfProbe.arm("switch" | "typing", ms)` 自动 report（qSA/每键存储写/帧分布/ghost 到期/渲染计数）；判据见 [渲染/功耗性能验收](../../docs/checklists/acceptance/render-perf-acceptance.md)。 |
 | `data/*.json` | 各轮测量落盘（基线/中间态/after），`gitignore` 白名单入库供前后对照 |
 
 ## 前置条件

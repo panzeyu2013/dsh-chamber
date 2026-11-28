@@ -29,6 +29,8 @@ export interface VisibilityCompensationInputs {
   probeManagedRuntimeRef: { current: () => Promise<unknown> }
   drainPrewarmRef: { current: () => void }
   reclaimHiddenViewsRef: { current: () => void }
+  /** 相位恢复时补一轮事实/mux 对账（use-session-facts-lifecycle 注册；它不自建相位边沿）。 */
+  reconcileFactsRef: { current: () => void }
 }
 
 export function useVisibilityCompensation(inputs: VisibilityCompensationInputs): void {
@@ -53,6 +55,7 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
       if (now - lastCompensationAt < COMPENSATION_DEDUPE_MS) return
       lastCompensationAt = now
       runStalenessWatchdogRef.current()
+      reconcileFactsRef.current()
       void refreshConnectionsRef.current()
       void refreshRemotesRef.current()
       // 托管 dsh 状态**先刷新完再** drain：隐藏期探针被跳过，并行 drain 会读到旧 managedRuntime

@@ -31,7 +31,7 @@ import { ServerSectionRenameForm } from './server-section-controls.tsx'
 import { ROW_CARD_OPEN_DELAY_MS, dragOverState, rowHalf } from './server-section-model.ts'
 import { useTitleMarquee } from './session-title-marquee.ts'
 import { useServerSectionSessionState } from './server-section-session-state.tsx'
-import { useSidebarSection } from './sidebar-context.ts'
+import { useSidebarGhostTick, useSidebarSection } from './sidebar-context.ts'
 import { ghostSlotKey } from './ghost-expiry.ts'
 import { useReadingReady } from './use-reading-seat.ts'
 import cc from './sidebar-chamber.module.css'
@@ -559,6 +559,8 @@ export function ServerSectionSessionRows({
   dragAccountKey, dragPlacementId, dragCheckoutPath,
 }: ServerSectionSessionRowsProps) {
   const { rowErrors, menuOpen, renaming, ghostExpiry } = useSidebarSection()
+  // 订阅 ghost 到期版本（独立 context）：到期只重算本行表，不会换主 ctxValue、不会重渲行组件。
+  useSidebarGhostTick()
   const ghostSlot = (sessionId: string): string => ghostSlotKey(server.id, sessionId)
   // 空账本不查表：绝大多数渲染没有任何行失败（提到 map 外：一次，而不是每行一次）。
   const hasRowErrors = Object.keys(rowErrors).length > 0

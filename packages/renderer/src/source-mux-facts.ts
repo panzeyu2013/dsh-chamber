@@ -33,6 +33,7 @@
  * 同一套完成判定）。
  */
 import { hadSchedulingGap, isRecord, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import { shouldRunBackgroundPhase } from './background-phase.ts'
 import { HttpBudgetUnscheduledError, acquireHttpBudget, httpBudgetLaneFor, httpBudgetLeaseFor } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import type {
   SessionFactsCompletedAtSource, SessionFactsRow, SessionFactsSnapshot, SessionFactsTurnEnd,
@@ -116,6 +117,12 @@ export function baselineResampleDelayMs(streak: number, minMs: number, maxMs: nu
   return Math.min(minMs * 2 ** streak, maxMs)
 }
 export const DEFAULT_RECONCILE_INTERVAL_MS = 30_000
+/**
+ * 隐藏/遮挡期的兜底对账节拍：前台相位门（design 14 §D1）挡掉 30s 基线后，不能完全停表
+ * （丢失可见边沿时仍要自愈），拉长到 5 分钟。恢复可见由 use-visibility-compensation 的
+ * 相位边沿由 use-visibility-compensation 单 owner 触发，对每个观察者立即 reconcile() 补偿。
+ */
+const DEFAULT_HIDDEN_RECONCILE_MS = 300_000
 /** Failed unary baselines get a bounded quick retry; the periodic reconcile remains the backstop. */
 export const DEFAULT_BASELINE_FAILURE_RETRY_MIN_MS = 500
 export const DEFAULT_BASELINE_FAILURE_RETRY_MAX_MS = 5_000
@@ -1199,12 +1206,19 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
   function armReconcile(): void {
     clearReconcile()
     const atGeneration = generation
+    // 前台相位门（design 14 §D1）：隐藏/遮挡期不推进每源 30s 基线（SSH/远端唤醒的主要
+    // 常态来源之一），只留 5 分钟自愈兜底；恢复边沿由可见性补偿立即 reconcile()。
+    const deferred = typeof document !== 'undefined' && !shouldRunBackgroundPhase(document.visibilityState)
     reconcileTimer = setTimeout(() => {
       reconcileTimer = null
       if (stopped || generation !== atGeneration) return
+      if (typeof document !== 'undefined' && !shouldRunBackgroundPhase(document.visibilityState)) {
+        armReconcile()
+        return
+      }
       runBaseline()
       armReconcile()
-    }, reconcileIntervalMs)
+    }, deferred ? DEFAULT_HIDDEN_RECONCILE_MS : reconcileIntervalMs)
   }
 
   function nextRunVersion(sessionId: string): number {
@@ -1996,7 +2010,11 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       connect()
     },
     reconcile(): void {
-      if (!stopped) runBaseline()
+      if (stopped) return
+      // 相位恢复时把兜底节拍也拉回 30s：只补一轮 baseline 不够——隐藏期武装的 5 分钟
+      // 自愈 timer 仍在途，不重臂会让恢复后最长再等 5 分钟才回到常态对账。
+      armReconcile()
+      runBaseline()
     },
     stop(): void {
       // 退役前的最后一次发布（唯一出口）：观察者停掉后**不再有任何载体刷新**，而

@@ -4,6 +4,7 @@ import App from './App.tsx'
 import { frameText, readDocumentLocale } from './locales.ts'
 import { installPageLanguageOwner } from './page-language.ts'
 import { installSvgResourceScope } from '@dsh-chamber/dsh-chamber-client-core/svg-resource-scope'
+import { installPhaseAttribute } from './phase-attribute.ts'
 import { installRootTakeoverWatch } from './root-takeover-watch.ts'
 import { installPageChannelEventSourceAudit, startPageScheduleProbe } from '@dsh-chamber/dsh-chamber-client-core'
 import { recordIncident } from './incident.ts'
@@ -48,6 +49,14 @@ installPageLanguageOwner()
 // alpha.3 loads that row with its overlay gated off by the build-time vendor patch;
 // this is the page-level net for the explicit recovery mode and any future
 // carrier-gated family — report the episode and release the hold.
+// 前台相位门 → DOM 投影（design 14 §D1）：窗口隐藏/完全遮挡时给 <html> 挂
+// data-chamber-phase="background"，renderer/styles.css 用一条规则暂停全部 CSS 动画
+// （WebKit 遮挡时不停动画时间线，只有 rAF 被节流）。锚定赋值同 SVG/schedule 行——esbuild
+// 保留点号属性名；产物门当前只覆盖 SVG scoper，本行入口调用由 phase-attribute.test.ts 锁住。
+;(globalThis as unknown as { __chamberPhaseAttributeInstalled?: unknown }).__chamberPhaseAttributeInstalled =
+  installPhaseAttribute(document)
+
+
 installRootTakeoverWatch({
   report: facts => {
     console.error(`[shell] page root taken over: #root opacity=${facts.opacity} inert=${facts.inert} `
