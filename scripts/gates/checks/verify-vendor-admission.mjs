@@ -7,8 +7,9 @@
  * reach a tagged release by forgetting to re-read the checklist.
  *
  * Usage: `DSH_CHAMBER_RELEASE=1 node scripts/gates/checks/verify-vendor-admission.mjs`
- * — the release checklist runs it MANUALLY with that exact env value (it is not wired into
- * an automated step yet; `true`/`yes` stay advisory). A normal branch build is advisory-only
+ * — `release-preflight.mjs` runs it with that exact env value (check `vendor patch
+ * admission`), and the release checklist also lists the standalone command; any other
+ * value than '1' (`true`/`yes`) stays advisory. A normal branch build is advisory-only
  * and prints the candidates for visibility.
  */
 import { VENDOR_PATCHES } from '../../../packages/renderer/scripts/vendor-patches.mjs'
@@ -25,5 +26,5 @@ if (pending.length === 0) {
   process.exitCode = 1
 } else {
   console.log('vendor admission (advisory, branch build): ' + pending.length + ' ADMISSION PENDING candidate(s): ' + pending.map(patch => patch.vendorFile).join(', '))
-  console.log('the release checklist must run this with DSH_CHAMBER_RELEASE=1 and fail on any candidate.')
+  console.log('release-preflight runs this with DSH_CHAMBER_RELEASE=1 (the release checklist repeats it standalone) and fails on any candidate.')
 }

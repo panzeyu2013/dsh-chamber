@@ -470,8 +470,26 @@ function checkReleaseWorkflow() {
   ok(c, 'release workflow policy holds')
 }
 
+/** (i) vendor 补丁准入：reason 含 `ADMISSION PENDING` 的构建期补丁不得随发布构建
+ *  （design 09 §3.6）。分支构建是 advisory，这里强制 release 档：任何 pending 条目 exit 1。 */
+function checkVendorAdmission() {
+  const c = check('vendor patch admission (DSH_CHAMBER_RELEASE=1)')
+  const result = spawnSync(process.execPath, ['scripts/gates/checks/verify-vendor-admission.mjs'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, DSH_CHAMBER_RELEASE: '1' },
+    timeout: 60 * 1000,
+  })
+  if (result.error) fail(c, `verify-vendor-admission could not run: ${result.error.message}`)
+  if (result.status !== 0) {
+    fail(c, `verify-vendor-admission failed (exit ${result.status}) — an ADMISSION PENDING patch may not ride a release build`
+      + `\n${(result.stderr || result.stdout || '').trim()}`)
+  }
+  ok(c, 'no ADMISSION PENDING vendor patch in the table')
+}
+
 /**
- * (i) NOTICE：完整单测必须在**精确 release 提交**上重跑——在上一轮提交跑绿不等于本提交绿。
+ * (j) NOTICE：完整单测必须在**精确 release 提交**上重跑——在上一轮提交跑绿不等于本提交绿。
  * 命令清单不手写：从 gate-surfaces.json 派生（batteryPlan，gate-registry.mjs），
  * 新增/移除 unit test 或 typecheck 门自动进出该清单（锁在 gate-registry.test.mjs）。
  */
@@ -520,6 +538,7 @@ async function runPreflight() {
   checkGitStatus(); ran.push('git status')
   checkFrozenInstall(); ran.push('frozen install')
   checkReleaseWorkflow(); ran.push('release workflow')
+  checkVendorAdmission(); ran.push('vendor patch admission')
   printFullBatteryNotice()
   console.log(`\n✓ release preflight passed: ${ran.join(' → ')}. Gate open for the §3 full battery, then §7 commit/tag/push.`)
 }

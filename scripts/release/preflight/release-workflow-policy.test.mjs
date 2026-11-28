@@ -14,6 +14,7 @@ function jobBlock(text, name) {
 }
 
 const workflow = readFileSync(new URL('../../../.github/workflows/release.yml', import.meta.url), 'utf8')
+const preflightSource = readFileSync(new URL('./release-preflight.mjs', import.meta.url), 'utf8')
 const desktopPackage = JSON.parse(
   readFileSync(new URL('../../../packages/desktop/package.json', import.meta.url), 'utf8'))
 
@@ -1292,4 +1293,17 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the pinned macOS test step must run the gated release-configured Swift runner')
 
   console.log('release workflow policy: commit-bound, published-immutable, beta-isolated, signed, GitHub-only gateway')
+})
+
+test('the preflight forces the vendor-admission gate into release mode (no manual-only step)', () => {
+  // 机械门的承诺必须真的落在自动流程里：分支构建只给 advisory，发布预检必须以
+  // DSH_CHAMBER_RELEASE=1 运行它并在任何 pending 条目上退出 1（design 09 §3.6）。
+  assert.match(preflightSource, /env: \{ \.\.\.process\.env, DSH_CHAMBER_RELEASE: '1' \}/,
+    'the check must force the release-mode env for the gate')
+  assert.match(preflightSource, /check\('vendor patch admission \(DSH_CHAMBER_RELEASE=1\)'\)/,
+    'the check names its forced mode so a failure is diagnosable')
+  assert.match(preflightSource, /'scripts\/gates\/checks\/verify-vendor-admission\.mjs'/,
+    'the gate script is the single implementation the preflight spawns')
+  assert.match(preflightSource, /checkVendorAdmission\(\); ran\.push\('vendor patch admission'\)/,
+    'the check runs in the main preflight flow and is reported in the passed list')
 })

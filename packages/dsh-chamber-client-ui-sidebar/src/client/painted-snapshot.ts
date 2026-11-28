@@ -17,6 +17,9 @@ export interface PaintedSnapshotBox<T> { readonly value: T }
  * @returns the snapshot this shell must render.
  */
 export function paintedSnapshot<T>(painted: boolean, lastVisible: { current: PaintedSnapshotBox<T> | undefined }, read: () => T): T {
+  // Render-phase ref write, intentional: it is idempotent (same value for the same live read) and
+  // only ever moves the frozen value closer to the truth (a concurrent interrupted render merely
+  // leaves a fresher "last visible" value), so it cannot corrupt the gate.
   if (painted || lastVisible.current === undefined) lastVisible.current = { value: read() }
   return lastVisible.current.value
 }
