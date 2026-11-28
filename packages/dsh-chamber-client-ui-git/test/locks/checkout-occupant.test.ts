@@ -32,6 +32,8 @@ const REMOVAL = source('../../src/client/useCheckoutRemoval.tsx')
 const REMOVE_DIALOG = source('../../src/client/CheckoutRemoveDialog.tsx')
 const STOP_DIALOG = source('../../src/client/CheckoutArchiveStopDialog.tsx')
 const ARCHIVE_FACTS = source('../../src/client/checkout-archive-facts.ts')
+const CSS = source('../../src/client/SidebarGit.module.css')
+const LOCALES = source('../../src/locales.ts')
 
 const flat = (text: string): string => normalize(text)
 
@@ -75,6 +77,19 @@ test('the checkout row offers exactly its three actions behind the host reveal h
   assert.equal(actionHooks.length, 3, 'exactly the three actions carry the hover/keyboard reveal hook')
   assert.match(LINE, /className=\{css\.headerGit\} data-git-occupant=""/u,
     'the occupant container carries the cross-package rest-footprint hook')
+})
+
+test('the removed status capsule stays gone (the 2026-11-28 closed boundary)', () => {
+  // The merge review found the closed boundary was review-only: the post-removal locks
+  // guard the three-action form, but nothing failed if the capsule came back. The row's
+  // status face is a user-closed boundary (design 08 §3.2), so pin the absence
+  // mechanically — a re-introduction must be a reviewed user decision.
+  assert.doesNotMatch(flat(LINE), /data-git-checkout-status|checkoutStatus/u,
+    'no checkout status capsule hook/class may reappear in the row')
+  assert.doesNotMatch(CSS, /\.checkoutStatus\b/u,
+    'the capsule CSS rule is not re-created')
+  assert.doesNotMatch(LOCALES, /checkoutLockedBadge|checkoutDirtyBadge|checkoutStatusUnknownBadge/u,
+    'the dirty/locked/unknown status words stay retired')
 })
 
 test('the checkout row never renders workspace management (no create dialog, no registered removal)', () => {
