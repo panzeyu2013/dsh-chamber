@@ -10,8 +10,7 @@
  *  - the checkout branch resolves facts by PATH and precedes the source/workspace
  *    lookup (a checkout row must never render the main workspace's actions);
  *  - its actions are exactly new session / path-based removal / copy path, all
- *    behind the host's reveal hooks, and its dirty/locked/unknown status capsule
- *    is a member of that same reveal cluster (never a rest row label);
+ *    behind the host's reveal hooks;
  *  - PR3 is irreversible: the legacy unregistered block and the registered
  *    removal path are GONE, while the create dialog still only creates checkouts.
  */
@@ -73,31 +72,9 @@ test('the checkout row offers exactly its three actions behind the host reveal h
   assert.match(flat(checkoutBranch), /copyCheckoutPath\(checkout\.path\)/,
     'copy path: the row canonical path through the clipboard affordance')
   const actionHooks = checkoutBranch.match(/data-git-action=""/gu) ?? []
-  assert.ok(actionHooks.length >= 3, 'all three actions carry the hover/keyboard reveal hook')
+  assert.equal(actionHooks.length, 3, 'exactly the three actions carry the hover/keyboard reveal hook')
   assert.match(LINE, /className=\{css\.headerGit\} data-git-occupant=""/u,
     'the occupant container carries the cross-package rest-footprint hook')
-})
-
-test('the status capsule is a reveal-cluster member, before the three actions', () => {
-  const flatBranch = flat(checkoutBranch)
-  const occupantAt = flatBranch.indexOf('className={css.headerGit}')
-  const capsuleAt = flatBranch.indexOf('className={css.checkoutStatus}')
-  assert.notEqual(occupantAt, -1, 'the occupant container still renders')
-  assert.notEqual(capsuleAt, -1, 'the dirty/locked/unknown capsule still renders')
-  assert.ok(occupantAt < capsuleAt,
-    'the status word is a member of the hover/keyboard-revealed occupant container (design 08 §3.2)')
-  // The container must not close between its opening and the capsule: that is
-  // nesting, not merely "renders after the container" (the retired 0.4.4 shape).
-  assert.ok(!flatBranch.slice(occupantAt, capsuleAt).includes('</span>'),
-    'the capsule is INSIDE the occupant container body')
-  assert.match(flatBranch, /data-git-checkout-status=""/u,
-    'the capsule keeps the cross-package data hook (CSS modules hash the class)')
-  const capsuleRefAt = flatBranch.indexOf('css.checkoutStatus', occupantAt)
-  assert.ok(capsuleRefAt >= capsuleAt, 'the capsule class usage follows the container opening')
-  assert.equal(flatBranch.indexOf('css.checkoutStatus', capsuleRefAt + 1), -1,
-    'exactly one capsule declaration, and it is the one inside the container')
-  assert.ok(flatBranch.indexOf('data-git-action', capsuleAt) > capsuleAt,
-    'the status word precedes the reveal actions (the leftmost cluster member)')
 })
 
 test('the checkout row never renders workspace management (no create dialog, no registered removal)', () => {

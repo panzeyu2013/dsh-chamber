@@ -20,7 +20,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { ReactNode } from 'react'
 import {
   IconBranchOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconTrashOutlineRegular,
-  Tag, writeClipboard,
+  writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { IconCopyOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core'
@@ -210,39 +210,14 @@ export function SidebarWorkspaceGitLine({
     const checkoutName = checkoutDisplayLabel(checkout.branch, checkout.title, checkout.path)
     const checkoutLabel = t('title') + ': ' + checkoutName
     const copyLabel = checkoutCopied ? t('checkoutCopied') : t('checkoutCopyPath')
-    // Dirty/lock are OCCUPANT facts (design 06 §1.2: they are redrawn from the
-    // occupant's own snapshot and never enter an aggregate signature). PATH health
-    // (missing/invalid/not-a-repo/unknown) and the branch/HEAD label belong to the
-    // sidebar's row-state contract, so they are deliberately NOT duplicated here.
-    // Precedence: a locked checkout is the actionable state for removal.
-    const checkoutBadge = worktree === undefined || worktree.status !== 'ready'
-      ? undefined
-      : worktree.locked
-        ? t('checkoutLockedBadge')
-        : worktree.dirty === true
-          ? t('checkoutDirtyBadge')
-          : worktree.dirty === null ? t('checkoutStatusUnknownBadge') : undefined
+    // The occupant carries ONLY the three actions (design 08 §3.2): no dirty /
+    // locked / unknown status word is rendered on this row. The upstream sidebar has
+    // no worktree list (hence no such capsule); the delete button's title carries the
+    // dirty discard wording and the blocked reason (locked / unknown), and the
+    // confirmation repeats the dirty discard before removing.
     return (
       <>
         <span className={css.headerGit} data-git-occupant="" role="group" aria-label={checkoutLabel}>
-          {checkoutBadge !== undefined && (
-            // A REVEAL-CLUSTER member (design 06 §7's hover swap, design 08 §3.2):
-            // the state word is deliberately NOT a rest element. The host keeps this
-            // container `display: none` at rest and returns it on hover /
-            // `.rowActionsVisible` (kebab-open or keyboard focus), so dirty/locked/
-            // unknown shows together with the three actions instead of as a permanent
-            // row-end label — at rest the row carries only the neutral branch glyph
-            // and the count badge (the user-ruled B+C form).
-            //
-            // The hook is a data attribute — CSS modules hash classes — and it stays
-            // this capsule's DOM/test hook. The host does not swap the capsule out
-            // on its own: the occupant container owns the whole cluster's visibility.
-            <span className={css.checkoutStatus} data-git-checkout-status="">
-              {/* Upstream `Tag`: a hand-rolled capsule with a neutral fill would
-                  vanish into the row's hover fill. */}
-              <Tag tone="warning">{checkoutBadge}</Tag>
-            </span>
-          )}
           <button
             type="button"
             className={css.headerGitAction}

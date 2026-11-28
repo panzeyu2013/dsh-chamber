@@ -385,10 +385,6 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     checked: boolean; onChange: (next: boolean) => void; label: string
     disabled?: boolean; title?: string; className?: string
   }): JSX.Element | null
-  /** Read-only capsule badge (vendor Tag.tsx), used for worktree status capsules. */
-  export type TagTone =
-    | 'outline' | 'solid' | 'neutral' | 'quiet' | 'success' | 'info' | 'warning' | 'danger'
-  export function Tag(props: { tone?: TagTone; className?: string | undefined; children?: ReactNode }): JSX.Element | null
   /** Anchor-preserving tooltip (vendor Tooltip.tsx); children is one anchor element. */
   export type TooltipSide = 'right' | 'bottom' | 'top'
   export interface TooltipProps {
