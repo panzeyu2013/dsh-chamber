@@ -35,7 +35,7 @@ export interface VisibilityCompensationInputs {
 
 export function useVisibilityCompensation(inputs: VisibilityCompensationInputs): void {
   const {
-    runStalenessWatchdogRef, refreshConnectionsRef, refreshRemotesRef,
+    runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
   } = inputs
   useEffect(() => {

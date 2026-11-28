@@ -40,9 +40,18 @@ test('flat pseudo-account view state is namespaced apart from a real __flat__ wo
   assert.ok(SECTION.includes('[accountStateKey]: !rowsExpanded'))
 })
 
-test('git flags reach the tree memo reactively (subscription + exact dep)', () => {
-  assert.ok(SECTION.includes('subscribeWorkspaceGitFlags, getWorkspaceGitFlagsVersion, getWorkspaceGitFlagsVersion,'))
-  assert.ok(SECTION.includes('[server.workspaces, server.id, groupByMode, gitFlagsVersion]'))
+test('git flags reach the tree memo reactively (subscription + exact dep, painted-gated)', () => {
+  // 订阅位：flags 通道不产生新 server 身份，不订阅就冻结到下一次无关渲染。
+  assert.ok(SECTION.includes('subscribeWorkspaceGitFlags,'), 'the git-flags channel stays subscribed')
+  // 快照：可见壳读实时版本，隐藏壳读冻结版本 -1（design 06 §2.5 的 painted 闸；闸自身的
+  // 行为与扩面锁在 row-render-cost.test.ts）。
+  assert.ok(SECTION.includes('() => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION)'),
+    'the section reads the live git-flags version only while painted')
+  assert.ok(SECTION.includes('() => getWorkspaceGitFlagsVersion(),'),
+    'the server snapshot stays the live version')
+  // 树 memo 的依赖仍必须含 git flags 版本，否则 flags 变化不重算家族锚点。
+  assert.ok(SECTION.includes('[server.workspaces, server.id, groupByMode, gitFlagsVersion]'),
+    'the tree memo must still depend on the git-flags version')
 })
 
 test('pinned rows never take part in a drag commit, and blank targets normalize to after', () => {

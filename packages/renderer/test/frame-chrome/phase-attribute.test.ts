@@ -54,6 +54,7 @@ test('installPhaseAttribute applies the current phase and reacts to both phase s
     documentElement: root,
     addEventListener: (type: string, listener: () => void) => { if (type === 'visibilitychange') listeners.push(listener) },
     removeEventListener: (type: string, listener: () => void) => {
+      if (type !== 'visibilitychange') return
       const at = listeners.indexOf(listener)
       if (at >= 0) listeners.splice(at, 1)
     },

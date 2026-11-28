@@ -25,6 +25,7 @@ const read = (relative: string): string => stripComments(readFileSync(new URL(re
 const root = read('../../src/client/SidebarRoot.tsx')
 const index = read('../../src/client/index.ts')
 const header = read('../../src/client/ServerSectionHeader.tsx')
+const painted = read('../../src/client/sidebar-painted.ts')
 const chrome = read('../../src/client/sidebar-root-chrome.tsx')
 const axis = read('../../src/client/remote-panel-axis.tsx')
 const context = read('../../src/client/sidebar-context.ts')
@@ -169,14 +170,19 @@ test('each source header subscribes to the page-level axis per source (no shared
   // 时 React bail out。**不**把整张快照放进 section 共用 context——否则每个后台壳的挂载 /
   // 面板注册都会换 ctxValue，令 memo(ServerSection)/memo(SessionRow) 全部白算（detail:
   // row-render-cost.test.ts 的 ctxValue 键/deps 动态对账与上方 memo 纪律）。
-  assert.match(normalize(header), /import \{[^}]*useSyncExternalStore[^}]*\} from 'react'/,
-    'the page snapshot is a render source (not an effect-only read)')
+  // 订阅面仍是**渲染源**：painted 闸（sidebar-painted.ts）包一层 useSyncExternalStore——
+  // 隐藏壳读最后可见值（design 06 §2.5），reveal 同一次 render 读到实时值；闸的扩面与
+  // 行为锁在 row-render-cost.test.ts。
+  assert.match(normalize(header), /import \{ usePaintedExternalStore \} from '\.\/sidebar-painted\.ts'/,
+    'the page snapshot rides the painted gate (a render source)')
+  assert.match(normalize(painted), /useSyncExternalStore\(subscribe, \(\) => snapshot, \(\) => snapshot\)/,
+    'the gate itself must stay a useSyncExternalStore subscription, never an effect-only read')
   const axisImport = packageImports(header, '@dsh-chamber/dsh-chamber-client-core')
     .find(names => names.includes('getPanelAxesSnapshot'))
   assert.ok(axisImport !== undefined && axisImport.includes('subscribePanelAxes'),
     'the header owns the getPanelAxesSnapshot + subscribePanelAxes pair')
   assert.match(normalize(header),
-    /const foreignPanelAxis = useSyncExternalStore\( subscribePanelAxes, \(\) => getPanelAxesSnapshot\(\)\[server\.id\]/,
+    /const foreignPanelAxis = usePaintedExternalStore\(\s*subscribePanelAxes, \(\) => getPanelAxesSnapshot\(\)\[server\.id\]/,
     'the selector reads THIS source entry, so an unrelated publish returns the same reference and bails out')
   assert.match(normalize(header), /const fallbackPanels = useMemo\(\(\) => defaultForeignPanelEntries\(t\), \[t\]\)/,
     'the default-composition fallback is memoized on the dictionary (headers re-render on local hover state)')

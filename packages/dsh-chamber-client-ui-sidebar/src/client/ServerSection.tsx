@@ -26,7 +26,6 @@ import {
 import { type SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import {
   collapseSearch, getSearchStates, subscribeSearch,
-  type SourceSearchState,
 } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { FLAT_ACCOUNT_KEY, flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'

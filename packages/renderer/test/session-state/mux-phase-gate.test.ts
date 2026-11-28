@@ -52,3 +52,19 @@ test('the foreground edge has ONE owner (visibility compensation) and the facts 
   assert.match(APP, /reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef/,
     'App hands the reconcile ref to the compensation owner')
 })
+
+test('every declared input ref is destructured (a declared-but-unwired ref is a runtime ReferenceError)', () => {
+  // 回归：reconcileFactsRef 曾声明在接口里、被 compensate() 调用，却漏在解构表外——
+  // tsc 报 TS2304、运行时每次前台恢复直接 ReferenceError（补偿轮整条腿静默消失），
+  // 而只锁调用点的接线锁看不见它。这里把「接口成员 ⊆ 解构表」变成机械不变式。
+  const declared = /export interface VisibilityCompensationInputs \{([\s\S]*?)\n\}/u.exec(COMPENSATION)?.[1]
+  assert.ok(declared !== undefined, 'the compensation inputs interface must exist')
+  const names = [...declared.matchAll(/^\s*(\w+Ref):/gmu)].map(match => match[1])
+  assert.ok(names.length >= 6, 'the interface still declares the ref inputs')
+  const destructured = /const \{([\s\S]*?)\} = inputs/u.exec(COMPENSATION)?.[1]
+  assert.ok(destructured !== undefined, 'the hook destructures its inputs')
+  for (const name of names) {
+    assert.match(destructured, new RegExp('\\b' + name + '\\b'),
+      'the destructuring must include ' + name + ' (calling an un-destructured ref throws ReferenceError at runtime)')
+  }
+})
