@@ -257,7 +257,8 @@ export const zh = {
   thirdPartyLiveStarting: '加载中',
   chamberSyncNow: '重新同步 chamber 组件',
   chamberSyncBusy: '同步中…',
-  chamberSyncUploaded: '已同步并已请求重启',
+  // 只上传缓存 = 中性事实：重启用行级 apply 态表达，不由上传结果推断。
+  chamberSyncUploaded: '已同步',
   chamberSyncSkipped: '本机无 chamber 构建产物，已跳过同步',
   chamberSyncUpToDate: '已是最新，无需同步',
   chamberSyncFailed: '同步失败：',
@@ -266,6 +267,23 @@ export const zh = {
   pluginsOfficialPageUnsupported: '该实例的运行时早于官方插件页（启动图没有 ui-plugin-manager 行）：chamber 不提供用户插件管理，也不为它恢复写面——请先在实例侧升级运行时。',
   chamberVersionDrift: '版本漂移',
   chamberNotSynced: '未同步',
+  // gateway 行级 apply 态（design 21 §6.6：hostState + per-package restartPending 矩阵，
+  // 由 plugin-inventory-text.ts 的纯派生决定；只有 ready/degraded + 磁盘副本相同才能宣称已装载）。
+  chamberRestartPending: '待重启生效',
+  chamberNextStart: '下次启动生效',
+  chamberSeeded: '副本已就绪',
+  chamberApplied: '已装载',
+  chamberApplyTransitional: '状态确认中',
+  chamberApplyUnknown: '生效状态未知',
+  // 行级 apply 提示（R2）：pending 分支指向既有动作；unknown 分支按 CAUSE 命名，不出现重启措辞。
+  // 对话框不新增重启动作：pending+running 指向既有两个已确认入口（连接卡「重启 dsh」带多用户披露；
+  // 该来源设置里「dsh 运行时」段的重启同样带多用户确认）。
+  chamberApplyHint: '让已同步的副本生效：用连接卡上的「重启 dsh」，或该来源设置中「dsh 运行时」段的重启（两者都会短暂断开该 Gateway 上其他用户的会话）。',
+  chamberStartHint: '已同步的副本会在下次启动生效：用连接卡上的「启动实例」启动托管的 dsh。',
+  chamberApplyUnknownHint: 'Gateway 侧无法判定副本或主机状态（dist/manifest 不可读、torn、安全模式跳过 seed，或主机状态未识别）；下次普通启动会重新判定，刷新仅用于瞬时读失败。',
+  chamberOldGatewayHint: '该 Gateway 未报告已加载版本；升级 Gateway 后可精确显示。',
+  // 手动同步按钮的 title：只写缓存，不等同于生效（重启用行级 apply 态表达）。
+  chamberSyncCacheOnlyHint: '只更新缓存，不会重启',
   // chamber 内建表 badge 标签：短标签 + 色调由渲染层映射。
   chamberBadgeLive: '已生效',
   chamberBadgeInjected: '已注入',
@@ -560,7 +578,8 @@ export const en: Record<SettingsConnectionsKey, string> = {
   thirdPartyLiveStarting: 'Starting',
   chamberSyncNow: 'Re-sync chamber components',
   chamberSyncBusy: 'Syncing…',
-  chamberSyncUploaded: 'Synced; restart requested',
+  // Uploading the cache is a neutral fact: the row-level apply state owns the restart claim.
+  chamberSyncUploaded: 'Synced',
   chamberSyncSkipped: 'No chamber build artifacts on this desktop — sync skipped',
   chamberSyncUpToDate: 'Already up to date',
   chamberSyncFailed: 'Sync failed: ',
@@ -569,6 +588,22 @@ export const en: Record<SettingsConnectionsKey, string> = {
   pluginsOfficialPageUnsupported: 'This instance predates the official Plugins page (its boot graph has no ui-plugin-manager row): chamber does not manage user plugins and will not grow a second writer — update the instance runtime first.',
   chamberVersionDrift: 'Version drift',
   chamberNotSynced: 'Not synced',
+  // Gateway row-level apply state (design 21 §6.6 matrix over hostState + per-package
+  // restartPending; only ready/degraded with an identical seeded copy may claim applied).
+  chamberRestartPending: 'Restart to apply',
+  chamberNextStart: 'Applies on next start',
+  chamberSeeded: 'Seed copy ready',
+  chamberApplied: 'Loaded',
+  chamberApplyTransitional: 'Confirming state',
+  chamberApplyUnknown: 'Apply state unknown',
+  // Row-level apply hints (R2): the pending arms point at an EXISTING action; the unknown arms
+  // name their CAUSE and carry no restart wording.
+  chamberApplyHint: 'To apply a synced package: use "Restart dsh" on the connection card, or the restart in this source’s "dsh runtime" settings section (both briefly disconnect other users’ sessions on this Gateway).',
+  chamberStartHint: 'The synced copy applies on the next start: use "Start instance" on the connection card to start the managed dsh.',
+  chamberApplyUnknownHint: 'The Gateway cannot determine the copy or the host state (dist/manifest unreadable, torn, safe mode skipped seeding, or the host state is unrecognized); the next normal start re-evaluates; refresh only helps a transient read failure.',
+  chamberOldGatewayHint: 'This Gateway does not report the loaded version; upgrade the Gateway to show it precisely.',
+  // The manual-sync button title: cache only, never an apply.
+  chamberSyncCacheOnlyHint: 'Updates the cache only; never restarts',
   // Chamber built-in table badge labels (plan 24 B1.5): short label + tone mapped by the renderer.
   chamberBadgeLive: 'Live',
   chamberBadgeInjected: 'Injected',

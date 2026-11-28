@@ -34,6 +34,7 @@ import {
   pluginList,
   restartService,
   seedHostGraph,
+  type ChamberSeedCacheProjection,
   type GatewayInstalledProjection,
 } from './control-plane.ts'
 import { gatewayReadFenceText } from './managed-restart.ts'
@@ -55,6 +56,7 @@ import {
   type ViewPhase,
 } from './plugin-dialog-status.ts'
 import {
+  chamberApplyHintKey,
   deriveChamberRows,
   installedRowLiveState,
   sshChamberGates,
@@ -63,6 +65,7 @@ import {
   type ChamberRowDescriptor,
   type ThirdPartyLiveState,
 } from './plugin-inventory-text.ts'
+import { ChamberVersionCell } from './chamber-version-cell.tsx'
 import { bannerProjection, bootGapText, type PluginDiagnostic, type ServerBootGap } from './plugin-diagnostic.ts'
 import css from './ConnectionsSection.module.css'
 
@@ -156,8 +159,8 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   // same loud hint, never a silent "not injected". Re-runs on every reload.
   const [localChamberPackages, setLocalChamberPackages] = useState<ChamberHostPackageState[] | null>(null)
   const [localSideFailed, setLocalSideFailed] = useState(false)
-  // Gateway chamber seed-cache projection (A0 read side).
-  const [seedCache, setSeedCache] = useState<Record<string, string | null> | null>(null)
+  // Gateway chamber seed-cache projection (A0 read side): the whole body, additive fields included.
+  const [seedCache, setSeedCache] = useState<ChamberSeedCacheProjection | null>(null)
   const [seedCacheError, setSeedCacheError] = useState<string | null>(null)
   // Manual chamber sync: re-runs the ready registration's seed-cache sync through the main process.
   const [syncing, setSyncing] = useState(false)
@@ -390,9 +393,7 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
     let cancelled = false
     gatewayChamberSeedCache(gatewayId).then(next => {
       if (cancelled) return
-      const byName: Record<string, string | null> = {}
-      for (const item of next.items) byName[item.name] = item.version ?? null
-      setSeedCache(byName)
+      setSeedCache(next)
       setSeedCacheError(null)
     }).catch(err => {
       if (cancelled) return
@@ -490,6 +491,8 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
     localSideFailed,
   })
   const chamberCacheAbsent = chamberRows.some(row => row.cacheAbsent)
+  /** The one derived apply hint (null = no row needs a pointer); hostState picks the unknown cause. */
+  const applyHintKey = isGateway ? chamberApplyHintKey(chamberRows, seedCache?.hostState) : null
 
   // BOTH boot rows of EVERY APPLICABLE registry package must be present for the chamber
   // host layer to be complete — derived over the whole registry-driven list. sshChamberGates
@@ -499,28 +502,6 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   const remoteNeedsSeed = isSsh && sshGates.needsSeed
   const remoteInjectedNotLive = isSsh && sshGates.injectedNotLive
   const restartPending = remoteInjectedNotLive || pendingRestart
-
-  /** One row's version cell: the derived version text plus the seed-cache drift marker (未同步) when the cache was read. */
-  const chamberVersionCell = (row: ChamberRowDescriptor): ReactNode => {
-    if (row.versionHintKey !== null) return <span className={css.dim}>{t(row.versionHintKey)}</span>
-    return (
-      <span className={css.chamberCell}>
-        <span className={css.dim}>{row.versionText ?? '—'}</span>
-        {row.cacheVersionText !== null ? <span className={css.dim}> · gateway {row.cacheVersionText}</span> : null}
-        {row.cacheNotSynced ? <span className={css.dim}> · {t('chamberNotSynced')}</span> : null}
-        {row.driftState === 'drift'
-          ? (
-            <span
-              className={css.pluginWarn}
-              title={`${t('chamberVersionDrift')}: ${row.versionText ?? 'v?'} ≠ gateway ${row.cacheVersionText ?? 'v?'}`}
-            >
-              · {t('chamberVersionDrift')}
-            </span>
-          )
-          : null}
-      </span>
-    )
-  }
 
   const chamberZone = (
     <div className={css.pluginChamber}>
@@ -566,7 +547,7 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
                 ? <span className={chamberBadgeClass(row.remoteBadge.tone)}>{t(row.remoteBadge.labelKey)}</span>
                 : <span className={css.dim}>—</span>}
             </span>
-            {chamberVersionCell(row)}
+            <ChamberVersionCell row={row} t={t} />
           </div>
         ))}
       </div>
@@ -577,6 +558,7 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
               type="button"
               className={css.chamberSeedButton}
               disabled={syncing}
+              title={t('chamberSyncCacheOnlyHint')}
               onClick={() => { void chamberSyncNow() }}
             >
               {syncing ? t('chamberSyncBusy') : t('chamberSyncNow')}
@@ -588,6 +570,8 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
         ? <p className={css.error} role="alert">{t('chamberSyncFailed')}{syncError}</p>
         : null}
       {isGateway && syncNote !== null ? <p className={css.hint} role="status">{syncNote}</p> : null}
+      {/* No new action here: the derived key names the existing action/cause (restart card + settings section / start card / refresh / upgrade). */}
+      {applyHintKey !== null ? <p className={css.hint} role="status">{t(applyHintKey)}</p> : null}
       {isSsh && remoteNeedsSeed
         ? (
           <button

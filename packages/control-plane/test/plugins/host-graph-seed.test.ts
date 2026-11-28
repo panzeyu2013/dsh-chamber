@@ -44,6 +44,7 @@ import {
   HOST_OPEN_IN_INSERT,
   OFFICIAL_OPEN_IN_DISABLE,
   removeLegacySeedCopy,
+  seededHostPackageDirs,
 } from '../../src/host-graph-seed.ts'
 import { webProfileArgs, DEFAULT_DSH_START_PORT } from '../../src/spawn-dsh.ts'
 import { createLocalConnection } from '../../src/local-connection.ts'
@@ -89,6 +90,13 @@ function seedTarget(dshHome: string) {
 // ---------------------------------------------------------------------------
 // buildPatchOverlay
 // ---------------------------------------------------------------------------
+
+test('seededHostPackageDirs rejects path traversal and dot-only slugs', t => {
+  const home = tempDir(t)
+  for (const name of ['@dsh-chamber/..', '@dsh-chamber/.', '@dsh-chamber/a/b', '@other/x', '@dsh-chamber/a\\b']) {
+    assert.throws(() => seededHostPackageDirs(home, name), /invalid chamber package name/, name)
+  }
+})
 
 test('buildPatchOverlay writes the canonical overlay once and skips in-sync rewrites', t => {
   const dir = tempDir(t)
@@ -909,6 +917,57 @@ test('resolveLocalHostGraphOverlay: no built artifact yields no overlay, clears 
   assert.ok(errors[0].includes(HOST_GRAPH_PACKAGE_NAME), errors[0])
   assert.ok(errors[0].includes(join(sourceDir, 'dist', 'index.js')), errors[0])
   assert.ok(errors[0].includes('no --patch row for it'), errors[0])
+})
+
+test('resolveLocalHostGraphOverlay: an incomplete desktop-synced residue (dist only, no manifest) is skipped and the spawn proceeds', t => {
+  const dir = tempDir(t)
+  const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
+  const graphSource = writeBuiltSeedSource(dir, true)
+  // The cache publish is dist-first, so a crash between the two atomic writes leaves
+  // exactly this residue under a desktop-synced source dir.
+  const residue = join(dir, 'sync-cache', HOST_GIT_WORKTREE_PACKAGE_NAME.slice('@dsh-chamber/'.length))
+  mkdirSync(join(residue, 'dist'), { recursive: true })
+  writeFileSync(join(residue, 'dist', 'index.js'), 'export const residue = 1\n')
+  const warns: string[] = []
+  let domains: readonly string[] | null = null
+  const overlay = resolveLocalHostGraphOverlay({
+    stateDir: dir,
+    dshHome,
+    entries: [
+      { insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir: graphSource, probeDomains: ['clientGraph/graph'] },
+      { insert: HOST_GIT_WORKTREE_INSERT, kind: 'host', source: 'desktop-synced', sourceDir: residue, probeDomains: ['gitWorktree/previewCreate'] },
+    ],
+    log() {},
+    warn: message => { warns.push(message) },
+    onSeededProbeDomains: next => { domains = next },
+  })
+  // Initial spawn proceeds: no throw, the valid row is seeded + in the overlay, the
+  // residue contributes neither a --patch row nor an expected probe domain.
+  assert.equal(overlay, join(dir, HOST_GRAPH_PATCH_FILENAME))
+  assert.equal(readFileSync(overlay as string, 'utf8'), EXPECTED_OVERLAY,
+    'the incomplete residue contributes no --patch row')
+  assert.deepEqual(domains === null ? null : [...domains], ['clientGraph/graph'],
+    'the residue domain is not in the activation expected set')
+  assert.ok(warns.some(message => message.includes('desktop sync incomplete (a declared seed file is missing)')
+    && message.includes(HOST_GIT_WORKTREE_PACKAGE_NAME)), warns.join(' | '))
+  assert.equal(existsSync(join(dshHome, 'profiles', 'node_modules', HOST_GIT_WORKTREE_PACKAGE_NAME)), false,
+    'the incomplete package is never seeded from a torn cache dir')
+  assert.equal(existsSync(seedTarget(dshHome)), true, 'the healthy packaged row is still seeded')
+})
+
+test('resolveLocalHostGraphOverlay: a PACKAGED artifact without its manifest is still fatal (real packaging defect)', t => {
+  const dir = tempDir(t)
+  const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
+  const sourceDir = join(dir, 'packaged-without-manifest')
+  mkdirSync(join(sourceDir, 'dist'), { recursive: true })
+  writeFileSync(join(sourceDir, 'dist', 'index.js'), 'export const broken = 1\n')
+  assert.throws(() => resolveLocalHostGraphOverlay({
+    stateDir: dir,
+    dshHome,
+    entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: ['clientGraph/graph'] }],
+    log() {},
+    warn() {},
+  }), /built seed package is missing/)
 })
 
 // ---------------------------------------------------------------------------

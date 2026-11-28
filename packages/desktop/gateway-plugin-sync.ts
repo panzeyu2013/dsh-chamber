@@ -1,16 +1,19 @@
 /**
  * Gateway chamber host-package sync — the ONE execution leg shared by the
  * automatic ready edge (host-transport-subscriptions.ts) and the manual
- * `desktop_gateway_plugin_sync` IPC entry (design 21 §6.5/§6.11; design 17 §9.3).
+ * `desktop_gateway_plugin_sync` IPC entry (design 21 §2.4/§6.5/§6.11; design 17 §10.2).
  *
  * Desktop-synced chamber host packages: the gateway does not ship them; a
  * connecting desktop uploads its own copies through the authenticated
- * `PUT /chamber/plugins` surface. Best-effort and idempotent — matching versions
- * are skipped and byte-identical uploads answer 200 {changed:false}; a real change
- * asks for the gateway's controlled dsh restart (a failed restart only warns — the
- * next natural spawn re-seeds). Version-lock: a rebuilt package must bump its
- * version to re-sync. Requests ride the REGISTERED transport origin with the
- * tunnel authority Host override.
+ * `PUT /chamber/plugins` surface. This leg is PROVISIONING only: it updates the
+ * gateway seed cache and NEVER restarts the managed dsh (the automatic ready edge
+ * and the manual `desktop_gateway_plugin_sync` entry alike). Best-effort and
+ * idempotent — matching versions are skipped and byte-identical uploads answer
+ * 200 {changed:false}; a real change lands in the cache and takes effect on the next
+ * explicit「重启 dsh」, which the gateway projects as `hostState`/`restartPending`
+ * (design 21 §2.4/§2.5/§6.2). Version-lock: a rebuilt package must bump its version
+ * to re-sync. Requests ride the REGISTERED transport origin with the tunnel authority
+ * Host override.
  *
  * OWNERSHIP (D2-1). The record/credential face and the dial target are read by the
  * ACTIVE REGISTRATION registry, but the execution leg owns the fence that keeps a
@@ -22,13 +25,13 @@
  * generations). `recordGen` is only the read-face snapshot generation, never the
  * fence axis (a credential renewal bumps it while the dial binding is unchanged).
  * The fence is re-verified after the local package read, after the status GET,
- * after EVERY upload PUT and again before the restart; a failed check stops all
- * further writes/restart and reports `failed:true` (the manual IPC maps it to
+ * after EVERY upload PUT; a failed check stops all further writes and reports
+ * `failed:true` (the manual IPC maps it to
  * `ok:false`; the automatic path only warns).
  *
  * SINGLE-FLIGHT. Both entries share ONE leg instance; a per-id `Map` joins a
  * concurrent request onto the in-flight pass and returns its real result instead
- * of duplicating GET/PUT/restart. The fence plus ONE bounded re-run make the join
+ * of duplicating GET/PUT. The fence plus ONE bounded re-run make the join
  * honest: a moved target aborts the old pass at its next checkpoint (or is noticed
  * after a pass that crossed its last checkpoint), and the leg then re-dials the
  * CURRENT record once, so a joiner never receives a success dialed at the previous
@@ -82,7 +85,7 @@ export function syncedPluginUploadFiles(pkg: LocalChamberHostPackage): Record<st
 }
 
 interface GatewayPluginSyncResult {
-  /** True when at least one package was uploaded (a dsh restart was asked). */
+  /** True when at least one upload changed the seed cache — the SUCCESS-pass answer; a failed pass always reports false. */
   uploaded: boolean
   /** True when the sync was skipped (no local packages to sync). */
   skipped: boolean
@@ -105,7 +108,7 @@ const GATEWAY_SYNC_ABORTED_ERROR = 'gateway registration changed; sync aborted'
 async function gatewayJsonRequest(
   url: string,
   options: {
-    method: 'GET' | 'PUT' | 'POST'
+    method: 'GET' | 'PUT'
     headers: Record<string, string>
     body?: unknown
     insecure: boolean
@@ -154,14 +157,11 @@ export async function syncGatewayChamberPlugins(options: {
   /** POSIX ssh tunnel: the tunnel's UDS listener (the ready URL's port is the
    *  remote authority, never a local TCP dial target). */
   socketPath?: string
-  /** Execute-time target-binding fence (D2-1): re-checked after the status GET, after
-   *  EVERY upload PUT and before the restart. `false` = the target is no longer the
-   *  one this pass started on → stop all further writes/restart and report failed.
+  /** Execute-time target-binding fence (D2-1): re-checked after the status GET and
+   *  after EVERY upload PUT. `false` = the target is no longer the one this pass
+   *  started on → stop all further writes and report failed.
    *  Absent = no fence (pure sync over an already-decided target). */
   fence?: () => boolean
-  /** A retry after an aborted pass that already uploaded must still make the CURRENT
-   *  target pick the cache up (a same-record generation change may leave the cache warm). */
-  forceRestart?: boolean
 }): Promise<GatewayPluginSyncResult> {
   const timeoutMs = options.timeoutMs ?? 10_000
   if (options.packages.length === 0) return { uploaded: false, skipped: true }
@@ -173,15 +173,14 @@ export async function syncGatewayChamberPlugins(options: {
   // the REMOTE authority — the tunnel's local port can never satisfy the gateway policy.
   if (options.authority !== undefined) requestHeaders.host = options.authority
   /** The fence checkpoint: null = still bound (or no fence), else the abort result. */
-  const fenceFailure = (uploaded: boolean): GatewayPluginSyncResult | null => {
+  const fenceFailure = (): GatewayPluginSyncResult | null => {
     if (options.fence === undefined || options.fence()) return null
     options.logger.warn(`[dsh-chamber] gateway plugin sync: ${GATEWAY_SYNC_ABORTED_ERROR}`)
-    return { uploaded, skipped: false, failed: true, error: GATEWAY_SYNC_ABORTED_ERROR }
+    return { uploaded: false, skipped: false, failed: true, error: GATEWAY_SYNC_ABORTED_ERROR }
   }
 
-  // The uploaded fact OUTLIVES a later network failure: the bounded re-run reads it to
-  // force the CURRENT target's restart (design 21 §6.5「首次已上传则强制当前目标重启」),
-  // so it must not be scoped to the happy path.
+  // Success-pass answer only: whether ANY upload changed the cache (manual IPC ok result).
+  // A failed pass always answers uploaded:false — no partial marker crosses a failure.
   let uploaded = false
   try {
     const status = await gatewayJsonRequest(`${origin}/chamber/plugins`, {
@@ -198,7 +197,7 @@ export async function syncGatewayChamberPlugins(options: {
     }
     // C1 — the target may have been revoked/re-bound while the GET was in flight: no
     // upload may ride the status answer (design 21 §6.5, fence checkpoint 1).
-    const afterGet = fenceFailure(false)
+    const afterGet = fenceFailure()
     if (afterGet !== null) return afterGet
     const rows = (status.payload as { items?: Array<{ name?: unknown; version?: unknown }> })?.items ?? []
     const cached = new Map(rows
@@ -239,49 +238,23 @@ export async function syncGatewayChamberPlugins(options: {
         options.logger.warn(`[dsh-chamber] gateway plugin sync: ${failure}; the managed dsh keeps running without it`)
         if (firstFailure === null) firstFailure = failure
       } else if ((put.payload as { changed?: unknown })?.changed === true) {
-        // Byte-identical upload → nothing to apply; only a real cache change warrants a restart.
+        // The gateway committed a changed cache; the running dsh loads it on its next spawn.
         uploaded = true
         options.logger.log(`[dsh-chamber] gateway plugin sync: uploaded ${pkg.name} v${localVersion}`)
       }
       // C2 after EVERY PUT — success/failure/no-change all awaited, so the fence must be
-      // re-checked before the loop can issue the next upload; this is also the restart
-      // sentinel (the restart follows the last PUT with no further await).
-      const afterPut = fenceFailure(uploaded)
+      // re-checked before the loop can issue the next upload.
+      const afterPut = fenceFailure()
       if (afterPut !== null) return afterPut
     }
-    if (uploaded || options.forceRestart === true) {
-      // C3 — a belt-and-braces recheck before the controlled restart (the last upload's
-      // C2 already had no await since; keeping it makes the sentinel explicit).
-      const beforeRestart = fenceFailure(uploaded)
-      if (beforeRestart !== null) return beforeRestart
-      // The running profile picks packages up only on the next spawn — ask for a controlled restart.
-      try {
-        const restart = await gatewayJsonRequest(`${origin}/chamber/runtime/restart`, {
-          method: 'POST',
-          headers: requestHeaders,
-          insecure,
-          spkiPin: options.spkiPin,
-          timeoutMs,
-          // UDS 隧道：与探针/上传同一拨号面（漏传 → 127.0.0.1:<远程端口> 永远 ECONNREFUSED）。
-          ...(options.socketPath === undefined ? {} : { socketPath: options.socketPath }),
-        })
-        if (restart.status !== 202 && restart.status !== 200) {
-          options.logger.warn(`[dsh-chamber] gateway plugin sync: dsh restart after upload returned HTTP ${restart.status}; packages apply on the next natural spawn`)
-        }
-      } catch (error) {
-        options.logger.warn(`[dsh-chamber] gateway plugin sync: dsh restart after upload failed: ${describeError(error)}`)
-      }
-    }
     if (firstFailure !== null) {
-      return { uploaded, skipped: false, failed: true, error: firstFailure }
+      return { uploaded: false, skipped: false, failed: true, error: firstFailure }
     }
     return { uploaded, skipped: false }
   } catch (error) {
     options.logger.warn(`[dsh-chamber] gateway plugin sync failed: ${describeError(error)}`)
     return {
-      // A partially uploaded pass keeps its marker: the fence re-run (and the honest manual
-      // failure surface) must know the cache already changed.
-      uploaded,
+      uploaded: false,
       skipped: false,
       failed: true,
       error: `gateway plugin sync failed: ${sanitizeErrorText(describeError(error))}`,
@@ -378,7 +351,6 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
   const runPass = async (
     id: string,
     onCapture?: (captured: SyncTargetCapture) => void,
-    forceRestart = false,
   ): Promise<GatewayPluginSyncResult | null> => {
     // null = no committed target for this id at capture time (missing row / not a gateway /
     // the record moved between the read-face generations). It is NOT a failed dial: the
@@ -409,9 +381,9 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
       }
     }
     const fence = (): boolean => syncTargetStillBound(deps, id, captured)
-    // Pre-network checkpoint (replaces the old recordGen re-read): the target may be
-    // re-bound while the local sources are read: no stale upload. Loud — the automatic
-    // path ignores the result, so this warning is its only diagnostic face.
+    // Pre-network checkpoint — a defensive synchronous SENTINEL: capture, local source
+    // material and this check contain no await, so no target movement can interleave here;
+    // explicit for future awaits; the warning is the automatic path's only diagnostic face.
     if (!fence()) {
       logger.warn(`[dsh-chamber] gateway plugin sync: ${GATEWAY_SYNC_ABORTED_ERROR}`)
       return { uploaded: false, skipped: false, failed: true, error: GATEWAY_SYNC_ABORTED_ERROR }
@@ -425,7 +397,6 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
       packages,
       logger,
       fence,
-      ...(forceRestart ? { forceRestart: true } : {}),
     })
   }
 
@@ -447,7 +418,7 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
     // the same dial binding may still recover the wire failure). A SUCCESSFUL pass re-runs
     // only on a DIAL movement: the new target must not be left with a warm cache but no sync
     // of its own, while a bare `recordGen` bump is a same-target session renewal and must
-    // not trigger a second controlled restart. A revoked target (no current view) keeps
+    // not trigger a second re-run. A revoked target (no current view) keeps
     // `first`; the fence still ignores `recordGen` for aborts.
     // The InstanceState object is part of the dial-target identity (the fence checks it): a
     // delete/re-add can reuse the numeric transport generation, so a COMPLETED pass must
@@ -464,10 +435,10 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
     // recordGen bump.
     const failedMoved = dialMoved || current.recordGen !== captured.recordGen
     if (first.failed === true ? failedMoved : completedMoved) {
-      const retried = await runPass(id, undefined, first.uploaded === true)
-      if (retried === null) return first
-      // The old pass already uploaded: the current target must still pick the cache up.
-      return retried.uploaded || first.uploaded ? { ...retried, uploaded: true } : retried
+      // Uploads only: the retried pass reports its OWN result. No marker or restart is
+      // carried over from the old pass — a warm cache is an honest `uploaded:false`.
+      const retried = await runPass(id)
+      return retried ?? first
     }
     return first
   }

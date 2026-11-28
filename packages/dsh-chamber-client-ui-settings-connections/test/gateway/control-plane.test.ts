@@ -114,9 +114,10 @@ const installedOkBody: GatewayInstalledProjection = {
 test('gatewayChamberSeedCache: GETs the seed cache through the instance proxy', async () => {
   const restoreOrigin = withPageOrigin('http://127.0.0.1:17500')
   const stub = stubFetch(200, {
+    hostState: 'ready',
     items: [
-      { name: '@dsh-chamber/dsh-chamber-seed-client-graph', version: '1.0.0' },
-      { name: '@dsh-chamber/dsh-chamber-seed-git-worktree', version: null },
+      { name: '@dsh-chamber/dsh-chamber-seed-client-graph', version: '1.0.0', restartPending: true },
+      { name: '@dsh-chamber/dsh-chamber-seed-git-worktree', version: null, restartPending: null },
     ],
   })
   try {
@@ -127,10 +128,71 @@ test('gatewayChamberSeedCache: GETs the seed cache through the instance proxy', 
     // GET), so only the URL is asserted, matching the gatewayHostLogs tests.
     assert.equal(stub.calls[0]!.url, 'http://127.0.0.1:17500/api/i/gateway-gw-prod/chamber/plugins')
     assert.deepEqual(result.items.map(item => item.version), ['1.0.0', null])
+    // The additive apply-projection fields pass through verbatim (design 21 §6.2):
+    // the row derivation, not the reader, interprets them — absent stays absent.
+    assert.equal(result.hostState, 'ready')
+    assert.deepEqual(result.items.map(item => item.restartPending), [true, null])
   } finally {
     stub.restore()
     restoreOrigin()
   }
+})
+
+test('gatewayChamberSeedCache: a malformed 200 item is a loud read error (never a crash or a bogus version)', async () => {
+  const restoreOrigin = withPageOrigin('http://127.0.0.1:17500')
+  const cases: unknown[][] = [
+    [null],
+    [{ name: 1, version: '1.0.0' }],
+    [{ name: 'x', version: 42 }],
+    [{ name: 'x', version: '1.0.0', restartPending: 'yes' }],
+    [{ name: '', version: null }],
+  ]
+  try {
+    for (const items of cases) {
+      const stub = stubFetch(200, { items })
+      try {
+        await assert.rejects(() => gatewayChamberSeedCache('gw-prod'), /malformed response \(invalid item\)/)
+      } finally {
+        stub.restore()
+      }
+    }
+  } finally {
+    restoreOrigin()
+  }
+})
+
+test('gatewayChamberSeedCache: an old-gateway body without the additive fields keeps them absent', async () => {
+  const restoreOrigin = withPageOrigin('http://127.0.0.1:17500')
+  const stub = stubFetch(200, {
+    items: [{ name: '@dsh-chamber/dsh-chamber-seed-client-graph', version: '1.0.0' }],
+  })
+  try {
+    const result = await gatewayChamberSeedCache('gw-prod')
+    assert.equal(result.hostState, undefined, 'absent field = unknown, never a synthesized state')
+    assert.equal(result.items[0]!.restartPending, undefined)
+  } finally {
+    stub.restore()
+    restoreOrigin()
+  }
+})
+
+test('gatewayChamberSeedCache: a 200 body without an items array is a LOUD malformed read, never an empty cache', async () => {
+  const restoreOrigin = withPageOrigin('http://127.0.0.1:17500')
+  // A torn/downgraded gateway answer: 200, but the projection is not there. The dialog must
+  // surface the read error (its seed-cache zone degrades) instead of painting "nothing synced".
+  for (const body of [null, {}, { hostState: 'ready' }, { items: 'nope' }, []]) {
+    const stub = stubFetch(200, body as unknown)
+    try {
+      await assert.rejects(gatewayChamberSeedCache('gw-prod'), (err: unknown) => {
+        assert.ok(err instanceof TypeError, `loud TypeError for ${JSON.stringify(body)}`)
+        assert.match(err.message, /malformed response/u)
+        return true
+      })
+    } finally {
+      stub.restore()
+    }
+  }
+  restoreOrigin()
 })
 
 test('gatewayChamberSeedCache: a non-2xx answer throws the shared ApiError, never a silent list', async () => {

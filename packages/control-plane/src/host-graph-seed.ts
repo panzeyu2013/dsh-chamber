@@ -293,7 +293,10 @@ export function missingHostPackageInserts(
  * remote seed writer + install probes, gateway upload payload, gateway sync cache).
  * Hand-copying the pair would let a third seed file be written
  * locally while the desktop→gateway PUT carries two keys and the gateway still answers
- * 200/changed:true. ORDER IS PART OF THE CONTRACT: manifest first, built entry second.
+ * 200/changed:true. ORDER IS PART OF THE CONTRACT for the payload/seeder writers: manifest
+ * first, built entry second. (The gateway seed-cache PUT deliberately publishes in the
+ * REVERSE order — dist first, manifest last as the commit mark; see
+ * `packages/gateway/src/seed-publish.ts` `SEED_PUBLISH_ORDER`.)
  */
 export const HOST_PACKAGE_SEED_FILES = ['package.json', 'dist/index.js'] as const
 
@@ -326,14 +329,39 @@ const SEED_MODULES_SEGMENTS = ['profiles', 'node_modules'] as const
  *  {@link removeLegacySeedCopy}). */
 const LEGACY_SEED_MODULES_SEGMENTS = ['profiles', 'web', 'node_modules'] as const
 
+/**
+ * The two on-disk package directories a chamber seed copy can occupy for one package,
+ * in the order Node's profile resolution searches them: `legacy` is the pre-fix copy
+ * inside the profile's pnpm-owned tree (`profiles/web/node_modules`), which SHADOWS the
+ * fallback level; `fallback` is the module-fallback level (`profiles/node_modules`)
+ * outside pnpm's tree. The seeder, the migration and every reader deciding which copy a
+ * RUNNING dsh loads derive the paths here instead of re-typing the segment lists (the
+ * fallback-only readers, e.g. the desktop's local chamber-installed projection, target
+ * `fallback` directly): a reader must consult them in this order and let the FIRST
+ * existing directory decide (a read failure there is undeterminable, never a fall-through
+ * to the next candidate).
+ */
+export function seededHostPackageDirs(
+  dshHome: string,
+  packageName: string,
+): { legacy: string; fallback: string } {
+  if (!/^@dsh-chamber\/(?!\.\.?$)[a-zA-Z0-9._-]+$/.test(packageName)) {
+    throw new Error(`chamber seed: invalid chamber package name ${JSON.stringify(packageName)}`)
+  }
+  const slug = packageName.slice('@dsh-chamber/'.length)
+  return {
+    legacy: join(dshHome, ...LEGACY_SEED_MODULES_SEGMENTS, '@dsh-chamber', slug),
+    fallback: join(dshHome, ...SEED_MODULES_SEGMENTS, '@dsh-chamber', slug),
+  }
+}
+
 /** Materialize the fallback-owned resolution anchors one final component at a time: the
  *  fallback level and its scope must be real directories (a copy beneath them is the
  *  chamber's own), while `profiles` remains an ordinary ancestor so established layouts
  *  can place it through a symlink. */
-function ensureSeedTargetParent(dshHome: string, packageName: string, relative: string): string {
-  const modulesDir = join(dshHome, ...SEED_MODULES_SEGMENTS)
-  const scopeDir = join(modulesDir, '@dsh-chamber')
-  const packageDir = join(scopeDir, packageName.slice('@dsh-chamber/'.length))
+function ensureSeedTargetParent(packageDir: string, relative: string): string {
+  const scopeDir = dirname(packageDir)
+  const modulesDir = dirname(scopeDir)
   const directoryOptions = { existingMode: 'preserve' as const }
   ensurePrivateDirectoryNoFollow(modulesDir, 0o700, directoryOptions)
   ensurePrivateDirectoryNoFollow(scopeDir, 0o700, directoryOptions)
@@ -400,9 +428,9 @@ export function ensureSeedPackage(
   seedFiles?: readonly string[],
 ): boolean {
   if (sourceDir === null || !existsSync(sourceDir)) return false
-  if (!/^@dsh-chamber\/[a-zA-Z0-9._-]+$/.test(packageName)) {
-    throw new Error(`chamber seed: invalid chamber package name ${JSON.stringify(packageName)}`)
-  }
+  // Canonical name validation + the single-source target roots: a malformed package
+  // name fails loud before any file is touched.
+  const { fallback: packageDir } = seededHostPackageDirs(dshHome, packageName)
   const files = seedFiles ?? HOST_PACKAGE_SEED_FILES
   if (files.length === 0) {
     throw new Error('chamber seed: seedFiles must not be empty (an empty set would seed nothing yet emit an overlay row)')
@@ -423,7 +451,7 @@ export function ensureSeedPackage(
     // read boundary stays unchanged. The chamber-owned target parent must be a real final
     // component: a redirected (symlinked) component must never receive the seed write.
     const sourceBytes = readFileSync(source)
-    const target = ensureSeedTargetParent(dshHome, packageName, relative)
+    const target = ensureSeedTargetParent(packageDir, relative)
     const current = readSeedTarget(target, Math.max(MAX_SEED_TARGET_BYTES, sourceBytes.length))
     if (current !== null && sourceBytes.equals(Buffer.from(current))) continue
     atomicWritePrivateFileNoFollow(target, sourceBytes, { mode: 0o600 })
@@ -480,12 +508,9 @@ function assertRealDirectoryOrAbsent(path: string, label: string): void {
  * @returns true when this call removed the package directory.
  */
 export function removeLegacySeedCopy(dshHome: string, packageName: string): boolean {
-  if (!/^@dsh-chamber\/[a-zA-Z0-9._-]+$/.test(packageName)) {
-    throw new Error(`chamber seed: invalid chamber package name ${JSON.stringify(packageName)}`)
-  }
-  const modulesDir = join(dshHome, ...LEGACY_SEED_MODULES_SEGMENTS)
-  const scopeDir = join(modulesDir, '@dsh-chamber')
-  const packageDir = join(scopeDir, packageName.slice('@dsh-chamber/'.length))
+  const packageDir = seededHostPackageDirs(dshHome, packageName).legacy
+  const scopeDir = dirname(packageDir)
+  const modulesDir = dirname(scopeDir)
   assertRealDirectoryOrAbsent(modulesDir, 'modules directory')
   assertRealDirectoryOrAbsent(scopeDir, 'scope directory')
   if (!entryExistsNoFollow(packageDir)) return false

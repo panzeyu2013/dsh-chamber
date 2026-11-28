@@ -1,28 +1,30 @@
 /** Gateway chamber plugin sync — execute-time target-binding fence + per-id single
- *  flight (design 21 §6.5; D2-1 arbiter §2.2). Production wiring shape: the real
+ *  flight (design 21 §2.4/§6.5; D2-1 arbiter §2.2). Production wiring shape: the real
  *  ActiveRegistration commit entry, the real status/verify subscriptions, the real
  *  shared leg (createGatewaySyncLeg) and the real manual IPC registrar over a fake
  *  plane/manager + a fake gateway HTTP server that can HOLD one response.
  *
  *  Pins:
- *   ① a revoke while the status GET is held aborts before ANY upload/restart;
- *   ② a revoke while the upload PUT is held suppresses the restart and still reports
- *      the honest uploaded marker;
+ *   ① a revoke while the status GET is held aborts before ANY upload;
+ *   ② a revoke while the upload PUT is held reports uploaded:false (no partial marker) and
+ *      still never restarts;
  *   ③ a same-target session renewal (recordGen bumps, dial binding does not) must NOT
  *      abort the in-flight pass — the fence axis is the dial binding, not recordGen;
  *   ④ the manual IPC maps a fenced abort to ok:false (never a silent ok:true);
  *   ⑤ auto and manual syncs share ONE in-flight pass (per-id single-flight joins);
- *   ⑥ wiring lock: the composition root wires the ONE leg into both entries and the
- *      sync execution carries the four fence checkpoints; the moved code has no
- *      second implementation left in gateway-provider.ts.
+ *   ⑥ wiring lock: the composition root wires the ONE leg into both entries, the sync
+ *      execution carries the three fence checkpoints and has NO restart leg at all;
+ *      the moved code has no second implementation left in gateway-provider.ts.
  *
  *  Execution-leg axes (⑦-㉒): ordered checkpoints and the bounded re-run (failed pass = any
  *  movement incl. recordGen; success pass = dial target movement incl. InstanceState
- *  identity), single-flight join + settle release, the uploaded marker across a failed pass,
- *  PUT-refusal reporting, forceRestart on a warm cache, the disposed-registry refusal and
- *  the manual IPC result mappings. The pre-network/restart fence checks are SENTINELS — no
- *  await sits between the checkpoint and the next network call, so ⑥ locks them structurally
- *  rather than behaviorally (deliberate defense-in-depth, not dead code).
+ *  identity), single-flight join + settle release, the no-partial-marker rule across a failed pass,
+ *  PUT-refusal reporting, the version gate, the disposed-registry refusal and the manual IPC
+ *  result mappings. Provision ≠ apply (design 21 §2.4/§2.5): EVERY pass — automatic, manual,
+ *  joined or bounded-re-run — only uploads seed-cache bytes and must NEVER POST
+ *  /chamber/runtime/restart; those are the negative controls this file locks. The
+ *  pre-network fence check is a SENTINEL — no await sits between the checkpoint and the next
+ *  network call, so ⑥ locks it structurally rather than behaviorally.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -41,6 +43,14 @@ const silentLogger = { log() {}, warn() {} }
 const PROBE_PKG = '@dsh-chamber/probe-host'
 const FENCE_ABORT = 'gateway registration changed; sync aborted'
 
+/** Provision ≠ apply (design 21 §2.4/§2.5): the sync leg uploads seed bytes only and must
+ *  never ask the gateway for a controlled dsh restart — the negative control every
+ *  automatic/manual/join/re-run pass in this file keeps. */
+function assertNoRestart(seen: readonly string[]): void {
+  assert.equal(seen.some(entry => entry === 'POST /chamber/runtime/restart'), false,
+    'the sync leg must never POST /chamber/runtime/restart')
+}
+
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve = () => {}
   const promise = new Promise<void>(resolveFn => { resolve = resolveFn })
@@ -51,20 +61,23 @@ const tick = (ms = 25) => new Promise(resolve => setTimeout(resolve, ms))
 interface GatewaySeenGates {
   getSeen: { promise: Promise<void>; resolve: () => void }
   putSeen: { promise: Promise<void>; resolve: () => void }
-  restartSeen: { promise: Promise<void>; resolve: () => void }
   releaseGet: { promise: Promise<void>; resolve: () => void }
   releasePut: { promise: Promise<void>; resolve: () => void }
 }
 
-/** Fake gateway that speaks the three production sync legs and can HOLD one response.
- *  `cacheAfterPut` makes GET answer the uploaded version (the post-upload retry scenario). */
+/** Fake gateway that speaks the two production sync legs (cache GET + seed PUT) and can
+ *  HOLD one response. `cacheAfterPut` makes GET answer the uploaded version (the post-upload
+ *  retry scenario). It has NO restart route on purpose: a leg that POSTs
+ *  /chamber/runtime/restart answers 404 and is recorded in `seen`. */
 async function fakeGateway(
   hold: 'none' | 'get' | 'put',
   options: {
     getStatus?: number
     putStatus?: number
     cacheAfterPut?: boolean
-    onRestart?: () => void
+    /** Runs inside the PUT handler after the cache mirror and before the response: the
+     *  post-checkpoint movement probes retarget/renew the record from here. */
+    onPut?: () => void
     /** Pre-warm the gateway cache (a real gateway that already has the package). */
     seedCache?: ReadonlyArray<{ name: string; version: string }>
   } = {},
@@ -73,7 +86,7 @@ async function fakeGateway(
   const seen: string[] = []
   const headers: Array<Record<string, string | string[] | undefined>> = []
   const gates: GatewaySeenGates = {
-    getSeen: deferred(), putSeen: deferred(), restartSeen: deferred(),
+    getSeen: deferred(), putSeen: deferred(),
     releaseGet: deferred(), releasePut: deferred(),
   }
   const server = createServer((req, res) => {
@@ -115,16 +128,8 @@ async function fakeGateway(
             if (typeof body.name === 'string' && typeof version === 'string') cache.set(body.name, version)
           } catch { /* malformed probe body: the fake only mirrors a real cache */ }
         }
+        options.onPut?.()
         json({ changed: true })
-        return
-      }
-      if (method === 'POST' && url === '/chamber/runtime/restart') {
-        gates.restartSeen.resolve()
-        // A real gateway may complete the restart after the target has already moved:
-        // let a test flip the committed target from inside this handler.
-        options.onRestart?.()
-        res.writeHead(202, { 'content-type': 'application/json' })
-        res.end('{}')
         return
       }
       res.writeHead(404)
@@ -272,7 +277,7 @@ async function harness(options: { subscribe: boolean; hold?: 'none' | 'get' | 'p
   return h
 }
 
-test('① a revoke during the status GET aborts before any upload or restart', async () => {
+test('① a revoke during the status GET aborts before any upload', async () => {
   const h = await harness({ subscribe: true, hold: 'get' })
   try {
     h.goReady()
@@ -283,12 +288,12 @@ test('① a revoke during the status GET aborts before any upload or restart', a
     assert.equal(h.registry.snapshot('gw-1'), undefined, 'record revoked while GET is in flight')
     h.gateway.gates.releaseGet.resolve()
     const result = await pending
-    assert.deepEqual(h.gateway.seen, ['GET /chamber/plugins'], 'no upload/restart after the revoke')
+    assert.deepEqual(h.gateway.seen, ['GET /chamber/plugins'], 'no upload and no restart after the revoke')
     assert.deepEqual(result, { uploaded: false, skipped: false, failed: true, error: FENCE_ABORT })
   } finally { await h.close() }
 })
 
-test('② a revoke during the upload PUT suppresses the restart and reports the honest upload marker', async () => {
+test('② a revoke during the upload PUT reports uploaded:false (no partial marker) and never restarts', async () => {
   const h = await harness({ subscribe: true, hold: 'put' })
   try {
     h.goReady()
@@ -301,8 +306,11 @@ test('② a revoke during the upload PUT suppresses the restart and reports the 
     assert.equal(h.registry.snapshot('gw-1'), undefined)
     h.gateway.gates.releasePut.resolve()
     const result = await pending
-    assert.equal(h.gateway.seen.includes('POST /chamber/runtime/restart'), false, 'no restart after the revoke')
-    assert.deepEqual(result, { uploaded: true, skipped: false, failed: true, error: FENCE_ABORT })
+    assert.deepEqual(h.gateway.seen, ['GET /chamber/plugins', 'PUT /chamber/plugins'],
+      'the pass committed the PUT but stopped: no restart call exists')
+    assertNoRestart(h.gateway.seen)
+    assert.deepEqual(result, { uploaded: false, skipped: false, failed: true, error: FENCE_ABORT },
+      'a failed pass never reports a partial uploaded marker')
   } finally { await h.close() }
 })
 
@@ -323,8 +331,9 @@ test('③ a same-target session renewal does not abort the in-flight sync (fence
     assert.notEqual(h.registry.currentRecordGen('gw-1'), recordGenBefore, 'a renewal advances recordGen')
     h.gateway.gates.releaseGet.resolve()
     const result = await pending
-    assert.ok(h.gateway.seen.includes('PUT /chamber/plugins'), 'the upload still runs')
-    assert.ok(h.gateway.seen.includes('POST /chamber/runtime/restart'), 'the restart still runs')
+    assert.deepEqual(h.gateway.seen, ['GET /chamber/plugins', 'PUT /chamber/plugins'],
+      'the upload still runs and nothing else is dialled')
+    assertNoRestart(h.gateway.seen)
     assert.deepEqual(result, { uploaded: true, skipped: false })
   } finally { await h.close() }
 })
@@ -341,7 +350,7 @@ test('④ the manual IPC maps a fence abort to ok:false instead of a silent ok:t
     const result = await pending
     assert.deepEqual(result, { ok: false, error: FENCE_ABORT })
     assert.equal(h.gateway.seen.includes('PUT /chamber/plugins'), false)
-    assert.equal(h.gateway.seen.includes('POST /chamber/runtime/restart'), false)
+    assertNoRestart(h.gateway.seen)
   } finally { await h.close() }
 })
 
@@ -359,7 +368,7 @@ test('⑤ auto and manual syncs share one in-flight pass (per-id single-flight j
     const count = (key: string): number => h.gateway.seen.filter(seen => seen === key).length
     assert.equal(count('GET /chamber/plugins'), 1, 'the manual entry joined the auto pass (no duplicate GET)')
     assert.equal(count('PUT /chamber/plugins'), 1, 'one upload')
-    assert.equal(count('POST /chamber/runtime/restart'), 1, 'one restart')
+    assertNoRestart(h.gateway.seen)
     assert.deepEqual(autoResult, { uploaded: true, skipped: false })
     assert.deepEqual(manualResult, { ok: true, uploaded: true, skipped: false })
     // The committed record's auth headers still ride the outbound sync (the old IPC
@@ -416,7 +425,7 @@ test('C2 is a checkpoint after a FAILED PUT too: no later upload rides the revok
   }
 })
 
-test('⑥ wiring lock: both entries consume the ONE leg; the sync execution keeps the fence checkpoints', () => {
+test('⑥ wiring lock: both entries consume the ONE leg; the sync execution keeps its fence checkpoints and has NO restart leg', () => {
   const source = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8')
   const hostAssembly = source('../../host-assembly.ts')
   assert.ok(hostAssembly.includes('createGatewaySyncLeg('), 'host-assembly constructs the ONE leg')
@@ -427,9 +436,11 @@ test('⑥ wiring lock: both entries consume the ONE leg; the sync execution keep
     'the manual ctx passes ONLY the instance id (no URL/header/spki mirror)')
   const syncModule = source('../../gateway-plugin-sync.ts')
   assert.ok(syncModule.includes('if (!fence()) {'), 'pre-network fence after the local package read')
-  assert.ok(syncModule.includes('const afterGet = fenceFailure(false)'), 'fence after the status GET')
-  assert.ok(syncModule.includes('const afterPut = fenceFailure(uploaded)'), 'fence after EVERY upload PUT')
-  assert.ok(syncModule.includes('const beforeRestart = fenceFailure(uploaded)'), 'fence before the controlled restart')
+  assert.ok(syncModule.includes('const afterGet = fenceFailure()'), 'fence after the status GET')
+  assert.ok(syncModule.includes('const afterPut = fenceFailure()'), 'fence after EVERY upload PUT')
+  assert.equal(syncModule.includes('/chamber/runtime/restart'), false,
+    'the sync execution never dials a controlled dsh restart (provision ≠ apply)')
+  assert.equal(syncModule.includes('forceRestart'), false, 'the forceRestart option/rule is gone')
   const provider = source('../../gateway-provider.ts')
   assert.equal(provider.includes('syncGatewayChamberPlugins'), false,
     'the sync execution has ONE owner (gateway-plugin-sync.ts); gateway-provider.ts must not keep a second copy')
@@ -463,10 +474,30 @@ async function directLegFixture(
     passwordFor: () => null,
     sessions: { cachedCookie: () => null, registrationAuthProof: () => null },
   })
+  // Post-checkpoint movement probe (⑰/㉒): a movement committed from inside the fake PUT
+  // handler lands AFTER the leg's last fence READ but BEFORE its bounded-re-run check — the
+  // race window the fence structurally cannot see. `moveAfterCheckpoint` freezes the
+  // pre-move committed view for the next `pairs` fence reads (exactly the stale read an
+  // in-flight checkpoint that ran a tick before the commit observes), then moves the record.
+  let staleFenceReads = 0
+  let frozenView: ReturnType<typeof registry.snapshot> = undefined
+  let frozenAttempt: { state: object; tunnelEpoch: number } | null = null
+  const registrations = {
+    currentRecordGen: (id: string) => registry.currentRecordGen(id),
+    snapshotForSync: (id: string, gen: number) => registry.snapshotForSync(id, gen),
+    snapshot: (id: string) => (staleFenceReads > 0 ? frozenView : registry.snapshot(id)),
+  }
+  const attemptFactsFor = (): { state: object; tunnelEpoch: number } | null => {
+    if (staleFenceReads > 0) {
+      staleFenceReads -= 1
+      return frozenAttempt
+    }
+    return { state: incarnation, tunnelEpoch: transportGen }
+  }
   const leg = createGatewaySyncLeg({
     listInstances: () => [spec],
-    registrations: registry,
-    attemptFactsFor: () => ({ state: incarnation, tunnelEpoch: transportGen }),
+    registrations,
+    attemptFactsFor,
     packageSources: () => [{
       name: PROBE_PKG,
       packageJsonPath: join(packageDir, 'package.json'),
@@ -483,12 +514,19 @@ async function directLegFixture(
     },
     setTransportGen: (next: number) => { transportGen = next },
     setToken: (next: string) => { token = next },
+    /** Freeze the committed-view fence read(s), then move the target from inside the PUT. */
+    moveAfterCheckpoint: (pairs: number, move: () => void): void => {
+      frozenView = registry.snapshot('gw-1')
+      frozenAttempt = { state: incarnation, tunnelEpoch: transportGen }
+      staleFenceReads = pairs
+      move()
+    },
   }
 }
 
-function tempPackageDir(): string {
+function tempPackageDir(version = '9.9.9'): string {
   const dir = mkdtempSync(join(tmpdir(), 'gw-sync-axis-'))
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: PROBE_PKG, version: '9.9.9' }))
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: PROBE_PKG, version }))
   writeFileSync(join(dir, 'dist-index.js'), 'export {}')
   return dir
 }
@@ -518,6 +556,44 @@ test('⑨ the committed tunnel authority rides the sync as the Host header (no r
     assert.deepEqual(result, { uploaded: true, skipped: false })
     assert.ok(gateway.headers.some(record => record.host === '127.0.0.1:39001'),
       'the committed tunnel authority is presented as Host (design 17 §9.3)')
+  } finally {
+    await gateway.close()
+    rmSync(packageDir, { recursive: true, force: true })
+  }
+})
+
+test('the version gate: a warm cache with the same version uploads nothing and never restarts', async () => {
+  const gateway = await fakeGateway('none', { seedCache: [{ name: PROBE_PKG, version: '9.9.9' }] })
+  const packageDir = tempPackageDir()
+  try {
+    const h = await directLegFixture(gateway, packageDir)
+    assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 1 }).ok, true)
+    const result = await h.leg('gw-1')
+    assert.deepEqual(result, { uploaded: false, skipped: false }, 'a warm cache is an honest no-upload result')
+    assert.deepEqual(gateway.seen, ['GET /chamber/plugins'], 'no PUT for a matching version and no restart')
+    assertNoRestart(gateway.seen)
+  } finally {
+    await gateway.close()
+    rmSync(packageDir, { recursive: true, force: true })
+  }
+})
+
+test('the version gate uploads on a version CHANGE in either direction (multi-desktop last-writer-wins downgrade is real; no restart)', async () => {
+  // Two desktops at different releases share one gateway: the cache holds a NEWER version
+  // (2.0.0) uploaded by another desktop while THIS desktop ships 1.0.0. The equality-only
+  // version gate reads that as a change and PUTs the older bytes — the shared cache is
+  // last-writer-wins (the newer desktop re-uploads on its next ready edge), a real downgrade
+  // this leg must not hide. Provision ≠ apply: the downgrade is uploaded and never restarted.
+  const gateway = await fakeGateway('none', { seedCache: [{ name: PROBE_PKG, version: '2.0.0' }] })
+  const packageDir = tempPackageDir('1.0.0')
+  try {
+    const h = await directLegFixture(gateway, packageDir)
+    assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 1 }).ok, true)
+    const result = await h.leg('gw-1')
+    assert.deepEqual(result, { uploaded: true, skipped: false })
+    assert.deepEqual(gateway.seen, ['GET /chamber/plugins', 'PUT /chamber/plugins'],
+      'a differing version (even an older one) uploads: the gate compares equality, not direction')
+    assertNoRestart(gateway.seen)
   } finally {
     await gateway.close()
     rmSync(packageDir, { recursive: true, force: true })
@@ -607,6 +683,8 @@ test('⑬ a wire-failed pass joined after a retarget re-runs once against the ne
     assert.deepEqual(r1, { uploaded: true, skipped: false })
     assert.deepEqual(r2, r1, 'the joined caller sees the retried result')
     assert.ok(gw2.seen.includes('PUT /chamber/plugins'), 'the new target received the sync')
+    assertNoRestart(gw1.seen)
+    assertNoRestart(gw2.seen)
   } finally {
     gw1.gates.releaseGet.resolve()
     await gw1.close()
@@ -615,7 +693,7 @@ test('⑬ a wire-failed pass joined after a retarget re-runs once against the ne
   }
 })
 
-test('⑭ a retry after an aborted pass that already uploaded still restarts the current target', async () => {
+test('⑭ a retry after an aborted pass that already uploaded uploads only and reports the retried pass\'s own result', async () => {
   const gateway = await fakeGateway('put', { cacheAfterPut: true })
   const packageDir = tempPackageDir()
   try {
@@ -624,7 +702,8 @@ test('⑭ a retry after an aborted pass that already uploaded still restarts the
     const first = h.leg('gw-1')
     await gateway.gates.putSeen.promise
     // The target generation changes while the upload is in flight: the first pass uploaded,
-    // then its C2 fence aborts; the retry sees a warm cache and must still restart the target.
+    // then its C2 fence aborts. The bounded re-run dials the current target, finds a warm
+    // cache (no PUT) and — provision ≠ apply — never restarts it.
     h.setOrigin(gateway.origin, { round: 2 }, 2)
     assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 2 }).ok, true)
     const joined = h.leg('gw-1')
@@ -632,10 +711,11 @@ test('⑭ a retry after an aborted pass that already uploaded still restarts the
     const [r1, r2] = await Promise.all([first, joined])
     const count = (entry: string): number => gateway.seen.filter(value => value === entry).length
     assert.equal(count('PUT /chamber/plugins'), 1, 'the retry does not re-upload the warm cache')
-    assert.equal(count('POST /chamber/runtime/restart'), 1,
-      'the current target is asked to restart after the old pass uploaded')
-    assert.deepEqual(r1, { uploaded: true, skipped: false })
-    assert.deepEqual(r2, r1, 'the joined caller keeps the honest uploaded marker')
+    assertNoRestart(gateway.seen)
+    // The single-flight promise resolves to the bounded re-run's own result: the old pass's
+    // uploaded marker is not carried over (a warm cache is an honest `uploaded:false`).
+    assert.deepEqual(r1, { uploaded: false, skipped: false })
+    assert.deepEqual(r2, r1, 'every joiner sees the retried pass result, never the swallowed pass')
   } finally {
     gateway.gates.releasePut.resolve()
     await gateway.close()
@@ -688,6 +768,8 @@ test('⑦ a fence-aborted single-flight pass re-runs once against the current ta
     const [r1, r2] = await Promise.all([first, joined])
     assert.ok(gw2.seen.includes('GET /chamber/plugins'), 'the bounded retry dialed the CURRENT target')
     assert.ok(gw2.seen.includes('PUT /chamber/plugins'), 'the current target received its upload')
+    assertNoRestart(gw1.seen)
+    assertNoRestart(gw2.seen)
     assert.deepEqual(r1, { uploaded: true, skipped: false })
     assert.deepEqual(r2, r1, 'the joined caller sees the same resolved result')
   } finally {
@@ -698,10 +780,10 @@ test('⑦ a fence-aborted single-flight pass re-runs once against the current ta
   }
 })
 
-test('⑮ an upload that succeeded before a later network failure keeps the uploaded marker (forceRestart input)', async () => {
+test('⑮ an upload that committed before a later network failure reports uploaded:false (no partial marker)', async () => {
   // Two changed packages: the first PUT commits on the gateway, the SECOND one loses the
-  // response. The pass fails honestly, but it must still report uploaded=true — that marker
-  // is what makes a fence re-run force the CURRENT target's restart (design 21 §6.5).
+  // response. The pass fails honestly and reports uploaded:false — no partial marker crosses
+  // a failed pass (the manual IPC returns only {ok:false,error}; the auto edge drops it).
   const seen: string[] = []
   let puts = 0
   const server = createServer((req, res) => {
@@ -743,15 +825,15 @@ test('⑮ an upload that succeeded before a later network failure keeps the uplo
       logger: silentLogger,
     })
     assert.equal(result.failed, true, 'a lost PUT response is a failed pass, never "up to date"')
-    assert.equal(result.uploaded, true, 'the first committed upload survives the later network failure')
+    assert.equal(result.uploaded, false, 'a failed pass reports uploaded:false even after a committed PUT')
     assert.equal(seen.filter(entry => entry === 'PUT /chamber/plugins').length, 2, 'both uploads were attempted')
-    assert.equal(seen.includes('POST /chamber/runtime/restart'), false, 'no restart on a failed pass')
+    assertNoRestart(seen)
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()))
   }
 })
 
-test('⑯ a PUT refusal is reported with the gateway reason and never projects as up to date', async () => {
+test('⑯ a PUT refusal is reported with the gateway reason, never projects as up to date and never restarts', async () => {
   const gateway = await fakeGateway('none', { putStatus: 500 })
   try {
     const result = await syncGatewayChamberPlugins({
@@ -765,38 +847,40 @@ test('⑯ a PUT refusal is reported with the gateway reason and never projects a
     assert.equal(result.uploaded, false)
     assert.match(String(result.error), /uploading @dsh-chamber\/probe-host failed \(HTTP 500: upload failed\)/,
       'the refusal carries the sanitized gateway reason')
-    assert.equal(gateway.seen.includes('POST /chamber/runtime/restart'), false, 'no restart after a refused upload')
+    assertNoRestart(gateway.seen)
   } finally {
     await gateway.close()
   }
 })
 
-test('⑰ a successful pass whose target moves during the controlled restart re-runs once against the current target', async () => {
-  // gw2 already has the package version: the re-run skips every PUT, so the restart can ONLY
-  // come from the "first uploaded => forceRestart" rule (design 21 §6.5).
+test('⑰ a successful pass whose target moves just after its last checkpoint re-runs once and uploads only', async () => {
+  // gw2 already has the package version: the bounded re-run skips every PUT and must NOT
+  // restart it (provision ≠ apply). The movement lands from inside the fake PUT handler with
+  // the leg's in-flight fence read stale to the pre-move view — exactly the race window AFTER
+  // the old pass's last checkpoint that the fence cannot see.
   const gw2 = await fakeGateway('none', { seedCache: [{ name: PROBE_PKG, version: '9.9.9' }] })
   const packageDir = tempPackageDir()
-  // The target moves while the FIRST gateway is already completing its restart: the old
-  // pass crossed its last checkpoint, so the fence cannot see it — the bounded re-run must.
   let move: (() => void) | null = null
-  const gw1 = await fakeGateway('none', { onRestart: () => { move?.() } })
+  const gw1 = await fakeGateway('none', { onPut: () => { move?.() } })
   try {
     const h = await directLegFixture(gw1, packageDir)
     move = () => {
-      h.setOrigin(gw2.origin, { round: 2 }, 2)
-      assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 2 }).ok, true)
+      h.moveAfterCheckpoint(1, () => {
+        h.setOrigin(gw2.origin, { round: 2 }, 2)
+        assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 2 }).ok, true)
+      })
     }
     assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 1 }).ok, true)
     const result = await h.leg('gw-1')
-    assert.deepEqual(result, { uploaded: true, skipped: false }, 'the joined result reports the current target as synced')
+    assert.deepEqual(result, { uploaded: false, skipped: false },
+      'the retried pass reports its OWN warm-cache result (the old uploaded marker is not carried)')
     assert.ok(gw2.seen.includes('GET /chamber/plugins'), 'the bounded re-run dialled the CURRENT target')
     assert.equal(gw2.seen.filter(entry => entry === 'PUT /chamber/plugins').length, 0,
       'the current target\'s cache is warm: no upload')
-    assert.ok(gw2.seen.includes('POST /chamber/runtime/restart'),
-      'a warm cache still restarts the current target (the FIRST pass uploaded => forceRestart)')
-    assert.equal(gw1.seen.filter(entry => entry === 'POST /chamber/runtime/restart').length, 1,
-      'the old target saw its own (already-sent) restart')
-    assert.equal(gw1.seen.filter(entry => entry === 'PUT /chamber/plugins').length, 1, 'no duplicate upload to the old target')
+    assert.deepEqual(gw1.seen, ['GET /chamber/plugins', 'PUT /chamber/plugins'],
+      'the old target saw one upload pass, no restart')
+    assertNoRestart(gw1.seen)
+    assertNoRestart(gw2.seen)
   } finally {
     await gw1.close()
     await gw2.close()
@@ -804,10 +888,10 @@ test('⑰ a successful pass whose target moves during the controlled restart re-
   }
 })
 
-test('⑱ a successful pass does not re-run for a same-target session renewal (no second restart)', async () => {
+test('⑱ a successful pass does not re-run for a same-target session renewal', async () => {
   const packageDir = tempPackageDir()
   let renew: (() => void) | null = null
-  const gateway = await fakeGateway('none', { onRestart: () => { renew?.() } })
+  const gateway = await fakeGateway('none', { onPut: () => { renew?.() } })
   try {
     const h = await directLegFixture(gateway, packageDir)
     const genBefore = h.registry.currentRecordGen('gw-1')
@@ -824,10 +908,8 @@ test('⑱ a successful pass does not re-run for a same-target session renewal (n
     assert.notEqual(h.registry.currentRecordGen('gw-1'), genBefore,
       'the renewal advanced the read-face recordGen while the dial binding did not move')
     assert.deepEqual(result, { uploaded: true, skipped: false })
-    assert.equal(gateway.seen.filter(entry => entry === 'GET /chamber/plugins').length, 1,
-      'a recordGen-only renewal is not a moved DIAL target: no re-run')
-    assert.equal(gateway.seen.filter(entry => entry === 'POST /chamber/runtime/restart').length, 1,
-      'the successful pass asks for exactly ONE restart')
+    assert.deepEqual(gateway.seen, ['GET /chamber/plugins', 'PUT /chamber/plugins'],
+      'a recordGen-only renewal is not a moved DIAL target: one pass, no re-run, no restart')
   } finally {
     await gateway.close()
     rmSync(packageDir, { recursive: true, force: true })
@@ -840,13 +922,15 @@ test('㉒ a successful pass re-runs when a re-add replaces the InstanceState but
   // report the new incarnation as synced just because transportGen/binding compare equal.
   const packageDir = tempPackageDir()
   let move: (() => void) | null = null
-  const gateway = await fakeGateway('none', { onRestart: () => { move?.() } })
+  const gateway = await fakeGateway('none', { onPut: () => { move?.() } })
   try {
     const h = await directLegFixture(gateway, packageDir)
     move = () => {
-      assert.equal(h.registry.commit({ kind: 'revoke', id: 'gw-1', reason: 'removed' }).ok, true)
-      h.setOrigin(gateway.origin, { round: 2 }, 1) // new incarnation, SAME numeric generation
-      assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 1 }).ok, true)
+      h.moveAfterCheckpoint(1, () => {
+        assert.equal(h.registry.commit({ kind: 'revoke', id: 'gw-1', reason: 'removed' }).ok, true)
+        h.setOrigin(gateway.origin, { round: 2 }, 1) // new incarnation, SAME numeric generation
+        assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 1 }).ok, true)
+      })
     }
     assert.equal(h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: 1 }).ok, true)
     const result = await h.leg('gw-1')
@@ -854,7 +938,7 @@ test('㉒ a successful pass re-runs when a re-add replaces the InstanceState but
     const count = (entry: string): number => gateway.seen.filter(value => value === entry).length
     assert.equal(count('GET /chamber/plugins'), 2, 'the incarnation movement re-dials the CURRENT target once')
     assert.equal(count('PUT /chamber/plugins'), 2, 'the current target receives its own upload')
-    assert.equal(count('POST /chamber/runtime/restart'), 2, 'the current target is asked to apply the sync')
+    assertNoRestart(gateway.seen)
   } finally {
     await gateway.close()
     rmSync(packageDir, { recursive: true, force: true })
@@ -882,6 +966,7 @@ test('㉑ a FAILED pass re-runs once when only recordGen moved (a same-target re
     assert.equal(gateway.seen.filter(entry => entry === 'GET /chamber/plugins').length, 2,
       'a failed pass with a recordGen-only movement re-dials the current target exactly once')
     assert.equal(gateway.seen.includes('PUT /chamber/plugins'), false, 'no upload rides a failed status projection')
+    assertNoRestart(gateway.seen)
   } finally {
     gateway.gates.releaseGet.resolve()
     await gateway.close()

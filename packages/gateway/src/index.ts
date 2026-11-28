@@ -13,6 +13,7 @@ import {
   acquireStateRootLease,
   authCookieFor,
   createControlPlane,
+  isSafeModeEnabled,
   type Logger,
   type PlaneHandle,
 } from '@dsh-chamber/control-plane'
@@ -31,6 +32,7 @@ import { createGatewayRequestPolicy } from './middleware.ts'
 import { createChamberSurface, type ChamberSurface } from './routes.ts'
 import { createSessionStateService, type SessionStateService } from './session-state.ts'
 import { createChamberPlugins, syncedSourceDir } from './plugins.ts'
+import { createChamberPluginsApply } from './plugins-apply.ts'
 import { createChamberInstalled } from './plugins-installed.ts'
 import { createGatewayStore, type GatewayStore } from './store.ts'
 import { createGatewayRuntimeManager, type GatewayRuntimeManager } from './runtime-manager.ts'
@@ -105,6 +107,10 @@ function validateMaterializedConfig(config: GatewayConfig): void {
 export function createGateway(options: GatewayOptions): GatewayHandle {
   validateMaterializedConfig(options.config)
   const logger = options.logger ?? console
+  // Resolve safe mode ONCE and thread the SAME value into both consumers below — the
+  // plane's seeding gate (createControlPlane) and the chamber apply projection — so the
+  // "this boot skipped seeding" verdict can never split between them.
+  const safeMode = isSafeModeEnabled(process.env)
   // R2 state-root writer lease: THIS process is the only writer of this state
   // root while it runs; taken BEFORE the first store write, shared with the
   // store/plane/manager, released only by stop() after quiescence.
@@ -196,10 +202,23 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
     // The chamber surface: dashboard assets + plugin-sync cache + the installed
     // read projection + read-only session-state routes — no feature host, no
     // readiness coupling; with auth.ts one of its two writers.
+    // Provision ≠ apply: the automatic and manual desktop sync legs only fill the seed
+    // cache; this projection reports the live connectionState plus the per-package disk
+    // fact, so the renderer can show "restart pending / applied / unknown" honestly. The
+    // only apply action stays the operator's explicit POST /chamber/runtime/restart.
+    const seedApply = createChamberPluginsApply({
+      stateDir: options.config.plane.stateDir,
+      // Null until the plane is assigned below (the surface is constructed first).
+      hostState: () => createdPlane?.connectionState ?? null,
+      // The SAME resolved flag passed to createControlPlane above: seeding and the
+      // projection can never disagree on whether this boot skipped seeding.
+      safeMode,
+    })
     chamberSurface = (options.deps?.createChamberSurface ?? createChamberSurface)({
       logger,
       plugins,
       installed,
+      seedApply,
       sessionState: sessionState.surface,
     })
     // The runtime controller is gateway-owned and NOT ready-gated: its manager dereference stays lazy so dsh-down windows stay pollable.
@@ -245,6 +264,8 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
       pnpmEntry: resolvePnpmEntry(),
       // Same handle: the control plane adopts it (root check + assertCurrent) rather than acquiring a second lease on this root.
       stateLease,
+      // The same resolved flag the chamber apply projection reports from (see seedApply).
+      safeMode,
       // Static anchor for fakes/boot log; the live spawn path resolves through the runtime manager (env → override → anchor).
       dshWorkspacePath: options.config.plane.dshWorkspacePath,
       extraSeedEntries: [

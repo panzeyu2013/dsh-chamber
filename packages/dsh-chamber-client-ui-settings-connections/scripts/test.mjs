@@ -18,6 +18,8 @@ const GROUPS = {
   // plugin-inventory: 插件清单读取面与展示投影（row 派生、种子漂移、诊断）
   'plugin-inventory': [
     'test/plugin-inventory/chamber-rows.test.ts',
+    // gateway 行级 apply 态矩阵（hostState + restartPending → 行状态／提示，design 21 §6.6）。
+    'test/plugin-inventory/chamber-apply-state.test.ts',
     'test/plugin-inventory/plugin-diagnostic.test.ts',
     'test/plugin-inventory/plugin-inventory.test.ts',
     // 官方 Plugins 页能力门：图裁决 / 目标→代理源 id / 探测的分类纪律
@@ -29,6 +31,8 @@ const GROUPS = {
     'test/plugin-management/plugin-model.test.ts',
     // 浏览器侧单一定义锁步：client-core 面就是 wire 源（写出面已退役，路径判据不再消费）。
     'test/plugin-management/plugin-manifest-lockstep.test.ts',
+    // PluginDialog 接线锁（R2）：完整 seed 投影进派生、版本/apply 单元格、派生 hint 的位置。
+    'test/plugin-management/plugin-dialog-wiring.test.ts',
   ],
   // connection-form: 连接表单输入契约（桌面权威常量对齐 + draft/schema 行为）
   'connection-form': [

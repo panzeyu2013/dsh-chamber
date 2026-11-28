@@ -1,14 +1,12 @@
 /**
- * Gateway chamber plugin sync over a POSIX UDS tunnel (design 17 §9.3).
+ * Gateway chamber plugin sync over a POSIX UDS tunnel (design 17 §9.3; design 21 §2.4).
  *
- * The controlled-restart leg must not omit the tunnel dial target: the probe and
- * the upload dialed the UDS listener, while `POST /chamber/runtime/restart` fell
- * back to `127.0.0.1:<remote port>` and could only ever ECONNREFUSED (observed
- * 4× in the shipped 0.4.5-beta.6 log). An uploaded package therefore waited for
- * the next *natural* spawn instead of applying immediately. This file locks the
- * restart onto the same dial target, and keeps a transport-level negative
- * control (without `socketPath` the very first GET cannot reach a UDS-only host,
- * which is exactly why the restart leg must carry it too).
+ * The sync legs (status GET + seed PUT) must dial the tunnel's UDS listener, never
+ * `127.0.0.1:<remote port>` (a UDS-only gateway can only ECONNREFUSED there). The
+ * transport-level negative control stays: without `socketPath` the very first GET
+ * cannot reach a UDS-only host. Provision ≠ apply: the leg uploads seed bytes only,
+ * so this file's dial-target case also asserts that NO restart call is ever made
+ * (the retired restart leg is a negative control, not a dial-target requirement).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,7 +19,7 @@ import { syncGatewayChamberPlugins } from '../../gateway-plugin-sync.ts'
 
 const silentLogger = { log() {}, warn() {} }
 
-/** A UDS HTTP server that answers the three sync legs and records what it saw. */
+/** A UDS HTTP server that answers the two sync legs and records what it saw. */
 async function seedServer(socketPath: string, seen: string[]) {
   const server = createServer((req, res) => {
     const key = `${req.method ?? 'GET'} ${req.url ?? '/'}`
@@ -37,11 +35,6 @@ async function seedServer(socketPath: string, seen: string[]) {
       if (req.method === 'PUT' && req.url === '/chamber/plugins') {
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ changed: true }))
-        return
-      }
-      if (req.method === 'POST' && req.url === '/chamber/runtime/restart') {
-        res.writeHead(202, { 'content-type': 'application/json' })
-        res.end('{}')
         return
       }
       res.writeHead(404)
@@ -82,7 +75,7 @@ const packages = [{
   distIndex: 'export {}',
 }]
 
-test('gateway plugin sync: the controlled restart rides the same UDS dial target', async () => {
+test('gateway plugin sync: the GET/PUT legs ride the UDS dial target and never call a restart', async () => {
   const dir = tempSocketDir()
   const socketPath = join(dir, 'gw.sock')
   const seen: string[] = []
@@ -97,11 +90,11 @@ test('gateway plugin sync: the controlled restart rides the same UDS dial target
       timeoutMs: 5_000,
       socketPath,
     })
-    assert.equal(result.uploaded, true, 'a changed upload asks for the controlled restart')
-    assert.equal(result.failed, undefined)
+    assert.deepEqual(result, { uploaded: true, skipped: false })
+    assert.ok(seen.includes('GET /chamber/plugins'), 'the status GET dialed the UDS listener')
     assert.ok(seen.includes('PUT /chamber/plugins'), 'the upload leg dialed the UDS listener')
-    assert.ok(seen.includes('POST /chamber/runtime/restart'),
-      'the restart leg must dial the same UDS listener (missing socketPath → 127.0.0.1 ECONNREFUSED)')
+    assert.equal(seen.some(key => key === 'POST /chamber/runtime/restart'), false,
+      'provision ≠ apply: the sync leg never asks for a controlled dsh restart')
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()))
     rmSync(dir, { recursive: true, force: true })

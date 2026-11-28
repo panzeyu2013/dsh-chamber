@@ -88,6 +88,9 @@ const GROUPS = {
     // 跨后端 readManifest lockstep：gateway 投影 === wire parse+mask（design 21 §3）。
     'test/chamber-surface/plugin-manifest-lockstep.test.ts',
     'test/chamber-surface/feature-lifecycle.test.ts',
+    // Apply 投影：缓存 vs 运行中 dsh 实际装载的已种副本（hostState + restartPending），
+    // legacy-first 解析顺序与 GET body 兼容性（design 21 §2.4/§6.2）。
+    'test/chamber-surface/chamber-plugins-apply.test.ts',
   ],
   // packaging: the shipped artifact surface - pnpm entry binding, installer script, dist bundle smoke.
   packaging: [

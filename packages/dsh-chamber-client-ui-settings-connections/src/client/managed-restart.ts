@@ -21,6 +21,7 @@ import {
   serverRefusalText,
   type RuntimeRefusalKind,
 } from '@dsh-chamber/dsh-chamber-client-core'
+import { RESTARTABLE_RUNTIME_STATES } from './runtime-states.ts'
 
 // Re-exported under their original names: callers import them from this module, the implementations live in the shared face.
 export { classifyRuntimeRefusal, serverRefusalText }
@@ -28,10 +29,6 @@ export type { RuntimeRefusalKind }
 
 /** The poll's English timeout marker (shared gateway-runtime-poll.ts). */
 const READY_TIMEOUT_MARKER = 'did not reach ready in time'
-
-/** Runtime connection states the /chamber/runtime/restart route accepts (`ready`/`degraded`;
- *  everything else → 409, whose recovery surface is POST /chamber/runtime/start). */
-const RESTARTABLE_RUNTIME_STATES = new Set(['ready', 'degraded'])
 
 /**
  * Classify a restart poll/action failure: the accepted-timeout case (accepted but not ready
