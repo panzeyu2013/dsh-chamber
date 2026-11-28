@@ -16,7 +16,7 @@ import {
 import { getWorkspaceGitFlagsVersion, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { HIDDEN_GIT_FLAGS_VERSION } from './sidebar-painted.ts'
-import { paintedSnapshot } from './painted-snapshot.ts'
+import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
 import { isCheckoutRow, sessionFullOrder } from './checkout-row.ts'
 
 export function useSidebarProjection(chamberInstanceId?: string) {
@@ -42,7 +42,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
     () => !isHidden(),
     () => true,
   )
-  const lastVisibleServersRef = useRef<ChamberServerAggregate[] | undefined>(undefined)
+  const lastVisibleServersRef = useRef<PaintedSnapshotBox<ChamberServerAggregate[]> | undefined>(undefined)
   const readServers = (): ChamberServerAggregate[] => paintedSnapshot(painted, lastVisibleServersRef, () => chamberBridge.getServers())
   const servers = useSyncExternalStore(chamberBridge.subscribe, readServers, () => chamberBridge.getServers())
   // Re-render when the git plugin publishes per-workspace flags (worktree

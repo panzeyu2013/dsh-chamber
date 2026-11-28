@@ -47,6 +47,6 @@ __perfProbe.arm('typing', 15000)  // 15 s 内打 20 字再删；report 自动打
 
 ## 5. 证据归档
 
-- 判级 JSONL（`verify-*.jsonl`）与 probe 输出随 PR 归档；**它们不提交进仓库**（体积与机器相关）。
+- CPU/能量采样 JSON 与 probe 输出（`console.table` 文本或导出）随 PR 归档；**它们不提交进仓库**（体积与机器相关）。
 - 设备/系统/刷新率/LPM/是否 AC 必须写进 PR 的 Validation；跨环境绝对值不可比。
 - 未跑 A/B 时 Validation 必须写「未实测」，不得用静态推理代替。

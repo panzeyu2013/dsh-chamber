@@ -76,11 +76,15 @@ test('the source names where the displayed reading came from', () => {
   assert.equal(sessionRowState({ running: true, stale: true }).source, 'stale')
   // 运行中被遮蔽的 completed 不改读数出处：这一拍呈现的是运行位（wire），不是被压掉的完成。
   assert.equal(sessionRowState({ completed: true, running: true }).source, 'wire')
-  // 子代理档的出处是 channel（子代理活动本身来自通道事实），同样不被被压掉的 completed 改写。
+  // 子代理档的出处：纯子代理读数是 derived（后代索引派生）；带未读的压制档报 channel
+  // （completed 位来自通道，且这一拍确实有通道读数在场）。两种都要与实现同向。
+  const subagentsOnly = sessionRowState({ runningSubagents: 2 })
+  assert.equal(subagentsOnly.state, 'subagents:2')
+  assert.equal(subagentsOnly.source, 'derived', 'a pure subagent count is derved from the lineage index')
   const subagentsMasking = sessionRowState({ completed: true, runningSubagents: 2 })
   assert.equal(subagentsMasking.state, 'subagents:2')
   assert.equal(subagentsMasking.suppressedBy, 'subagents')
-  assert.equal(subagentsMasking.source, 'channel', 'the subagent reading is the channel fact, not the masked completion')
+  assert.equal(subagentsMasking.source, 'channel', 'with a masked completion the channel bit is present')
   assert.equal(sessionRowState({ completed: true, running: true, stale: true }).source, 'stale')
 })
 

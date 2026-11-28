@@ -2528,8 +2528,8 @@ function stagedHarness(code, options = {}) {
     openTurn: () => 1,
     activateTarget: () => false,
     activityTargets: () => [],
-    rebuildRegistry: (loaded) => { calls.push({ kind: 'rebuild', entries: loaded }); hooks.onRebuild?.(loaded); return 'none' },
-    replaceWindow: (loaded) => { calls.push({ kind: 'replace', entries: loaded }); return 'none' },
+    rebuildRegistry: (loaded, nextHasMore) => { calls.push({ kind: 'rebuild', entries: loaded, hasMore: nextHasMore }); hooks.onRebuild?.(loaded); return 'none' },
+    replaceWindow: (loaded, nextHasMore) => { calls.push({ kind: 'replace', entries: loaded, hasMore: nextHasMore }); return 'none' },
     prepend: (loaded, nextHasMore) => { calls.push({ kind: 'prepend', entries: loaded, hasMore: nextHasMore }); hooks.onPrepend?.(loaded); return 'none' },
     append: () => 'none',
     settleAssistant: () => 'none',
@@ -2640,6 +2640,24 @@ test('chunks cut only on step boundaries when a step carries several messages (e
   }
   assert.deepEqual(reconstructedSeqs(harness.calls), entries.map((entry) => entry.event.seq),
     'every entry is published exactly once, in order')
+})
+
+test('the staged tail never claims the window is complete (fold and cold-open replace) (executed patched body)', () => {
+  // 回归：尾部只带「最近的几步」时若把 hasMore 报成 false，上游会把窗口当成完整历史（不再取更早页）。
+  // rebuild/replace 的 hasMore 之前没有被 harness 记录，这条断言原来不可观测。
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const foldHarness = stagedHarness(patched.code, { initialEntries: entries, hasMore: false })
+  foldHarness.binding.start()
+  foldHarness.runAll()
+  const tail = foldHarness.calls.filter((call) => call.kind === 'rebuild').at(-1)
+  assert.equal(tail.hasMore, true, 'the staged tail fold keeps hasMore true even when the loaded window is complete')
+  const replaceHarness = stagedHarness(patched.code)
+  replaceHarness.binding.start()
+  replaceHarness.emit({ kind: 'replace' }, entries, false)
+  replaceHarness.runAll()
+  const replaced = replaceHarness.calls.filter((call) => call.kind === 'replace').at(-1)
+  assert.equal(replaced.hasMore, true, 'the staged cold-open replace keeps hasMore true')
 })
 
 test('a window that still has older pages keeps hasMore true on every chunk (executed patched body)', () => {
@@ -2769,13 +2787,14 @@ test('the staged-window kill switch folds the complete window in one publication
   const previous = globalThis.__dshChamberStagedWindow
   globalThis.__dshChamberStagedWindow = false
   try {
-    const harness = stagedHarness(patched.code, { initialEntries: entries })
+    const harness = stagedHarness(patched.code, { initialEntries: entries, hasMore: false })
     harness.binding.start()
     harness.runAll()
     assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0, 'the kill switch must not stage anything')
     const rebuilds = harness.calls.filter((call) => call.kind === 'rebuild')
     assert.equal(rebuilds.length, 1)
     assert.equal(rebuilds[0].entries.length, entries.length, 'the switch folds the whole window at once')
+    assert.equal(rebuilds[0].hasMore, false, 'the full fold reports the loaded window hasMore')
   } finally {
     if (previous === undefined) delete globalThis.__dshChamberStagedWindow
     else globalThis.__dshChamberStagedWindow = previous

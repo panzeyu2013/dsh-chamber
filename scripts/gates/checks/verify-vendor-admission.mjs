@@ -25,5 +25,5 @@ if (pending.length === 0) {
   process.exitCode = 1
 } else {
   console.log('vendor admission (advisory, branch build): ' + pending.length + ' ADMISSION PENDING candidate(s): ' + pending.map(patch => patch.vendorFile).join(', '))
-  console.log('release preflight must run this with DSH_CHAMBER_RELEASE=1 and fail on any candidate.')
+  console.log('the release checklist must run this with DSH_CHAMBER_RELEASE=1 and fail on any candidate.')
 }

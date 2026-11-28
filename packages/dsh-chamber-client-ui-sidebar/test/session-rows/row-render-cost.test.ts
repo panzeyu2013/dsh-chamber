@@ -200,7 +200,7 @@ test('paintedSnapshot: hidden keeps the last visible value, reveal returns the l
   // 纯函数行为测（无 DOM/React）：隐藏期 publish 保持快照身份（不重渲）；reveal 的同一次读取
   // 返回实时值（因此不再需要 deferred flush 的第二次 render）。
   let live = ['a']
-  const last: { current: string[] | undefined } = { current: undefined }
+  const last: { current: { value: string[] } | undefined } = { current: undefined }
   assert.deepEqual(paintedSnapshot(true, last, () => live), ['a'], 'first visible read stores the live value')
   live = ['b']
   assert.deepEqual(paintedSnapshot(true, last, () => live), ['b'], 'visible reads are live')
@@ -210,4 +210,17 @@ test('paintedSnapshot: hidden keeps the last visible value, reveal returns the l
   assert.equal(frozenA, frozenB, 'hidden reads are identity-stable (no re-render)')
   assert.deepEqual(frozenA, ['b'], 'hidden keeps the last visible value')
   assert.deepEqual(paintedSnapshot(true, last, () => live), ['c'], 'reveal reads the live value in the same call')
+})
+
+test('paintedSnapshot: an `undefined` snapshot is a valid frozen value (boxed, not sentinel)', () => {
+  // 回归：以 undefined 作「尚无冻结值」哨兵时，隐藏壳在首次 publish 拿到定义值会读实时并渲一次，
+  // 冻结契约在「上次可见值本身就是 undefined」的边缘失效（面板轴未发布、reading seat 未就绪）。
+  let live: string | undefined = undefined
+  const last: { current: { value: string | undefined } | undefined } = { current: undefined }
+  assert.equal(paintedSnapshot(false, last, () => live), undefined, 'no frozen value yet → live read')
+  assert.ok(last.current !== undefined, 'the undefined value is boxed, so it counts as frozen')
+  live = 'published'
+  assert.equal(paintedSnapshot(false, last, () => live), undefined,
+    'the hidden shell keeps the frozen undefined (a publish must not leak through)')
+  assert.equal(paintedSnapshot(true, last, () => live), 'published', 'reveal reads the live value')
 })

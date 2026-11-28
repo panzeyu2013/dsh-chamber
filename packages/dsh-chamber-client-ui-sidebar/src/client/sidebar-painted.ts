@@ -8,7 +8,7 @@
  * Fail-open like the projection: unknown painted fact = visible.
  */
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
-import { paintedSnapshot } from './painted-snapshot.ts'
+import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
 
 /**
  * Git-flags version a hidden shell reports: a monotonic version store starts at 0, so -1 can
@@ -33,7 +33,9 @@ export function useSidebarPainted(): boolean {
  * snapshot against getSnapshot(), so a captured constant would swallow every publish (the
  * gate would freeze the PAINTED shell too).
  * @param subscribe - store subscription.
- * @param read - live snapshot reader.
+ * @param read - live snapshot reader; it MUST return a stable identity while the store is
+ *   unchanged (the standard useSyncExternalStore contract) — an allocating reader would
+ *   make every comparison fail and render in a loop.
  * @param paintedOverride - gate value for callers above the provider (shell-level hooks).
  * @returns the visible-value snapshot.
  */
@@ -44,7 +46,7 @@ export function usePaintedExternalStore<T>(
 ): T {
   const contextPainted = useSidebarPainted()
   const painted = paintedOverride ?? contextPainted
-  const lastVisibleRef = useRef<T | undefined>(undefined)
+  const lastVisibleRef = useRef<PaintedSnapshotBox<T> | undefined>(undefined)
   const getSnapshot = (): T => paintedSnapshot(painted, lastVisibleRef, read)
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
