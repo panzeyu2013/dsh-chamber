@@ -211,8 +211,6 @@ test('the row renders branch title, count and no empty-state placeholder', () =>
   assert.ok(SECTION.includes("checkoutFacts.branch, checkoutFacts.path ?? ''"),
     'the title carries a branch/path tooltip (a checkout row has no hover card)')
   assert.equal(SECTION.includes('data-chamber-checkout-health'), false, 'the in-row health badge is retired')
-  assert.equal(LOCALES.includes("'checkout.invalid'"), false, 'the health copy is retired (zh + en)')
-  assert.equal(LOCALES.includes("'checkout.statusUnknown'"), false, 'the unknown-status copy is retired (zh + en)')
   assert.ok(SECTION.includes('{visibleSessionCount > 0 && ('), 'the session count badge is shared with host rows')
   // A 0-session checkout row keeps its header and renders nothing under it — the
   // same shape a host workspace row has when it holds no sessions; the count

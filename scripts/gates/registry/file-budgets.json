@@ -217,7 +217,7 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-badge-count.ts",
-      "lines": 288,
+      "lines": 286,
       "target": 283,
       "note": "Badge count projection；+5 = 2026-11 完成未读对齐批：BadgeCountDeps 增加聚合投影的运行中会话集输入（与行尾环同一位，facts-only 来源的合并行没有 running）、该集合交给 projectBadgeCount 的第四参、pending 压制位；review-justified raise。."
     },
