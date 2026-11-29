@@ -56,7 +56,7 @@ dsh 官方 web 的客户端插件链路：宿主 Loader 的插件行 → 包声�
 
 - 额外 entry **按实例**加载：本地与远程宿主插件集不同，各自 ctx 只激活自己的子集；共享模块表可容纳并集（05 §4）。
 - 页面级模块物化的 60s queue 护栏只允许**其他 instance**绕过一个不 settle 的 boot；相同 instance 由 per-id boot tail 严格等前代 `run()` settle + 异步 `ctx.fiber.dispose()` 完成才建新 Context；有同 id 前代时，后继的 host graph fetch / extra-bundle 执行也须延后到该 tail 释放（它们会改共享模块表），无同 id 前代的不同来源仍可 eager prefetch——跨来源保留并发，但同容器不会出现双 React root，旧/新 ctx 的 producer 注册顺序也不反转。迟到 graph 诊断受 current-generation 门控；runtime/snapshot 投影由每 ctx 注册的 producer token 门控，旧 ctx 的异步 report/cleanup 不得覆盖或清掉新代。
-- 去重规则在合并层做死：entry id ∈ chamber 复合注册集（`chamber-entry.ts` import 清单）或页面自有/被替换族 id（官方 ui-sidebar / ui-layout / ui-renderer / ui-plugin-manager / hmr 的注册被替换或有意跳过，加被 shell 内核收编的 `@deepseek-ai/dsh-client-modules`；逐条理由见 `chamber-covered.ts` 注释）、覆盖集内的 seed 平台词（9 词中仅 store；seed 已注册，covered 仅去重）→ 跳过；重复注册会 cordis 冲突（复合 bundle 已挂载同名包 / 同名 provide），显式跳过而非靠加载失败兜底。遗漏的去重 id 在 boot 时**响亮失败**（duplicate registration，共享模块表拒绝重复 factory）；多出的 id 无害（宿主图没有该 id 时不会被过滤）。
+- 去重规则在合并层做死：entry id ∈ chamber 复合注册集（`chamber-entry.ts` import 清单）或页面自有/被替换族 id（官方 ui-sidebar / ui-layout / ui-renderer / ui-plugin-manager / hmr 的注册被替换或有意跳过，加被 shell 内核收编的 `@deepseek-ai/dsh-client-modules`；逐条理由见 `chamber-covered.ts` 注释）、平台词面的覆盖项（11 词中 store 走 seed、仅去重；ui-slots/ui-primitives/ui-dockkit 三个 `immediately` 包由 covered factory 应答）→ 跳过；重复注册会 cordis 冲突（复合 bundle 已挂载同名包 / 同名 provide），显式跳过而非靠加载失败兜底。遗漏的去重 id 在 boot 时**响亮失败**（duplicate registration，共享模块表拒绝重复 factory）；多出的 id 无害（宿主图没有该 id 时不会被过滤）。
 
 ### 3.4 改动面
 
