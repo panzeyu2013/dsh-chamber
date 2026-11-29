@@ -344,7 +344,12 @@ W-01…W-32 的判定与契约落点以 design 25 §8.5 与 §3.2–§8.4 为准
 - **第二实现复核**：`openPromise` 三态证据在 `packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health-probe.ts`；`safeStorage` 访问器 5 份（gateway-provider / host-assembly / main / registry-projection / sidecar-ctx）；spec 分类的客户端对照文件需先重新取证再收口。
 - **client/seed god 文件与形态**：`PluginDialog.tsx`（约 32 个 useState）、`ConnectionsSection.tsx`、
   `ServerSection.tsx`（JSX 内派生状态残留）等已在棘轮内；`packages/dsh-chamber-seed-git-worktree/src/core.ts`、 `packages/dsh-chamber-seed-archive-cleanup/src/core.ts`、`packages/renderer/src/live-graph.ts` 是否纳入棘轮由后续裁决定。
-- 触发：对应收口裁决落地（单源收口 / 第二实现复核 / god 文件入棘轮）；退出：落地项从本节删除并写 owning design。
+- **注释/测试名里的历史批次码（过程债）**：写入注释/测试标题的历史批次号（`PRn`/`P#-#`/`RT-#`/`INC-#`/`R#-#`/`B#-#`/`P0x·P1x·P2x`/`FW#`/`V3-C` 等）实测 358 行 / 153 文件；计数与退出判据单源 = 本节末尾命令。清理只允许逐语言 AST/词法且只改注释与测试名——全树文本替换会误伤代码与散文。
+- 触发：对应收口裁决落地（单源收口 / 第二实现复核 / god 文件入棘轮）或下一轮注释/文档专项；退出：落地项从本节删除并写 owning design，批次码债 = 下列命令命中归零（当前 358 行 / 153 文件）：
+
+```bash
+grep -rEn '\b(PR[0-9]|P[0-9]-[0-9]|RT-?[0-9]+|INC-[0-9]+|R[0-9]-[0-9]+|B[0-9]-[0-9]+[A-Za-z]?|P(0|1|2)[0-9]{1}(-[A-Z])?|FW[0-9]+|V3-C|P2-E)\b' packages scripts macos types --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.cjs' --include='*.swift' | wc -l
+```
 
 #### 1.6 跨包逐字重复复核（口径与结论）
 

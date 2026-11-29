@@ -55,7 +55,7 @@ export const GROUPS = {
     // 来源级普通警示模型：3s TTL + 断连裁剪 + hook/shell 接线锁。
     'test/session-rows/archive-notice.test.ts',
     // 回归锁：置顶拖放门、看门狗、待办归档排除、签名/簿记/焦点/悬停/普通警示等。
-    'test/session-rows/round3-regressions.test.ts',
+    'test/session-rows/session-row-regressions.test.ts',
     // 孤儿 workspace 行的注册清理入口：常驻清理钮 + 徽标共用 opener（源码文本 + 字典值锁）。
     'test/session-rows/workspace-orphan-cleanup.test.ts',
     // 搜索行的三处投影查询收敛：findProjectedRow 的「首行命中」顺序契约。

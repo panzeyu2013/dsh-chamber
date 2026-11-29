@@ -1,8 +1,8 @@
 /**
  * 行为/接线锁：置顶拖放门与 blank 落半归一、拖拽看门狗、待办区归档排除、
  * sessionFacts 发布签名、提升簿记保留、焦点归还、归档悬停卡、普通警示 role/断连门、flat 哨兵键
- * 与视图键、git flags 订阅、ctx 覆盖与稳定包装、工作区账号裁剪。每条都对应第三轮的确认结论。
- * Run directly: node test/session-rows/round3-regressions.test.ts
+ * 与视图键、git flags 订阅、ctx 覆盖与稳定包装、工作区账号裁剪。每条都对应一条既有行为/接线锁。
+ * Run directly: node test/session-rows/session-row-regressions.test.ts
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

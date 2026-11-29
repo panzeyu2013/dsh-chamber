@@ -11,14 +11,14 @@
       "path": "packages/desktop/plugin-sync.ts",
       "lines": 1135,
       "target": 1200,
-      "note": "plugin mutation pipeline (three surfaces share one file)；+30（2026-11）= seed hash-skip 批量 cat（一次回读 + 长度对齐/逐文件回退）；+8 = 改 all-or-fallback（整段一致才跳过，任一 mismatch 逐文件回退）",
+      "note": "plugin mutation pipeline (three surfaces share one file): seed hash-skip batch cat with length alignment/per-file fallback, plus all-or-fallback per switch. Target 1200.",
       "kind": "ceiling"
     },
     {
       "path": "packages/desktop/shell-core.ts",
       "lines": 1339,
       "target": 1450,
-      "note": "shell assembly + IPC ctx (blocks the shell-ipc type cycle)；+2（2026-11，design 28 §16 revoke 漏斗）= onRendererLifecycle 顶部的注释 1 行 + revokeForwardRenderer(event) 调用 1 行（单漏斗：Electron main 与 Swift node-edges 都汇到该入口；替代方案是两处 entry glue 各 +1 行，但那会失去单漏斗语义）；+3（2026-11，beta 更新通道）= chamberSettingsStatus 的 supported 增加 betaUpdatesSupported 能力门（Swift 壳 + 构建期注入 beta feed 才允许订阅 beta；组合门在 core，纯函数 computeSupported 第 4 参只回填事实，Electron 恒 false）——raise 由本次 review 记录；+19（2026-11，design 16 §3.1）= dsh-chamber://open intent 接入（deep-link parse + focusMainWindowLeaf 模块叶 + enqueueDeepLink open 分支；不新增 A/B 通道）。",
+      "note": "shell assembly + IPC ctx (breaks the shell-ipc type cycle): renderer-lifecycle provisioning funnel, beta update capability gate, and dsh-chamber://open intent routing. Target 1450.",
       "kind": "ceiling"
     },
     {
@@ -105,7 +105,7 @@
       "path": "packages/desktop/host-transport-subscriptions.ts",
       "lines": 209,
       "target": 336,
-      "note": "Transport status/verify subscriptions split out of host-assembly (B4-2b): ONE factory registers sm.onStatusChanged + sm.onVerified synchronously at the composition root's original position. Owns no lifecycle: the six shared closure states and every effect arrive as dependencies; currentGatewayAuth moves with its only consumers; the fail-closed branch keeps its return semantics verbatim. Frozen at its extracted size.；2026-11 最终核查 P0 修复：revoke 墓碑只钉被撤销记录的代际（无记录 revoke 不立碑），非 ready 推送只在存在已提交记录时撤销——修复自动重连后代理注册丢失；+5"
+      "note": "Transport status/verify subscriptions split out of host-assembly: one factory registers onStatusChanged/onVerified synchronously at the composition root; six shared closure states and every effect arrive as dependencies. Frozen at its extracted size."
     },
     {
       "path": "packages/dsh-chamber-client-core/src/aggregate-store.ts",
@@ -147,7 +147,7 @@
       "path": "packages/desktop/transport-link-loop.ts",
       "lines": 443,
       "target": 300,
-      "note": "Link-health loop split out of transport-manager (B2-2b): down grace, ready heartbeat + single-flight verify, online wake wave, link failure notifier, bounded reverify ladder, probe deadline. verifyProbe is OPTIONAL (undefined keeps the no-real-verifier skip gate live). +6 = the armDownGrace doc comment moved back onto its function in the review fix.；ready 期 heartbeat 的 terminal 分类与 connect 期对齐（instance-auth）"
+      "note": "Link-health loop split out of transport-manager: down grace, ready heartbeat + single-flight verify, online wake wave, link failure notifier, bounded reverify ladder, probe deadline; verifyProbe is optional. Target 300 = extract the heartbeat/verify legs."
     },
     {
       "path": "packages/desktop/transport-instance-state.ts",
@@ -285,7 +285,7 @@
       "path": "packages/control-plane/src/index.ts",
       "lines": 1561,
       "target": 1537,
-      "note": "FROZEN, no adjudicated target (TODO D§1.5 未纳棘轮 god 文件): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph, and the tail is the package-wide type re-export facade. A target needs a module-boundary decision (which seam leaves the root: static frontend service / page-channel wiring / management-API wiring); until then the row locks growth only.；本地 stop 的租约条件收紧（writerScanRan/quiescent）与诊断"
+      "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only."
     },
     {
       "path": "packages/control-plane/src/proxy-forward.ts",
@@ -369,7 +369,7 @@
       "path": "packages/desktop/electron/main.ts",
       "lines": 1685,
       "target": 1685,
-      "note": "FROZEN: archived Electron entry (2026-11 user ruling, docs/progress/electron-frozen.md) — not built or shipped and not to be edited; the row makes accidental growth fail. A revival change goes through the frozen-scope checklist and may raise this row with a note."
+      "note": "FROZEN: archived Electron entry (docs/progress/electron-frozen.md) — not built or shipped and not to be edited; the row makes accidental growth fail. A revival change goes through the frozen-scope checklist and may raise this row with a note."
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
@@ -393,13 +393,13 @@
       "path": "scripts/install-gateway.sh",
       "lines": 3872,
       "target": 3839,
-      "note": "FROZEN, no adjudicated target: one installer runbook (guided wizard + install/update/restart/status/uninstall + systemd/user unit emission + dsh anchor handling). A target needs an ops-surface decision (sourced phase modules vs one script); the row locks growth only so every new flag/phase is reviewed.；+23（2026-11，node 版本要求）= require_node_floor 从固定 ≥24.9 改为按 pin 住 dsh 运行期 engines 的区间（^24.22.3 || >=26.13.1）做 major.minor.patch 判定，外加 NODE_ENGINES_REQUIRED 常量与两种区间的诊断文案（release-justified raise；verify-pin-alignment 交叉校验该常量）；+10（同批 review 收口）= node 区间改为**逐子句解析自 NODE_ENGINES_REQUIRED**（不再硬编码 24/22/3/26/13/1），换 pin 只改常量；区间行为由安装器边界测试矩阵锁定"
+      "note": "FROZEN, no adjudicated target: one installer runbook (guided wizard + install/update/restart/status/uninstall + systemd/user unit emission + dsh anchor handling). A target needs an ops-surface decision; the row locks growth so every new flag/phase is reviewed."
     },
     {
       "path": "packages/desktop/active-registration.ts",
       "lines": 432,
       "target": 438,
-      "note": "代理注册的唯一提交入口（单一代际提交 + 撤销墓碑）；新叶子初始棘轮=当前行数，收口目标待后续重构评审；+6 = revoke 墓碑只钉被撤销记录的代际（无记录 revoke 不立碑），非 ready 推送只在存在已提交记录时撤销——修复自动重连后代理注册丢失；+12 = 2026-11 修复批：墓碑按**被撤销记录**的化身登记（recordIncarnations），auto-recovery 换化身后的低代 register 不再被误拒；review-justified raise。"
+      "note": "代理注册的唯一提交入口（单一代际提交 + 撤销墓碑）；新叶子初始棘轮=当前行数，收口目标待后续重构评审；墓碑按被撤销记录的化身登记（recordIncarnations），低代 register 不误拒。"
     },
     {
       "path": "packages/desktop/connection-intent.ts",
