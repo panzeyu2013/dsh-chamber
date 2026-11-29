@@ -2,7 +2,7 @@
  * Persisted session-state document shape + row codec: the internal row/document types,
  * the goal whitelist/merge rules, the wire projection and the row factory. These are
  * pure functions over a row and a goal fact (no store closure), split out of store.ts
- * so the persisted shape is reviewable on its own (optimality review R1-A).
+ * so the persisted shape is reviewable on its own.
  */
 import { evidenceWireFields } from './subagent-evidence.ts'
 import {

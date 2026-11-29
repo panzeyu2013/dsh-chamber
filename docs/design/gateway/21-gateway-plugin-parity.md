@@ -23,7 +23,7 @@
 
 ### 2.1 本地 profile 读面
 
-`desktop_local_plugin_list`：主进程读本地 `<home>/profiles/web/package.json` 依赖投影 + `dsh.profile.bundles` 分类 + chamber 注入态版本，行集与保护位由 `derivePluginRows` 生成（§6.11.5）；IPC 层对 `dependencies` 与 `rows[].spec` 的路径类值掩码（决策 18）。写面 IPC（`desktop_local_plugin_add/add_file/remove` 与 `runLocalDshPlugin` 的 `dsh plugin add/remove` 执行）不存在，不得恢复。
+`desktop_local_plugin_list`：主进程读本地 `<home>/profiles/web/package.json` 依赖投影 + `dsh.profile.bundles` 分类 + chamber 注入态版本，行集与保护位由 `derivePluginRows` 生成（§6.11.5）；IPC 层对 `dependencies` 与 `rows[].spec` 的路径类值掩码（决策 18）。写面 IPC 不在本仓（方法名单单源见 [13](./13-remote-plugin-management.md) §5）。
 
 ### 2.2 ssh 远端读面
 
@@ -204,7 +204,7 @@ P(instance) = B₀ ∪ S ∪ F
 
 #### 6.11.7 兼容与版本歪斜
 
-- 同版本发行裁决：gateway 与前端同源发行，control-plane `derivePluginRows` 恒投影 `rows`；旧就地 gateway 无 `rows` 的回退分支已删除，渲染端把缺失/非数组的 `rows` 读作显式空投影（绝不回落到 `dependencies` 过滤）。旧 desktop + 新 gateway 忽略未知的加性字段。
+- 同版本发行裁决：gateway 与前端同源发行，control-plane `derivePluginRows` 恒投影 `rows`；不存在就地 gateway 的 `rows` 回退分支：渲染端把缺失/非数组的 `rows` 读作显式空投影（绝不回落到 `dependencies` 过滤）。旧 desktop + 新 gateway 忽略未知的加性字段。
 - 就地部署需先把 gateway 更新到本版；兼容声明写在 `CHANGELOG.md` 发布时。
 
 #### 6.11.8 注册在案的偏差

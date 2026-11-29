@@ -2,7 +2,7 @@
 
 > **OS 深链与 VS Code 拉起契约**：注册 `dsh-chamber://`，用**本机 VS Code**（本地 `vscode://file`、远程 `vscode://vscode-remote/ssh-remote+…`）打开指定/当前来源的工作区目录。本文只留 OS 深链与 vscode 拉起契约；应用内入口（header 按钮/open-in 面）属 [20-open-in-registry.md](./20-open-in-registry.md)。
 > 形态纪律：**无 host 插件、无 seed**（无实例内执行面）；深链是 OS 级不可信输入，全部校验在主进程。
-> **与设计 20 的分界**：应用内按钮/桥面/IPC 均属 20 的 open-in 面（`open-in-apps` / `open-in`）；`dsh-chamber:open-vscode`、`vscode-availability` 通道与 `window.dshChamber.vscode` 桥面均不存在。本地目录探测与 launch 由实例内 chamber host 包（`@dsh-chamber/dsh-chamber-seed-open-in`，见 20 §6）经实例通用 RPC 执行；主进程 open-in 注册表**只有 vscode provider**（原 `finder`/`stat`/`openPath`/`showItemInFolder` 面已退役）。
+> **与设计 20 的分界**：应用内按钮/桥面/IPC 均属 20 的 open-in 面（`open-in-apps` / `open-in`），本设计不承载应用内入口。本地目录探测与 launch 由实例内 chamber host 包（`@dsh-chamber/dsh-chamber-seed-open-in`，见 20 §6）经实例通用 RPC 执行；主进程 open-in 注册表**只有 vscode provider**（目录探测与 launch 由实例内 host 包执行，主进程不注册 `finder`/`stat`/`openPath`/`showItemInFolder`）。
 > **连接模型**：来源 id 为 `dsh-<id>` / `gateway-<id>`，`ssh-<id>` 仅 legacy 兼容映射；kind 是目标类型，VS Code Remote-SSH 可用性由 `transport === 'ssh'` 决定（[17-server-side-gateway.md](../gateway/17-server-side-gateway.md) §2.2/§9.1）。
 
 ## 1. 目标与非目标

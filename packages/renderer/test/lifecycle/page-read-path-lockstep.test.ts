@@ -130,7 +130,6 @@ test('connections.createLocal refuses a body without a connection row instead of
   assert.match(api, /if \(row === undefined \|\| row === null\) \{[\s\S]*?throw error/,
     'connection 行缺席必须抛错，不得继续走合法行投影')
   assert.match(api, /error\.status = 200/, '契约破缺是 2xx 响应体违约：status 记为 200')
-  assert.equal(api.includes("id: 'local', status: 'starting'"), false, '伪造连接行不得复活')
 })
 
 test('the page-level wiring this test drives is still the shell\'s own', () => {

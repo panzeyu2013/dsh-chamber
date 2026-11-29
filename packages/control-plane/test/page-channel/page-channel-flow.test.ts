@@ -269,13 +269,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
-test('上游路由锁步：会话事实上游路径只认协议常量，插件图转发已退役', () => {
+test('上游路由锁步：会话事实上游路径只认协议常量', () => {
   const root = fileURLToPath(new URL('../../../../', import.meta.url))
   const source = readFileSync(join(root, 'packages/control-plane/src/page-channel.ts'), 'utf8')
-  // 0.2.3-alpha.1 decision C: the client-plugin graph moved to the authenticated per-instance
-  // `pluginEvents` Remote stream; the page channel no longer relays /plugins/events.
-  assert.equal(source.includes('PLUGIN_GRAPH_SSE_PATH'), false, 'the dedicated /plugins/events relay is retired')
-  assert.equal(source.includes("'/plugins/events'"), false, 'no route literal for the retired relay')
   assert.ok(source.includes('const SESSION_FACTS_SSE_PATH = SESSION_STATE_STREAM_PATH'),
     '会话事实上游路径只许引用 @dsh-chamber/dsh-chamber-wire 的协议常量')
   assert.equal(SESSION_STATE_STREAM_PATH, '/chamber/session-state/stream')

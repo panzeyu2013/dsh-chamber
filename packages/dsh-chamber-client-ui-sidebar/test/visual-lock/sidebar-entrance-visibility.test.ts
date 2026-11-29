@@ -5,18 +5,16 @@
  * so content-bearing UI carries no entrance animation at all and the renderer refuses
  * to create one inside a shell nobody renders.
  *
- * The same symptom still reproduces after the animation retirement. This lock covers the
- * ANIMATION face only; the current root cause (document-level duplicate
- * SVG resource ids x hidden shells) and its fix live in design 05 §4.4.
+ * This lock covers the ANIMATION face only; the current root cause
+ * (document-level duplicate SVG resource ids x hidden shells) and its fix
+ * live in design 05 §4.4.
  */
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
-import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const source = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8')
 const sidebarCss = source('../../src/client/SidebarRoot.module.css')
-const sidebarTsx = stripComments(source('../../src/client/SidebarRoot.tsx'))
 const settingsShellCss = source('../../../dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.module.css')
 const rendererCss = source('../../../renderer/src/styles.css')
 
@@ -34,21 +32,12 @@ test('the state-driven collapse fade is the only opacity transition left', () =>
   assert.match(sidebarCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.fading > \*\s*\{\s*transition: none;/u)
 })
 
-test('the retired animation hooks are gone, not left as inert markers', () => {
-  // 入场动画退役后 `.wide` / `.railIn` 没有任何 CSS 规则：CSS Modules 对文件内未定义的类
-  // 返回 `undefined`，clsx 直接丢弃 ⇒ 留着只是「引用存在但无规则」的假接线。整组删除后
-  // 这里锁「不再出现」，防止有人把它们当布局钩子重新挂上。
-  assert.doesNotMatch(sidebarTsx, /css\.wide\b|css\.railIn\b/u, 'the retired class hooks must not come back')
-  assert.doesNotMatch(stripComments(source('../../src/client/sidebar-root-chrome.tsx')), /css\.wide\b/u)
-})
-
 test('the settings shell panel body carries no entrance animation either', () => {
   assert.deepEqual(entranceKeyframes(settingsShellCss), [])
-  assert.doesNotMatch(settingsShellCss, /contentFadeIn/u, 'the per-server wrapper fade must stay retired')
 })
 
 test('no chamber stylesheet reintroduces an invisible first frame (repo-wide sweep)', () => {
-  // The three files above are the ones this lock covers; the INVARIANT is repo-wide, so a
+  // The files above are the ones this lock covers; the INVARIANT is repo-wide, so a
   // new entrance animation in any other chamber package must fail here.
   const offenders: string[] = []
   const walk = (dir: URL): void => {

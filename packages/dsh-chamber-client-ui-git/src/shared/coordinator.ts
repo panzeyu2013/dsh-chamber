@@ -380,7 +380,7 @@ async function enterCheckout(sourceId: string, sessionId: string, path: string):
   }
 }
 
-/** PR1 create boundary: host create + refresh ONLY. The checkout is not a
+/** Create boundary: host create + refresh ONLY. The checkout is not a
  *  workspace and no session is committed (session creation is createSessionHere).
  *  An ambiguous host answer keeps the preview/operation recovery for one same-id
  *  replay; nothing else is compensated. */
@@ -458,7 +458,7 @@ export async function createSessionHere(sourceId: string, path: string): Promise
       created = await createSessionForSource(sourceId, mainWorkspaceId, { sessionId, origin: 'user', workingDirectory: path })
       if (created !== sessionId) throw new Error('session.create returned a different preallocated session id')
       // Opening is a one-way UI intent: request it BEFORE enter so the agent starts
-      // loading while the working directory moves (design 08 PR1 order).
+      // loading while the working directory moves (design 08 order).
       requestOpenSession(sourceId, created)
       await enterCheckout(sourceId, created, path)
       // enter 的 workingDirectory 变化是 projection-only：宿主只在 session/agent 生命周期

@@ -518,7 +518,7 @@ test('run: private material in stderr is redacted from the failure detail', asyn
   }
 })
 
-test('exec/run ssh children carry the app known-host pin (R1-B M1)', async () => {
+test('exec/run ssh children carry the app known-host pin', async () => {
   const argsSeen: string[][] = []
   const deps = runDeps((_command, args) => {
     argsSeen.push([...args])

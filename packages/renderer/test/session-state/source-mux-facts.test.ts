@@ -213,7 +213,7 @@ test('recovery evidence belongs to the committed baseline, and the reason is cle
   const facts = createSourceMuxFacts({
     sourceId: 'recovering', origin: 'http://cp', onSnapshot: () => {},
     openSocket: () => socket,
-    // 第一轮「答了但形状被拒」：RPC 成功不是恢复（旧形态在 RPC 返回时就记 answered，与
+    // 「答了但形状被拒」：RPC 成功不是恢复（旧形态在 RPC 返回时就记 answered，与
     // 形状拒绝的 channel 记录自相矛盾）；之后恢复成有效基线。
     fetchImpl: rpcFetch({
       'session/list': () => (++calls === 1 ? { items: 'not-an-array' } : { items: [] }),

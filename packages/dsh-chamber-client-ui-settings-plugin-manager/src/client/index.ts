@@ -154,7 +154,7 @@ export function apply(ctx: ClientContext): void {
   // face is hoisted so the settings section and the overlay toast share one
   // controller face (upstream registers the same pair from one place).
   const face = controller.inject(configLedger, tabLedgerSource(ctx), resolveText)
-  // 插件刷新收敛触发（design 09 §3.7 / design 15 §6）：本页控制器的一次
+  // 插件刷新收敛触发（design 09 §3.7 / design 15 §3）：本页控制器的一次
   // 「动作在途 → 结算」边沿 = 一次用户发起的插件/组合包变更，通知所属实例的壳做
   // client 图重同步 + 有界 restart 窗口。控制面缺席（测试夹具/非 chamber 壳）即 no-op。
   const pluginRefresh = (ctx as ClientContext & { chamberPluginRefresh?: ChamberPluginRefreshControl }).chamberPluginRefresh

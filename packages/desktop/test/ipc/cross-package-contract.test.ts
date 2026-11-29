@@ -45,8 +45,8 @@ import {
 import { syncedPluginUploadFiles } from '../../gateway-plugin-sync.ts'
 // The gateway's usage points of the same seed set (design 17): the upload/cache
 // file set of the sync surface. Imported as source (the desktop↔gateway
-// cross-package lockstep pattern already used by plugin-tarball.test.ts) —
-// module load only runs the registry/probe-domain naming pins, no I/O.
+// cross-package lockstep pattern) — module load only runs the registry /
+// probe-domain naming pins, no I/O.
 import {
   createChamberPlugins,
   SYNCED_PLUGIN_FILES,

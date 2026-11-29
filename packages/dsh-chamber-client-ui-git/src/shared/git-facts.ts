@@ -15,7 +15,7 @@ function basename(path: string): string {
 
 /** One option per repository whose MAIN checkout is a registered workspace.
  *
- *  PR1/V6: the source must be the main checkout (design 08 I1). A linked
+ *  V6: the source must be the main checkout (design 08 I1). A linked
  *  worktree or a subdirectory is not offered as a fallback — the host
  *  refuses it with `source-not-main-checkout` because the source-root containment
  *  and the session root would be wrong. A repo whose main is unregistered
@@ -89,7 +89,7 @@ export interface WorktreeWithRepo {
 
 /** All git rows registered to one workspace. The only production caller is the
  *  registered MAIN checkout's create entry (a registered worktree renders no Git
- *  action after PR3); kept as the single workspace-id lookup for that mount. */
+ *  action after the path-based removal switch); kept as the single workspace-id lookup for that mount. */
 export function gitFactsForWorkspace(
   snapshot: GitWorktreeSnapshot,
   workspaceId: string,

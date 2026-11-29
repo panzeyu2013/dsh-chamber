@@ -612,7 +612,7 @@ test('自测 ⑤：字符串/注释扫描与说明符形态（验证轮的三处
   )
 })
 
-test('自测 ⑥：多行 import/export-from 与关键字边界（第三轮验证）', () => {
+test('自测 ⑥：多行 import/export-from 与关键字边界', () => {
   withFixture(
     {
       ...GREEN_FIXTURE,
@@ -636,7 +636,7 @@ test('自测 ⑥：多行 import/export-from 与关键字边界（第三轮验�
   )
 })
 
-test('自测 ⑦：调用位窗口、成员访问与函数体懒加载（第四轮验证）', () => {
+test('自测 ⑦：调用位窗口、成员访问与函数体懒加载', () => {
   withFixture(
     {
       ...GREEN_FIXTURE,

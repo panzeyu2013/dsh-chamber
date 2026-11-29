@@ -132,7 +132,7 @@ export class NativeGuestImpl implements BrowserFrame {
   /** @param listener - state invalidation. @returns unsubscribe callback. */
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener)
 
-  /** Acquire the lease once; a failed acquire stays retryable (R2-B). */
+  /** Acquire the lease once; a failed acquire stays retryable */
   start(): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false)
     if (this.acquiring !== undefined) return this.acquiring
@@ -362,7 +362,7 @@ export class NativeGuestImpl implements BrowserFrame {
     if (!ack.ok) console.debug('[chamber-browser] keymap push refused: ' + (ack.code ?? 'unknown'))
   }
 
-  /** Guest command with a generation guard (RT-2 / R2-B). */
+  /** Guest command with a generation guard. */
   private async command(command: 'goBack' | 'goForward' | 'reload' | 'stop'): Promise<void> {
     const lease = this.lease
     if (this.disposed || lease === undefined) return
@@ -448,7 +448,7 @@ export class NativeGuestImpl implements BrowserFrame {
     this.history[this.cursor] = { ...entry, title }
   }
 
-  /** Adopt a guest-reported URL: cursor moves on an existing entry (R2-B). */
+  /** Adopt a guest-reported URL: cursor moves on an existing entry */
   private adopt(url: string, pushedTitle?: string): BrowserTarget | undefined {
     if (url === '') return undefined
     if (canonicalOrigin(url) === undefined) return undefined

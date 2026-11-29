@@ -53,8 +53,6 @@ test('the source-header menu is the upstream three-section view options form', (
   assert.ok(HEADER.includes(`<Tooltip label={viewOptionsLabel} side="bottom" delayMs={500}>`))
   assert.ok(HEADER.includes(`aria-label={viewOptionsLabel}`))
   assert.ok(HEADER.includes('<IconSlidersTwoOutlineRegular size={14} />'))
-  // 旧两轴排序菜单已被替换（不得残留）。
-  assert.equal(HEADER.includes(`id: 'sort-label'`), false, 'the two-item sort-only menu is gone')
 })
 
 test('each option routes to its axis setter and the disabled rule covers the unknown archive set', () => {

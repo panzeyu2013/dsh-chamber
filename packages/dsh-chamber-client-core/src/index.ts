@@ -26,7 +26,7 @@ export type * from './settings-shell.ts'
 export { SETTINGS_SHELL_ENTRY_ID, SETTINGS_SHELL_SHADOW_PRIORITY, classifySettingsSeatOccupant, settingsSeatTakeoverMessage } from './settings-shell.ts'
 export type * from './derive.ts'
 export { BLANK_GHOST_GRACE_MS, SEARCH_QUERY_MAX_CODE_UNITS, armBlankGhost, basenameOf, canonicalPathKey, deriveArchivedSessions, deriveLocalSearchMatches, deriveServerWorkspaces, gapSignature, groupArchivedRows, instanceSnapshotSignature, mergeRuntimeFacts, mergeSearchResults, nextServerOrder, nextUpdatedOrder, orderServersForDisplay, orderUngroupedSessions, projectInstanceSnapshot, projectRuntimeFacts, reconciledSessionOrder, relativeTimeBucket, runningRingVisible, runtimeReportSignature, sanitizeSearchQuery, serversProjectionSignature, sessionDisplayTitle, sourceAccentColor, workspaceAccentStyle } from './derive.ts'
-// Checkout-row placement leaf (design 08 PR2): derive owns visibility, this leaf
+// Checkout-row placement leaf (design 08): derive owns visibility, this leaf
 // owns identity/placement. `orderCheckoutRows`/`checkoutRowId` stay on the
 // ./checkout-placement subpath (the sidebar drag consumes them there).
 export type * from './checkout-placement.ts'
@@ -113,7 +113,7 @@ export { recordEvidence } from './evidence-log.ts'
 export type * from './page-channel.ts'
 export { subscribePageChannel, installPageChannelEventSourceAudit, configurePageChannelLink } from './page-channel.ts'
 export { linkEpochOf, linkHealthOf, linkReady } from './link-projection.ts'
-// 页面级插件刷新请求（design 09 §3.7 / design 15 §6）：设置面按来源请求一次
+// 页面级插件刷新请求（design 09 §3.7 / design 15 §3）：设置面按来源请求一次
 // 客户端插件图重同步。请求面只经桶导出，两个符号分别被 renderer 的桥订阅与
 // settings-bridge 的重试动作消费（fan-out 复用 aggregate-store 的 createChannel）。
 export type * from './plugin-refresh-requests.ts'

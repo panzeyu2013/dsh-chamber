@@ -857,7 +857,7 @@ test('宿主没有页面 origin 时：每条订阅只收到一次 channel_unavai
   Reflect.deleteProperty(globalThis, 'WebSocket')
   Reflect.deleteProperty(globalThis, 'location')
   // 「永久属性不重播」的**机制**是这条路径一个阶梯都不排，而不是「时间窗里看不到重播」：
-  // 旧的 1.6s 空转断言在变异（unavailablePermanent 恒 false）下照样绿（第三轮测试审计实测）。
+  // 旧的 1.6s 空转断言在变异（unavailablePermanent 恒 false）下照样绿（变异实测）。
   // 这里直接观察定时器接缝：不得出现任何 ≥1s 的定时器（阶梯首档 1s、建连期限 3s）。
   const realSetTimeout = globalThis.setTimeout
   const delays: number[] = []

@@ -225,7 +225,6 @@ interface WebBootGraph {
 
 - **原子写协议**（catalog.json）：同步 write-through + 随机 O_EXCL temp + file fsync + rename + parent fsync，失败向调用者抛出。rename 后 parent fsync 报错时，exact readback 证明目标 revision 已在线则内存保留（错误仍返回，durability unknown）；未在线发布才回滚。损坏 → 回退备份并进入显式 recovery 态；主文件缺失且 backup 损坏也 fail-loud，绝不覆盖证据或冒充空行（03 §2.1 同款）。
 - **owner 边界**：JsonStore 的 revision/rename 非跨进程 CAS；本进程 mutation 串行，多 control-plane 同 stateDir 的 metadata 并发仍按 03 §2.1 的 last-writer-wins 残差（不下沉 stale pidfile lock 到通用 store）。
-- **已删除的存储**：`project-catalog.json`、`connection-profiles.json`、`project-session-bindings.json`、`jwt-secret`、`ui-passkeys.json` 及 SQLite 的 sessions / interactions / goals / scheduled_tasks / session_folders / notes / notifications / push_subscriptions / tunnels / github_accounts / audit_log 表——不再读写。
 
 ## 7. 边界与未决问题
 

@@ -44,7 +44,7 @@
 
 | ID | 文档 | 状态 | 主题 | Owner |
 |---|---|---|---|---|
-| 11 | [11-auto-update.md](./archive/11-auto-update.md) | archived-reference（Swift 更新链见 25 §7） | 桌面更新提示与通道（Electron/electron-updater 半边归档） | desktop |
+| 11 | [11-auto-update.md](./archive/11-auto-update.md) | archived（Swift 更新链见 25 §7） | 桌面更新提示与通道（Electron/electron-updater 半边归档） | desktop |
 | 16 | [16-vscode-deeplink.md](./desktop/16-vscode-deeplink.md) | current | VS Code OS 深链：`dsh-chamber://` → 远端目录；主进程注册表与可用性探测 | desktop |
 | 20 | [20-open-in-registry.md](./desktop/20-open-in-registry.md) | current | open-in 打开面（fork & supersede 官方两份）：seed 宿主半 + 客户端插件超集 | desktop |
 | 25 | [25-macos-swift-native-shell.md](./desktop/25-macos-swift-native-shell.md) | current（唯一出货 flavor） | macOS Swift 原生壳：WKWebView + Node sidecar、A/B 桥、目录锁、原生边沿 | desktop |

@@ -13,7 +13,7 @@
  *  - goal 三值：壳行 goal 优先（生产者已按来源代回填最后已知值），facts 行 goal 兜底
  *    （P2a；网关侧同样已回填）；两者都缺席 = 'unknown'。**null 与 unknown 绝不折叠**
  *    （null 是「明确无 goal」，unknown 是不结算/不降级）；
- *  - 子代理（R2-G + I-12）：壳行只认运行证据（subagentActivity；stale 时 running 降
+ *  - 子代理（I-12）：壳行只认运行证据（subagentActivity；stale 时 running 降
  *    unknown）。facts-only 行分三档（I-12，见下）：谱系已认证（lineageVerified）时
  *    count>0 = busy、count 0 = idle；认证位缺席但保留表命中（subagentKnown）= fail-closed
  *    busy；其余（watcher 来源 / 无谱系证据）保持 presence 语义——count>0 仅 unknown、

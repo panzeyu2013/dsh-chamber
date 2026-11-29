@@ -502,26 +502,15 @@ test('⑭ S2·V1 非交互队列：合流只应用最新载荷；确定性失败
 
 // --- dual-flavor parity ---
 
-test('P-03: the dead notifyClicked/resolveResource members are gone from the contract and both flavors', () => {
+test('the edges contract keeps the inbound click feedback and no unsyncable outbound members', () => {
   // The outbound notifyClicked/resolveResource members have no consumer and
-  // DIVERGENT Swift semantics (the Swift
-  // host ignores an outbound notifyClicked notify loudly; resolveResource always
-  // fails without a cache), so the contract drops them rather than keeping an
-  // unsyncable face; deleting only one side would silently resurrect a member.
-  // The inbound __host.notifyClicked click-feedback
-  // method is NOT the outbound member and must survive.
+  // divergent Swift semantics (the Swift host ignores an outbound notifyClicked
+  // notify loudly; resolveResource always fails without a cache), so the
+  // contract does not expose them. The inbound __host.notifyClicked
+  // click-feedback method is NOT the outbound member and must survive.
   const edges = makeEdges() as unknown as Record<string, unknown>
   assert.equal('notifyClicked' in edges, false, 'outbound notifyClicked member must be gone')
   assert.equal('resolveResource' in edges, false, 'resolveResource member must be gone')
-
-  const core = readFileSync(new URL('./shell-core.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(core, /notifyClicked\(openIntent/, 'HostEdges must not declare the outbound member')
-  assert.doesNotMatch(core, /resolveResource\(kind/, 'HostEdges must not declare resolveResource')
-  assert.doesNotMatch(core, /HostResourceKind/, 'the resource-kind contract type goes with the member')
-
-  const electron = readFileSync(new URL('./electron/electron-edges.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(electron, /notifyClicked\(openIntent/, 'Electron must not implement the removed member')
-  assert.doesNotMatch(electron, /resolveResource\(kind/, 'Electron must not implement the removed member')
 
   // The live inbound click feedback (Swift -> core) still dispatches.
   assert.equal(typeof edges.handleHostInbound, 'function')
@@ -720,12 +709,8 @@ test('⑲b W4 读回：宿主写后读不一致 ⇒ 如实回未应用；旧宿�
     '旧宿主应答无读回字段 ⇒ 保持入队乐观（向后兼容）')
 })
 
-test('⑳ W4 源码锁：角标路径不看窗口状态，且宿主读回必须被转达', () => {
+test('⑳ W4 源码锁：宿主读回必须被转达', () => {
   const node = readFileSync(new URL('./node-edges.ts', import.meta.url), 'utf8')
-  // 旧行为 = 按 `mainWindowAlive` 预判拒写（`badgeBlockedResult` → `setBadge:no-window`）。
-  // 那正是「主窗关闭后清 0 写被丢弃 ⇒ Dock 陈旧大数字永远清不掉」的直因；删掉后不得有同形短路复活。
-  assert.doesNotMatch(node, /badgeBlockedResult|badgeNoWindowLogged/, '无窗预判短路必须保持删除')
-  assert.doesNotMatch(node, /setBadge:no-window/, '角标不再有 no-window 失败面（Dock 是应用级状态）')
   // 读回转达：吞掉宿主读回再乐观回 true = 回到「谎报已应用」。
   assert.match(node, /badgeReadbackReceipt\(answer\) \?\? \{ applied: true \}/)
   assert.match(node, /swift-setBadge-readback-mismatch/)

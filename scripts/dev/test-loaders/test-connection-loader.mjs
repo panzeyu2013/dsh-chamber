@@ -9,12 +9,8 @@
  *     runtime. The vendored schemastery is source-only with a `lib/` export
  *     map, so bare-import resolution fails under plain Node (its source is also
  *     not erasable-only and pulls `@deepseek-ai/cosmokit`).
- *  2. `src/client/fixture.ts` — pulled in by `src/client/index.ts` (the apply
- *     seam test) and itself importing the built vendor graph
- *     (`@deepseek-ai/dsh-llm/lib/...`), which does not exist in a source
- *     checkout. The apply-seam test also replaces `src/recovery-config.ts`
- *     (whose schema cannot run under the schemastery stub) with a resolved
- *     defaults stub.
+ *  2. `src/recovery-config.ts` — its schema cannot run under the schemastery
+ *     stub, so the apply-seam test replaces it with a resolved-defaults stub.
  *
  * Both replacements are fail-loud: module evaluation succeeds, and any actual
  * use throws instead of silently returning a wrong value.
@@ -29,7 +25,6 @@ const STUB_SPECIFIERS = new Map([
   ['@deepseek-ai/schemastery', stubUrl('../../../packages/dsh-client-connection/test/fixtures/schemastery-stub.mjs')],
 ])
 const STUB_PATH_SUFFIXES = new Map([
-  ['/src/client/fixture.ts', stubUrl('../../../packages/dsh-client-connection/test/fixtures/fixture-rpc-stub.mjs')],
   ['/src/recovery-config.ts', stubUrl('../../../packages/dsh-client-connection/test/fixtures/recovery-config-stub.mjs')],
 ])
 

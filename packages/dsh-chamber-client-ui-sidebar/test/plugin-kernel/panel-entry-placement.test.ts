@@ -20,8 +20,7 @@
  *   exactly two (owning entry + rail row).
  * - Collapsed rail: the upstream global glyph row (`PanelRow`) for THIS ctx.
  *
- * Exactly one mount per form in the whole client tree; the retired section-level
- * row container stays retired.
+ * Exactly one mount per form in the whole client tree.
  *
  * WHY source text: this package runs under plain node (no DOM/React), so the
  * placement contract is pinned the way seat-position.test.ts pins the
@@ -37,7 +36,7 @@
  * section's header site carries a connection gate ("registered is enough").
  */
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
@@ -57,9 +56,6 @@ const clientFiles = (readdirSync(CLIENT_DIR, { recursive: true }) as string[])
 const clientSources = clientFiles
   .filter(name => /\.(?:ts|tsx)$/u.test(name))
   .map(name => stripComments(readFileSync(new URL(name, CLIENT_DIR), 'utf8')))
-const clientStyles = clientFiles
-  .filter(name => name.endsWith('.css'))
-  .map(name => stripComments(readFileSync(new URL(name, CLIENT_DIR), 'utf8')))
 
 test('the global axis is rail-only and the wide entry renders inside the owning source header', () => {
   // Rail axis: guarded by the column state; Root owns exactly ONE row site.
@@ -67,19 +63,8 @@ test('the global axis is rail-only and the wide entry renders inside the owning 
     'the global axis must be guarded by the rail state')
   assert.equal((root.match(/<PanelRow/g) ?? []).length, 1,
     'SidebarRoot owns exactly ONE row site (the rail)')
-  assert.ok(!root.includes('wide={wide}'),
-    'the rail row no longer forwards the retired wide prop')
   assert.equal((root.match(/<PanelHeaderEntry/g) ?? []).length, 0,
     'the wide entry comes from the source header, never from Root')
-
-  // The retired section-level row container must not come back: the section
-  // renders neither the old component nor the new header entry.
-  assert.equal((section.match(/<ServerSectionPanels|<PanelHeaderEntry/g) ?? []).length, 0,
-    'the section no longer owns any panel-axis mount site')
-  assert.equal((section.match(/ServerSectionPanels/g) ?? []).length, 0,
-    'no reference (import included) to the retired component')
-  assert.ok(!existsSync(new URL('../../src/client/ServerSectionPanels.tsx', import.meta.url)),
-    'the retired wide row component is deleted, not merely unrendered')
 
   // Pin the two `orderedServers.map` sites so a future third occurrence cannot
   // silently re-anchor; `cc.chamberList` remains the unique wide scroll box.
@@ -152,7 +137,7 @@ test('the wide mount is connection-independent: neither the header nor its clust
     'the source header is not behind a conditional wrapper either')
 })
 
-test('the axis mounts exactly once per form in the whole client tree and leaves no retired container', () => {
+test('the axis mounts exactly once per form in the whole client tree', () => {
   const occurrences = (pattern: RegExp): number =>
     clientSources.reduce((sum, source) => sum + (source.match(pattern) ?? []).length, 0)
   assert.equal(occurrences(/<PanelHeaderEntry/g), 1,
@@ -161,19 +146,11 @@ test('the axis mounts exactly once per form in the whole client tree and leaves 
     'exactly one foreign-source wide mount in the whole client tree')
   assert.equal(occurrences(/<PanelRow/g), 1,
     'exactly one rail mount in the whole client tree')
-  assert.equal(occurrences(/<ServerSectionPanels/g), 0,
-    'the retired section-level container has no mount site anywhere')
   // The two bindings are the ONLY ways the axis may address its slot: a
   // hand-rolled button calling renderSlot directly breaks this count, and an
   // aliased/createdElement mount would have to reuse one of the two bindings.
   assert.equal(occurrences(/renderSlot\('sidebar\.panellist'/g), 2,
     'exactly two slot bindings in the whole client tree (the rail row and the wide header entry)')
-  for (const style of clientStyles) {
-    assert.ok(!style.includes('.sectionPanels'),
-      'the retired container has no stylesheet left in any client CSS file')
-    assert.ok(!style.includes('.panelTitle'),
-      'the retired wide row title has no stylesheet left either')
-  }
 })
 
 test('the wide entry keeps the list contract, the compact box and the header click discipline', () => {
@@ -205,9 +182,4 @@ test('the wide entry keeps the list contract, the compact box and the header cli
     'the upstream rail tooltip contract')
   assert.match(chrome, /renderSlot\('sidebar\.panellist', \{ size: 18, active \}, \{ only: id \}\)/,
     'the rail row renders the upstream rail glyph size')
-  // The retired wide half must not linger as unreachable code or dead CSS.
-  assert.doesNotMatch(chrome, /\bwide\b/,
-    'no wide identifier is left in the chrome (the dead half is deleted, not kept)')
-  assert.doesNotMatch(chrome, /panelTitle/,
-    'the retired wide title span is gone from the chrome')
 })

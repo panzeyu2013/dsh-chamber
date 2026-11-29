@@ -37,7 +37,7 @@ export function removeFailureCopyKey(code: string | undefined): GitSidebarKey | 
     case 'running-agent': return 'runningAgentBlocked'
     case 'main-worktree': return 'mainWorktreeBlocked'
     case 'worktree-locked': return 'lockedBlocked'
-    // PR1 create/enter refusals (source checkout + session entry).
+    // create/enter refusals (source checkout + session entry).
     case 'source-not-main-checkout': return 'sourceNotMainCheckout'
     case 'not-a-repo': return 'notARepoSource'
     case 'worktree-not-listed': return 'worktreeNotListed'

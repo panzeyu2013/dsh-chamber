@@ -50,9 +50,8 @@ test('the per-workspace Git seat is declared in the SlotMap, declared in the sid
   assert.match(mountCombined, /renderWorkspaceGit\('sidebar\.workspace\.git', \{ wide \}, \{\s*hookContext:\s*\{\s*sourceId:\s*server\.id,\s*workspaceId:\s*''/)
   assert.match(mountCombined, /renderWorkspaceGit\('sidebar\.workspace\.git', \{ wide \}, \{\s*hookContext:\s*\{\s*sourceId:\s*server\.id,\s*workspaceId:\s*workspace\.id/)
   // The per-workspace occupant (workspaceId: workspace.id) must sit after
-  // the workspace title and before (left of) the row actions cluster. The
-  // legacy repo-scoped unregistered mounts are gone (PR3) — locate the
-  // workspace-scoped call specifically, in whichever file owns it.
+  // the workspace title and before (left of) the row actions cluster. Locate
+  // the workspace-scoped call specifically, in whichever file owns it.
   const workspaceMount = mountSources.find(mount =>
     mount.includes('hookContext: { sourceId: server.id, workspaceId: workspace.id },'))
   assert.ok(workspaceMount !== undefined, 'the per-workspace occupant render exists')

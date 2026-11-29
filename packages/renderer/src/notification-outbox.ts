@@ -118,8 +118,7 @@ function readStored(storage: NotificationStorageLike | undefined, key: string): 
  * (see the `repaired` signal in {@link load}). Re-deriving in memory on every load
  * would drift the row key (an anonymous ask/request or an anchorless completion mints
  * a fresh nonce each time) and decouple the entry from the receipt the host may
- * already hold — the constant fallback used to hide this by making the re-derivation
- * stable, which is precisely why the identity now has to be written down.
+ * already hold — which is why the identity has to be written down.
  */
 function normalizeStored(row: StoredRow): { entry: PendingNotification; minted: boolean } {
   // runId 的存在性由 readStored -> validStoredRow 校验（同一文件 :86），此处只做分支判定。

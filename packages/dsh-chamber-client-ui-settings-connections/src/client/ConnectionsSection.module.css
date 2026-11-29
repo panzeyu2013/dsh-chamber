@@ -1008,11 +1008,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.pluginKind {
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
-}
-
 /* 不可同步标注：dimmed 叠加灰行降权后不可读，提到 label-secondary
    （与 spec 同层、靠文字本身传达）。 */
 .pluginKindUnsync {

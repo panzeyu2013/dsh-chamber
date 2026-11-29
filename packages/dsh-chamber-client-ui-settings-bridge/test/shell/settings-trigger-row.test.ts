@@ -68,8 +68,6 @@ test('⟨P02⟩ CSS：恢复上游 triggerRow 行度量，trigger 行内 flex:1�
   assert.match(css, /\.trigger \{[\s\S]*?flex: 1;[\s\S]*?min-width: 0;[\s\S]*?width: auto;[\s\S]*?height: 42px;[\s\S]*?margin: 0;[\s\S]*?\}/);
   // rail 仍是单个 36x36 圆形按钮（无行容器，不能被 flex:1 拉伸）。
   assert.match(css, /\.trigger\.rail \{[\s\S]*?flex: none;[\s\S]*?width: 36px;[\s\S]*?height: 36px;/);
-  // 旧注释明写「chamber 只渲染按钮」——行为已反转，注释不得留下矛盾表述。
-  assert.doesNotMatch(css, /renders the\s+button alone/);
   // 指示器自身的三个状态类存在（组件 className 必须有样式）。
   for (const cls of ['updateIndicator', 'updateIndicatorIcon', 'updateIndicatorErrorDot', 'updateIndicatorSpinner']) {
     assert.match(css, new RegExp('\\.' + cls + ' \\{'), cls + ' 缺 CSS 规则');

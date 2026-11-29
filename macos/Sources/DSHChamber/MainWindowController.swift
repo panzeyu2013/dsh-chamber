@@ -1780,7 +1780,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                     message = error.localizedDescription
                 }
                 // 错误串 → JS 字面量 = AnyCodable 单遍写出器：String 恒可序列化，
-                // 故不设三级兜底（含 NativeText.bridgeErrorFallback）——那三级本就
+                // 故不设三级兜底——那三级本就
                 // 不可达。
                 let errorJSON = Self.jsonLiteral(of: .string(message))
                 evaluateJS("__dshChamberResolve(\(nativeTokenLiteral), \(Self.jsonLiteral(of: .string(documentId))), \(id), null, \(errorJSON))")

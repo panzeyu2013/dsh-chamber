@@ -205,7 +205,7 @@ test('worktree-submodules is a deterministic pre-mutation rejection; git refusal
 })
 
 test('enter is an opted-in mutation and its result correlates sessionId + path', async () => {
-  // Budget/timeout/unknown-outcome semantics ride the mutation opt-in (11-final-design §5.6).
+  // Budget/timeout/unknown-outcome semantics ride the mutation opt-in (design 08 §5).
   const source = readFileSync(new URL('../../src/shared/git-api.ts', import.meta.url), 'utf8')
   assert.match(source, /new Set\(\['create', 'remove', 'enter'\]\)/u,
     'enter must be a mutation: a lost answer may have moved the session\'s working directory')

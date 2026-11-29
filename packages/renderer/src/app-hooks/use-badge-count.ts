@@ -95,12 +95,6 @@ export interface BadgePushRetry {
 }
 
 /**
- * 建一条有界重推链。旧实现的 reject 回调直接 `badgeRetryTimerRef.current =
- * setTimeout(...)`：effect 重跑叠加在途链时会产生第二条 timer，而卸载清理只清
- * 最后一条，漏下的 timer 在卸载后仍会推送；这里用 generation token 让「取代」与
- * 「卸载」都作废整条旧链，pending timer 先清后排。
- */
-/**
  * W0 读数（只读）：主进程的**诚实回执**此前被整个丢弃——Electron 腿的 \`false\`（未应用 /
  * 被裁决归零）与 Swift 腿的 \`{applied:false, reason}\` 都被当作成功，提交闸随即锁死、
  * 不再重推，Dock 就停在上一次的旧值上。这里只按原因去重落一条 incident
@@ -141,6 +135,10 @@ export function reportBadgeLegResult(value: unknown): void {
   })
 }
 
+/**
+ * 有界重推链：effect 重跑叠加在途链时只保留一条 timer；generation token 让「取代」
+ * 与「卸载」都作废整条链，pending timer 先清后排。
+ */
 export function createBadgePushRetry(options: BadgePushRetryOptions): BadgePushRetry {
   let pending: unknown = null
   let generation = 0

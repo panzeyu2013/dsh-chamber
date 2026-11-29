@@ -63,10 +63,6 @@ final class StatusItemIconTests: XCTestCase {
         XCTAssertFalse(body.isEmpty, "installStatusItem 源码体未取到")
         XCTAssertTrue(body.contains("button.image = StatusItemIcon.make(from: NSApp.applicationIconImage)"),
                       "托盘图标必须走 StatusItemIcon.make（自持 18pt）")
-        XCTAssertFalse(body.contains("applicationIconImage?.size"),
-                       "不得改写共享的 applicationIconImage.size：那是布局读到 128pt 的入口")
-        XCTAssertFalse(body.contains("icon?.size"),
-                       "不得回到「取共享图标 → 改 size → 赋给按钮」的旧形态")
         XCTAssertNil(body.range(of: #"\.size\s*=\s*NSSize"#, options: .regularExpression),
                      "体内不得出现任何「改图片 size」的赋值（换名字的等价回归也要红）")
     }

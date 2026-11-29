@@ -5,9 +5,9 @@
  * the seat (or the status dots) in the leading `.slot` ahead of the title; a
  * regression here would silently move the official occupant (ui-schedule's schedule
  * mark, when that plugin is in the roster) to the title-trailing position and break
- * the A1 geometry alignment. The chamber's own fallback marker is retired: the pin
- * carries no `schedule` session projection (the mark reads the Host catalog), so the
- * seat is owning-source-only and passes no `opts.fallback`.
+ * the A1 geometry alignment. The pin carries no `schedule` session projection (the
+ * mark reads the Host catalog), so the seat is owning-source-only and passes no
+ * `opts.fallback`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -45,5 +45,4 @@ test('the leading seat is owning-source-only and passes no fallback marker', () 
   assert.ok(owning < seat, 'the owning-source gate must wrap the leading seat')
   assert.match(rows, /renderSessionSeat\(\s*'sidebar\.session\.row\.leading',\s*\{ sessionId: session\.id \}\)/,
     'the leading seat takes only the occurrence owner — no fallback opts')
-  assert.doesNotMatch(rows, /schedule\.active|SessionScheduleIndicator/, 'the retired fallback marker must not come back')
 })

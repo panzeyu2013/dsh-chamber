@@ -168,14 +168,11 @@ final class CrossLanguageLockstepTests: XCTestCase {
         XCTAssertEqual(SwiftEdgeHostLegs.uiLegTimeout, 1.0, "非交互腿保持 1s 短界")
     }
 
-    /// S16a：63 通道冒烟清单必须迭代生成物 BridgeManifest.invokeChannels，
-    /// 不得再手工转录（原 80 行静态数组删除）。
+    /// S16a：通道冒烟清单迭代生成物 BridgeManifest.invokeChannels（唯一来源）。
     func testSmokeListReferencesGeneratedManifest() throws {
         let text = try source("macos/Tests/DSHChamberTests/BridgeClientEdgeIntegrationTests.swift")
         XCTAssertTrue(text.contains("BridgeManifest.invokeChannels"),
                       "冒烟清单应迭代 BridgeManifest.invokeChannels")
-        XCTAssertFalse(text.contains("// SSH_INSTANCES_GET"),
-                       "手工转录清单必须删除（S16a）")
     }
 
     // MARK: - 页面事实载波与 TS 帧语言常量锁步

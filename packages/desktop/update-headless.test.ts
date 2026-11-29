@@ -800,7 +800,6 @@ test('A9 回归：启动日志用分钟表述（±jitter% + 退避封顶），�
   controller.stop()
   const line = logs.find((entry) => entry.includes('更新检查已启动'))
   assert.ok(line, 'start() 必须打印启动日志')
-  // 修复前打印 HEADLESS_CHECK_INTERVAL_MS / 3_600_000 = 0.16666666666666666h。
   assert.match(line!, /15s 后首次检查，之后每 10min ±20%，失败退避封顶 60min/,
     '启动日志必须与 Electron 同款分钟表述（实际：' + line + '）')
   assert.ok(!line!.includes('h）'), '不得再打印小时分数：' + line)

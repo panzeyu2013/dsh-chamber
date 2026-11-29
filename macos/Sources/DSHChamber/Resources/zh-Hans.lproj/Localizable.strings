@@ -1,7 +1,7 @@
 /*
  * Localizable.strings —— dsh-chamber 原生壳简体中文文案（本地化资源）
  *
- * 键 = NativeTextKey.rawValue（macos/Sources/DSHChamber/NativeText.swift），逐字一致；键表以 NativeTextKey 为准（当前 119 键）。
+ * 键 = NativeTextKey.rawValue（macos/Sources/DSHChamber/NativeText.swift），逐字一致；键表以 NativeTextKey 为准。
  * zh-Hans 值逐条对照 Swift 源码字面量（不新造文案）：
  *   - AppDelegate.makeMainMenu / presentQuitConfirmation / presentQuitUnavailableAlert /
  *     presentFatalAlert / installStatusItem（菜单、退出框、致命标题、托盘）
@@ -178,5 +178,4 @@
 "panel.openFileTitle" = "选择文件";
 "panel.openFileOrDirectoryTitle" = "选择文件或文件夹";
 "panel.openFilePrompt" = "打开";
-"bridge.errorFallback" = "桥接错误";
 "frame.tooLarge" = "帧超过上限 %d 字节（实际 %d 字节）";

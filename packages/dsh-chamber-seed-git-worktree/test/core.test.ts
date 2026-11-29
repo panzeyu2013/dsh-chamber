@@ -1,7 +1,6 @@
 /**
  * Git worktree core — snapshot topology, budgets, row classification, branch
- * facts and the local Git runner. Round-2 consolidation of core.test.ts and
- * snapshot-classification-branches.test.ts; fixtures in support/fake-repository.ts.
+ * facts and the local Git runner; fixtures in support/fake-repository.ts.
  */
 
 import { test } from 'node:test'

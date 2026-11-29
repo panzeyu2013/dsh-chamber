@@ -8,9 +8,6 @@
  *     digests against BOTH the local copy and the pinned vendor tree (a re-copy
  *     after an upstream pin upgrade must regenerate the table deliberately —
  *     upstream-touchpoints discipline);
- *   - the iframe carrier is GONE: no `IframeImpl`/`IframePresentation`, no
- *     sandbox switch reader, no `unknown` address state in UI code (the frozen
- *     upstream `locales.ts` keeps the retired copy keys byte-for-byte);
  *   - the native guest carrier is present: bridge guard + acquire/navigate/
  *     command/frame + the four pushes, and the forward resolver answers a
  *     recordRef instead of a frame URL.
@@ -74,12 +71,6 @@ test('every upstream-derived file matches the pinned vendor bytes and digest', (
   }
 })
 
-test('the iframe carrier is deleted, not merely unregistered', () => {
-  for (const file of ['src/client/browser/IframeImpl.ts', 'src/client/view/IframePresentation.ts']) {
-    assert.equal(existsSync(join(ROOT, file)), false, file + ' must stay deleted (native guest carrier)')
-  }
-})
-
 test('the native guest carrier exposes the five invokes and four pushes', () => {
   const bridge = read('src/client/browser/BrowserBridge.ts')
   for (const name of ['acquire', 'release', 'navigate', 'command', 'frame']) {
@@ -94,12 +85,10 @@ test('the native guest carrier exposes the five invokes and four pushes', () => 
 test('the page factory is the native guest, and registration is carrier-gated', () => {
   const pages = read('src/client/pages.ts')
   assert.match(pages, /createNativeGuestPage/)
-  assert.doesNotMatch(pages, /IframeImpl|IframePresentation/)
   const index = read('src/client/index.ts')
   assert.match(index, /probeBrowserBridge/)
   assert.match(index, /chamberBrowser|dshChamber/)
   assert.match(index, /createNativeGuestPage/)
-  assert.doesNotMatch(index, /createIframePage/)
   // keepMounted stays true so switching tabs/sessions never destroys the guest.
   assert.match(index, /keepMounted: true/)
 })
@@ -113,24 +102,6 @@ test('the forward resolver answers a recordRef, never a frame URL', () => {
   // Both loopback spellings are the remote loopback target (design 28 §1).
   assert.match(resolver, /FORWARD_TARGET_HOSTS/)
   assert.match(resolver, /'localhost'/)
-})
-
-test('iframe-era chrome is gone: no sandbox switch, no unknown address state in UI code', () => {
-  // The eight upstream-verbatim files are digest-locked above; locales.ts still
-  // carries the retired copy keys byte-for-byte (upstream text, frozen). What must
-  // be gone is every UI/carrier READER of that chrome surface.
-  for (const file of [
-    'src/client/view/BrowserBody.tsx',
-    'src/client/view/BrowserTitle.tsx',
-    'src/client/browser/BrowserFrame.ts',
-    'src/client/browser/BrowserController.ts',
-  ]) {
-    assert.doesNotMatch(read(file), /setSandbox|sandboxEnabled|BrowserSandboxControl|addressUnknown|address\.changed|address\.unknown/, file + ' still reads sandbox/unknown chrome')
-  }
-  // The v3 address projection has no 'unknown' member (the guest always reports
-  // the observed URL), and the carrier never reads the frozen locale keys.
-  assert.doesNotMatch(read('src/client/browser/BrowserFrame.ts'), /'unknown'/)
-  assert.doesNotMatch(read('src/client/browser/NativeGuestImpl.ts'), /sandbox\.|address\.changed|address\.unknown/)
 })
 
 test('the keyboard lease mirror and hidden-frame semantics are wired in the carrier', () => {

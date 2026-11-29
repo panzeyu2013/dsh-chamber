@@ -300,8 +300,7 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
 
   /**
    * 条件 watchdog 的周期清扫臂（20s tick 只在 watchdogNeeded 时存在；可见性恢复补偿也直调）：
-   * 只做两件事——收割截止/绝对放弃，与挂死挂载的 135s 绝对放弃。隐藏壳保留策略已退役，
-   * 这里不再有「连续隐藏 ≥60s 的保留候选」。
+   * 只做两件事——收割截止/绝对放弃，与挂死挂载的 135s 绝对放弃。
    */
   const reclaimHiddenViews = useCallback(() => {
     if (!shouldRunBackgroundPhase(document.visibilityState)) return

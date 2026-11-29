@@ -1,6 +1,6 @@
 /**
- * The Git plugin's LAYOUT projection of one worktree snapshot (design 08 PR2,
- * 11-final-design §5.1). Kept pure and separate from the coordinator so the
+ * The Git plugin's LAYOUT projection of one worktree snapshot (design 08,
+ *§5.1). Kept pure and separate from the coordinator so the
  * published shape — including the placement keys `path`/`locked` — is testable
  * without the coordinator's singletons, timers and bridge wiring.
  *

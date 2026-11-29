@@ -1,5 +1,5 @@
 /**
- * unary workingDirectory extraction (design 08 PR2 / P0-2): `session/list`
+ * unary workingDirectory extraction (design 08 / P0-2): `session/list`
  * carries the alpha.2 projection in `projections.values`, and the unary row
  * must expose it (SPARSE) so cold/unmounted sources place sessions identically
  * to the mounted producer.

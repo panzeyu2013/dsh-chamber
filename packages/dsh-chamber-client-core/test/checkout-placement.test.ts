@@ -1,5 +1,5 @@
 /**
- * checkout-placement leaf tests (design 08 PR2 §5.2): path-segment longest
+ * checkout-placement leaf tests (design 08 §3.2): path-segment longest
  * prefix placement, `workingDirectory ?? cwd`, host-membership eligibility,
  * main-row/registered-path suppressions, the `__checkout__:` identity/order key
  * spelling and the stored sub-order reconcile.

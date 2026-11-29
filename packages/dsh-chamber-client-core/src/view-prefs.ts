@@ -59,7 +59,7 @@ export interface ChamberSidebarViewPrefs {
    */
   updatedOrder?: Record<string, string[]>
   /**
-   * Per-repo CHECKOUT-row sub-order (design 08 PR2): key =
+   * Per-repo CHECKOUT-row sub-order (design 08): key =
    * `__checkout__:<sourceId>/<canonicalMainPath>` (the checkout-placement leaf's
    * `checkoutOrderKey`), value = the family's canonical checkout paths in
    * display order. Only the derived checkout rows move INSIDE their family; the
@@ -411,7 +411,7 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
   const liveWorkspaceIds = new Map<string, Set<string>>()
   for (const server of servers) {
     if (server.workspaces.length === 0) continue
-    // 只在**权威且未过滤**的投影上裁剪（第四轮 F1）：三态筛选会让没有归档成员的工作区整体
+    // 只在**权威且未过滤**的投影上裁剪：三态筛选会让没有归档成员的工作区整体
     // 从投影消失，降级/未挂载兜底则会把工作区换成 __cwd__ 合成组——把"投影里没有"当成
     // "已删除"会静默清掉活账号与提升簿记（updated 模式切换筛选后 250ms 即落盘）。
     if ((prefs.archivedFilter?.[server.id] ?? 'default') !== 'default') continue

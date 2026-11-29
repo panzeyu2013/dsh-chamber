@@ -119,7 +119,4 @@ test('no user-facing string literal in the git logic layer carries Chinese', () 
 test('the presentation layer resolves codes instead of rendering raw messages', () => {
   assert.match(CREATE_DIALOG_SOURCE, /gitActionErrorText\(error, t\)/, 'the create dialog must localize failures')
   assert.match(ROW_SOURCE, /gitActionErrorTextFor\(source\.actionErrorCode, actionError, t\)/, 'the source strip must localize the stored code')
-  // PR3: the registered-removal machinery is gone, so no workspace lifecycle or
-  // its raw-message dialog can reappear here.
-  assert.doesNotMatch(COORDINATOR_SOURCE, /removeWorktree\(|deleteWorkspaceForSource|archiveSessionForSource/)
 })

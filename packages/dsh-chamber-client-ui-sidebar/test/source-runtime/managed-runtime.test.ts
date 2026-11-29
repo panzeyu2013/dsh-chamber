@@ -77,7 +77,7 @@ test('an invalid instance id never reaches the network', async () => {
 })
 
 // 源码级接线钉子：托管停机的**判定事实**必须独立于合并后的 `phase`（两套词表都含
-// `error`，反推会把隧道失败误诊为托管停机——BLOCKER），且两个消费面都必须只读该事实。
+// `error`，反推会把隧道失败误诊为托管停机），且两个消费面都必须只读该事实。
 const sidebarRoot = new URL('../../', import.meta.url)
 const serverSection = [
   'ServerSection.tsx',

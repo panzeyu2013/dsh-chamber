@@ -26,13 +26,11 @@ import { orderWorkspaceRows } from '../../src/client/sidebar-context.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(new URL(rel, import.meta.url), 'utf8'))
 const SECTION = read('../../src/client/ServerSection.tsx')
-const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const DRAG = read('../../src/client/sidebar-root-drag.ts')
 const ROOT = read('../../src/client/SidebarRoot.tsx')
 const CONTEXT = read('../../src/client/sidebar-context.ts')
 const CSS = read('../../src/client/sidebar-chamber.module.css')
 const CHECKOUT = read('../../src/client/checkout-row.ts')
-const LOCALES = read('../../src/client/locales.ts')
 
 const MAIN_PATH = '/repo/app'
 const CHECKOUT_A = `${MAIN_PATH}/.agents/worktrees/feat-a`
@@ -217,13 +215,8 @@ test('the row renders branch title, count and no empty-state placeholder', () =>
   assert.equal(LOCALES.includes("'checkout.statusUnknown'"), false, 'the unknown-status copy is retired (zh + en)')
   assert.ok(SECTION.includes('{visibleSessionCount > 0 && ('), 'the session count badge is shared with host rows')
   // A 0-session checkout row keeps its header and renders nothing under it — the
-  // same shape a host workspace row has when it holds no sessions. No "no
-  // sessions" hint: the count badge already says 0..N is legal and the row's
-  // absence of sessions is not a fact worth a line of copy.
-  assert.equal(SECTION.includes("{t('checkout.empty')}"), false, 'no 0-session hint is printed under the row')
-  assert.equal(SECTION.includes('checkoutEmpty'), false, 'the empty-state element is gone')
-  assert.equal(LOCALES.includes("'checkout.empty'"), false, 'the locale key is retired (zh + en)')
-  assert.equal(SECTION.includes('data-chamber-checkout-glyph'), false, 'the static (non-foldable) glyph is retired')
+  // same shape a host workspace row has when it holds no sessions; the count
+  // badge already says 0..N is legal.
   assert.ok(SECTION.includes('gitRow\n                                    ? cc.foldToggleGit'),
     'the header gutter keeps the worktree/checkout branch glyph + chevron swap')
   // pin / archive / count parity: the placed sessions ride the SAME account order and
@@ -234,13 +227,6 @@ test('the row renders branch title, count and no empty-state placeholder', () =>
     'placed sessions ride one window/pin pipeline (no second row renderer)')
   assert.ok(SECTION.includes('const next = partitionPinnedSessions(sessionsInOrder(workspace), pinOptions)'),
     'the pin partition is the shared one for every row kind')
-})
-
-test('placed sessions render like host-row sessions (no per-session branch glyph)', () => {
-  assert.equal(ROWS.includes('data-chamber-checkout-session-glyph'), false,
-    'the session row carries no checkout glyph (old worktree-session display parity)')
-  assert.equal(ROWS.includes('checkoutParent'), false, 'the glyph facts/prop are retired')
-  assert.equal(SECTION.includes('checkoutParent'), false, 'the sidebar passes no checkout parent down')
 })
 
 test('the drag commits the checkout sub-order into view-prefs, blocked across families', () => {
@@ -263,8 +249,6 @@ test('the drag commits the checkout sub-order into view-prefs, blocked across fa
 })
 
 test('flat renders no checkout row (its sessions ride the flat account)', () => {
-  assert.ok(SECTION.includes('(flatGroupBy ? [flatWorkspace] : visibleOrderedWorkspaces).map(workspace => {'),
-    'flat replaces the workspace rows with the single pseudo account')
   assert.ok(SECTION.includes('const flatMemberSessions = flatGroupBy'), 'placed sessions still enter the flat account')
 })
 

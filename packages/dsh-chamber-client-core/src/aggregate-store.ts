@@ -377,7 +377,7 @@ export interface SessionCreatedFact {
   title?: string
   /**
    * Effective working-directory projection this creation INTENDS (design 08
-   * PR2 §5.3): a session created FOR a checkout is echoed with the checkout path
+   * §4.2): a session created FOR a checkout is echoed with the checkout path
    * so the row places immediately instead of flashing in the source row until
    * `gitWorkTree/enter` lands. Absent = ordinary creation. The host projects
    * `workingDirectory = header.cwd` (SOURCE root) FROM creation — the intent

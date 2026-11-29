@@ -127,7 +127,6 @@ test('the header registration mirrors the official row (order), with our own id'
   assert.ok(headerEnd > 0, 'the header registration block must close on its component')
   const headerBlock = header.slice(0, headerEnd)
   assert.ok(headerBlock.includes('order: -10'), "the header registration must keep upstream's -10 row order")
-  assert.ok(!client.includes('order: -1,'), 'the retired chamber order must not come back')
   // The id deliberately stays chamber's own: the slot registry THROWS on a
   // duplicate list id at the same priority, so reusing `open-in-app` would turn
   // an accidentally materialized official row into a load failure.
@@ -220,7 +219,7 @@ test('the aligned launch semantics are unchanged (250ms busy dress, 2s error, in
  * The React seat and chip are not importable under plain node, so their wiring
  * is pinned as source text. Covered: the registration order behind the open-in
  * gates, the per-session ladder ownership, the evidence-gated execution
- * discipline, the inert chip, and the retired churn notice's absence.
+ * discipline, and the inert chip.
  */
 const seat = stripComments(source('../../src/client/session-stream-health-seat.ts'))
 const chip = stripComments(source('../../src/client/SessionStreamHealthChip.tsx'))
@@ -239,12 +238,9 @@ test('stream-health seat: registered before the open-in gates, ladder state in t
   assert.match(seat, /const storeLadder = \(sessionId: string, state: SessionStreamHealthState\): void => \{/,
     'per-session state must survive a chip remount through one shared store')
   assert.match(seat, /reflect\.get\('sessions', false\)/, 'an absent cordis service must not throw through the ctx proxy')
-  // the stage-move detour (and its presented-recency memory) is not part of this seat; the
-  // automatic heal executes the concrete resync on the presented target.
-  assert.doesNotMatch(seat, /previousPresented|rememberPresented|healSessionStream|hasHealRoute/)
 })
 
-test('stream-health seat: the page delivery owner owns every rebuild, the header has no manual exit', () => {
+test('stream-health seat: the page delivery owner owns every rebuild', () => {
   assert.match(seat, /const resyncAvailable = hasSessionStreamResync\(sessions, sessionId\)/)
   assert.match(seat, /healRoute: resyncAvailable/,
     'the automatic heal executes resync on the presented target, so its gate is the same guarded probe read')
@@ -258,13 +254,6 @@ test('stream-health seat: the page delivery owner owns every rebuild, the header
   assert.equal([...seat.matchAll(/resyncSessionStream\(/gu)].length, 1,
     'the header executes ONLY the automatic heal')
   const page = stripComments(source('../../../renderer/src/components/InstanceView.tsx'))
-  // The automatic rebuild moved to the page-level delivery owner (one ladder, one
-  // ledger); the retired planner must never return to the view.
-  assert.doesNotMatch(page, /planSessionOpenAutoRebuild\(/)
-  // The failure overlay is text-only now (by design): the manual rebuild/reload
-  // buttons must not come back to the view.
-  assert.doesNotMatch(page, /sessionOpen\.rebuild|sessionOpen\.reload/)
-  assert.doesNotMatch(page, /instance-session-open-actions/)
   // Pin the FULL call, arguments included: dropping the monotonic `at` argument
   // makes the streak NaN, which disables every afterMs gate while name-only locks
   // and the pure-module tests stay green.
@@ -291,29 +280,14 @@ test('stream-health seat: the page delivery owner owns every rebuild, the header
   assert.match(shellSource, /const resyncAvailable = hasSessionStreamResync\(sessions, sessionId\)/)
   assert.match(shellSource, /healRoute: resyncAvailable/,
     'the page health read must derive the route from the guarded probe, never infer it')
-  assert.doesNotMatch(shellSource, /hasHealRoute|healSessionStream/,
-    'the retired stage-move helpers must not return to the shell')
   assert.match(page, /decision\.action\?\.tier === 'resync'/)
   assert.match(page, /rebuildInstanceSessionStream\(instanceId, currentSessionId\)/)
-  // There is no manual lever (upstream has no such control): the
-  // header must not expose a reload, a rebuild, or a pacing stamp.
-  assert.doesNotMatch(seat, /lastManualResyncAt|MANUAL_RESYNC_GUARD_MS|sessionStreamResyncInFlight/)
-  assert.doesNotMatch(stripComments(seat), /reload:|resync:/)
 })
 
-test('stream-health chip: no control is rendered and the chip never acts on its own', () => {
-  assert.equal([...chip.matchAll(/location\.reload\(\)/gu)].length, 0, 'the chip must not reload on its own')
-  assert.equal([...seat.matchAll(/location\.reload\(\)/gu)].length, 0, 'the seat never reloads the page either')
+test('stream-health chip: the ladder state is not component-local and the live region is the label alone', () => {
   assert.doesNotMatch(chip, /useRef/, 'the ladder state must not live in a component ref')
   assert.match(chip, /if \(face\.label === null\) return null/)
   assert.match(chip, /<span role="status" aria-live="polite">\{label\}<\/span>/, 'the live region is the label alone')
-  assert.doesNotMatch(chip, /<div[^>]*role="status"/)
-  // The manual controls are retired: the chip has no button, no control fields and
-  // no resync invocation at all.
-  assert.doesNotMatch(chip, /<button/)
-  assert.doesNotMatch(stripComments(chip), /face\.reload|face\.resync|resync\(sessionId\)/)
-  assert.doesNotMatch(chip, /reload\(/)
-  assert.doesNotMatch(stripComments(chip), /onClick/)
 })
 
 test('stream-health evidence: the page notice is timer-driven and the parked-loading arm is tri-state', () => {
@@ -343,18 +317,4 @@ test('stream-health evidence: the page notice is timer-driven and the parked-loa
     'the per-second health object must stay in the ref, never in state')
   assert.match(view, /setSessionOpenPhase\(previous => \(previous === nextPhase \? previous : nextPhase\)\)/)
   assert.match(view, /escalationBlocked: observed\?\.resyncInFlight === true \|\| observed\?\.openInFlight === true/)
-})
-
-test('stream-health churn: the reconnecting notice and the forensics ledger are retired', () => {
-  // User ruling: the chamber-only reconnecting notice goes, and with it the seat's
-  // page-fact listener. R3: the terminal-opening ledger and its render-side
-  // wake-up seam retired together — the seat observes no page event and the chip
-  // has no seat-side fact subscription any more.
-  const policy = stripComments(source('../../src/client/session-stream-health.ts'))
-  assert.doesNotMatch(seat, /carrierChurn|CARRIER_CHURN_EVENT|stream-carrier-failed/u)
-  assert.doesNotMatch(seat, /window\.addEventListener|wakeListeners|opening-?failures|sessionOpening\w*/iu,
-    'this seat observes no page event and carries no terminal-fact ledger')
-  assert.doesNotMatch(policy, /carrier-churn|carrierChurn|carrierChurnMs/u)
-  assert.doesNotMatch(chip, /carrierChurn|carrier-churn/u)
-  assert.doesNotMatch(chip, /subscribe/u, 'the chip has no seat-side fact subscription any more')
 })

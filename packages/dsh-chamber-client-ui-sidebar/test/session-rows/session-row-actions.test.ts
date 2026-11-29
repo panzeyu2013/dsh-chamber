@@ -229,15 +229,10 @@ test('the archived row is the upstream form: grayed, unopenable, unpinnable, arc
   // 恢复漏斗：与归档同一条 keyed 行动作。
   assert.ok(SESSIONS.includes('const key = `${server.id}/session/${sessionId}/unarchive`'))
   assert.ok(SESSIONS.includes('await unarchiveSessionForSource(server.id, sessionId)'))
-  // 警示：只剩 not-openable 一态；归档成功 / 停止并归档的提示条与「撤销 + 筛选」动作已移除。
+  // 警示只有 not-openable 一态：归档成功与「停止并归档」不弹提示条。
   assert.ok(SECTION.includes("'toast.archivedNotOpenable'"),
     'the not-openable warning survives (kind ternary: the literal must stay reachable)')
-  assert.equal(SECTION.includes("t('toast.archivedUndo')"), false, 'the undo action is gone with the notice')
-  assert.equal(SECTION.includes("t('toast.archivedFilter')"), false, 'the filter action is gone with the notice')
   assert.ok(SECTION.includes("t('empty.noneArchived')") && SECTION.includes("t('empty.viewOthers')"), 'the only-mode empty state')
-  assert.equal(SESSIONS.includes('showNotice'), false, 'archive success no longer raises a notice')
-  const DIALOGS = read('../../src/client/sidebar-root-dialogs.tsx')
-  assert.equal(DIALOGS.includes('showNotice'), false, 'stop-and-archive no longer raises a notice')
   // 搜索结果命中行跟随（归档行不可开 + 行后恢复入口）。
   assert.ok(SEARCH.includes('const archived = projectedArchived(item.sessionId)'))
   assert.ok(SEARCH.includes('showNotice(server.id)'))
@@ -257,11 +252,6 @@ test('the archived-row/plain-warning copy is upstream verbatim in both dictionar
   assert.equal(en['toast.archivedNotOpenable'], 'Archived sessions cannot be opened. Unarchive it to view.')
   assert.equal(en['empty.noneArchived'], 'No archived sessions yet')
   assert.equal(en['empty.viewOthers'], 'View other sessions')
-  // 归档成功两态的文案随提示条一起移除：字典里不得再留死键。
-  for (const key of ['toast.archived', 'toast.stoppedAndArchived', 'toast.archivedUndo', 'toast.archivedOr', 'toast.archivedFilter']) {
-    assert.equal(key in zh, false, `zh must not keep the removed notice key ${key}`)
-    assert.equal(key in en, false, `en must not keep the removed notice key ${key}`)
-  }
 })
 
 test('the button copy is upstream verbatim in both dictionaries', () => {

@@ -936,19 +936,6 @@ export const BROWSER_FRAME_CSP_MAX_BYTES = 8_192
  */
 export const BROWSER_FRAME_CSP_V1 = Object.freeze(['blob:'])
 
-/**
- * Whether a source id carries a remote-loopback forward leg (design 28 §16.2):
- * `local` never does; `dsh-<id>` / `gateway-<id>` do; anything else is unknown
- * (null) and the caller must fail closed rather than guess.
- * @param sourceId - an instance's `data-instance` / a boot source id.
- * @returns true/false, or null for an unreadable source id.
- */
-export function sourceIdAllowsForward(sourceId) {
-  if (typeof sourceId !== 'string' || sourceId === '') return null
-  if (sourceId === 'local') return false
-  return /^(?:dsh|gateway|ssh)-[A-Za-z0-9_-]{1,64}$/u.test(sourceId) ? true : null
-}
-
 /** Whether a frame URL points at one of this app's own per-source aliases. */
 export function isAliasFrameUrl(value) {
   if (typeof value !== 'string' || value === '') return false
@@ -1012,11 +999,6 @@ export const BROWSER_TOOLBAR_LABELS = Object.freeze({
   go: Object.freeze(['前往', 'Go']),
   external: Object.freeze(['在系统浏览器中打开', 'Open in system browser']),
 })
-
-/** Whether one label belongs to a role's upstream allowlist. */
-export function isBrowserLabel(labels, value) {
-  return typeof value === 'string' && Array.isArray(labels) && labels.includes(value)
-}
 
 /**
  * The W-13 entry locator: the visible right-sidebar guide capsule whose marker

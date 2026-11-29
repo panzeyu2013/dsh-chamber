@@ -1400,7 +1400,7 @@ test('a live generation paces the reopen with the episode backoff', async (t) =>
   await stream.dispose()
 })
 
-test('an auth close on an OPEN mux rejects with RemoteStreamAuthError and does not reopen (R1-C BLOCKER)', async (t) => {
+test('an auth close on an OPEN mux rejects with RemoteStreamAuthError and does not reopen', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   t.after(() => t.mock.timers.reset())

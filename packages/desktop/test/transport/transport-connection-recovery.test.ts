@@ -1771,7 +1771,7 @@ test('the TCP/port window stays independent of a huge verify budget', async t =>
   assert.ok(manager.logs('s1').some(entry => entry.message.includes('did not come up within')), 'the reachability window is what expired')
 })
 
-test('the shipped ready/verify budgets keep the gateway composite verify independent (plan v0.2 §4.11)', () => {
+test('the shipped ready/verify budgets keep the gateway composite verify independent', () => {
   // Single source: the TCP window and the auth window are independent, and the connect
   // verify budget is max(auth window, real provider budget + cushion), so the total
   // attempt deadline is never earlier than the verify budget.

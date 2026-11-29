@@ -368,7 +368,7 @@ test('error-code lockstep: the client deterministic set covers every host classi
 })
 
 test('PR1 create/enter refusals exist in the host vocabulary; agent-not-ready stays retryable', () => {
-  // New lockstep surface (11-final-design §5.4/§5.5): the client classifies these
+  // New lockstep surface (design 08): the client classifies these
   // as deterministic pre-mutation refusals, so the host source must actually name
   // them. A rename on either side fails here instead of silently disabling the
   // classification (source-not-main-checkout is the create guard, the other three

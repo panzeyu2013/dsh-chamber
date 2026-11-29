@@ -1,5 +1,5 @@
 /**
- * Shell-side glue for plugin-refresh convergence (design 09 §3.7 / design 15 §6).
+ * Shell-side glue for plugin-refresh convergence (design 09 §3.7 / design 15 §3).
  *
  * Extracted from shell.ts so the boot fence, the reload single-flight and the persistent
  * budget are unit-testable without a live document:

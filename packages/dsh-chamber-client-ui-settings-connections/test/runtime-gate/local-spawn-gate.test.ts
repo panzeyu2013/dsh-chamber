@@ -111,7 +111,6 @@ test('the card derives the gate once from the authoritative runtime verdict', ()
     'the projection reads the renderer verdict as input — it never re-implements the gate');
   assert.equal(shellSource.match(/runtimeBlocksLocalStart\(/g)?.length, 1,
     'exactly one gate derivation: a second copy could drift');
-  assert.doesNotMatch(shellSource, /runtimeStartBlocked/, 'the pre-fix per-entry boolean must not come back');
 });
 
 test('both spawn entries early-return on that one verdict', () => {

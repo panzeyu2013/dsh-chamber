@@ -194,7 +194,7 @@ export function openSshCredentialStore(
     if (crypto === undefined) {
       // Cross-flavor: a safeStorage file can be READ only fail-closed here. A
       // plaintext rewrite would both downgrade the new entry and ERASE every
-      // entry this process could not decrypt (review R1-B M3).
+      // entry this process could not decrypt.
       if (storage === 'safeStorage') throw new Error(SSH_PASSWORD_SAFESTORAGE_UNREADABLE)
       writeCredentialFile(file, next, 'plaintext', plain => plain)
       storage = 'plaintext'

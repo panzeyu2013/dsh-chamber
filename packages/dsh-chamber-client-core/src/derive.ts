@@ -25,7 +25,7 @@ import { assertSingletonModule } from './singleton.ts'
 import type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 import { basenameOf, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
 import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './instance-projection-input.ts'
-// Checkout row synthesis (design 08 PR2) is a pure leaf; derive owns visibility
+// Checkout row synthesis (design 08) is a pure leaf; derive owns visibility
 // and the ONE session-row builder, the leaf owns placement/identity.
 import { checkoutWorkspaceOf, planCheckoutPlacements } from './checkout-placement.ts'
 import type { RepoGitLayout } from './workspace-git-flags.ts'
@@ -711,7 +711,7 @@ export function projectInstanceSnapshot(
       const row = byId[id]
       if (row === undefined || isHiddenSessionOrigin(row.origin)) return []
       const sessionId = String(row.id)
-      // Placement fact (design 08 PR2): the projected working directory rides
+      // Placement fact (design 08): the projected working directory rides
       // the snapshot row SPARSELY; derive reads `workingDirectory ?? cwd`.
       const workingDirectory = workingDirectoryOf(row.projectionValues)
       return [{
@@ -928,7 +928,7 @@ export function instanceSnapshotSignature(
       o: row.origin,
       t: row.title,
       c: row.cwd,
-      // The PLACEMENT input (design 08 PR2): a working-directory move alone must
+      // The PLACEMENT input (design 08): a working-directory move alone must
       // republish, or the App's dedupe freezes the session in its old row.
       wd: row.workingDirectory,
       p: row.parentSessionId,
@@ -1163,7 +1163,7 @@ export function serversProjectionSignature(servers: readonly ChamberServerAggreg
         ungrouped: w.ungrouped === true,
         // Synthetic rows disable their mutation affordances in the sidebar.
         synthetic: w.synthetic === true,
-        // Checkout row identity/placement (design 08 PR2): the discriminator,
+        // Checkout row identity/placement (design 08): the discriminator,
         // the family anchor and the drag-anchor space are RENDERED/DECIDED by
         // the sidebar, so they move the publish gate. `dirty`/`locked` stay out
         // on purpose: the Git occupant reads them from its own layout facts, and
@@ -1654,7 +1654,7 @@ export function findReusableBlankSession(
 ): string | undefined {
   for (const session of sessions) {
     if (session.blank !== true) continue
-    // Effective directory (design 08 PR2): a blank session the user sent into a
+    // Effective directory (design 08): a blank session the user sent into a
     // checkout is NOT the main directory's blank, so "+" on the source row must
     // create instead of reopening a row that now lives in a checkout.
     if ((session.workingDirectory ?? session.cwd) !== workspace.path) continue
@@ -1716,12 +1716,12 @@ function sessionProjectionRow(
  * dropped there).
  *
  * `layouts` (workspace-git-flags `RepoGitLayout[]`) adds the DERIVED Git
- * checkout rows (design 08 PR2): each family main keeps its host membership and
+ * checkout rows (design 08): each family main keeps its host membership and
  * rows, while sessions observed at `workingDirectory ?? cwd` inside one of its
  * checkouts move into that checkout row (placement). The main row carries
  * `allSessionIds` (the pre-placement order) whenever it has checkout rows.
  * Without layouts (unmounted/unary source) the projection is byte-identical to
- * the PR1 derive. `_layoutVersion` is the caller's memo key only.
+ * the create/enter derive. `_layoutVersion` is the caller's memo key only.
  *
  * @returns real workspaces in wire order, plus one synthetic trailing ungrouped
  * group when visible strays exist; [] for an empty snapshot.
@@ -1747,8 +1747,8 @@ export function deriveServerWorkspaces(
   const pinnedIds = new Set(snapshot.pinnedSessionIds ?? [])
   const pinSetKnown = snapshot.pinSetKnown === true
   const accounted = new Set<string>()
-  // Checkout rows/placement (design 08 PR2). No layouts = an unmounted source
-  // (the unary fallback carries none): the PR1 projection is unchanged.
+  // Checkout rows/placement (design 08). No layouts = an unmounted source
+  // (the unary fallback carries none): the create/enter projection is unchanged.
   const checkoutPlacements = layouts === undefined || layouts.length === 0
     ? undefined
     : planCheckoutPlacements({ workspaces: snapshot.workspaces, sessions: snapshot.sessions, layouts })
@@ -1805,7 +1805,7 @@ export function deriveServerWorkspaces(
       // Display-only cwd-derived fallback groups keep their marker, so the
       // sidebar disables their mutation affordances.
       ...(workspace.synthetic === true ? { synthetic: true as const } : {}),
-      // Session-drag anchors (design 08 PR2 §4): the PRE-placement host order.
+      // Session-drag anchors (design 08 §3.3): the PRE-placement host order.
       // Never rendered; the sidebar uses it to resolve before/after anchors for
       // a session drag inside the family while `sessionIds` stays the rendered
       // subset. Present only when this family actually has derived rows.

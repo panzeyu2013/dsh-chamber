@@ -269,16 +269,15 @@ export const ENTRYLESS_SEAMS = [
   { package: 'desktop', name: 'canForwardTransition', reason: 'design 28 transition table reader for review/suite; the manager drives states through its own patches, so no production reader exists' },
   { package: 'desktop', name: 'FORWARD_REAP_SEMANTICS', reason: 'design 28 crash-window documentation constant; the lifecycle suite asserts it (documentation, not a code path)' },
   { package: 'desktop', name: 'forwardSpawnSupervision', reason: 'design 28 POSIX detached/win32 policy; asserted by the lifecycle suite, the launcher states the same policy inline with its spawn call' },
-  { package: 'desktop', name: 'computeRemovedInstanceIds', reason: 'pure committed-diff helper; the roster-change change set is the production truth, the transport-registry/transport-manager suites pin this legacy differential as the removal contract' },
-  { package: 'desktop', name: 'computeRetiredInstanceIds', reason: 'logical-source retirement predicate kept as the published helper (signature stability); production retirement derives from roster-change; the transport-manager suite pins the delegation' },
+  { package: 'desktop', name: 'HEADLESS_CHECK_INTERVAL_MS', reason: 'schedule baseline alias consumed by the headless scheduler suite; production reads UPDATE_SCHEDULE_DEFAULTS.intervalMs (single source)' },
   { package: 'desktop', name: 'localFrameErrors', reason: 'frozen-Electron-only local-frame store snapshot (design 28 v3 §3 retired forward.list.frameErrors); the forward-service suite asserts the writer/bounding behavior' },
 ]
 
 /**
  * The retired user plugin WRITE face: IPC
- * method and channel names that must not reappear in any shipped surface. The
- * settings-connections read-face lockstep suite imports this constant, so the
- * set has one owner; the gate scans the surfaces in retiredWriteFaceScanFiles().
+ * method and channel names that must not reappear in any shipped surface. This
+ * gate owns the set (it scans the surfaces in retiredWriteFaceScanFiles()); the
+ * self-test's negative control is the only additional consumer.
  * @type {readonly string[]}
  */
 export const RETIRED_PLUGIN_WRITE_FACE_NAMES = Object.freeze([

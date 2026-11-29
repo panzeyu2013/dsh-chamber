@@ -5,7 +5,7 @@
  * Single source (design 19 §3.2.1/§3.2.5): every reader below derives from ONE
  * {@link sessionRowState} result — the shared leaf that also owns the goal
  * presentation gate — so an active goal cannot leave one half of a row showing
- * "completed" while another suppresses it (R2-K/INV7).
+ * "completed" while another suppresses it (INV7).
  */
 import { useMemo, type ReactNode } from 'react'
 import { IconChecklistOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'

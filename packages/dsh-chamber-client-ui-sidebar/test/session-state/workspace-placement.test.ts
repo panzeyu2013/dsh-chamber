@@ -203,19 +203,8 @@ test('an empty authoritative list is not evidence that the anchor is gone', () =
   assert.deepEqual(reconcilePendingPlacements(ledger, 's1', [row('a', '/a')]).s1, undefined)
 })
 
-test('PR1: the Git plugin publishes no workspace placement (checkout create has no workspace positioning)', () => {
-  // A checkout is not a workspace: the worktree create/adopt flow publishes no
-  // placement, so the intent/void ledger belongs to the sidebar's own
-  // workspace-create path only.
-  // workspace-create path only.
+test('the App voids a placement intent through the ledger withdrawal combinator', () => {
   const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\s+/g, ' ')
-  const coordinator = read('../../../dsh-chamber-client-ui-git/src/shared/coordinator.ts')
-  assert.doesNotMatch(coordinator, /reportWorkspacePlacementFailed/u,
-    'the Git plugin no longer produces placement-void facts (PR1)')
-  assert.doesNotMatch(coordinator, /insertWorkspaceBefore/u,
-    'the Git plugin no longer repositions workspaces (PR1)')
-  // The App-side consumption of the remaining producer (createWorkspaceForSource)
-  // is unchanged: a failed reposition still voids the intent through one combinator.
   const subscriptions = read('../../../renderer/src/app-hooks/use-bridge-subscriptions.ts')
   assert.match(subscriptions, /chamberBridge\.onWorkspacePlacementFailed\(/, 'the App voids the entry')
   assert.match(subscriptions, /removePendingPlacement\(/, 'through the ledger withdrawal combinator')

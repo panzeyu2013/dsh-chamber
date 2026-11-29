@@ -19,7 +19,7 @@ export const zh = {
   dirtyUnknownBlocked: '无法确认工作树是否干净，不能删除。',
   dirtyDiscardWarning: '该工作树有未提交的更改（已修改或未跟踪的文件）。移除将永久丢弃这些文件。',
   unhealthyTarget: '工作树不可用，不能作为会话目标。',
-  // PR1 checkout create/enter + source-rooted session copy.
+  // checkout create/enter + source-rooted session copy.
   sourceNotMainCheckout: '只能从仓库的主检出创建工作树：当前来源是链接检出或子目录。',
   notARepoSource: '会话源目录不是 Git 仓库，无法在该工作树中新建会话。',
   worktreeNotListed: '该工作树不在仓库的权威工作树列表中（可能已被外部删除或移动），请刷新后重试。',
@@ -29,7 +29,7 @@ export const zh = {
   sourceWorkspaceMissing: '该仓库的主检出尚未注册为工作区，无法从这里新建会话。',
   archiveFailed: '归档这些会话失败；工作树未删除（已归档的会话保持归档）。',
   checkoutNoMain: '该仓库的主检出尚未注册为工作区，无法在该工作树中新建会话。',
-  // PR2 derived checkout row: its three actions (new session / remove / copy path).
+  // derived checkout row: its three actions (new session / remove / copy path).
   checkoutNewSession: '新建会话',
   checkoutNewSessionTitle: '在该工作树中新建会话（会话属于来源主检出，仅切换工作目录）',
   checkoutCopyPath: '复制工作树路径',
@@ -136,7 +136,7 @@ export const en: Record<GitSidebarKey, string> = {
   dirtyUnknownBlocked: 'Removal is disabled because cleanliness is unknown.',
   dirtyDiscardWarning: 'This worktree has uncommitted changes (modified or untracked files). Removing will permanently discard those files.',
   unhealthyTarget: 'The worktree is unhealthy and cannot be a session target.',
-  // PR1 checkout create/enter + source-rooted session copy.
+  // checkout create/enter + source-rooted session copy.
   sourceNotMainCheckout: 'Worktrees can only be created from the repository main checkout; the current source is a linked checkout or a subdirectory.',
   notARepoSource: 'The session source root is not a Git repository, so no session can be created in this worktree.',
   worktreeNotListed: 'This worktree is not in the repository authoritative worktree list (it may have been removed or moved externally) — refresh and try again.',
@@ -146,7 +146,7 @@ export const en: Record<GitSidebarKey, string> = {
   sourceWorkspaceMissing: 'The repository main checkout is not a registered workspace, so no session can be created here.',
   archiveFailed: 'Archiving these sessions failed; the worktree was not removed (sessions already archived stay archived).',
   checkoutNoMain: 'The repository main checkout is not a registered workspace, so no session can be created in this worktree.',
-  // PR2 derived checkout row: its three actions (new session / remove / copy path).
+  // derived checkout row: its three actions (new session / remove / copy path).
   checkoutNewSession: 'New session',
   checkoutNewSessionTitle: 'Create a session in this worktree (the session belongs to the source main checkout; only the working directory changes)',
   checkoutCopyPath: 'Copy worktree path',

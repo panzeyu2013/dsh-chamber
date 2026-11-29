@@ -450,8 +450,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
       if (stopped || scheduleTimer !== null) return
       started = true
       arm(UPDATE_FIRST_CHECK_DELAY_MS)
-      // A9: 与 Electron 同款分钟表述（±jitter% + 退避封顶）；旧实现打印
-      // HEADLESS_CHECK_INTERVAL_MS / 3_600_000 = 0.16666666666666666h。
+      // A9: 与 Electron 同款分钟表述（±jitter% + 退避封顶）。
       deps.logger.log(
         '[updater-headless] 更新检查已启动（channel=' + channel + '，' + HEADLESS_CHECK_DELAY_MS / 1000
         + 's 后首次检查，之后每 ' + Math.round(schedule.intervalMs / 60_000) + 'min ±'

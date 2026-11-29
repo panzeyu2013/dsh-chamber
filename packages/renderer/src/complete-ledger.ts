@@ -20,7 +20,7 @@
  * watermark.ts，水平收敛器在 notification-projection.reconcile（直接读写本模块的
  * CompletionDecisionState）。
  *
- * 撤回语义（R2-D）：withdraw 清 armed + armedFloor + pending +
+ * 撤回语义：withdraw 清 armed + armedFloor + pending +
  * settleFence + goalKnown（撤回窗口内的完成不得在恢复后补发，附属围栏不得跨撤回存活，
  * 结算点记忆随会话身份作废），notifiedRuns/outcomes 保持 durable；forgetSession 对单会话
  * 执行同一纪律（B4-2：goalKnown 不得在会话 churn 下泄漏）；forget/prune 收敛全部
@@ -229,7 +229,7 @@ export interface CompleteLedger {
   hasDurable(sourceId: string): boolean
   /**
    * 撤回：清 armed + pending + settleFence + goalKnown，保留 durable 的
-   * notifiedRuns/outcomes（R2-D）。通道撤回（壳重连/重 boot）时调用；恢复后首份观测
+   * notifiedRuns/outcomes。通道撤回（壳重连/重 boot）时调用；恢复后首份观测
    * 不补发窗口内完成，且不得围栏吞掉窗口外的下一条真完成。
    */
   withdraw(sourceId: string): void

@@ -22,7 +22,7 @@ import {
 /* decisive existence probe.                                            */
 /* ------------------------------------------------------------------ */
 
-test('purge BLOCKER: a content-bearing member missing from BOTH bulk reads is never swept (G3 authoritative probe)', async () => {
+test('purge invariant: a content-bearing member missing from BOTH bulk reads is never swept (G3 authoritative probe)', async () => {
   // A NON-empty corpus that silently omits two content-bearing archived
   // members (jsonl skips unparseable artifacts / the query corpus narrows
   // live-only): the purge must keep both memberships while keep-2's artifact

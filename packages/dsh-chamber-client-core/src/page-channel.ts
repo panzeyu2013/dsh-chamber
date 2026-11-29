@@ -632,7 +632,7 @@ function openSocketNow(): void {
       // 信用是**每条订阅在本次连接内**的记账：旧连接的未确认字节不得冲到新连接上（服务端
       // 会把超发的 ack 夹到 0，只会少算未确认量，但那是凭空的信用记录）。这是**防御性**清零：
       // 当前事件序下 ack 微任务总在本任务（close 事件）之前跑完，删掉这两行观察不到差异
-      // （第三轮对抗审计的变异结论），它只保证「不依赖那个时序」这件事本身。
+      // （变异结论），它只保证「不依赖那个时序」这件事本身。
       record.pendingAck = 0
       record.ackScheduled = false
       notifyError(record, 'channel_closed', '通道关闭 code=' + String(code))

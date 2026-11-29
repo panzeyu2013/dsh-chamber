@@ -28,7 +28,7 @@
 //    executable（@testable import DSHChamber，构建期加 -enable-testing，
 //    main.swift 顶层代码不干扰测试链接）。若日后需更强的模块隔离，可再拆出
 //    library target + 薄壳 executable，从简即用本方案。
-//  - 零第三方依赖；仅系统框架 AppKit/WebKit/Foundation。
+//  - 第三方依赖只有 Sparkle（应用内更新）；其余为系统框架 AppKit/WebKit/Foundation。
 //  - 语言模式：swift-tools-version 5.9 → Swift 5 模式（无 strict concurrency）。
 import PackageDescription
 

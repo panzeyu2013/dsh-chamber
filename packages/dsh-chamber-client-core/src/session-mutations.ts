@@ -40,7 +40,7 @@ interface SessionCreationOptions {
   /** 归因：这次创建的**触发路径**；每个调用点都必须表态（'unknown' 是仪表覆盖缺口的信号）。 */
   origin?: SessionCreationOrigin
   /**
-   * 该次创建**意图**生效的工作目录（design 08 PR2 §5.3）：在 checkout 内新建会话时
+   * 该次创建**意图**生效的工作目录（design 08 §4.2）：在 checkout 内新建会话时
    * 传 checkout path，回声行立即被派生到对应 checkout 行，而不是先在源行闪一下。
    * 缺省 = 源 workspace 自身目录；宿主投影到达后以宿主为准。
    */

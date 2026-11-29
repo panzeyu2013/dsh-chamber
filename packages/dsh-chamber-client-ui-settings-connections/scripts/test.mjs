@@ -29,7 +29,7 @@ const GROUPS = {
   // plugin-management: 只读行模型、PluginDialog 源码级接线锁与浏览器侧单一定义锁步
   'plugin-management': [
     'test/plugin-management/plugin-model.test.ts',
-    // 浏览器侧单一定义锁步：client-core 面就是 wire 源（写出面已退役，路径判据不再消费）。
+    // 浏览器侧单一定义锁步：client-core 面就是 wire 源。
     'test/plugin-management/plugin-manifest-lockstep.test.ts',
     // PluginDialog 接线锁（R2）：完整 seed 投影进派生、版本/apply 单元格、派生 hint 的位置。
     'test/plugin-management/plugin-dialog-wiring.test.ts',

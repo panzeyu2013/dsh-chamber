@@ -23,9 +23,10 @@
  *     the page-level unary `sessionStatus/mark`, whose action vocabulary is read/unread
  *     only (never the vendor `acknowledge` action); no document focus/visibility
  *     listener feeds either path.
- *  C. E decision (2026-11-23, recommended default = skip): chamber mirrors neither
- *     `sidebar.panel.trailing` nor `sidebar.panellist.trailing` — no slot contract,
- *     owner props, factory or component (design 05 §2 / 06 §4.7).
+ *  C. E decision (2026-11-23, recommended default = skip): the pinned vendor still
+ *     declares both trailing holes; chamber's own slot contract/owner props/factory/
+ *     component are out of scope (design 05 §2 / 06 §4.7). The vendor-side lock lives
+ *     in `seeVendor` below.
  */
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -201,7 +202,7 @@ const seeVendor = (name: string, body: () => void): void => {
   })
 }
 
-seeVendor('pinned vendor still declares the trailing holes; chamber deliberately mirrors none (E: skip)', () => {
+seeVendor('pinned vendor still declares the trailing holes (E fallout lock)', () => {
   const vendorContract = readFileSync(VENDOR_CONTRACT, 'utf8')
   assert.match(vendorContract, /'sidebar\.panel\.trailing': \{/u, 'pinned factory hole')
   assert.match(vendorContract, /'sidebar\.panellist\.trailing':/u, 'pinned inline list hole')

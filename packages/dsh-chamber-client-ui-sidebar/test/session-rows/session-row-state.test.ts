@@ -126,7 +126,7 @@ test('I-12: the facts-derived activity decides suppression; the raw count no lon
 
 test('goal gates: presentation suppresses on phase active (unknown activation included); hold needs armed', () => {
   const active = (over: Partial<GoalFact> = {}): GoalFact => ({ goalId: 'g1', revision: 2, phase: 'active', ...over })
-  // 呈现门：相位 active 即压制，activation unknown 也压制（R2-J）。
+  // 呈现门：相位 active 即压制，activation unknown 也压制。
   assert.equal(goalSuppressesPresentation(active()), true)
   assert.equal(goalSuppressesPresentation(active({ activation: 'armed' })), true)
   assert.equal(goalSuppressesPresentation(active({ activation: 'disarmed' })), true, 'disarmed 仍压制呈现（通知层才按 disarmed 出中性一次）')
@@ -147,7 +147,7 @@ test('goal gates: presentation suppresses on phase active (unknown activation in
 test('goal-active suppression: the suppressed state never reports completed and falls to running/none', () => {
   const active: GoalFact = { goalId: 'g1', revision: 2, phase: 'active' }
   const suppressed = sessionRowState({ completed: true, goal: active })
-  assert.equal(suppressed.state, 'none', 'R2-K: the marker never claims a completed the user cannot see')
+  assert.equal(suppressed.state, 'none', 'the marker never claims a completed the user cannot see')
   assert.equal(suppressed.source, 'channel')
   assert.equal(suppressed.completedVisible, false)
   assert.equal(suppressed.goalActive, true)

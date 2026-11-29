@@ -38,11 +38,9 @@
  * 幂等（INV6）：任何 emit/hold 都会消费候选身份（facts ⇒ notified 单调前进到水位；
  * 壳 ⇒ armed），相同观测重放不再产生第二条通知。
  *
- * 唯一入口（Wave3 迁移已收口）：App.tsx 与 use-bridge-subscriptions.ts 只经
- * completion-observation.ts 的 observeSource/applyObservationBatch 进入 reconcile
- * （wiring 锁见 session-authority-wiring.test.ts）；App/桥内不再有第二 planner，
- * 旧的 planner 导出面与整套只被测试消费的边沿孤岛已删除（无现役等价物的语义
- * 见 design 19 §3.2 的删除注记）。
+ * 唯一入口：App.tsx 与 use-bridge-subscriptions.ts 只经 completion-observation.ts 的
+ * observeSource/applyObservationBatch 进入 reconcile（wiring 锁见
+ * session-authority-wiring.test.ts）；App/桥内没有第二 planner。
  */
 import { type NotificationEdge, type NotificationKind } from './notification-edges.ts'
 import { isWatermark, maxWatermarkValue, nextNotifiedWatermark } from './watermark.ts'
@@ -58,7 +56,7 @@ export interface PlannedNotification extends NotificationEdge {
   readonly runId?: SessionRunId
   /**
    * 标题身份（仅 reconcile 出口设置；缺省 = 「会话已完成」= onComplete 文案）。
-   * 目标标题**每个 goal 身份至多一次**（R2-A/TL1）：goal-completed/goal-blocked/
+   * 目标标题**每个 goal 身份至多一次**（TL1）：goal-completed/goal-blocked/
    * goal-stopped 由 outcomes 一次性身份决定，其后回落 session-completed。
    */
   readonly title?: NotificationTitleId
@@ -901,7 +899,7 @@ function reconcileCore(
 type GoalDropOrigin = 'goal-none' | 'goal-paused' | 'goal-changed'
 
 /**
- * #3 drop 的 origin 命名（F14/D3：旧 'goal-drop' 兜底分支不可达，已删除）。
+ * #3 drop 的 origin 命名（F14/D3：没有 'goal-drop' 兜底分支）。
  *
  * 调用点只在 #3 的三项条件（goal null / paused / pending.goalId 已绑定且与当前
  * goalId 不符）至少一项成立时进入；本函数按序判前两项，抵达末尾时第三项必然成立，

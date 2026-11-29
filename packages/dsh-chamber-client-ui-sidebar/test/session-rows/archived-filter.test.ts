@@ -127,7 +127,7 @@ test('the renderer projection wires the per-source filter as a projection input 
 })
 
 test('the local-search snapshot rebuilds archivedSessionIds so the only leg can classify hits', () => {
-  // 生产 helper 重建的快照必须带回归档 id（第二轮 A.2 的**行为**锁；源码锁在 row-render-cost）。
+  // 生产 helper 重建的快照必须带回归档 id（**行为**锁；源码锁在 row-render-cost）。
   const agg = aggregate('srv-a', {
     archiveSetKnown: true,
     workspaces: [{

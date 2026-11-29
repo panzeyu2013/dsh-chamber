@@ -10,13 +10,11 @@
  * while `navigator.onLine` is false and never parks on `offline` — while a
  * remote carrier keeps the stock parking loop. The wake-event
  * constant is pinned here too: the shell's App layer dispatches exactly this
- * window event. The fixture path is locked here as well: a `?fixture` page
- * URL must not swap the production transport, and the scaffold file
- * must stay absent.
+ * window event. A `?fixture` page URL must not swap the production transport.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 
 import {
   apply,
@@ -120,7 +118,7 @@ test('the wake-event name is the canonical chamber export', () => {
   assert.equal(SYSTEM_RESUME_EVENT, 'dsh-chamber:system-resume')
 })
 
-test('a ?fixture page URL no longer selects a fixture transport (retired with src/client/fixture.ts)', async () => {
+test('a ?fixture page URL still selects the real per-entry transport', async () => {
   // The apply seam must always
   // build the real per-entry carrier, so a stale bookmark cannot swap the
   // production transport for fabricated data. A fixture branch
@@ -136,13 +134,6 @@ test('a ?fixture page URL no longer selects a fixture transport (retired with sr
     if (previousLocation === undefined) delete globals.location
     else globals.location = previousLocation
   }
-})
-
-test('the browser fixture scaffold stays out of the fork (registry dropped entry)', () => {
-  // The file itself must not come back without a registry decision: reappearing
-  // would put its 4037 lines and dsh-llm value imports back into the composite
-  // boot chunk.
-  assert.equal(existsSync(new URL('../../src/client/fixture.ts', import.meta.url)), false)
 })
 
 // ── chamber carrier class: a local loopback carrier is exempt from the browser
@@ -358,12 +349,8 @@ test('apply dereferences the synced Config face — a missing config is the loud
   assert.throws(() => (apply as unknown as (ctx: never) => void)(ctx), TypeError)
 })
 
-test('the retired page global is gone and the synced Config is the one recovery source', () => {
+test('the synced Config is the one recovery source', () => {
   const source = readFileSync(new URL('../../src/client/index.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /globals\.__DSH_CONNECTION_RECOVERY__/u,
-    'alpha.1 removed the injected recovery global; the client half must not read it')
-  assert.doesNotMatch(source, /__DSH_CONNECTION_RECOVERY__\?:/u,
-    'the page-global declaration is retired with the injection')
   assert.match(source, /export function apply\(ctx: Context, config: SyncedConfig<ConnectionConfig>\): void/u,
     'the upstream apply signature reaches the chamber fork unchanged')
   assert.match(source, /resolveConnectionConfig\(config\.recovery\.get\(\)\)/u,

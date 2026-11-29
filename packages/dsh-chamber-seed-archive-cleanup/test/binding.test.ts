@@ -944,7 +944,7 @@ test('binding union: a failing enumeration leg refuses loudly instead of returni
   assert.equal(registry.chainCalls, 0, 'no registry mutation')
 })
 
-test('binding BLOCKER: a content-bearing member missing from BOTH bulk reads keeps its membership (real binding + real core)', async () => {
+test('binding invariant: a content-bearing member missing from BOTH bulk reads keeps its membership (real binding + real core)', async () => {
   // Over the REAL seam: two archived members whose
   // artifacts exist on disk but which NEITHER bulk read reports (the corpus is
   // non-empty — `other-1` — so the G1 credibility guard does not mask the
@@ -980,7 +980,7 @@ test('binding BLOCKER: a content-bearing member missing from BOTH bulk reads kee
   })
 })
 
-test('binding BLOCKER: a genuinely record-less member is still swept through the real probe (no over-correction)', async () => {
+test('binding invariant: a genuinely record-less member is still swept through the real probe (no over-correction)', async () => {
   // The fix must not disable the sweep: a member the official read cannot
   // materialize is still cleared, riding the same single write.
   await withTempDir('archive-cleanup-blocker-ok-', async dir => {

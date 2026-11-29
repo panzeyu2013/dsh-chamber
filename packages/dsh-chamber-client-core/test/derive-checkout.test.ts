@@ -1,5 +1,5 @@
 /**
- * derive.ts checkout-row integration (design 08 PR2 §5.2): family rows follow
+ * derive.ts checkout-row integration (design 08 §3.2): family rows follow
  * their main, placement never rewrites host membership, the `only` filter keeps
  * derived rows, and BOTH publish signatures move when placement moves.
  */

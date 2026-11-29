@@ -229,14 +229,9 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
     'the enter arm always carries its reason; the reason-less tick path lives in the App')
 })
 
-test('PR3 wiring lock: the registered removal, archive and workspace handoff are gone', () => {
+test('wiring lock: removal is the path-based host leg with the bounded refusal rule', () => {
   const coordinator = readFileSync(new URL('../../src/shared/coordinator.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(coordinator, /removeWorktree\(|RemoveTarget|WorktreeDirtyError|currentSessionIsBlank/)
-  assert.doesNotMatch(coordinator, /fetchInstanceSnapshot|getInstanceClient|archiveSessionForSource|runPreRemoveArchive/)
-  assert.doesNotMatch(coordinator, /deleteWorkspaceForSource|workspaceDelete|InstanceRpcError/)
-  assert.doesNotMatch(coordinator, /runPreRemoveArchive|runWorkspaceDeleteRecovery/)
-  // The path-based recovery keeps the bounded pre-mutation refusal rule (it is
-  // NOT part of the retired workspace lifecycle).
+  // The path-based recovery keeps the bounded pre-mutation refusal rule.
   assert.match(coordinator, /recoveryAfterSagaFailure\(error, previousRecovery\)/)
   assert.match(coordinator, /runRemoveSaga\(\{/)
   assert.match(coordinator, /hostRemove: \(\) => gitWorktreeApi\.remove\(sourceId, input, target\.path\)/)

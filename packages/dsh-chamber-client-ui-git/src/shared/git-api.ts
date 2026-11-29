@@ -76,7 +76,7 @@ export const DETERMINISTIC_GIT_REJECTION_CODES: ReadonlySet<string> = new Set([
   'worktree-invalid',
   'branch-exists',
   'branch-not-found',
-  // PR1 checkout create / enter pre-mutation refusals (11-final-design §5.5/§5.4):
+  // checkout create / enter pre-mutation refusals (design 08):
   'source-not-main-checkout',
   'not-a-repo',
   'worktree-not-listed',
@@ -109,7 +109,7 @@ export function isDeterministicGitRejection(error: unknown): boolean {
 }
 
 /** The ONE retryable enter refusal: the agent may not be loaded the instant
- *  `session.create` answers (design 08 PR1, P0-1). The host marks it
+ *  `session.create` answers (design 08, P0-1). The host marks it
  *  `retryable: true`, so it must stay OUT of the deterministic set. */
 export function isAgentNotReady(error: unknown): boolean {
   return error instanceof GitWorktreeRpcError && error.code === 'agent-not-ready'

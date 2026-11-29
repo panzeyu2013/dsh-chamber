@@ -1,7 +1,7 @@
 /*
  * Localizable.strings —— dsh-chamber 原生壳英文文案（本地化资源）
  *
- * 键 = NativeTextKey.rawValue（macos/Sources/DSHChamber/NativeText.swift），逐字一致；键表以 NativeTextKey 为准（当前 119 键）。
+ * 键 = NativeTextKey.rawValue（macos/Sources/DSHChamber/NativeText.swift），逐字一致；键表以 NativeTextKey 为准。
  * 英文值按既有英文面措辞与 zh-Hans 逐条对译（同义、同结构）：正文来源
  * main.ts 的对话框/报错与 electron-edges 的宿主对话框腿。
  * 占位符 %@ / %d 与 zh-Hans 逐键一一对应（种类/顺序一致）；参数由调用方按
@@ -171,5 +171,4 @@
 "panel.openFileTitle" = "Choose a file";
 "panel.openFileOrDirectoryTitle" = "Choose a file or folder";
 "panel.openFilePrompt" = "Open";
-"bridge.errorFallback" = "bridge error";
 "frame.tooLarge" = "Frame exceeds the %d-byte limit (actual: %d bytes)";

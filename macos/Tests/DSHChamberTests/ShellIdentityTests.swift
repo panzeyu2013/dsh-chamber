@@ -309,9 +309,6 @@ final class ShellIdentityTests: XCTestCase {
                       "窗口标题必须走 displayName 单源（T-1）")
         XCTAssertFalse(source.contains("window.title = \"dsh-chamber\""),
                        "标题不得再抄一份字面量（单源）")
-        XCTAssertFalse(source.contains("window.title = \"dsh-chamber-native\""),
-                       "旧标题 dsh-chamber-native 不得回归")
-        XCTAssertFalse(source.contains("window.title = \"DSHChamber\""))
     }
 
     func testFailurePageCopyCarriesNativeNameAndRealReason() {

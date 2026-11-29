@@ -468,7 +468,7 @@
     }
   }
 
-  // ---- the 11 namespaces + 4 scalars -------------------------------------
+  // ---- the 12 namespaces + 4 scalars -------------------------------------
   // Every method below invokes its real manifest channel with the exact
   // preload.cts payload shape; no poc-unimplemented stub remains.
 

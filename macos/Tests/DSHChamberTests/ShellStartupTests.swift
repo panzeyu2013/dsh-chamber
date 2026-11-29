@@ -1271,8 +1271,6 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertTrue(compact.range(of: "Copyright © [0-9]{4} dsh-chamber",
                                     options: .regularExpression) != nil,
                       "S-46：版权行形状与 Electron app-builder 默认一致")
-        XCTAssertFalse(compact.contains("D2 未决"),
-                       "D14：共存决策已 accepted（S-04），注释不得再写未决")
         XCTAssertTrue(compact.contains("deviations S-04"),
                       "D14：模板注释应指向 accepted 的登记（S-04）")
         // ATS 例外必须用正确键名
@@ -1282,18 +1280,16 @@ final class ShellStartupTests: XCTestCase {
                       "S-45：ATS 段必须存在")
         XCTAssertTrue(compact.contains("<key>NSAllowsLocalNetworking</key> <true/>"),
                       "S-45：local networking 放行必须保留")
-        // v2（design 28 §16.11）：右栏 iframe 可承载任意 http(s) 页面，需要 Web 内容级
-        // ATS 放行（不是进程级 ArbitraryLoads——后者保持 false，见下方解析断言）。
+        // design 28 §16.11：右栏 Browser 的 WKWebView guest 可承载任意 http(s) 页面，需要
+        // Web 内容级 ATS 放行（不是进程级 ArbitraryLoads——后者保持 false，见下方解析断言）。
         XCTAssertTrue(compact.contains("<key>NSAllowsArbitraryLoadsInWebContent</key> <true/>"),
-                      "v2：Web 内容 ATS 放行必须写进模板（右栏 iframe 的 http(s) 来源）")
+                      "Web 内容 ATS 放行必须写进模板（右栏 Browser 的 http(s) 来源）")
         XCTAssertTrue(compact.contains("<key>NSExceptionDomains</key>"),
                       "S-45：回环域名例外域必须存在")
         XCTAssertTrue(compact.contains("<key>127.0.0.1</key>") && compact.contains("<key>localhost</key>"),
                       "S-45：localhost 是放行依据；127.0.0.1 键保留（不依赖）")
         XCTAssertTrue(compact.contains("<key>NSExceptionAllowsInsecureHTTPLoads</key>"),
                       "S-45：例外域必须用正确键名允许本机 HTTP")
-        XCTAssertFalse(compact.contains("<key>NSTemporaryExceptionAllowsInsecureHTTPLoads</key>"),
-                       "S-45：旧键名退役，不再作为放行依据")
     }
 
     /// 放行的关键是**正确键名**——

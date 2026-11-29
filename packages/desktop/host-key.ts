@@ -1,6 +1,6 @@
 /**
  * Application-owned SSH known_hosts + the failure-triggered "ssh self-proof" host-key probe
- * (remote-connection hardening plan v0.2 §4.3 / P0-3).
+ * (remote-connection hardening §4.3).
  *
  * WHY a second known_hosts: the app must never let ssh auto-accept an unknown host key, and it
  * must never mutate the user's ~/.ssh/known_hosts. The app therefore owns
@@ -445,7 +445,7 @@ export function isHostKeyKnown(options: KnownHostsStoreOptions, target: HostKeyT
     ensureKnownHostsFile(options)
     const text = readKnownHostsText(options)
     // Only the token ssh ACTUALLY looks up proves the spawn gate; a legacy
-    // [host]:port row is not seen by a HostKeyAlias child (review R2-A minor 1).
+    // [host]:port row is not seen by a HostKeyAlias child.
     return parseKnownHosts(text)
       .filter(entry => !entry.markers.includes('@cert-authority') && !entry.markers.includes('@revoked'))
       .some(entry => entryMatchesTarget(entry, target, 'current'))
@@ -552,7 +552,7 @@ export function buildSelfProofArgs(
     '-o', 'ConnectTimeout=' + String(HOST_KEY_CONNECT_TIMEOUT_SECONDS),
     '-o', 'PreferredAuthentications=none',
     // A user ControlMaster would serve KEX from an existing connection and the
-    // throwaway known_hosts would stay empty (review R2-A MAJOR-1).
+    // throwaway known_hosts would stay empty.
     '-o', 'ControlMaster=no',
     '-o', 'ControlPath=none',
     ...sshTrustPins(),

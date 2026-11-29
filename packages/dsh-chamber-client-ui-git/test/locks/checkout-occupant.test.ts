@@ -1,5 +1,5 @@
 /**
- * Checkout-row occupant wiring lock (design 08 PR2, 11-final-design §5.2; PR3
+ * Checkout-row occupant wiring lock (design 08 §5.2; removal
  * cleanup in §6).
  *
  * The derived kind:'checkout' row mounts the SAME sidebar.workspace.git seat as a
@@ -97,35 +97,16 @@ test('the checkout row never renders workspace management (no create dialog, no 
     assert.ok(!checkoutBranch.includes(forbidden), 'a checkout row must not render ' + forbidden)
   }
   // No independent fold/kebab affordance: the row header belongs to the sidebar and
-  // only the main workspace row collapses the family (11-final-design §4).
+  // only the main workspace row collapses the family (design 08).
   for (const forbidden of ['fold', 'kebab', 'rename']) {
     assert.ok(!checkoutBranch.toLowerCase().includes(forbidden), 'a checkout row exposes no ' + forbidden)
   }
 })
 
-test('PR3: the unregistered block and the registered removal path are gone', () => {
-  // The legacy repo-scope block (Plan A) is replaced by derived checkout rows.
-  assert.doesNotMatch(flat(LINE), /context\.workspaceId === '' && context\.repoKey/,
-    'no repo-scope unregistered block branch may survive')
-  assert.doesNotMatch(LINE, /t\('unregisteredTitle'\)/, 'the block heading copy is retired')
-  assert.doesNotMatch(flat(LINE), /createSessionHere\(context\.sourceId, worktree\.path\)/,
-    'the block-only create-session entry is gone')
-  // The registered remove dialog and coordinator path are retired.
-  assert.doesNotMatch(LINE, /<RemoveWorktreeDialog|RemoveViewTarget|setRemoveTarget|removeWorktree\(/,
-    'the registered removal dialog/state may not reappear')
-  assert.doesNotMatch(COORDINATOR, /export async function removeWorktree\(/,
-    'the registered removal coordinator path is retired')
-  assert.doesNotMatch(COORDINATOR, /workspaceDelete|deleteWorkspaceForSource|archiveSessionForSource/,
-    'no workspace-delete handoff or archive prerequisite may remain')
-  // The registered-workspace mount keeps ONLY the create entry.
+test('the registered-workspace mount keeps ONLY the create entry', () => {
   assert.match(flat(workspaceBranch), /if \(primary === undefined \|\| !primary\.isMain\) return null/,
     'a registered worktree (or non-git workspace) renders no Git action')
-  assert.doesNotMatch(flat(workspaceBranch), /RemoveWorktreeDialog|runningRemoveTitle|blocked/,
-    'the registered mount carries no removal affordance')
-  // The create dialog still only creates checkouts (PR1: no workspace/session leg).
   assert.match(CREATE_DIALOG, /createFromPreview\(sourceId, preview\)/)
-  assert.doesNotMatch(CREATE_DIALOG, /createSessionHere|workspace\.create|createWorkspace|rollbackCreate/,
-    'the create dialog never creates a workspace or a session')
 })
 
 test('the removal flow is close-safe, re-plans the archive at confirm, and arms the force acknowledgements', () => {

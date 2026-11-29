@@ -1,7 +1,7 @@
 /**
  * Transport manager (design 03 §2.2, desktop main process) unit tests — part 1:
- * registry delta, instances persistence, the ssh phase
- * machine (connecting → ready / error), option guards and stderr redaction.
+ * instances persistence, the ssh phase machine (connecting → ready / error),
+ * option guards and stderr redaction.
  *
  * Sibling part: transport-connection-recovery.test.ts (load recovery, auth
  * failure, degraded/reconnect + backoff, identity verification, ring buffer,
@@ -13,7 +13,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attemptCommittedRegistryPush, computeRemovedInstanceIds, computeRetiredInstanceIds, createTransportManager } from '../../transport-manager.ts'
+import { attemptCommittedRegistryPush, createTransportManager } from '../../transport-manager.ts'
 import { MAX_TRANSPORT_INSTANCES } from '../../transport-provider.ts'
 import type { TransportInstanceInput, TransportInstanceSpec, TransportKind, TransportProvider } from '../../transport-provider.ts'
 import { redactSshStderr, SERVER_ALIVE_COUNT_MAX, SERVER_ALIVE_INTERVAL_SECONDS, sshProvider } from '../../ssh-provider.ts'
@@ -33,57 +33,6 @@ function saveCompleted(
   })))
 }
 
-test('registry delta preserves removals while same-id edits are not tombstones', () => {
-  assert.deepEqual(
-    computeRemovedInstanceIds(
-      [{ id: 'alpha' }, { id: 'same' }, { id: 'removed' }],
-      [{ id: 'same' }, { id: 'alpha' }, { id: 'added' }],
-    ),
-    ['removed'],
-  )
-  assert.deepEqual(computeRemovedInstanceIds([{ id: 'same' }], [{ id: 'same' }]), [])
-  assert.deepEqual(
-    computeRemovedInstanceIds([{ id: 'first' }, { id: 'second' }], []),
-    ['first', 'second'],
-  )
-})
-test('registry lifecycle retires deletion and transport identity edits, but not presentation/service/home edits', () => {
-  const before: TransportInstanceSpec[] = [{
-    id: 'same', label: 'old label', kind: 'dsh', transport: 'ssh', insecureHttp: false,
-    host: 'old.example.com', user: 'alice', sshPort: 22, remotePort: 3080,
-    serviceName: 'dsh-old', remoteDshHome: '~/.old',
-  }]
-  const nonIdentityEdit: TransportInstanceSpec[] = [{
-    ...before[0], label: 'new label', serviceName: 'dsh-new', remoteDshHome: '~/.new',
-  }]
-  assert.deepEqual(computeRetiredInstanceIds(before, nonIdentityEdit), [])
-  assert.deepEqual(computeRetiredInstanceIds(before, [{ ...before[0], host: 'new.example.com' }]), ['same'])
-  assert.deepEqual(computeRetiredInstanceIds(before, [{ ...before[0], user: 'bob' }]), ['same'])
-  assert.deepEqual(computeRetiredInstanceIds(before, [{ ...before[0], sshPort: 2222 }]), ['same'])
-  assert.deepEqual(computeRetiredInstanceIds(before, [{ ...before[0], remotePort: 4080 }]), ['same'])
-  assert.deepEqual(computeRetiredInstanceIds(before, []), ['same'])
-})
-test('renderer retirement follows the LOGICAL source: gateway SSH account edits keep the source, dsh endpoint edits retire it', () => {
-  const gateway: TransportInstanceSpec = {
-    id: 'gw', label: 'gateway', kind: 'gateway', transport: 'ssh', insecureHttp: false,
-    host: 'gw.example.com', user: 'alice', sshPort: 22, remotePort: 443,
-    serviceName: 'dsh', remoteDshHome: '~/.dsh',
-  }
-  assert.deepEqual(computeRetiredInstanceIds([gateway], [{ ...gateway, user: 'bob' }]), [],
-    'a gateway SSH account edit is mechanism, not source identity')
-  assert.deepEqual(computeRetiredInstanceIds([gateway], [{ ...gateway, sshPort: 2222 }]), [])
-  const httpForm: TransportInstanceSpec = {
-    ...gateway, transport: 'http', user: null, sshPort: null, serviceName: null, remoteDshHome: null,
-  }
-  assert.deepEqual(computeRetiredInstanceIds([gateway], [httpForm]), [],
-    'a mechanism switch keeps the same logical gateway source')
-  assert.deepEqual(computeRetiredInstanceIds([gateway], [{ ...gateway, host: 'other.example.com' }]), ['gw'])
-  assert.deepEqual(computeRetiredInstanceIds([gateway], [{ ...gateway, remotePort: 8443 }]), ['gw'])
-  assert.deepEqual(computeRetiredInstanceIds([gateway], [{ ...gateway, kind: 'dsh' }]), ['gw'], 'a kind switch retargets the source id')
-  const dsh: TransportInstanceSpec = { ...gateway, id: 'dev', kind: 'dsh', remotePort: 3080 }
-  assert.deepEqual(computeRetiredInstanceIds([dsh], [{ ...dsh, user: 'bob' }]), ['dev'],
-    'for a dsh source the SSH account IS the target identity')
-})
 test('a renderer send throw after registry commit is a loud delivery miss, never a save failure', () => {
   const hostile = new Proxy({}, {
     get() { throw new Error('formatter trap') },

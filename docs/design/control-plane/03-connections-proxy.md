@@ -153,7 +153,7 @@ WS   /api/i/<id>/api/remote.mux    → 实例 WS  /api/remote.mux
 ### 3.2 可达性（v1 无认证边界）
 
 - `/api/i/*` 与管理面 `/api/*` 对获准来源**匿名可达**：无登录会话 cookie 门禁；来源门禁 = Host 必须为规范 loopback authority、Origin 必须与当前 `scheme://Host` 精确同源或命中显式开发 allowlist（其他回环端口与 `null` 均拒绝，非法来源统一 403 `origin_forbidden`；完整定义见 **04 D2**），暴露面不变量 = loopback-only 监听（05 §8 安全不变量）。反代面 Host 门禁覆盖 DNS rebinding 读；静态壳（`/`、dist、`/assets/*`、`/manifest.json`）匿名加载，无敏感面。
-- 不再有认证/审计中间件（`/api/auth/*`、`/api/audit` 已移除）——**该匿名边界只约束普通 loopback 控制面**；gateway 部署的认证边界、请求策略与 401/403/421 分类见 17 §6/§7.3。
+- 控制面没有认证/审计中间件（`/api/auth/*`、`/api/audit` 不是控制面路由）——**该匿名边界只约束普通 loopback 控制面**；gateway 部署的认证边界、请求策略与 401/403/421 分类见 17 §6/§7.3。
 
 ### 3.3 失败语义（fail-loud）
 

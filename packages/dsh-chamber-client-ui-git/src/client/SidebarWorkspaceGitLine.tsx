@@ -13,8 +13,9 @@
  *    actions — new session, path-based removal, copy path — and NEVER a
  *    workspace-management entry.
  *
- * PR3 retired the legacy repo-scope unregistered block and the registered removal
- * path (the old managed pool is a release precondition, not a UI state).
+ * The legacy repo-scope unregistered block and the registered removal path are
+ * replaced by derived checkout rows (the old managed pool is a release
+ * precondition, not a UI state).
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
@@ -165,7 +166,7 @@ export function SidebarWorkspaceGitLine({
   if (!wide || context === undefined) return null
   const source = gitCoordinator.getSource(context.sourceId)
 
-  // ---- Derived checkout-row mount (design 08 PR2). The row is NOT a dsh
+  // ---- Derived checkout-row mount (design 08). The row is NOT a dsh
   // workspace (I3): `workspaceId` keeps naming the SOURCE main workspace (the
   // session root, I1) and `repoKey` the repository, while `checkout` carries the
   // derived identity — so facts are resolved by PATH, never by workspace id.
@@ -269,7 +270,7 @@ export function SidebarWorkspaceGitLine({
   }
 
   // ---- Source-scope mount: alert strip. The legacy repo-scope unregistered
-  // block is gone (PR3): unregistered checkouts are DERIVED checkout rows now,
+  // block is gone: unregistered checkouts are DERIVED checkout rows now,
   // so this seat never renders a second, registered-workspace-shaped list.
   if (context.workspaceId === '') {
     const recovery = source.recovery
@@ -319,7 +320,7 @@ export function SidebarWorkspaceGitLine({
   // ---- Registered-workspace mount: the MAIN checkout's create entry only.
   // A source-level snapshot failure hides the possibly-stale row, and a REGISTERED
   // worktree (or a non-git workspace) renders nothing: the registered removal path
-  // is gone (PR3), and a checkout's own row carries its delete action. ----
+  // is gone, and a checkout's own row carries its delete action. ----
   const snapshot = source.snapshot
   const rows = snapshot === undefined || source.sourceError !== undefined
     ? []

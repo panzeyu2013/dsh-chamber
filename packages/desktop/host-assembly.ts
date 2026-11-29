@@ -210,7 +210,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   const planeRef: { current: PlaneHandle | null } = { current: null }
   const plane = (): PlaneHandle | null => planeRef.current
   const envOverrideActive = Boolean(process.env.DSH_CHAMBER_DSH_PATH)
-  // Windows runtime mutations stay read-only（两 flavor 同表达式，防御一致）。
+  // Windows runtime mutations stay read-only（两 flavor 同表达式，防御一致）；win32 与 DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS 是冻结的 Windows 复活面（design 23 ARCHIVED / electron-frozen §6），macOS 出货腿不执行、不按死码删除。
   const runtimeManagementSupported = process.platform !== 'win32'
     || process.env.DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS === '1'
   const bundledVersion = readDshVersion(builtinDshWorkspace)

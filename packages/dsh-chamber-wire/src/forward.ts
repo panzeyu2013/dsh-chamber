@@ -641,14 +641,6 @@ export function isForwardRequestResult(value: unknown): value is ForwardRequestR
   return false
 }
 
-/** Narrow an untrusted value to a `forward.release` result. */
-export function isForwardReleaseResult(value: unknown): value is ForwardReleaseResult {
-  if (!isRecord(value)) return false
-  if (value.ok === true) return true
-  if (value.ok === false) return isForwardError(value.error)
-  return false
-}
-
 /** Narrow an untrusted value to a `forward.openInBrowser` result. */
 export function isForwardOpenResult(value: unknown): value is ForwardOpenResult {
   if (!isRecord(value)) return false

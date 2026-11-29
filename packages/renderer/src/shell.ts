@@ -49,7 +49,7 @@ import {
 import { BundleLoadTimeoutError, forgetInstanceGraphRelease } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
 import { chamberBridge, describeThrown, type PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
 import { evictHttpBudgetSource } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
-// 插件刷新收敛（design 09 §3.7 / design 15 §6）：重订阅式的 client 图重同步 +
+// 插件刷新收敛（design 09 §3.7 / design 15 §3）：重订阅式的 client 图重同步 +
 // 有界 restart 事实窗口；预算与流恢复的 document-reload 域独立。壳只做接线，
 // reload 闸门与 per-boot 栅栏在 plugin-refresh-control.ts（可单测）。
 import {
@@ -420,7 +420,7 @@ export function createChamberContextSetup(
     if (reportBootDegraded !== undefined) {
       ctx.provide('chamberReportBootDegraded', reportBootDegraded)
     }
-    // 插件刷新收敛（design 09 §3.7 / design 15 §6）：本实例内嵌插件管理器的每次结算都
+    // 插件刷新收敛（design 09 §3.7 / design 15 §3）：本实例内嵌插件管理器的每次结算都
     // 在这里收敛——重订阅 client 图（丢失帧的兜底）+ 有界窗口内的 restart 事实收口。
     // 控制面按 ctx 提供、结构消费，chamber 客户端插件无需新增包依赖；dispose 随 ctx 生命周期。
     const pluginRefresh = createPluginRefreshControl(instanceId, bootGeneration)

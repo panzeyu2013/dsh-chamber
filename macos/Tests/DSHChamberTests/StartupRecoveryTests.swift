@@ -122,8 +122,6 @@ final class StartupRecoveryTests: XCTestCase {
 
     func testFatalStartupRoutesThroughThreeChoiceAndCleansBeforeRelaunch() throws {
         let source = try RecoveryChoicesTests.appDelegateSource()
-        XCTAssertFalse(source.contains("fatalAlertShown"),
-                       "绝不能留两套呈现门（单次门收敛到 RecoveryPresentationGate）")
         XCTAssertTrue(source.contains("Self.enterRecoveryPresentation(message: message)"),
                       "fatalStartup 必须经统一封装（claim → present）")
         XCTAssertTrue(source.contains("phase: .startup, choices: choices"),

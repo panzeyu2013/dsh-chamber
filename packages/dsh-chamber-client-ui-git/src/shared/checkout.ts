@@ -1,6 +1,5 @@
 /**
- * Derived checkout-row facts and the removal guard (design 08 PR2,
- * 11-final-design §5.8).
+ * Derived checkout-row facts and the removal guard (design 08 §5.1).
  *
  * A `kind:'checkout'` row is NOT a dsh workspace (I3): it is derived from the
  * published repo layout (one row per unregistered checkout) and its occurrence

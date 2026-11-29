@@ -18,13 +18,9 @@
  * NESTED service only when the exact name is injected (an un-injected nested get
  * throws `cannot get property "…" without inject`), so the producer declares
  * `'uiSession.sessionStatus'` and reads through this one documented interface.
- * `test/session-state/session-status-consumer.test.ts` pins the inject entry, the
- * field names this face reads against the pinned vendor source, and the absence of
- * the old cast.
+ * `test/session-state/session-status-alpha1.test.ts` pins the inject entry and the
+ * field names this face reads against the pinned vendor source.
  */
-
-/** The nested service name the shell must inject (and the only one it reads here). */
-export const SESSION_STATUS_INJECT = 'uiSession.sessionStatus'
 
 /** One row of the official status projection (fields the sidebar consumes). */
 export interface SessionStatusRow {

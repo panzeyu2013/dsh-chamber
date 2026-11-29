@@ -1,5 +1,5 @@
 /**
- * 页代 token（v5 §3.5，R2-E）：区分「同页 reload」与「新进程/新窗口」。
+ * 页代 token（v5 §3.5）：区分「同页 reload」与「新进程/新窗口」。
  *
  * WHY：localStorage 的 pending 是跨启动 durable 的，但 reload 与新进程在
  * localStorage 里同形，无法判别。sessionStorage 的生命周期恰好对齐「页会话」：

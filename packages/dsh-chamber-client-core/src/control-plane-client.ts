@@ -46,13 +46,6 @@ export class ControlPlaneBusyError extends Error {
   readonly code = 'control-plane-busy'
 }
 
-/** True when a control-plane REST call was REFUSED BEFORE DISPATCH (page busy):
- *  the call never reached the control plane, so callers may retry and must not
- *  present it as a control-plane failure. */
-export function isControlPlaneBusy(error: unknown): boolean {
-  return error instanceof ControlPlaneBusyError
-}
-
 export interface RequestOptions {
   method?: string
   headers?: Record<string, string>

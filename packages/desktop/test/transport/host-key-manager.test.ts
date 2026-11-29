@@ -113,7 +113,7 @@ test('disconnect drops a stale host-key projection', async (t) => {
   assert.equal(manager.status('s1')!.userActionKind, null)
 })
 
-test('a slow probe publishes changed fingerprints after the terminal state (R2-A MAJOR-2)', async (t) => {
+test('a slow probe publishes changed fingerprints after the terminal state', async (t) => {
   const guard = fakeGuard({ known: true, state: 'changed' }, 120)
   const { manager, children } = makeManager(t, { hostKey: guard })
   const statuses: Array<{ hostKey?: { state: string } | undefined }> = []
@@ -129,7 +129,7 @@ test('a slow probe publishes changed fingerprints after the terminal state (R2-A
 })
 
 
-test('a probe that outlives disconnect cannot fail the replacement attempt (R1-B M2)', async (t) => {
+test('a probe that outlives disconnect cannot fail the replacement attempt ', async (t) => {
   const guard = fakeGuard({ known: true, state: 'changed' }, 150)
   const { manager, children, setProbe } = makeManager(t, { hostKey: guard, options: { readyTimeoutMs: 2000 } })
   manager.connect('s1')

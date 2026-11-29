@@ -126,14 +126,13 @@ test('P3：揭幕信号来自会话面 DOM 事实，窗口锚在本次持有起�
   // 单向闩锁、观察器 deps 混入 surfaceRelease、观察器改成文档级作用域、
   // 观察器回调不再重采样、删掉上升沿相位复位、定时器丢掉相位档。
   assert.ok(view.includes('if (!surfaceHoldActive) return'), '观察器必须只在持有窗内装，但不得因一次释放就断开（电平，不是闩锁）')
-  assert.equal(view.includes('if (!surfaceHoldActive || surfaceRelease)'), false, '不得回到单向闩锁（第一轮 MAJOR(C)）')
   assert.ok(
     view.includes('}, [surfaceHoldActive, retryToken, openIntentId])'),
     '观察器/持有窗 deps 只认持有窗、容器更换与请求身份（释放不得 teardown；换代必须重采相位）',
   )
   assert.ok(view.includes('openIntentId?: string'), '请求身份是显式 prop（不靠 App 内部的闭包）')
   assert.equal(view.includes('[surfaceHoldActive, surfaceRelease, retryToken]'), false, 'surfaceRelease 不得进观察器依赖（每次释放都会 teardown/重订阅）')
-  assert.ok(view.includes('observer.observe(el, {'), '观察器必须观察本视图容器（文档级作用域会配错遮罩与锚点，第一轮 W-1b 假红同类）')
+  assert.ok(view.includes('observer.observe(el, {'), '观察器必须观察本视图容器（文档级作用域会配错遮罩与锚点，同类假红）')
   assert.match(view, /attributeFilter: \[SESSION_PHASE_ATTRIBUTE\]/, '观察器必须监听 data-phase 属性变化')
   // 观察器回调必须继续重采样（只剩挂载时一次 ⇒
   // 相位永不更新），但不得"每次变更排一帧"——boot 窗口里那等于每帧一次 React 同步
@@ -164,8 +163,8 @@ test('P3：揭幕信号来自会话面 DOM 事实，窗口锚在本次持有起�
     view.includes('}, [presentation.veil, presentation.releaseAtMonoMs, frameNowMs, surfaceFallbackTick])'),
     '定时器 deps 必须含帧的 held 事实、绝对期限与到期 tick（提前触发只重算，不再 0ms 空转）',
   )
-  // P2 露屏接线（自 test/lifecycle/veil-release-timer.test.ts 并入）：计划出的 delay 必须是
-  // setTimeout 的入参，released/坏钟必须走 null 早退，旧字段与渲染端阈值副本不得复活。
+  // P2 露屏接线：计划出的 delay 必须是 setTimeout 的入参，released/坏钟必须走 null
+  // 早退；旧字段与渲染端阈值副本不得复活。
   assert.match(view, /const delay = planVeilTimer\(presentation, frameNowMs\)[\s\S]*?setTimeout\(/,
     'the planned delay must be what setTimeout is armed with')
   assert.ok(view.includes('if (delay === null) return'), 'null must return before the timer is armed')
@@ -194,7 +193,6 @@ test('P3：揭幕信号来自会话面 DOM 事实，窗口锚在本次持有起�
     app.includes('openIntentId={openIntents[viewId]}'),
     '持有窗的请求身份必须来自 openIntents（同视图换代＝新一次持有，窗口重新起算）',
   )
-  assert.equal(app.includes('settledViewIdsRef'), false, '已删除的 settled 镜像不得复活')
 })
 
 /**

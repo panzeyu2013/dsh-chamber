@@ -81,7 +81,7 @@ function assertCreateCorrelation(
 }
 
 /**
- * Create policy boundary (PR1): the create saga is the host `create` ALONE.
+ * Create policy boundary: the create saga is the host `create` ALONE.
  * The checkout is not a dsh workspace and no session is committed here — the
  * follow-up refresh publishes the derived checkout row, and a session is created
  * by `createSessionHere` (source-workspace session + `enter`). There is therefore
@@ -120,7 +120,7 @@ export interface RemoveSagaDeps {
 /**
  * Path-based (unregistered checkout) removal: Git-first, no registry lifecycle.
  * The host answers `next: 'none'`; a `delete-workspace` receipt would mean the
- * target is still a REGISTERED workspace, a state PR3 retired from the client —
+ * target is still a REGISTERED workspace, a state the client no longer holds —
  * the saga refuses closed instead of deleting a host registry row.
  */
 export async function runRemoveSaga(deps: RemoveSagaDeps): Promise<RemoveWorktreeResult> {

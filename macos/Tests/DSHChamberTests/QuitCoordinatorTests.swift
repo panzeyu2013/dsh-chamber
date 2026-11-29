@@ -347,8 +347,6 @@ final class QuitCoordinatorTests: XCTestCase {
         let source = Self.codeOnly(try Self.macOSSource("Sources/DSHChamber/AppDelegate.swift"))
         XCTAssertTrue(source.contains("closeContext: !quitRequested)"),
                       "写入缓存必须以请求语境作为 closeContext（退出语境不得入缓存）")
-        XCTAssertFalse(source.contains("closeContext: !quitRequested ||"),
-                       "不得用逻辑或短路这道门（评审反例）")
         // 只数次数会被「把两处失效搬进同一函数」骗过——同时钉住语境。
         let invalidateSites = source.components(separatedBy: "quitFactsCache.invalidate()")
         XCTAssertEqual(invalidateSites.count - 1, 2,

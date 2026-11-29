@@ -12,7 +12,6 @@
 import { createTransportRegistry, type SaveInstancesProvenance } from './transport-registry.ts'
 import type { AppSessionId, ConnectionIntentSnapshot, IntentWriteResult } from './connection-intent.ts'
 import { execIdentityChanged } from './roster-change.ts'
-import { logicalSourceIdentityChanged } from './credential-identity.ts'
 import { createLinkHealth } from './transport-link-health.ts'
 import { createLinkLoop } from './transport-link-loop.ts'
 import type { InstanceState } from './transport-instance-state.ts'
@@ -271,49 +270,6 @@ export interface TransportManagerDeps {
 
 /** Status-change listener: listener(instanceId, statusProjection). */
 export type StatusChangedListener = (instanceId: string, status: TransportStatusProjection) => void
-
-/** Synchronous registry delta projected with the instances-changed push: removed
- *  ids come from main's authoritative before/saved snapshots, so a rapid
- *  remove→re-add cannot be erased by a superseding async roster pull. */
-export function computeRemovedInstanceIds(
-  before: readonly Pick<TransportInstanceSpec, 'id'>[],
-  after: readonly Pick<TransportInstanceSpec, 'id'>[],
-): string[] {
-  const afterIds = new Set(after.map(instance => instance.id))
-  const removed: string[] = []
-  const seen = new Set<string>()
-  for (const instance of before) {
-    if (!afterIds.has(instance.id) && !seen.has(instance.id)) {
-      seen.add(instance.id)
-      removed.push(instance.id)
-    }
-  }
-  return removed
-}
-
-/** Renderer lifecycle retirement is broader than deletion: re-targeting the
- *  LOGICAL source identity behind a stable id must tear down the old N-ctx shell so
- *  it cannot attach to a different deployment; presentation, service/home and
- *  mechanism-only (gateway SSH account) edits do not retire it. The field sets are
- *  delegated to logicalSourceIdentityChanged (credential-identity.ts): gateway =
- *  kind+host+remotePort, dsh = kind+host+user+sshPort+remotePort. */
-export function computeRetiredInstanceIds(
-  before: readonly Pick<TransportInstanceSpec, 'id' | 'kind' | 'host' | 'user' | 'sshPort' | 'remotePort'>[],
-  after: readonly Pick<TransportInstanceSpec, 'id' | 'kind' | 'host' | 'user' | 'sshPort' | 'remotePort'>[],
-): string[] {
-  const afterById = new Map(after.map(instance => [instance.id, instance]))
-  const retired: string[] = []
-  const seen = new Set<string>()
-  for (const previous of before) {
-    if (seen.has(previous.id)) continue
-    seen.add(previous.id)
-    const current = afterById.get(previous.id)
-    if (current === undefined || logicalSourceIdentityChanged(previous, current)) {
-      retired.push(previous.id)
-    }
-  }
-  return retired
-}
 
 /** Registry persistence is committed before the push: a synchronous
  *  BrowserWindow/navigation race is a delivery miss, never a failed save;
@@ -868,7 +824,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     if (state.hostKeyProbing) return
     // Fence the probe to the attempt that started it: a 20s self-proof can
     // outlive disconnect()/a replacement child, and its late projection must
-    // never overwrite the next attempt (review R1-B M2).
+    // never overwrite the next attempt.
     const epoch = state.tunnelEpoch
     state.hostKeyProbing = true
     try {
@@ -1340,7 +1296,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       }, outputOverflow)
       const processStderr = createBoundedLineProcessor(line => {
         // A replaced child's late stderr must never latch a verdict onto the new
-        // attempt (R1-B M2 / R2-A MAJOR-2).
+        // attempt.
         if (!isCurrentState(id, state) || state.tunnelEpoch !== epoch || state.phase === 'idle') return
         if (PORT_BIND_FAILURE_PATTERN.test(line)) state.portBindFailed = true
         let logLine: string

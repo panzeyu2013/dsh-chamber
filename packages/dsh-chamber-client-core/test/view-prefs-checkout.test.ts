@@ -1,5 +1,5 @@
 /**
- * view-prefs checkoutOrder tests (design 08 PR2 §4/§5.1): the nested
+ * view-prefs checkoutOrder tests (design 08 §3.3): the nested
  * `__checkout__:<sourceId>/<canonicalMainPath>` schema, canonical values, the
  * absent-field compatibility rule (v stays 1), and the nested-key prune (source
  * gone, or main row gone under an authoritative layout projection).

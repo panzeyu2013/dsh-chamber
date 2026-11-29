@@ -1,5 +1,5 @@
 /**
- * Creation-echo placement (design 08 PR2 §5.3): a checkout session is echoed with its
+ * Creation-echo placement (design 08 §4.2): a checkout session is echoed with its
  * intended `workingDirectory`, so the derived row places it in the checkout
  * IMMEDIATELY and converges onto the authoritative snapshot without a visible
  * jump back to the source row.

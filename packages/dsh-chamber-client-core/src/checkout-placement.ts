@@ -1,6 +1,6 @@
 /**
- * Checkout-row placement — the pure leaf behind design 08 PR2's derived
- * `kind:'checkout'` rows (final design 08 §3.2-§3.3/§5.2).
+ * Checkout-row placement — the pure leaf behind design 08 derived
+ * `kind:'checkout'` rows (design 08 §3.2-§3.3).
  *
  * A Git checkout (unregistered worktree) is NOT a dsh workspace: the host
  * projects every session under its SOURCE main workspace's membership, and the
@@ -16,7 +16,7 @@
  * {@link orderCheckoutRows}. It must stay free of derive/store imports so no
  * module cycle (placement) can form.
  *
- * Ledger (final design 08 §3.2-§3.3): a checkout row exists only while its MAIN
+ * Ledger (design 08 §3.2-§3.3): a checkout row exists only while its MAIN
  * checkout is a registered workspace row; a checkout whose path is itself a
  * registered workspace stays that workspace row (no duplicate row, no session
  * move); placement only moves sessions that are host members of that main.

@@ -1,5 +1,5 @@
 /**
- * Shell glue contracts for plugin-refresh convergence (design 09 §3.7 / design 15 §6):
+ * Shell glue contracts for plugin-refresh convergence (design 09 §3.7 / design 15 §3):
  * the page-wide reload gate (single-flight + plugin-refresh budget + ignored-navigation
  * re-arm) and the per-boot control face (boot fence + dispose). The convergence policy
  * itself is covered by plugin-refresh-convergence.test.ts; this file covers the shell

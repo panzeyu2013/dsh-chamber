@@ -32,7 +32,7 @@ dsh-runtime-updater.ts（客户端）
 
 - **顶层包不二次解析**：pnpm 只接收已校验的本地 `file:` tarball，不再按包名/版本向registry 重选顶层包——metadata 检查与安装之间 registry 变化也不能替换已绑定字节；传递依赖仍由 pnpm 从同一显式 registry 解析并按各自 integrity 校验。
 - 客户端数据面：「目录里有版本树 → 切指针 → 探针门控 → 回退」。
-- **无降级 provider**：运行期安装是唯一获取方式（Provider B 预打包方案已移除）；平台验收只确认实现细节（Electron-as-node、原生模块与打包资源等），不过则修实现，无 A/B。
+- **无降级 provider**：运行期安装是唯一获取方式；平台验收只确认实现细节（Electron-as-node、原生模块与打包资源等），不过则修实现，无 A/B。
 
 ### 3.2 存储模型：不可变版本树 + 原子指针切换
 
@@ -290,7 +290,7 @@ Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-overrid
 
 状态机 × 可见动作 × 文案矩阵同 §3.6；`/chamber/` 页提供与 §3.6 A 同规格的完整 runtime块。Desktop settings-bridge 对固定身份精确校验并透传同一投影，不把普通 dsh 响应误认成Gateway runtime。**blocked 启动保持存活**：启动事务返回 `swap-attempted`/`restore-half`/`restore-incomplete` 时gateway **不**中止启动——管理面可轮询、托管 dsh 停机，`status().startupBlockedReason` 投影原因，恢复面为 `retry-apply`/`retry-restore`；**元数据损坏（journal/current/override corrupt、journal-mismatch）**同口径：FATAL不拒启 gateway，恢复面 = `POST /chamber/runtime/recover-metadata`（归档证据 + 内建锚探针 + 仅成功后恢复访问；失败保留持久记录可重试）。**兜底**：`restore-builtin` **不能**治愈 profile_corrupt（它与 corrupt profile 探同一 dsh-home、不随目标版本更换）——兜底 = operator runbook（从 `<stateDir>/dsh-runtime/snapshots/` 手工恢复 dsh-home 快照）；`start` 原语与 restart-exhausted 自动回退衔接（F7 auto-rollback 尾不在 start 窗口内重复触发——start 经同一 assertMutationIdle/恢复门）。
 
-**挂载点纪律（不随 ready detach）**：runtime 面是挂在 gateway dispatch 面的自有runtime 控制器（与 auth/dispatch 同级）——feature host（session index / approvals /notify / scheduler / git）均已删除，无 feature 面可 detach/attach（ready 过渡只把权威状态转发给 runtime 管理器：`syncFeatures` 仅 `observeLocalState`）。该管理面管的是 dsh 本身，**必须全程可轮询**（重启/applying 期间 UI 靠它拿进度）；dsh 派生字段（如`connectionState`）停机窗口诚实降级为 `stopped/starting`，绝不伪装。安全：全部认证后；token/password 不进 runtime 日志；registry 配置损坏不得静默改用 npmjs（信任锚只能由用户显式修复），离线列表保留所有通过树校验的缓存版本；install 子进程 env scrubbing+ `NPM_CONFIG_USERCONFIG` 空文件 + 显式 `--registry`（§4 源钉死原样适用）；registry源切换即信任边界切换。**出网面**：仅 gateway 进程访问 npm registry（§6），spawn 的 dsh子进程与控制面零出网；gateway 的 Node 执行器走 `resolveNodeExecutable` 纯 node分支，安装链路比 desktop 简单。**向前兼容注记**：runtime mutation 是全权操作；若未来 gateway 引入 per-principal角色，runtime 写路由必须 operator-scoped（当前 password/token 均为全权，无此问题）。
+**挂载点纪律（不随 ready detach）**：runtime 面是挂在 gateway dispatch 面的自有runtime 控制器（与 auth/dispatch 同级）——feature host（session index / approvals /notify / scheduler / git）不在本面提供，没有 feature 面可 detach/attach（ready 过渡只把权威状态转发给 runtime 管理器：`syncFeatures` 仅 `observeLocalState`）。该管理面管的是 dsh 本身，**必须全程可轮询**（重启/applying 期间 UI 靠它拿进度）；dsh 派生字段（如`connectionState`）停机窗口诚实降级为 `stopped/starting`，绝不伪装。安全：全部认证后；token/password 不进 runtime 日志；registry 配置损坏不得静默改用 npmjs（信任锚只能由用户显式修复），离线列表保留所有通过树校验的缓存版本；install 子进程 env scrubbing+ `NPM_CONFIG_USERCONFIG` 空文件 + 显式 `--registry`（§4 源钉死原样适用）；registry源切换即信任边界切换。**出网面**：仅 gateway 进程访问 npm registry（§6），spawn 的 dsh子进程与控制面零出网；gateway 的 Node 执行器走 `resolveNodeExecutable` 纯 node分支，安装链路比 desktop 简单。**向前兼容注记**：runtime mutation 是全权操作；若未来 gateway 引入 per-principal角色，runtime 写路由必须 operator-scoped（当前 password/token 均为全权，无此问题）。
 
 ### 9.4 desktop 宿主装配
 

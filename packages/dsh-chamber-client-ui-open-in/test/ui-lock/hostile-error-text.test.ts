@@ -2,9 +2,9 @@
  * open-in 错误文本的单源锁。
  *
  * 三件事：①域内名 `describeOpenInError` 必须**就是** sidebar 的 `describeThrown`
- * （同一函数对象，而非又一份同形实现）；②`capabilities.ts` 不得持有本地实现；
- * ③按钮的失败路径必须走这个敌意值安全原语，不得回到 `… ? error.message : String(error)`
- * （那会在 `.catch` 内再抛，正是该原语存在的理由）。
+ * （同一函数对象，而非又一份同形实现）；②`capabilities.ts` 只重导出规范来源；
+ * ③按钮的失败路径必须走这个敌意值安全原语，不得用 `… ? error.message : String(error)`
+ * 的朴素格式化（那会在 `.catch` 内再抛，正是该原语存在的理由）。
  *
  * Run directly: node packages/dsh-chamber-client-ui-open-in/test/ui-lock/hostile-error-text.test.ts
  */
@@ -21,8 +21,7 @@ test('describeOpenInError 就是 sidebar 的 describeThrown（同一函数对象
   assert.equal(describeOpenInError, describeThrown)
 })
 
-test('capabilities.ts 不再持有本地实现，只重导出规范来源', () => {
-  assert.ok(!/export function describeOpenInError/u.test(CAPABILITIES), '不得再有本地函数实现')
+test('capabilities.ts 只重导出规范来源', () => {
   assert.match(CAPABILITIES, /export \{ describeThrown as describeOpenInError \} from '@dsh-chamber\/dsh-chamber-client-core'/u)
 })
 

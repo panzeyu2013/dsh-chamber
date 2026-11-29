@@ -1,5 +1,5 @@
 /**
- * Derived checkout-row facts + removal guard (design 08 PR2, 11-final-design §5.8).
+ * Derived checkout-row facts + removal guard (design 08 §5.1).
  *
  * A checkout row is NOT a dsh workspace: its facts are resolved by PATH (the
  * occurrence keeps naming the SOURCE main workspace id) and its removal guard must

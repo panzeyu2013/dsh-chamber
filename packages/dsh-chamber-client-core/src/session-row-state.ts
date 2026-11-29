@@ -36,7 +36,7 @@
  * derive.ts（解析/签名）、todo-attention.ts（待办压制）与客户端呈现面共用；徽标
  * 计数（renderer 的 badge-count.ts，保持零 import）只消费谓词语义，不 import。
  * 压制时 `state` 必须落 running/none（**不得为 completed**），否则仪表与用户看到的
- * 点会互相撒谎（R2-K）。
+ * 点会互相撒谎。
  */
 
 export type SessionRowStateKind =
@@ -74,7 +74,7 @@ export interface GoalFact {
 
 /**
  * 呈现门（v5 §2.3）：相位 active 即压制可见的「完成」，**含 activation unknown**
- * ——用户不得先看到一次假完成再等解析自愈（R2-J）；解析为 disarmed 后呈现自愈重现
+ * ——用户不得先看到一次假完成再等解析自愈；解析为 disarmed 后呈现自愈重现
  * （呈现不因 disarmed 而消失：门只看相位，见 §2.3 的刻意分叉）。
  */
 export function goalSuppressesPresentation(goal: GoalFact | null | undefined): boolean {
@@ -272,7 +272,7 @@ export function sessionRowState(facts: SessionRowStateFacts | undefined): Sessio
   }
   if (completed) {
     if (goalActive) {
-      // 压制时状态落 none（R2-K）：仪表绝不报一个用户看不到的 completed。
+      // 压制时状态落 none：仪表绝不报一个用户看不到的 completed。
       // （running 已在上面的运行档早退，此处必为空闲。）
       return {
         state: 'none',

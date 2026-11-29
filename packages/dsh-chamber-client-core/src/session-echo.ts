@@ -51,7 +51,7 @@ export interface PendingSession {
   /** Display-title hint (fork children); absent = the id ladder. */
   title?: string
   /**
-   * Effective working directory this creation intends (design 08 PR2 §5.3): the
+   * Effective working directory this creation intends (design 08 §4.2): the
    * checkout path for a session created there, so the echo row is placed in its
    * derived checkout row immediately instead of the source row. Absent = the
    * source workspace's own directory.
@@ -100,7 +100,7 @@ interface SessionCreationRecord {
   path?: string
   /** Display-title hint (fork intent). */
   title?: string
-  /** Effective working directory the echo should place the row in (design 08 PR2 §5.3). */
+  /** Effective working directory the echo should place the row in (design 08 §4.2). */
   workingDirectory?: string
   /** Parent session id (fork), used by the App to resolve the child's workspace. */
   parentSessionId?: string
@@ -126,7 +126,7 @@ export function sessionEchoRow(pending: PendingSession): SessionRow {
     }),
     ...(pending.title === undefined ? {} : { title: pending.title }),
     ...(pending.path === undefined ? {} : { cwd: pending.path }),
-    // Placement fact (design 08 PR2 §5.3): without it the new session would
+    // Placement fact (design 08 §4.2): without it the new session would
     // render in the source row until the host projects workingDirectory.
     ...(pending.workingDirectory === undefined ? {} : { workingDirectory: pending.workingDirectory }),
   }

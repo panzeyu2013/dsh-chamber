@@ -1,5 +1,5 @@
 /**
- * Plugin-refresh convergence policy (design 09 §3.7 / design 15 §6).
+ * Plugin-refresh convergence policy (design 09 §3.7 / design 15 §3).
  *
  * One settled plugin/bundle change must (a) re-subscribe the client-plugin graph
  * unconditionally — the removed frame-freshness shortcut must not come back — and (b)

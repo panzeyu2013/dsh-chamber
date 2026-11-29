@@ -355,7 +355,7 @@ final class NotifyRouteTests: XCTestCase {
         XCTAssertEqual(first.split(separator: ".").last, "1", "末段必须是 sidecar 的 notificationId")
         XCTAssertEqual(Int(first.split(separator: ".").last ?? ""), 1, "click 回灌按 . 末段解析")
         XCTAssertNotEqual(Int(first.split(separator: ".").first ?? ""), 1,
-                          "首段是纪年，绝不能当 notificationId 用（第四轮验证回归）")
+                          "首段是纪年，绝不能当 notificationId 用")
         // 同一 (纪年, 序号) 稳定可复现（诊断/退役登记依赖同一拼写）。
         XCTAssertEqual(dispatch.identifier(sequence: 1), first)
     }

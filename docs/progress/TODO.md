@@ -1,6 +1,6 @@
 # TODO · 未排期计划与想法
 
-> 本文件只记「未排期 / 未定稿」的计划与想法，**不记进度状态**；契约、取舍与已知限制在 `docs/design/`（STATUS 已停用：2026-11-23 用户裁决，不记录开放项/进度状态），
+> 本文件只记「未排期 / 未定稿」的计划与想法，**不记进度状态**；契约、取舍与已知限制在 `docs/design/`，
 > [deviations.md](./deviations.md) = 冻结前的双 flavor 历史登记（Electron 已冻结，不再维护）；验收 / 发布 / 实机 / 门禁程序归 `docs/checklists/`，本文件不登记。
 >
 > **版本范围与冻结清单**：唯一出货 flavor = macOS Swift 原生壳；Electron/Windows/Linux 桌面腿冻结、不发布（本文件相关计划一律标「冻结，不排期」，只在复活时执行）。范围、共享契约、禁用面与复活清单见 [electron-frozen.md](./electron-frozen.md) §1/§6 与根 [`AGENTS.md`](../../AGENTS.md)。
@@ -100,6 +100,7 @@
   家族激活，`desktop-onboarding` 浮层把 `#root` 置 opacity 0 + inert，非官方桌面宿主无表单结算 ⇒ 永久 「正在加载设置…」。
 - 改法：门改宿主能力就绪（`dshOnboarding`/configForms 有值）；loading 态给期限/error 收敛。chamber 侧以构建期
   vendor 补丁关掉 `desktop-onboarding`，并从 DEFERRED 集群加载 `settings-account`；上游落地后 删补丁门控。
+- 触发：上游把家族门改为宿主能力就绪；退出：上游落地后删 chamber 构建期补丁与 DEFERRED 例外。
 
 ### 10. bundle rev 应由内容派生
 
@@ -128,6 +129,8 @@
 
 ### 14. 漂移收口：剩余项、待退役块与工程环境债
 
+> 本节是容器：14.2 表列退役触发；14.3/14.4 各写触发/退出。
+
 #### 14.2 待退役块（上游 wire 落地前不得删）
 
 |块|规模|退役触发|
@@ -142,12 +145,13 @@
 
 - 下一 pin 落地「真 `WorkspaceRegistry` + 真 binding」lockstep（当前 ad-hoc 形态；CI 走 node_modules 解析）；复核 vendor 补丁 retire 与 `RETIRED_PATCHES`（3 条退役：ReasoningRow sweep、util-values 比较、ui-theme styles 页面单例）。
 - `node-addon-require-builtin` 指纹表未收录当前 Electron pin ⇒ Electron flavor 托管宿主起不来（Electron 已冻结归档，复活按 `electron-frozen.md` §6 第 3 步）。
+- 触发：下一 pin 物化「真 `WorkspaceRegistry` + 真 binding」；退出：ad-hoc lockstep 换成真断言后删本条（Electron 指纹项随冻结归档，复活按 `electron-frozen.md` §6）。
 
 #### 14.4 升级期检查两条闭口（待 vendor 物化）
 
 - **P4 首屏 inject 闭合（并入 C4）**：对每个首屏 covered 行读 vendor client 入口 inject，断言成员由 covered id/factory/种子词提供；缺失即红（`shortcuts` 事故）。阻塞 = 无「包名→client 入口」映射、worktree 无 vendor 树；前置 = 在已物化 pin 上写只读探针 + 负例（`test:upgrade-tools`）。
 - **P3 侧栏声明−渲染差集**：上游 `sidebar.*` 声明 − 本仓声明/渲染，逐条判定「渲染 / 有意不渲染（带理由）/ 未决」；按 registry 声明表 + 实际渲染点 grep 落地；阻塞同 P4。
-- 关闭：两条在某个已物化 pin 各跑通一次（含严格模式），负例覆盖「新增键被吞」与「改名假阳性」。
+- 触发：vendor 树物化且 pin 升级；退出：两条在某个已物化 pin 各跑通一次（含严格模式），负例覆盖「新增键被吞」与「改名假阳性」后删本节。
 
 ### 15. UI 对齐：候选与维持差异
 
@@ -202,7 +206,7 @@
 
 ### 16. 完成/未读被动信号的 pending 口径（待裁）
 
-> 阻塞来源 = 产品裁决（语义未定）；owner 指针 = design 06 §4.3（行尾状态 / 待办条带呈现）与 design 19 §3.7（完成未读 / 角标）。
+> 触发（阻塞来源）：产品裁决（语义未定）；owner 指针 = design 06 §4.3（行尾状态 / 待办条带呈现）与 design 19 §3.7（完成未读 / 角标）。
 
 - **开放问题**：`pending`（ask / request，等批准 / 等回答）**是否计入离开前台后的被动信号**（侧栏品牌蓝点 / Dock 角标），以及其清除语义如何定义（是否与完成未读一样「返回前台即清、不设 ack」，还是必须交互处理后才消失）。
 - **现状（代码事实）**：现行被动面只由完成位（官方 `completionUnread` ∪ 修正臂）驱动；pending 只作窗口内徽标与待办区呈现，不进入蓝点 / 角标。
@@ -224,7 +228,7 @@
 ### 1. macOS Swift 原生壳 v1
 
 > 路线 A：Swift 写壳 + Node sidecar；契约见 `docs/design/desktop/25-macos-swift-native-shell.md`。本节只留 W-xx 索引与契约落点；决策 D1–D7、双线防漂移门禁、A1–A8 中止点、性能/产物体积 A/B 协议与 dev 约定的明细按收口删除（原文存 git 历史），W1–W7 判定已迁入 design 25 §8.5。
-> 契约落点 = design 25 §3–§9；本文件不记开放状态（STATUS 已停用）。
+> 契约落点 = design 25 §3–§9；本文件不记开放状态。
 
 #### 1.1 决策结果索引（D1–D7）
 D1–D7 取向（路线 A、双壳共存 `com.dshchamber.native`、更新 v1 blocked-available→Sparkle、`macos/` SwiftPM、原生 UI 渐进不做、Node 版本与架构、静态凭据 0600 明文）见 design 25 §5 与 §8（正式签核仍开放）。
@@ -236,15 +240,7 @@ W-01…W-32 的判定与契约落点以 design 25 §8.5 与 §3.2–§8.4 为准
 
 > **冻结归档**：Windows 桌面腿随 Electron flavor 冻结、不发布、不排期（见 [electron-frozen.md](./electron-frozen.md)）；复活按 electron-frozen.md §6 与 design 23（ARCHIVED）执行。外部门禁 M0–M6、win32 基线登记口径与平台门控拒绝码基线是冻结期的验收/测试记账，原文保留在 git 历史（本文件不再复述）。
 
-#### 2.1 外部门禁（冻结原表）
-
-M0–M6 的 Windows runner / 实机门禁原文见 git 历史；复活时按 design 23 §6/§7 与 [electron-frozen.md](./electron-frozen.md) §6 执行。
-
-#### 2.2 基线登记口径（冻结基线）
-
-首跑后的 pass/skip 集合、已知 skip 清单与平台门控拒绝码基线原文见 git 历史；复活首跑后按 design 23 §7 重建本表。
-
-#### 2.3 仍生效的取舍
+#### 2.1 仍生效的取舍
 
 取舍唯一权威是 `docs/design/archive/23-windows-support.md` §5「妥协点（发布附注，唯一权威）」与根 `AGENTS.md`「当前版本范围」：F1 无进程组等价、能力先于开关（M2a 前只读/禁用）、Windows ACL 权限语义、C16 凭据仅内存、未签名发布身份均登记在彼，本文不复述（避免第三份副本漂移）。
 
@@ -266,6 +262,8 @@ M0–M6 的 Windows runner / 实机门禁原文见 git 历史；复活时按 des
 
 > 未设计、未排期。
 
+**触发/退出**：触发 = 侧栏需要子代理层级的用户诉求成立且先完成呈现形态裁决；退出 = 裁决为「不做」即删本节，采纳则转 owning design（06）并删本节。
+
 **动机**：侧边栏现只展示 session/workspace 行（`docs/design/client/06-sidebar-enhancements.md`）；会话运行时的 subagents（子代理）仅会话内可见，望侧边栏给出子层级/计数/状态。
 
 **现状对照**：侧边栏 = 每来源分组 + workspace/未分组桶 + session 行；行尾状态槽表达 running/completed/pending；每父会话 `runningSubagents` 计数徽标与 tooltip 由 design 06 §4.5 承担（经运行时事实通道上报、vendor `indexSubagentDescendants` 路由）。剩余开放 = 会话行下嵌套子层级（subagent 行缩进显示状态/会话）、层级折叠/截断、跨会话总览视图；逐子代理的可浏览行级列表 wire/store/UI 仍不存在，形态评估（chamber 插件 vs 不做）按 design 08 先例留待设计。
@@ -281,15 +279,20 @@ M0–M6 的 Windows runner / 实机门禁原文见 git 历史；复活时按 des
 
 ### 3. open-in：超集分批（S1/S2/S3）
 
+> 本节是容器：分批的触发/退出写在 §3.1。
+
 > fork & supersede 的契约见 `docs/design/desktop/20-open-in-registry.md`（§4 契约、§6 host 包与八处接线、§8 文件清单、§9 验证门）；实机验收与实施后开放项见 design 20 §10 与 `docs/checklists/acceptance/`。本节只留未排期超集分批与不做的边界。
 
 #### 3.1 超集分批（S1/S2 未排期；S3 残余；S4 不做）
 
 每批独立 PR、各自测试、不引入新运行时依赖。优先级与范围：
 
+**触发/退出**：触发 = 对应批次的实机 scheme 语义验证通过；退出 = 批次合入后从本节删除（S4 的「不做」结论长期有效）。
+
 - **S1 远程 provider 家族**：主进程 open-in 注册表（`packages/desktop/open-in.ts`）当前只有 vscode；待加 Insiders/Cursor/Windsurf/JetBrains Gateway/`ssh://` 终端——只构造 URL 交 OS、不启动进程；每项需实机 scheme 语义验证。实例侧本地目录（`packages/dsh-chamber-seed-open-in` 的 catalog）已覆盖这些应用，但与主进程远程注册表不是同一面。
 - **S2 远程文件级打开**：远程来源允许文件路径（纯 URL 构造，不经 host 包）；本地仍目录限定。
 - **S3 复制路径（残余）**：工作区悬停卡复制 `workspace.path`（`ServerSection.tsx` 的 `copyText`）；会话行仍只复制标题（`ServerSectionRows.tsx`），待补 `cwd` 复制或裁决只保留工作区。零新 IPC/依赖；「复制 `ssh user@host`/复制 VS Code 深链」不做（结论见 design 20 §7.3）。
+
 - **S4 多入口**：不做（理由见 design 20 §7.3）：header 按钮与目标会话同排相邻，侧栏入口边际价值有限；会话行动作在行菜单（置顶/重命名/分叉/归档）+ 行内悬停归档钮与置顶钮（`packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionRows.tsx`），新增入口要么重复要么推翻它——不要把「会话行刻意没有 kebab」当理由（会话行有 kebab；刻意无 kebab 的是 worktree 派生的 workspace 行）。快捷键缺基建（vendor 无 keybinding 注册表，只有聊天输入框 keymap），自建 document 级监听还要处理「哪个 entry 是活跃视图」与 chord 冲突。边界（不做，design 20 §7.3 唯一权威）：远端宿主侧打开、扩本地执行面、主进程自行枚举本机应用。
 
 ## D. 工程债（D 类）
@@ -298,6 +301,8 @@ M0–M6 的 Windows runner / 实机门禁原文见 git 历史；复活时按 des
 > `scripts/gates/registry/file-budgets.json`；核心指标 = 消除补丁式修改（根因、单源、先锁后删）。
 
 ### 1. 结构性重构与清理
+
+> 本节是容器：§1.1/§1.5 是计划（写触发/退出）；§1.2 是不做与保留结论，§1.3/§1.4/§1.6–§1.8 是参考口径与结论。
 
 #### 1.1 开放工作（按优先级）
 
@@ -339,6 +344,7 @@ M0–M6 的 Windows runner / 实机门禁原文见 git 历史；复活时按 des
 - **第二实现复核**：`openPromise` 三态证据在 `packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health-probe.ts`；`safeStorage` 访问器 5 份（gateway-provider / host-assembly / main / registry-projection / sidecar-ctx）；spec 分类的客户端对照文件需先重新取证再收口。
 - **client/seed god 文件与形态**：`PluginDialog.tsx`（约 32 个 useState）、`ConnectionsSection.tsx`、
   `ServerSection.tsx`（JSX 内派生状态残留）等已在棘轮内；`packages/dsh-chamber-seed-git-worktree/src/core.ts`、 `packages/dsh-chamber-seed-archive-cleanup/src/core.ts`、`packages/renderer/src/live-graph.ts` 是否纳入棘轮由后续裁决定。
+- 触发：对应收口裁决落地（单源收口 / 第二实现复核 / god 文件入棘轮）；退出：落地项从本节删除并写 owning design。
 
 #### 1.6 跨包逐字重复复核（口径与结论）
 
@@ -360,6 +366,8 @@ M0–M6 的 Windows runner / 实机门禁原文见 git 历史；复活时按 des
 ### 2. 产物新鲜度守卫（G7；未排期）
 
 > 现有守卫：`desktop/dist/web/**` 的 G3 输入摘要（`.build-manifest.json`，构建末尾写、`verify-artifact-freshness` 比对）、`desktop/dist/host-*-package/**` 是 Electron 冻结腿打包副本（默认按冻结归档 loud SKIP、`--include-electron` 严格档才逐行比对，[electron-frozen](electron-frozen.md) §2）、`desktop/dist/control-plane/**`/`gateway/dist/**`（标记守卫）、`preload.cjs`、`renderer/src/generated/**`、`gateway/dist/index.js`（重建-比对，`scripts/gates/checks/verify-artifact-freshness.mjs`；**非注册门**，发布 checklist §4 构建后手动 `--require-compare`）、G5 打包前兜底（`packages/desktop/scripts/build-sidecar.mjs` CLI 装配成功后跑 `assertPackArtifactsFresh({mode:'sidecar'})`；失败带重建命令）；seed `dist/index.js` ×4 + `dsh-runtime/dist/index.js` 归 C8（`scripts/lib/build-artifacts.mjs` 单源）；G1/G4/G6 = `verify:test-wiring`。G2/G8 的唯一登记 = `scripts/gates/checks/artifact-freshness-registry.mjs`（`verify-artifact-freshness` 默认档校验，并与门自身观测的 freshness id 双向锁步；新增比较或新产物不同批登记即红）。本节只留仍无守卫的产物（§2.1）与剩余最小守卫建议（G7）；开放状态见 design 21 §7 与 `scripts/gates/registry/gate-surfaces.json`。
+
+**触发/退出**：触发 = 发布链实际出现一次 vendor allowBuilds 漂移或 G7 被排期；退出 = 守卫接线并登记 `gate-surfaces.json` 后删本节。
 
 #### 2.1 仍无守卫的产物
 
@@ -385,6 +393,8 @@ M0–M6 的 Windows runner / 实机门禁原文见 git 历史；复活时按 des
 > 本节只承载页面侧性能修订中**未实现**的残项（侧栏 T2、E2 首屏 markdown 按需化、A5 重订阅修正、B2 style 归属测量、B5 虚拟化 spike、A7 剩余、3.7 切会话放大器、3.8 左栏/M×N/recall watcher、3.9 唤醒/快捷键/主题/vendor-RO 扩面（M2/M3/M5/M6））；
 > 既有实现面契约见 `docs/design` 的 05 §3（发布门与投影缓存）、14 §7（观察者对账与页面恢复：隐藏期不采样）、19 §3.5（覆盖边界与诚实性：`factAt` 1s 签名桶、facts/mux 空帧去重）、
 > 24 F5（purged 孤儿键收敛）。各项都保留证据与设计以便下次决策，落地前不进入任何提交面。本节条目 ID（E2/A5/B2/B5/A7 与 E1/W2/D4/B1/B6 等）是渲染 P0 批的工作名，只在本节内有效；与各 design 文档的既有编号（design 25 §5 的 E2/E7/E21、[design 14](../design/runtime/14-sleep-background.md) §D4 唤醒恢复、design 25 §8 的 W2 菜单快捷键、design 06 §3.4 的 B6「本地账号成员集」、[remote-browser-acceptance.md](../checklists/acceptance/remote-browser-acceptance.md) §E2 等）无关。
+>
+> **触发/退出**：触发 = 某项被重新排期且有实机证据；退出 = 该项落地或裁决不做后从本节删除。
 
 #### 3.1 侧栏 T2：更细的上下文拆分与按来源缓存
 

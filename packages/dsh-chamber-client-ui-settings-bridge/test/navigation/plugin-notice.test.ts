@@ -1,5 +1,5 @@
 /**
- * 设置面板 header 的插件刷新事实条投影（design 15 §6）：只收可在此动作的插件集事实
+ * 设置面板 header 的插件刷新事实条投影（design 15 §3）：只收可在此动作的插件集事实
  *（restart / 挂载失败），通道类、跨实例冲突与 ok 都不渲染；每条事实一个动作。
  */
 import { test } from 'node:test'

@@ -47,7 +47,7 @@
 - 编辑 `remoteDshHome` 是 transport + exec identity 的 generation 边界：旧隧道、重连/探针与 exec child 先被撤销，迟到的多步 exec spawn、日志、投影与结果均被 generation fence 丢弃，非 idle 的连接按新路径重启。
 - ENOENT 在原始 stderr 上分类：`.ssh*` 命名的 remoteDshHome 不因整行脱敏而把「文件不存在」误判为 ssh 故障。
 
-- **来源 id 与旧 IPC 口径**：规范 id `local` / `dsh-<id>` / `gateway-<id>`，legacy `ssh-<id>` 仅迁移兼容；ssh 清单/分发走受限 `cat` 与 `write-file` 原语（`cat/write-file` 组合）。远端 seed 的宿主包全名 = `@dsh-chamber/dsh-chamber-seed-client-graph` / `@dsh-chamber/dsh-chamber-seed-git-worktree` / `@dsh-chamber/dsh-chamber-seed-archive-cleanup`（open-in 为 `localOnly`）。**已退休且不得恢复**：`desktop_local_plugin_add/remove/add_file`（只留 `desktop_local_plugin_list`）、`desktop_ssh_plugin_materialize_add(_pick)`、`desktop_local_plugin_*` 写面、`plugin_mutation_executor`、`applyPlugins`/`buildSshApplyRows`、materialize（`add file:`、`pnpm pack`、`--config.ignore-scripts=true`）、`desktop_pick_directory`、主进程写确认（`dialog.showMessageBox`/`SshPluginApplyIpcResult`/`describe*Confirmation`）与本地插件子进程退出腿（`taskkill /T /F`）——退役叙事在 `CHANGELOG.md`。
+- **来源 id 与旧 IPC 口径**：规范 id `local` / `dsh-<id>` / `gateway-<id>`，legacy `ssh-<id>` 仅迁移兼容；ssh 清单/分发走受限 `cat` 与 `write-file` 原语（`cat/write-file` 组合）。远端 seed 的宿主包全名 = `@dsh-chamber/dsh-chamber-seed-client-graph` / `@dsh-chamber/dsh-chamber-seed-git-worktree` / `@dsh-chamber/dsh-chamber-seed-archive-cleanup`（open-in 为 `localOnly`）。本仓只有上述只读清单面；插件写面（add/remove/materialize/apply/npm search 及其主进程确认与子进程腿）不在任何 shipped surface。
 
 ## 5. IPC 面
 
@@ -55,7 +55,7 @@
 - 本地：`desktop_local_plugin_list`（只读清单）。
 - gateway：`desktop_gateway_plugin_sync`（seed-cache 手动同步，[21](./21-gateway-plugin-parity.md) §6.5）。
 
-写面 IPC（`desktop_ssh_plugin_apply` / `desktop_ssh_plugin_materialize_add(_pick)` / `desktop_local_plugin_add/remove/add_file` / `desktop_npm_search`）不存在，不得恢复。
+写面 IPC 的方法名单单源 = `scripts/gates/checks/verify-no-dead-exports.mjs` 的 `RETIRED_PLUGIN_WRITE_FACE_NAMES`（扫描所有包源码与 Swift shim）；新增写面必须先改这份名单并走同批评审。
 
 ## 6. UI（连接设置页 · 插件管理）
 

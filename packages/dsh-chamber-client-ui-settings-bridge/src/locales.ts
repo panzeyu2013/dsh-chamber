@@ -334,7 +334,7 @@ export const zh = {
   dshRuntimeInvalidationFallback: '因应用更新，已回落到内建 dsh；原选择 v{version} 保留（{at}）。',
   dshRuntimeInvalidationRecovered: '应用更新后的内建 dsh 未通过兼容性检查，已恢复原运行时 v{version}；原选择仍保留（{at}）。',
 
-  // 设置面板 header 的每来源插件刷新事实条（design 15 §6）：只收可在此动作的插件集事实
+  // 设置面板 header 的每来源插件刷新事实条（design 15 §3）：只收可在此动作的插件集事实
   //（restart / 挂载失败），通道类仍归连接页与降级横幅；跨实例冲突的面是连接页诊断行。
   pluginNoticeRestartTitle: '有插件变更尚未生效',
   pluginNoticeRestartBody: '页面已加载 {id} 的旧构建；重新加载应用后即可看到它的设置分节。',

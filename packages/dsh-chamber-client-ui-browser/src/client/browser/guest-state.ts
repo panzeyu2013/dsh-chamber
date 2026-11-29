@@ -168,7 +168,7 @@ export type HistoryAdoptAction<T> =
   | { readonly kind: 'append'; readonly entries: readonly T[]; readonly index: number }
 
 /**
- * Decide what an adopted guest URL does to the application history (R2-B).
+ * Decide what an adopted guest URL does to the application history.
  *
  * Back/forward moves the guest to an EXISTING entry: the cursor moves, nothing is
  * appended (otherwise every back/forward would pollute history). A genuinely new

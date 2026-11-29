@@ -24,7 +24,7 @@ export interface WorkspaceRow {
   synthetic?: boolean
   /**
    * Row discriminator. Absent = a host-registered workspace row; `'checkout'` =
-   * a DERIVED Git checkout row synthesized from the repo layout (design 08 PR2).
+   * a DERIVED Git checkout row synthesized from the repo layout (design 08).
    * A checkout row is display-only for workspace-scoped mutations, but it is
    * deliberately NOT `synthetic`: its identity/actions are driven by the derived
    * `kind/repoKey/familyMainId/path` fields, not by the fallback marker.

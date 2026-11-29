@@ -1,5 +1,5 @@
 /**
- * Layout publication (design 08 PR2, 11-final-design §5.1): the Git plugin's
+ * Layout publication (design 08 §5.1): the Git plugin's
  * snapshot-to-layout projection is the derived checkout rows' ONLY fact source, so
  * the placement key (path) and the removal guard's locked fact must be published
  * for every unregistered non-main checkout — while the main checkout and every

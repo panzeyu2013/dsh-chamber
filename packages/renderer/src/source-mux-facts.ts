@@ -1806,7 +1806,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
   }
 
   /**
-   * 这里曾有一条 45s 静默换代看门狗（armSilence）。**已删除**，且不得复活：
+   * 静默不驱动换代：socket 活到来源退役为止。换代只由真失败驱动——$events 的
+   * end/error 帧、onclose/onerror、handshakeTimeout——并统一走 scheduleReconnect 的
+   * 1s→30s 有界退避。
    *
    * ① 静默不是内容证据——来源级 $events 静默不是本会话的内容进度（assistant 文本走
    *    独立 session/follow），长生成与别的会话的事件都会让这个信号说谎。页面内容证据
@@ -1814,13 +1816,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
    *    见 session-content-stall.ts 注册表。
    * ② 静默也不是载波证据——本机实测：观察者的 $events 逻辑流在整条 socket 的生命期
    *    只收到一帧 ready，**没有任何 emit**，而事实（行/字段）全部来自 30s 一次的 unary
-   *    基线 session/list。也就是说这条逻辑流的边沿事实当前不可用，静默只反映"这个
-   *    能力没有被实现/没有事件"，而非承载它的 socket 坏了；据此换代等于把唯一可用的
-   *    载波周期性换掉（旧行为：9 次/8 分钟、寿命精确 45.0s、被换掉的 socket 每条命
-   *    只收到 1 帧 147B = ready）。
-   *
-   * 结论：socket 活到来源退役为止。换代只由真失败驱动——$events 的 end/error 帧、
-   * onclose/onerror、handshakeTimeout——并统一走 scheduleReconnect 的 1s→30s 有界退避。
+   *    基线 session/list。这条逻辑流的边沿事实当前不可用，静默只反映"这个能力没有被
+   *    实现/没有事件"，而非承载它的 socket 坏了；据此换代等于把唯一可用的载波周期性
+   *    换掉。
    */
 
   function scheduleReconnect(): void {

@@ -382,7 +382,7 @@ gateway 自己的控制面复用 control-plane 管理面（dispatch 在 dsh 代�
 浏览器直接访问 gateway 根路径 `/`（经认证入口的同源页面）得到**托管 dsh 实例自身的官方前端**： `/`、`/plugins/*`、`/api/*` 经 gateway-proxy 反代到托管 dsh（§8），浏览器侧不加载任何 chamber 代码。chamber 插件（sidebar/layout/settings-bridge/git/open-in 等）只随桌面复合 bundle 分发，不注入 gateway 托管前端，故浏览器直连没有「连接管理 / 设置壳 / 侧边栏」等扩展面。
 
 - **官方设置页的 loopback 门控由 gateway 出口信任声明解除**（S0）：官方 `dsh-client-ui-settings` 曾以 `ctx.remote.$host.isLoopback` 决定持久化模式——`isLoopback=false`（非 loopback 主机名访问）→ `persistence='memory'` → 设置 scope 终态 `unavailable`。gateway 代理出口对托管 dsh 的 `text/html` 文档（≤64KiB、identity 编码、幂等、fail-soft）注入 `window.__DSH_TRANSPORT__={ownsHost:true}`（上游文档化钩子契约， `packages/gateway/src/html-inject.ts`），使官方前端 `connection.isLoopback=true`。注入本身仍按 fail-soft 出口执行：`isLoopback` 仍被 `ui-settings-general` 的 documentController 与 `api-request-trust` 的请求信任判定消费；这两处语义的最终结论与注入存废登记在 TODO A 类（设计侧不据此扩大注入）。**信任决策**不变：auth 门在先、能登录即受信（`--no-auth` 可信网络部署同语义）——非鉴权绕过（服务端 RPC 不区分来源，该门是纯客户端 UI 策略）；上游移除钩子/改压缩行为则注入静默失效（fail-soft）。 **Rejected alternatives**：为保留 `persistence='memory'` 而 fork `ui-settings`、或继续以该门为注入的存在理由——上游删分支后两者都失去对象。实现与验收见 design 17 §9 与 `docs/checklists/`。
-- **S0 头补丁只注入信任声明**（`html-inject.ts`，design 14 §D4）。引擎原生源码归一已随最低支持 runtime 抬升删除且不得重新引入：JavaScriptCore 对**内建函数**打印多行 `{ [native code] }`，会让 `@deepseek-ai/dsh-util-values` 的 `hasIntrinsicConstructor` 与单行模板严格比较恒假、`snapshotJsonValue` 对普通对象/数组返回 `undefined`（官方前端会话 raw-chunk 校验抛普通 TypeError、`doOpen` 只对远程失败写 error、页面永停 `loading`）；当时兜底的 `Function.prototype.toString` 空白归一脚本与 renderer 构建期第三类 vendor 补丁都已删除，出口只做信任声明。
+- **S0 头补丁只注入信任声明**（`html-inject.ts`，design 14 §D4）。不做引擎原生源码归一：JavaScriptCore 对**内建函数**打印多行 `{ [native code] }`，任何单行模板严格比较都会恒假（`@deepseek-ai/dsh-util-values` 的 `hasIntrinsicConstructor` 恒假、`snapshotJsonValue` 对普通对象/数组返回 `undefined`，官方前端会话 raw-chunk 校验抛普通 TypeError、`doOpen` 只对远程失败写 error、页面永停 `loading`）。出口只做信任声明。
 - **`/chamber/` 运维仪表盘**是浏览器侧的运维面（§10）：同源 cookie 会话、Credentials 面板与 dsh 运行时管理（版本 / 选择 / apply / rollback / restore / retry / restart / registry）；它是 gateway 自有的运维入口，与托管前端并列，不依赖桌面插件，且**不随 ready detach**（dsh 停机窗口可轮询恢复）。编排投影与功能开关已随编排面整体剥离（§10），仪表盘只剩凭据与 runtime 两块。
 - **token-only 部署浏览器无法登录 `/chamber/`**：仪表盘只用同源 cookie（`/auth/login` 密码会话），不消费 bearer token（token 只作桌面客户端的 `Authorization` 头，§7.2）——仪表盘面向配置了密码的浏览器管理员；桌面客户端仅经 settings-bridge 的 dsh-runtime 代理分节触达 `/chamber/runtime` （§10.3/design 18 §9.3）。**后果**：调度、worktree、settings 等编排域已整体删除，相关路由（`PUT /chamber/settings`、`POST/DELETE /chamber/schedule`、`DELETE /chamber/git/worktrees/…`）一律 404；存活的 `/chamber/*` 面只有插件同步缓存（`GET/PUT /chamber/plugins`）、托管 profile 的只读插件投影（`GET /chamber/plugins/installed`）、runtime 控制器（`/chamber/runtime/*`）、只读会话状态镜像（`/chamber/session-state*`）与仪表盘静态资源。
 
@@ -583,13 +583,12 @@ PWA 安装资产由上游 web 入口提供（标识见 §18）；gateway 不注�
 | S23 | 证书固定（SPKI）为 https 直连可选门：peer 匹配前 desktop 登录/探针与 control-plane HTTP/WS 反代不得发送任何应用层字节；不匹配即 terminal/502，http 模式不得声称任何 TLS 保护 |
 | S24 | 审计日志只记非秘密事件（时间/来源/认证结果），绝不包含凭据、cookie 与会话正文 |
 | S25 | 运行时凭据变更需非环境性证明（bearer principal 自证或 currentPassword 校验，仅 cookie principal 拒绝 403）；运行时拒绝删除最后一个凭据（S1 不可在运行时削弱；none↔auth 双向转换仍仅部署期） |
-## 18. 移动端 Web 访问面（适配层已退役）
-移动端布局、触控目标、safe-area、composer 键盘行为与主题由上游 dsh 前端独占：gateway 只保留自己的认证/反代职责，不注入客户端插件、不覆盖官方 CSS、不改写 HTML，也不服务 manifest/SW（PWA 安装资产由上游 `apps/web` 的 `manifest.webmanifest` / `apple-touch-icon` 提供）、不缓存认证后响应、不制造离线承诺。**以下均不存在，不要恢复**：`packages/dsh-chamber-client-ui-mobile` 包及其 gateway 打包 seed（gateway 不再随发行物分发任何 chamber 客户端插件）、移动入口兼容页（`/chamber/mobile.html`）、UA 分流（`--mobile-ua-redirect` / `--mobile-entry` / `DSH_GATEWAY_MOBILE_UA_REDIRECT`）与 `?desktop=1` 登录回跳；移动端统一访问 `/`，未认证访问走既有 `/auth/login`；**UA 不是安全边界**。若未来新增移动端本地补丁，必须重新登记能力面/锚点门与真机验收，不得直接复活旧包。
+## 18. 移动端 Web 访问面
+移动端布局、触控目标、safe-area、composer 键盘行为与主题由上游 dsh 前端独占：gateway 只保留自己的认证/反代职责，不注入客户端插件、不覆盖官方 CSS、不改写 HTML，也不服务 manifest/SW（PWA 安装资产由上游 `apps/web` 的 `manifest.webmanifest` / `apple-touch-icon` 提供）、不缓存认证后响应、不制造离线承诺。本仓不提供移动适配层或移动入口兼容页，移动端统一访问 `/`，未认证访问走既有 `/auth/login`；**UA 不是安全边界**。若未来新增移动端本地补丁，必须重新登记能力面/锚点门与真机验收。
 
 ### 18.4 上游覆盖与残余
-移动端行为以上游为准，不在本仓重写：
 移动端布局/触控/composer/safe-area/主题由上游 `ui-layout`/`ui-conversation`/`ui-primitives` 独占，不在本仓重写。
-**残余裁决**：键盘遮挡 composer 走上游提案或最小可回退补丁；会话打开停滞归 host/session 首帧期限；44px 触控走上游补丁；safe-area 接受浏览器内缩；均不得以任一项为由恢复 `ui-mobile` 包。
+**残余裁决**：键盘遮挡 composer 走上游提案或最小可回退补丁；会话打开停滞归 host/session 首帧期限；44px 触控走上游补丁；safe-area 接受浏览器内缩。
 
 ### 18.6 验收门禁
 ARCHIVED 移动端走查与真机抽检随 Electron flavor 冻结；静态门与复活条件见 [electron-frozen](../../progress/electron-frozen.md)、[release-checklist](../../checklists/release/release-checklist.md)。
@@ -603,8 +602,6 @@ ARCHIVED 移动端走查与真机抽检随 Electron flavor 冻结；静态门与
 
 ## 20. 已否决的替代方案
 改动触及既有契约或已交付行为时，按 [AGENTS.md](../../../AGENTS.md) 的 PR 纪律记下「还考虑过什么、为什么落选」：
-
-**移动适配层与移动入口兼容页退役**（§18）：并行移动 UI 包、移动入口兼容页/UA 分流、反代 HTML 改写与 no-op 兼容 flag 的取舍见 §18.8。
 
 - **只读会话状态镜像的实现形态**（§10.7 carve-out，`packages/gateway/src/session-state.ts`）：
 - 在 gateway 内 headless 运行官方客户端半（`dsh-client-connection` + 会话控制器 + ui-session 插件图）——**否决**：需要 cordis + typert 服务图与 location/存储 stub，等于把编排面的依赖重新搬回服务端，且信任面（整张客户端插件图）远大于一个只读订阅者；最小 mux 订阅 + 只读 unary 已能取得同一事实。

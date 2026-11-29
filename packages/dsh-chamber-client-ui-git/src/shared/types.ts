@@ -123,7 +123,7 @@ export interface CreateWorktreeResult {
 }
 
 /** Ask the host to move an existing session's working directory into a checkout
- *  (the ONLY chamber write that sends a session into a checkout; design 08 PR1). */
+ *  (the ONLY chamber write that sends a session into a checkout; design 08). */
 export interface EnterWorktreeInput {
   sessionId: string
   /** Snapshot-canonical checkout path; the host re-canonicalizes and matches it
@@ -166,7 +166,7 @@ export interface UnregisteredWorktreeInfo {
   dirty: boolean | null
   head: string
   /** Snapshot-canonical checkout path: the placement/identity key of the derived
-   *  `kind:'checkout'` row and the path-based removal target (design 08 PR2). */
+   *  `kind:'checkout'` row and the path-based removal target (design 08). */
   path: string
   /** `git worktree lock` state — a locked checkout cannot be removed. */
   locked: boolean
@@ -184,7 +184,7 @@ export type GitRecovery =
       /** Host create may have committed but its response was not trustworthy. */
       kind: 'git-create'
       /** Full preview facts are retained so a same-id replay re-runs the SAME
-       *  correlated host create (PR1: the create saga has no workspace/session legs). */
+       *  correlated host create (the create saga has no workspace/session legs). */
       preview: PreviewCreateResult
       operationId: string
       message: string

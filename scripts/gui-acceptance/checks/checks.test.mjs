@@ -21,13 +21,13 @@ import {
   RAIL_TOGGLE_BAND_MAX_TOP_PX, RAIL_TOGGLE_BOX_MAX_PX, RAIL_TOGGLE_LEFT_FRACTION, TOLERATED_REQUEST_FAILURES,
   applyRequireEmbed, applyRequireHover, browserFrameCspVerdict, browserPanelVerdict, cardIdentityHolds,
   closeReleaseVerdict, createRecorder, deriveSourceIds, embedFrameVerdict, hasSecurityHeaders,
-  hoverCardVerdict, hoverDismissVerdict, hoverExclusiveVerdict, hoverRaceVerdict, isAliasFrameUrl,
-  isHonestError, isInstanceIndex, isLocalFixtureUrl, isShellIndex, isWriterQuiescent, leakedFileContent,
+  hoverCardVerdict, hoverDismissVerdict, hoverExclusiveVerdict, hoverRaceVerdict,
+  isHonestError, isInstanceIndex, isShellIndex, isWriterQuiescent, leakedFileContent,
   normalizeCardText, parseBaseHref, parseInstanceAssets, parsePluginLoaderUrls, parseShellAssets,
   partitionFailures, pickBrowserGuideEntry, pickRailToggle, raceBandForWindow, railToggleVerdict,
   externalExitVerdict, remoteEmbedVerdict, renderMarkdown, railFactsSnapshot, resolveDeclaredUrl, safeJson, sourceFoldVerdict,
   fixtureNoiseRules, pickDirectoryEditButton, pickDirectoryOpenButton, pickNewSessionControl,
-  pickWorkspaceChip, sessionBootstrapVerdict, sourceIdAllowsForward, summarize, summarizeNetFailures,
+  pickWorkspaceChip, sessionBootstrapVerdict, summarize, summarizeNetFailures,
   veilLayeringVerdict, viewPrefsDelta, viewPrefsFingerprint, viewPrefsUnreadable,
   writerEvidence,
 } from './checks.mjs'
@@ -1242,8 +1242,6 @@ test('native mode drives the REAL packaged sidecar assembly when present (loud s
 
 test('walkthrough source: the first-match aria-expanded picker is gone, restore is identity-based', () => {
   const source = readFileSync(new URL('../drivers/walkthrough.mjs', import.meta.url), 'utf8')
-  assert.equal(source.includes('CLICK_SIDEBAR_TOGGLE'), false,
-    'the old "first aria-expanded in the left half" picker must not come back')
   for (const symbol of ['pickRailToggle(', 'railToggleVerdict(', 'sourceFoldVerdict(', 'clickButtonAt(', 'CLICK_STASHED_BUTTON', 'DOM_FACTS', 'SOURCE_FOLD_FACTS', 'VIEW_PREFS', 'VEIL_LAYERING_PROBE_INSTALL', 'VEIL_LAYERING_PROBE_READ', 'veilLayeringVerdict(']) {
     assert.ok(source.includes(symbol), `walkthrough.mjs must use ${symbol}`)
   }

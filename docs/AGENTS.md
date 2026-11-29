@@ -76,3 +76,4 @@
 - 编辑流程：[`.agents/skills/chamber-doc/SKILL.md`](../.agents/skills/chamber-doc/SKILL.md)。
 - 提交前证据：[`CONTRIBUTING.md`](../CONTRIBUTING.md) 的「提交前验证」与 [`.agents/skills/chamber-pre-push/SKILL.md`](../.agents/skills/chamber-pre-push/SKILL.md)。
 - 评审流程：[`.agents/skills/chamber-code-review/SKILL.md`](../.agents/skills/chamber-code-review/SKILL.md)。
+- 冗余清理/重构审计：[`.agents/skills/chamber-repo-hygiene/SKILL.md`](../.agents/skills/chamber-repo-hygiene/SKILL.md)（按类型扫描、保留判据与验证/还原流程）。

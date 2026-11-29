@@ -121,6 +121,8 @@
 10. **验证**：`node scripts/gates/runners/run-checks.mjs full`（Linux 上 Windows 腿不在模式内，见 `scripts/gates/registry/gate-surfaces.json`）、
     `pnpm run test:macos`、Electron dev 手跑、release dry-run；跑不了或跳过项如实登记。
 
+**Windows 宿主面（与 Electron 腿同批冻结）**：`packages/desktop` 的 `DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS`（`host-assembly.ts` 读取）与 `packages/control-plane` / `packages/dsh-runtime` / `packages/gateway` / seed 源码中的 win32 分支属**冻结的 Windows 复活面**：macOS 出货腿不执行它们（`process.platform` 门），但**不得按死码删除**——`dsh-runtime` / seed 的 win32 分支处在远端 dsh host 语义路径（是否仍有 Windows 远端实例**未证实**，最便宜验证 = 远端 uname/平台事实抽样），其余分支随 design 23（ARCHIVED）与本文件 §6 的 Windows 腿一并复活。默认不维护、不新增；新增 Windows 语义需用户重开范围。清单以 `grep -rln "win32" packages/*/src` 为**启发式起点**（含 client 包的 platform 判定、且漏 desktop 的 `platform === 'win32'` 写法），逐条按阅读确认，不在此手抄。
+
 ## 7. 政策指针
 
 - 范围/索引/进度：`AGENTS.md`「当前版本范围」、`docs/INDEX.md`、`docs/design/INDEX.md`、design 01 §3/§4、TODO 顶部范围行（B 平台条目已标冻结）。

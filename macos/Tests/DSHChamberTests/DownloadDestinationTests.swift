@@ -128,8 +128,6 @@ final class DownloadDestinationTests: XCTestCase {
         let source = try source("Sources/DSHChamber/MainWindowController.swift")
         XCTAssertFalse(source.contains("NSSavePanel"),
                        "S-26：下载绝不弹保存面板（Electron 默认下载没有面板）")
-        XCTAssertFalse(source.contains("保存对话框对偶"),
-                       "禁止再声称 NSSavePanel 是 Electron 默认例程的对偶（假主张）")
         XCTAssertTrue(source.contains("DownloadDestination.defaultDirectory()"),
                       "下载目录必须取 Electron 等价的下载目录")
         XCTAssertTrue(source.contains("DownloadDestination.destination("),

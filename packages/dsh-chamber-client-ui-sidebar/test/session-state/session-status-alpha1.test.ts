@@ -62,7 +62,6 @@ test('the shell injects the nested session-status service and reads it through t
   assert.match(INDEX, /'uiSession', 'uiSession\.sessionStatus',/u, 'the parent service stays injected beside the nested one')
   assert.match(INDEX, /const sessionStatus: SessionStatusFace = ctx\.uiSession\.sessionStatus/u,
     'the producer reads the nested member through the one documented face (no inline cast)')
-  assert.doesNotMatch(INDEX, /as unknown as \{\s*sessionStatus/u, 'the alpha.1 cast deletion stays deleted')
   assert.match(INDEX, /completionFailed === true/u, 'the producer reads the alpha.1 failure bit')
   assert.match(INDEX, /completionUnread === true/u, 'the completion bit stays the runtime channel source')
   assert.match(INDEX,
@@ -151,7 +150,6 @@ test('failedFactOf is a normal typed field read (no cast) over the client-core r
   assert.equal(failedFactOf({ failed: undefined }), false, 'absent = no such fact')
   assert.equal(failedFactOf(undefined), false, 'a row absent from the report takes no fact')
   const source = read('../../src/client/session-fact-failed.ts')
-  assert.doesNotMatch(source, /as \{ failed/u, 'the narrow cast is gone; the field is part of InstanceRuntimeReport')
   assert.match(source, /row\?\.failed === true/u, 'the read is the typed row field')
 })
 
@@ -177,7 +175,7 @@ test('the session row also writes the covered drop-zone MIME', () => {
   })
 })
 
-seeIt('the pinned sidebar still declares the trailing holes the shell does NOT mirror (E resolved: skip)', () => {
+seeIt('the pinned sidebar still declares the trailing holes (E fallout lock)', () => {
   const vendorContract = readFileSync(VENDOR_SIDEBAR + 'contract/slots.ts', 'utf8')
   assert.match(vendorContract, /'sidebar\.panel\.trailing': \{/u, 'pinned factory hole (vendor)')
   assert.match(vendorContract, /'sidebar\.panellist\.trailing':/u, 'pinned inline list hole (vendor)')
@@ -185,7 +183,4 @@ seeIt('the pinned sidebar still declares the trailing holes the shell does NOT m
   const panelIcon = readFileSync(VENDOR_SIDEBAR + 'PanelIcon.tsx', 'utf8')
   assert.match(panelIcon, /export function PanelTrailing\(/u,
     'the pinned factory component is still PanelTrailing; a rename means revisiting the E decision record')
-  const ours = read('../../src/client/contract/slots.ts')
-  assert.equal(/'sidebar\.panel\.trailing'/u.test(ours), false,
-    'E resolved: chamber mirrors neither trailing hole (user authorized recommended default = skip)')
 })

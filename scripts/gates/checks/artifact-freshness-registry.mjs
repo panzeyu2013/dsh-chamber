@@ -60,7 +60,7 @@ export const ARTIFACT_FRESHNESS_REGISTRY = Object.freeze([
     id: 'desktop/dist/control-plane',
     artifact: 'packages/desktop/dist/control-plane/**',
     generator: 'pnpm --filter @dsh-chamber/desktop run build:control-plane',
-    guard: { kind: 'marker', detail: 'packages/desktop/scripts/control-plane-freshness.test.ts（标记守卫，逐文件内容不比对）' },
+    guard: { kind: 'marker', detail: 'packages/desktop/scripts/control-plane-freshness.test.mjs（标记守卫，逐文件内容不比对）' },
   },
   {
     id: 'gateway/dist (marker)',

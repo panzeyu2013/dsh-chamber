@@ -96,7 +96,7 @@ let localEventSequence = 0
  * 页内事件计数 + CSPRNG 页代（ask/request 与无锚完成共用同一形状，时钟已移除）；
  * `watermark` = 用提示水位当 episode；`run-id` = 调用方已持有的运行身份（回执/重放路径原样回写）。
  *
- * 已移除 `constant`：无判别符时的"同会话共享常量身份"会让两次物理完成共用一个 outbox key 与
+ * 不使用 `constant`：无判别符时的"同会话共享常量身份"会让两次物理完成共用一个 outbox key 与
  * 一条 durable receipt，第二条被宿主按"已显示"静默吞掉——这是漏发，不是去重。
  */
 export type NotificationIdentitySource = 'run-id' | 'host-turn' | 'event-nonce' | 'watermark'

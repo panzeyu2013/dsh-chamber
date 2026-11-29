@@ -83,7 +83,7 @@ const LOCAL_INSTANCE_ID = 'local'
 /** How long the retry action may show "retrying" without a new fact to reset it. */
 const PLUGIN_RETRY_PENDING_MS = 4_000
 
-/** Copy for the header's plugin-refresh strip (design 15 §6); the facts live in plugin-notice.ts. */
+/** Copy for the header's plugin-refresh strip (design 15 §3); the facts live in plugin-notice.ts. */
 function noticeTitle(t: SettingsShellInjected['t'], notice: PluginNotice): string {
   if (notice.kind === 'restart') return t('pluginNoticeRestartTitle')
   return t('pluginNoticeLoadFailedTitle')
@@ -383,7 +383,7 @@ function SettingsPanel({
     for (const server of servers) map[server.id] = server.pluginDiagnostic
     return map
   }, [servers])
-  // Per-source plugin-refresh fact (design 15 §6): header chrome only — the retired
+  // Per-source plugin-refresh fact (design 15 §3): header chrome only — the retired
   // per-source assembly block is NOT resurrected as a nav cell (design 15 §1).
   const notice = pluginNotice(selected?.pluginDiagnostic)
   const noticeMessage = notice === undefined ? '' : noticeBody(t, notice)
@@ -527,7 +527,7 @@ function SettingsPanel({
               <span className={css.hiddenLabel}>{t('close')}</span>
             </button>
           </div>
-          {/* Per-source plugin-refresh fact (design 15 §6): header chrome, never a nav cell. */}
+          {/* Per-source plugin-refresh fact (design 15 §3): header chrome, never a nav cell. */}
           {serverOwnedContent && selected !== undefined && selected.connected && notice !== undefined && (
             <div className={css.notice} role="status" data-plugin-notice={notice.kind}>
               <div className={css.noticeBody}>

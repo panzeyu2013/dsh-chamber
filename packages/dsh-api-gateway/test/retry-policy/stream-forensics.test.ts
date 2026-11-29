@@ -134,12 +134,9 @@ test('the fork reports the transitions the investigation needed', () => {
   assert.match(client, /this\.forensics\?\.\('socket-reconnect'/u)
   assert.match(client, /this\.forensics\?\.\('socket-disposed'/u)
   assert.match(client, /this\.forensics\?\.\('socket-lost', error\.message\)/u)
-  // R2: the ONE opening diagnostic is the non-terminal `opening-timeout`, published
-  // through the bounded opening reporter (endpoint, attempt id, wait); the retired
-  // verdict/acceptance names must not reappear in the source.
+  // The ONE opening diagnostic is the non-terminal `opening-timeout`, published
+  // through the bounded opening reporter (endpoint, attempt id, wait).
   assert.match(client, /reportOpening\(\s*'opening-timeout'/u)
-  const retiredOpeningNames = ['orphaned', 'budget-exhausted', 'accepted', 'miss'].map(name => 'opening-' + name)
-  assert.doesNotMatch(client, new RegExp(retiredOpeningNames.join('|'), 'u'))
   assert.match(client, /const detail: StreamForensicsDetail = \{\s*\n\s*endpoint,\s*\n\s*streamId,\s*\n\s*waitedMs,/u)
   assert.match(client, /constructor\(options: \{[\s\S]*?basePath\?: string[\s\S]*?forensics\?: StreamForensicsReporter[\s\S]*?\} = \{\}\)/u)
   assert.match(service, /forensics\(\s*\n\s*active === undefined \? 'generation-lost' : 'generation-ready'/u)

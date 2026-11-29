@@ -54,7 +54,7 @@ export const GROUPS = {
     'test/session-rows/pin-partition.test.ts',
     // 来源级普通警示模型：3s TTL + 断连裁剪 + hook/shell 接线锁。
     'test/session-rows/archive-notice.test.ts',
-    // 第三轮 review 的回归锁：置顶拖放门、看门狗、待办归档排除、签名/簿记/焦点/悬停/普通警示等。
+    // 回归锁：置顶拖放门、看门狗、待办归档排除、签名/簿记/焦点/悬停/普通警示等。
     'test/session-rows/round3-regressions.test.ts',
     // 孤儿 workspace 行的注册清理入口：常驻清理钮 + 徽标共用 opener（源码文本 + 字典值锁）。
     'test/session-rows/workspace-orphan-cleanup.test.ts',

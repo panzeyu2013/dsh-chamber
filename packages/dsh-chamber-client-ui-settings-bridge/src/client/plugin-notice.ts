@@ -1,5 +1,5 @@
 /**
- * Per-source plugin-refresh notice for the settings panel's header strip (design 15 §6).
+ * Per-source plugin-refresh notice for the settings panel's header strip (design 15 §3).
  *
  * WHAT IT IS NOT: a navigation cell. design 15 §1 retired the per-source "assembly
  * diagnostic" nav block because its subject (per-source, not a ledger contribution, not
@@ -11,7 +11,7 @@
  * Cross-instance drift (`instance-version-conflict`) is deliberately NOT projected: it is
  * a boot fact with no in-place action (no reload can switch the first-loaded factory), so
  * the strip could only repeat what the connections page states in full. Its surface stays
- * the per-instance diagnostic line there (design 15 §6).
+ * the per-instance diagnostic line there (design 15 §3).
  *
  * The projection is pure so the fact→copy/action table is table-testable.
  */

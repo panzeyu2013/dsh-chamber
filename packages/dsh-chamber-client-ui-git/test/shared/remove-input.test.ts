@@ -1,7 +1,6 @@
 /**
  * Path-based removal input: the host sees one identity + one discard
- * authorization. The registered-removal dialog (and its discard gate) is gone in
- * PR3, so the only consumer is the checkout row's confirmation.
+ * authorization; the only consumer is the checkout row's confirmation.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

@@ -1,5 +1,5 @@
 /**
- * Page-level plugin-refresh requests (design 09 §3.7 / design 15 §6).
+ * Page-level plugin-refresh requests (design 09 §3.7 / design 15 §3).
  *
  * WHY a separate module and not methods on the aggregate store: the settings bridge
  * runs inside the HOSTING source's boot ctx and the settings plugin manager inside the

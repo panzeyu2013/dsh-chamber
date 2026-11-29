@@ -1,6 +1,6 @@
 /**
  * 观测组装（design 19 §3.2.1–§3.2.5，Wave3-B2 单点接线）的直测：
- *  - observeSource 的权威合并（running / goal 三值 / 子代理 R2-G / 归属过滤 /
+ *  - observeSource 的权威合并（running / goal 三值 / 子代理 / 归属过滤 /
  *    基线播种 / 会话遗忘 / 页代）；
  *  - applyObservationBatch 的落盘纪律与代际门（本次 Wave4 修复的两条回归：
  *    freshState 必须清掉账本里上一份代际记录；无 disposition 的 durable 写也必须落盘）。
@@ -502,7 +502,7 @@ test('observeSource: a candidate needs the host turn/end watermark, not an activ
   assert.deepEqual(next.observations[0].candidate, { kind: 'complete', watermark: 12_000, evidence: 'facts-watermark' })
 })
 
-test('observeSource: a stale shell row cannot outrank usable facts (running authority + R2-G)', () => {
+test('observeSource: a stale shell row cannot outrank usable facts (running authority)', () => {
   const batch = observeSource({
     sourceId: 'src', identity: 'fp', pageBoot: 'same',
     shell: { rows: { s1: { running: true, runningSubagents: 2 } }, stale: true },
@@ -513,7 +513,7 @@ test('observeSource: a stale shell row cannot outrank usable facts (running auth
   assert.equal(observation.subagents, 'unknown', 'a stale residual subagent count is never busy')
 })
 
-test('observeSource: facts-only subagentCount is presence, not busy (R2-G)', () => {
+test('observeSource: facts-only subagentCount is presence, not busy', () => {
   const batch = observeSource({
     sourceId: 'src', identity: 'fp', pageBoot: 'same',
     facts: { usable: true, rows: { s1: factsRow({ subagentCount: 3, running: true }) } },

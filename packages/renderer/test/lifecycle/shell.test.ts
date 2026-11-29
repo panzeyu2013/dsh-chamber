@@ -180,7 +180,7 @@ test('bootInstanceShell: a clean run settles booted with no error and keeps the 
     const machineCatalog = chamberMachineCatalog as { entries?: unknown; iconUrl?: unknown }
     assert.equal(typeof machineCatalog.entries, 'function', 'every boot hands the entry the page machine catalog')
     assert.equal(typeof machineCatalog.iconUrl, 'function')
-    // 插件刷新控制面（design 09 §3.7 / design 15 §6）：与该实例内嵌插件管理器同 ctx 的
+    // 插件刷新控制面（design 09 §3.7 / design 15 §3）：与该实例内嵌插件管理器同 ctx 的
     // 运行时面，单独断言（它不是每来源事实，故不进 immutableFacts）。
     const pluginRefresh = chamberPluginRefresh as { requestRefresh?: unknown; actionStarted?: unknown }
     assert.equal(typeof pluginRefresh.requestRefresh, 'function', 'every boot hands the entry the plugin-refresh control')
@@ -577,7 +577,7 @@ test('createChamberContextSetup: immutable entry facts cannot cross when boots a
     'two entries share one page-level machine reader')
   // …and the fact set stays exactly these six: the strict whole-object check
   // must not silently admit a new per-entry fact. `chamberPluginRefresh` is the
-  // per-boot plugin-refresh control face (design 09 §3.7 / design 15 §6).
+  // per-boot plugin-refresh control face (design 09 §3.7 / design 15 §3).
   assert.deepEqual(Object.keys(a.facts).sort(), [
     'chamberBasePath', 'chamberInstanceId', 'chamberMachineCatalog', 'chamberPluginRefresh',
     'chamberSourceFingerprint', 'chamberTransport',

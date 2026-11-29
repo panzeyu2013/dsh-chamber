@@ -516,7 +516,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
   }, [refreshAggregate])
 
   /**
-   * 插件刷新收敛的页面侧转发（design 09 §3.7 / design 15 §6）：设置面板对「选中来源」
+   * 插件刷新收敛的页面侧转发（design 09 §3.7 / design 15 §3）：设置面板对「选中来源」
    * 发出的重试请求在这里落到该来源已挂载壳的 live-graph 重订阅上。没挂载/没 arm 的来源
    * 只记一条 console（其收敛归该来源下一次 boot，本 hook 不排第二条阶梯）。
    */
@@ -723,7 +723,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
         ...(workspaceId === undefined ? {} : { workspaceId }),
         ...(path === undefined || path === '' ? {} : { path }),
         ...(fact.title === undefined ? {} : { title: fact.title }),
-        // Echo placement (design 08 PR2 §5.3): a checkout creation carries the
+        // Echo placement (design 08 §4.2): a checkout creation carries the
         // path, so the derived row lands in its checkout immediately.
         ...(fact.workingDirectory === undefined ? {} : { workingDirectory: fact.workingDirectory }),
         blank: fact.blank,
