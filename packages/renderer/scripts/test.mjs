@@ -192,8 +192,8 @@ export const GROUPS = {
     'test/session-state/source-mux-facts.test.ts',
     // 前台相位门：mux 30s 基线在隐藏/遮挡期只留 5 分钟兜底，恢复边沿补偿一轮。
     'test/session-state/mux-phase-gate.test.ts',
-    // 发布门机械半边：本批 vendor 候选必须保持 ADMISSION PENDING（按 reason 判定）。
-    'test/session-state/vendor-admission-pending.test.ts',
+    // 发布门机械半边：pending 条目必红、waiver 条目必带记录（按 reason 判定）。
+    'test/session-state/vendor-admission.test.ts',
     // 同源热开的 openIntent 合并（C3）：热壳跳过 arm/release，冷/跨源保留。
     'test/session-state/open-session-hot-path.test.ts',
     // 事实权威门（design 19 §3.5）：producer 在位时观察者 degraded 不得投影为来源能力。

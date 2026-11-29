@@ -10,6 +10,22 @@
 
 > English: [docs/CHANGELOG.en-US.md](./docs/CHANGELOG.en-US.md)
 
+## [0.4.6-beta.3] - 2026-11-29
+
+### 变更
+- **捆绑 dsh 基线升至 0.2.3-alpha.3（841f76d3）** —— 上游这一代把 React 升到 19（`apps/web` 的 react/react-dom ^19.3.1）、默认组合多出 `apply_patch` 工具（`minimal` / `sdk-minimal` 例外）、Office 原生工具改名 `office_*` → `document_*`、语音输入默认改为 DeepSeek 云识别、macOS 全屏侧栏改用不透明填充；用户可见的新功能（云端语音识别、朗读、Office 原生预览、IM 群聊、连接器、侧栏对话）全部以 opt-in bundle 交付，Web 默认组合只多出运行时管线行（shared-texture、script-realm ×2、ui-responsive、ui-slots、ui-primitives、ui-dockkit）。chamber 同批适配：客户端 specifier 迁到 `/client`、platform 11 与 seed 8 拆分、`ui-slots` / `ui-responsive` 进 covered factory（`uiResponsive` 挂载）、isolation wire 透传 `?flags`、37 个官方 opt-in bundle 的登记台账与 `verify:opt-in-bundles` 门、C15/C16 触点数据、浏览器逐字节锁重钉、Linux LibreOffice 的 glibc 引擎映射、pin 对齐的引擎名→版本比对（现行值单源 = `harness.commit` 与 `packages/desktop/vendor/dsh/pnpm-lock.yaml`；design 02/08/09/18/25）。
+- **隐藏壳不再为屏上壳的发布重渲染（painted-shell gate）** —— 新增页面级 painted 事实：侧栏投影、git 状态、viewPrefs、搜索、面板轴、待办偏好与阅读座位统一走同一个读穿快照，隐藏壳保留最后一次屏上值、reveal 在同一渲染里读实时值；450ms 的 ghost 到期只重渲染行表；后台期纯 CSS 动画由 HTML phase 属性暂停；mux 的 30s 对账并入统一相位门（隐藏期 5 分钟兜底）。同源热开在目标壳已 settle 时跳过 open-intent 往返（design 06 §2.5、design 09 §3.6）。
+- **长会话冷开先出尾片、历史倒序分片补入** —— 打开长会话不再把整段连续窗口一次折叠在主线程（本机 12 个最大会话约 345k 字符，整窗 parse p50 92ms / p90 301ms）：先折叠最后两步，再按 40k 字符的步边界倒序 prepend（实测尾片 ~13ms、每片 ~15ms）；窗口语义（baseSeq、hasMore、projection、提交回执）仍对整窗算一次，窗口替换、teardown、follow 丢弃或更早页到达都会取消在途分片；kill switch `globalThis.__dshChamberStagedWindow = false`（design 09 §3.6）。
+- **4 条渲染候选随本批出货** —— 快捷键 modal 缓存收窄、transcript 座位 memo、settled parse LRU、流式 reasoning 摘要门控各带离线证据与执行锁（design 09 §3.6）。
+- **gateway 的 seed 供料与 apply 拆开** —— 桌面同步腿不再「上传即 `POST /chamber/runtime/restart`」（一次桌面更新曾可 SIGKILL 所有 gateway 的托管 dsh）：同步只填 seed 缓存，`GET /chamber/plugins` 返回 hostState 与每包快照（缓存版本 + restartPending 磁盘事实），apply 保持显式（连接卡或设置桥确认），spawn seeder 跳过不完整的桌面残留（design 17 §10.2、design 21 §2.4/§6.2/§6.5/§6.6）。
+- **侧栏 checkout 行的健康胶囊退役** —— chamber 独有的 dirty/locked/unknown 行内胶囊移除：上游 worktree 面没有该胶囊，它只是把 Git 探测失败当成行状态呈现；脏/锁定事实改由移除动作的 tooltip 与确认文案、禁用删除按钮的 title 承担（design 06 §4.3、design 08 §3.2）。
+
+### 修复
+- **「运行中优先于完成提醒」成为唯一呈现规则** —— 行状态优先级改为 pending > subagents > running > completed（原 completed > running）；官方未读位是宿主读记录比较（completedTurn > readTurn），重跑既不清掉也不推进它，而是以 running 遮罩（completedVisible=false、suppressedBy='running'），原始位继续喂行菜单与 a11y；N-ctx 完成臂在重跑时不再解除、运行结束才回位；待办条把运行行排除在 completed 组外；Dock 徽标不再自建优先级梯子，直接用行面 `presented` 与聚合 projection 的 running 集（design 06 §4.1/§4.3/§5、design 19 §3.7、INV7）。
+
+### 文档
+- design 02/05/06/08/09/13/17/18/19/21/25、checklists（含新增的渲染性能验收清单）、TODO 与 i18n 记录同批更新。
+
 ## [0.4.6-beta.2] - 2026-11-27
 
 ### 变更
