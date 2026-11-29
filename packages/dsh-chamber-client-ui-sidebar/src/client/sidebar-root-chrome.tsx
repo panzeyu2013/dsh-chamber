@@ -5,7 +5,7 @@
 
 import { Component, type CSSProperties, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PanelSelectorHook, SidebarPanelMetadata, SidebarRootComponentProps } from './contract/slots.ts'
 import { sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'

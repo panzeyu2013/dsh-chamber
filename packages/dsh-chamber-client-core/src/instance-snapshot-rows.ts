@@ -69,8 +69,10 @@ export interface SessionRow {
    * 单独读没有意义：比较前必须先看 `projectionKind === 'sequenced'`。
    */
   projectionAsOfSeq?: number
-  /** Coarse durable origin (wire: absent or 'subagent'); subagent rows never surface in navigation. */
-  origin?: 'subagent'
+  /** Coarse durable origin (wire: absent, 'subagent' or the alpha.3 'side' fork); neither a
+   *  subagent row nor a side conversation ever surfaces in navigation (upstream
+   *  ui-workspace `tree.ts` hides both). */
+  origin?: 'subagent' | 'side'
   cwd?: string
   /**
    * Effective working directory projection (the alpha.2 `workingDirectory`

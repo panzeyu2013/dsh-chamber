@@ -87,9 +87,9 @@
  */
 export const HOVER_PORT_SOURCES = {
   /** Upstream atom whose racy close the port replaces (pin, not origin/master). */
-  upstreamHoverCard: 'packages/client/ui-primitives/src/HoverCard.tsx',
+  upstreamHoverCard: 'packages/client/ui-primitives/src/client/HoverCard.tsx',
   /** Upstream grace constant + hook the racy shape is built from. */
-  upstreamPointerGrace: 'packages/client/ui-primitives/src/pointer-grace.ts',
+  upstreamPointerGrace: 'packages/client/ui-primitives/src/client/pointer-grace.ts',
   /** Chamber port: the constants the upstream values must stay lockstep with. */
   chamberHoverIntent: 'packages/dsh-chamber-client-core/src/hover-intent.ts',
 }

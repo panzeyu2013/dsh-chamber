@@ -1,5 +1,5 @@
 /** Carrier-neutral page navigation and observable state (design 28 v3 §4). */
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { BrowserTarget } from './url.ts'
 
 /** A loading failure carrying the guest's NSURLErrorDomain diagnostic. */

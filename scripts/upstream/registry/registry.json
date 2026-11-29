@@ -39,7 +39,9 @@
       "consumer": "packages/renderer/src/host-graph.ts",
       "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts",
       "symbols": [
+        "isClientIsolation",
         "optionalStringArray",
+        "parseClientIsolation",
         "stripClientSuffix"
       ],
       "reason": "boot-graph wire validators are upstream's own (never a hand-rolled copy); plain-node tests cannot resolve @deepseek-ai/* and the module is browser-safe with zero runtime imports",
@@ -210,8 +212,8 @@
           "package.json": "[patch-mod] 描述/测试脚本/deps·peerDeps 面差异 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）；本代 pin delta = 新增 devDep @deepseek-ai/dsh-package-manifest（seed 静态 module-manifest 类型面）；deps 面不逐字镜像上游 host/dev 依赖集合",
           "src/boot.ts": "[patch-mod] N-ctx boot kernel（extraRows / __ModuleLoader__ / configureContext / 异步 dispose）；本代 pin：上游把 module system dispose 收进单壳 dispose，chamber 的 module system 是页面级共享（window.__DSH_MODULES__ 缓存、页面 teardown 才拥有生命周期）⇒ 单壳 dispose 不销毁 modules（:177 偏差注释 + boot-nctx-dispose.test.ts 源锁钉住）",
           "src/index.ts": "[patch-mod] 入口差异（module-system 宿主接线）",
-          "src/platform.ts": "[patch-mod] PLATFORM_MODULES/静态表 chamber 接线（C3 偏差：ui-primitives 不 seed）+ 重放上游 STATIC_MODULE_MANIFEST_EXPORT 常量（seed 消费；平台词表不随上游新增）",
-          "src/seed.ts": "[patch-mod] seed 行 chamber 接线（extraRows/__ModuleLoader__；C3 偏差同步）；本代 pin：getStaticModules(): readonly DshClientModuleManifest[] 按上游静态 module-manifest 协议重放，compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
+          "src/platform.ts": "[patch-mod] PLATFORM_MODULES 逐词镜像上游本代 pin 的 11 词（含三个 immediately 客户端包 ui-slots/ui-primitives/ui-dockkit）+ 重放上游 STATIC_MODULE_MANIFEST_EXPORT 常量；平台词表 ≠ seed 表：seed 只注册 8 个 staticLinked 词，三包由组合体 covered factory 应答（C3 偏差已被上游吸收而退役）",
+          "src/seed.ts": "[patch-mod] seed 只注册 8 个 staticLinked 词（satisfies Partial<Record<PlatformModule, …>>，与上游本代 pin 的 seed 面一致；三个 immediately 客户端包不 seed）+ compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
           "tsconfig.json": "[patch-mod] chamber 构面（vendor paths/检查面）"
         },
         "own": {

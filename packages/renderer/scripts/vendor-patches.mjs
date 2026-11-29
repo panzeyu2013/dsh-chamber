@@ -1279,11 +1279,11 @@ export const VENDOR_PATCHES = Object.freeze([
 
   Object.freeze({
     idSuffixes: Object.freeze([
-      'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
-      'packages/client/ui-primitives/src/markdown/MarkdownText.tsx',
+      'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
+      'packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
     ]),
     noRetireForm: 'no stable upstream text shape: the fix is upstream caching its own settled parse (a module cache, a memoized parse layer or a retained-document cache all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
-    vendorFile: 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+    vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
     reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMISSION PENDING (worktree candidate only; must not ride a release build until the same-machine A/B is recorded here). Static symptom: every settled MarkdownText mount re-parses its full source with parseGfmWithMath (micromark + math extensions) even when the identical text was parsed a moment earlier; switching sessions remounts the official scoped-slots generation, so the visible window of a long transcript re-parses the same messages on every switch back. This edit keeps a bounded LRU (128 entries / 1M source chars) of settled parse trees keyed by source text - the parse is pure and the render step only reads the tree, so a remount reuses the tree and skips parse+alloc. Accepted trade-off: up to ~1M chars of retained mdast trees stay in page memory (bounded by count and chars, evicted LRU); rendered elements/KaTeX are still rebuilt per mount (a cross-mount element cache would bake in per-session vocab resolvers and is deliberately not done). A/B protocol (before release): rebuild, probe.js framesOver32 + page CPU while switching to the same long session twice, same machine; record the second-switch delta here. Upstream fix = cache the settled parse itself (retireCheck shape: an upstream parse cache keyed by text).',
     edits: Object.freeze([
       Object.freeze({
@@ -1924,7 +1924,7 @@ export function vendorPatchRegistryProblems(patches = VENDOR_PATCHES) {
  */
 export const RETIRED_PATCHES = Object.freeze([
   Object.freeze({
-    vendorFile: 'dsh-client-ui-primitives/src/TextShimmer.module.css',
+    vendorFile: 'dsh-client-ui-primitives/src/client/TextShimmer.module.css',
     reason: 'upstream moved the running-row sweep into the shared TextShimmer with compositor-only keyframes (transform only) and dropped the ui-chat ReasoningRow.module.css sweep this patch retargeted; ReasoningRow.tsx now renders TextShimmer, so the measured per-frame layout+paint cost is gone upstream.',
     ensure: '@keyframes dsh-row-shimmer-sweep {\n  0% { transform: translateX(-100%); }',
   }),

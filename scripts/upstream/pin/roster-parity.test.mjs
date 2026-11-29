@@ -21,8 +21,6 @@ const COVERED_FILE = join(ROOT, 'packages/renderer/src/chamber-covered.ts')
  */
 const NOT_A_ROSTER_ROW = new Map([
   ['@deepseek-ai/dsh-client-store', 'provider group 的平台 store word（PLATFORM_MODULES 种子），由组合体覆盖，不是 loader 行'],
-  ['@deepseek-ai/dsh-client-ui-primitives', 'C3：不是 loader 行；进 covered 只为组合体应答 extra bundle 的 platform-word require 边'],
-  ['@deepseek-ai/dsh-client-ui-dockkit', 'PLATFORM_MODULES word，组合体的 covered factory 应答；无 dsh.client，永不是宿主图行'],
   ['@deepseek-ai/dsh-client-ui-directory-picker-browse', 'composite pin 住 browse 交互（宿主同 pin），picker-auto 挂载行被覆盖，但 roster 不含它'],
   ['@deepseek-ai/dsh-client-ui-directory-picker-native', '宿主 pin browse ⇒ native face 永不取胜，不是 roster 行'],
 ])

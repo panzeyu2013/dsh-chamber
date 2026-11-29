@@ -21,7 +21,7 @@
  * registered workspace stays that workspace row (no duplicate row, no session
  * move); placement only moves sessions that are host members of that main.
  */
-import { basenameOf } from './session-display.ts'
+import { basenameOf, isHiddenSessionOrigin } from './session-display.ts'
 import type { SessionRow, WorkspaceRow } from './instance-snapshot-rows.ts'
 import type { RepoGitLayout, UnregisteredWorktreeInfo } from './workspace-git-flags.ts'
 import type { ChamberServerWorkspace } from './aggregate-types.ts'
@@ -216,7 +216,7 @@ export function planCheckoutPlacements(input: CheckoutPlacementInput): CheckoutP
     // session registered under another workspace keeps that row.
     for (const sessionId of main.sessionIds) {
       const session = sessionById.get(sessionId)
-      if (session === undefined || session.origin === 'subagent') continue
+      if (session === undefined || isHiddenSessionOrigin(session.origin)) continue
       const effective = session.workingDirectory ?? session.cwd
       if (effective === undefined || effective === '') continue
       const match = longestPrefixMatch(candidates, pathSegments(effective))

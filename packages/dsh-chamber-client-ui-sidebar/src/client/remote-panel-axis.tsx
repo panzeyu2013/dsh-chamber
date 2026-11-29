@@ -7,7 +7,7 @@
  * 默认组合回落一个 chamber 自有的时钟快捷键。本模块只拥有回落表与默认组合投影，点击链与
  * 激活语义在 ServerSectionHeader / index.ts。
  */
-import { IconClockOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconClockOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ReactNode } from 'react'
 import type { PagePanelAxisEntry } from '@dsh-chamber/dsh-chamber-client-core'
 

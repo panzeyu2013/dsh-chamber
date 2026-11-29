@@ -56,7 +56,7 @@ test('menu owner guard fails closed for hidden, pending, or disconnected N-ctx s
 test('the official Menu primitive carries the chamber menu density', () => {
   assert.match(
     button,
-    /import \{\s*IconChevronDownOutlineRegular, Menu, Tooltip, type MenuItem,\s*\} from '@deepseek-ai\/dsh-client-ui-primitives'/u,
+    /import \{\s*IconChevronDownOutlineRegular, Menu, Tooltip, type MenuItem,\s*\} from '@deepseek-ai\/dsh-client-ui-primitives\/client'/u,
   )
   // Upstream's own menu composition (OpenInAppAction.tsx:181-198): fill
   // selection, end alignment, focus transfer + arrow navigation — with the

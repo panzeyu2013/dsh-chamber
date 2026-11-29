@@ -259,6 +259,10 @@ export const KNOWN_SERVICE_PROVIDERS: Readonly<Record<string, string>> = {
   // fileDrag/contextMenus): a probe hit means the composite factory never ran; a host graph without the
   // (now its own) row still activates it.
   'uiSession.sessionStatus': '@deepseek-ai/dsh-client-ui-session-status',
+  // alpha.3: ui-conversation / ui-model-selection / ui-agent-preset / ui-settings-account
+  // inject this root standard prop; the provider is the covered first-screen factory
+  // (mounted service in chamber-entry.ts), so a probe hit means that mount never ran.
+  uiResponsive: '@deepseek-ai/dsh-client-ui-responsive',
 }
 
 /**

@@ -19,6 +19,9 @@ const STUBS = new Map([
   // connection barrel resolves to the real recovery-policy leaf.
   ['@deepseek-ai/cordis', './stubs/cordis.mjs'],
   ['@deepseek-ai/dsh-client-connection/client', './stubs/client-connection.mjs'],
+  // alpha.3: the real typert json-value leaf re-exported above imports the shared
+  // util-values helpers, so the resolver must point at the pinned source (pure module).
+  ['@deepseek-ai/dsh-util-values', '../../../../vendor/harness-packages/@deepseek-ai/dsh-util-values/src/index.ts'],
 ])
 
 export async function resolve(specifier, context, next) {

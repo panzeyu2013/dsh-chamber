@@ -49,7 +49,7 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 }
 
 /** Dock-kit tab id (the repo union declares the module shorthand only). */
-declare module '@deepseek-ai/dsh-client-ui-dockkit' {
+declare module '@deepseek-ai/dsh-client-ui-dockkit/client' {
   export type TabId = string
 }
 
@@ -64,7 +64,7 @@ declare module '@deepseek-ai/dsh-client-store' {
 }
 
 /** `PropsStore` (upstream ui-slots component face: the store seat's useStore/actions). */
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   export type PropsStore<H> = {
     useStore: <S>(selector: (state: any) => S, equal?: (a: S, b: S) => boolean) => S
     actions: any
@@ -72,7 +72,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 /** Icons/artwork the upstream Browser view imports (the repo union predates them). */
-declare module '@deepseek-ai/dsh-client-ui-primitives' {
+declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const IconGlobeOutlineRegular: (props?: any) => any
   export const IconChevronLeftOutlineRegular: (props?: any) => any
   export const IconRightUpOutlineRegular: (props?: any) => any

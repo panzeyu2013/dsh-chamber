@@ -140,7 +140,7 @@ export const VENDOR_PATCH_MARKERS = [
     present: /__dshChamberConversationViewsMemo\s*=\s*1/,
   },
   {
-    vendorFile: 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+    vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
     what: 'settled Markdown parse trees are cached in a bounded LRU',
     // Patched: the module-scope marker assignment is the only place this property name exists.
     present: /__dshChamberSettledParseCache\s*=\s*128/,

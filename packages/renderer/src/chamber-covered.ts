@@ -38,7 +38,6 @@ export const SEED_PLATFORM_IDS: readonly string[] = [
   'zod',
   '@tanstack/react-virtual',
   '@deepseek-ai/dsh-client-store',
-  '@deepseek-ai/dsh-client-ui-slots',
 ]
 
 export const CHAMBER_COVERED_IDS: readonly string[] = [
@@ -62,15 +61,17 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   // api controllers (ctx.sessions / ctx.workspaces), and the three conversation
   // families the web roster carries.
   '@deepseek-ai/dsh-client-store',
-  // C3: ui-primitives is NOT a loader row — it joins the covered + factory set so
-  // the composite answers the platform-word require edges of extra bundles after
-  // the seed dropped the word. An id absent from a host graph is never filtered,
-  // and the union-table lockstep demands it (factory id ∈ covered).
+  // alpha.3: ui-slots / ui-primitives / ui-dockkit are `immediately` dynamic client
+  // packages (each carries `dsh.client`). The composite answers all three client faces
+  // through covered factories, so the host rows are deduped here; nothing is seeded.
+  '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-primitives',
-  // ui-dockkit is a PLATFORM_MODULES word answered by the composite's covered
-  // factory (the seed deliberately omits it). It has no `dsh.client`, so it is
-  // never a host-graph row; listing it keeps the factory-id lockstep assert.
   '@deepseek-ai/dsh-client-ui-dockkit',
+  // alpha.3: ui-responsive provides `uiResponsive` (root standard props useMediaQuery /
+  // useMobile). ui-conversation / ui-model-selection / ui-agent-preset / ui-settings-account
+  // hard-inject it, so it must be a first-screen covered factory: on a host graph without
+  // that row (alpha.2 remote instances) those families would otherwise stay PENDING.
+  '@deepseek-ai/dsh-client-ui-responsive',
   '@deepseek-ai/dsh-api-session-controller',
   '@deepseek-ai/dsh-api-workspace-controller',
   '@deepseek-ai/dsh-client-locale',
@@ -240,9 +241,12 @@ export const CHAMBER_COVERED_FACTORY_IDS: readonly string[] = [
   // the seed registers it before any bundle executes and a second registration is
   // boot-fatal. C3: ui-primitives joins here — a platform word the seed dropped
   // (factory only).
+  '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-primitives',
   // the docking-kit word answered by the composite factory.
   '@deepseek-ai/dsh-client-ui-dockkit',
+  // service provider `uiResponsive` (mounted in chamber-entry.ts, not only a factory).
+  '@deepseek-ai/dsh-client-ui-responsive',
   '@deepseek-ai/dsh-api-session-controller',
   '@deepseek-ai/dsh-api-workspace-controller',
   '@deepseek-ai/dsh-client-locale',

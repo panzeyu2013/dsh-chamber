@@ -15,7 +15,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { clearHostPathScope, publishHostPathScope } from '../host-path-scope.ts'
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { createListenerSet, dismissVisibleRowCard } from '@dsh-chamber/dsh-chamber-client-core'
 import {
   bootInstanceShell, INSTANCE_TAIL_WAIT_CAP_MS, shellStateIdle,

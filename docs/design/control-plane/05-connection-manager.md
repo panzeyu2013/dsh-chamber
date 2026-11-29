@@ -30,7 +30,7 @@ Swift 窗口（WKWebView，单 frame，载控制面 origin）→ dsh 官方前�
 - **`+` = 复用优先**：复用 workspace 中既有的空白成员（与上游 `connectWorkspace` 同谓词：存在可复用空白行即不新建），并按 workspace 维护在飞 promise 以防双击重复新建。
 - **当前来源的当前会话行高亮**（含所在 workspace 组着色）：当前会话 id 经运行时事实通道（`server.runtime?.current`，06 §4）——每个来源自己的 ctx 上报自身 `sessions.list` 快照投影，任意来源均可达，组件不订阅任何 store。
 - workspace 组可**折叠**（组头 chevron + 会话数徽标）：折叠态持久化于 localStorage 视图偏好（`dsh-chamber.sidebar.v1`，06 §3——共享实时存储，跨 ctx 实时联动）。
-- 不属任何 workspace 的游离会话落在来源末位合成的"未分组"桶（仅会话行，无 workspace 操作）；subagent 来源的子会话不进入导航列表；blank 会话按官方 `(!blank || current)` 规则——**活动来源的当前空白"新会话"行进入导航列表**（以 New Session 标签呈现；仅活动来源投影，与其他来源当前会话视觉的 06 §4.3 全局单选门控一致），其余空白行不入列表。
+- 不属任何 workspace 的游离会话落在来源末位合成的"未分组"桶（仅会话行，无 workspace 操作）；subagent 来源的子会话与 side 分叉会话都不进入导航列表（上游 ui-workspace `tree.ts` 同规：`origin` 为 `subagent`/`side` 的行不渲染）；blank 会话按官方 `(!blank || current)` 规则——**活动来源的当前空白"新会话"行进入导航列表**（以 New Session 标签呈现；仅活动来源投影，与其他来源当前会话视觉的 06 §4.3 全局单选门控一致），其余空白行不入列表。
 - 已连接来源的聚合拉取失败时以错误行呈现（不冒充"无工作区"）；全部来源断开时显示空态提示。
 - **顶带（`--dsh-frame-top-clearance` / 76px 拖拽带 / `data-animating`）不采用**：上游这套规则服务的是「渲染在 `#root` 之外的系统级浮层 / 透明窗菜单」——给它们留出可拖拽带并驱动进出动画。chamber 三处自有浮层都在 `#root` 内，窗口拖拽由原生壳自己的拖拽矩形与 `installWindowDragRecall`（boot 内核首挂时安装）负责，移植顶带只会与壳的拖拽处理叠出一层没有消费面的留白；`leading` 侧的 `--dsh-frame-leading-clearance` 仍照上游计价（上条，occupancy 是真实消费面）。**不含侧栏自己的顶部带**（ui-sidebar 的 `.topStrip`，52px、负 margin 抵消 root 内距、开关停在带内）：它是侧栏列内的排布，消费面就是红绿灯让位与开关本身（与 `shell.leading` 座同高，收展不跳位）；该带在 macOS 隐藏标题栏下必需：缺失时字标会贴在红绿灯下沿。该带与 logo 行同时按上游打 `data-window-drag`（窗口 chrome 行标记，必带清单见 ui-theme 的 `CHROME_ROWS`）：Swift 壳据此把它们当窗口拖动面（design 25 §5.5）；Electron 腿的 `base.css` app-region 规则读同一批标记；窗口侧的红绿灯行（首灯中心 23,25）、材质与全屏标记见 design 25 §5.6。
 - 保留官方侧边栏的：logo 行、New Session（作用于当前活动来源）、折叠（wide/rail）状态机、foot（footer.action + settings 孔位）。官方在 darwin 折叠态用窗口 chrome 的 `shell.leading` 单席（官方 `ui-sidebar` 的 `HeaderLeadingControls`）承载展开/新建；chamber fork 以同形 occupancy 复用该席（`SidebarLeadingControls.tsx`，28px / `--dsw-radius-sm`，与 AppFrame 的 `--dsh-frame-leading-clearance` 计价锁步）。foot 的座位契约：`sidebar.footer.action` 是 **list 座**（`contract/slots.ts`），多个注册项共用同一行 ⇒ 该行由 chamber 补 4px 间距（官方块无 gap，两个 occupant 会零间距相接；该 4px 是侧栏/本表的图标簇节奏）；纵向（footer.action 行 ↔ settings 座）仍按官方契约由 occupant 自己的 margin 承担（settings 触发器 `margin: 4px -2px` / rail `8px 0 10px` 即既有先例）。
@@ -371,6 +371,8 @@ chamberBridge = {
 - 实例默认仍自动连接（远程 = 宿主对账 startup/added/wake，仅本会话手动断开的行被意图抑制；本地 = 自动启动）；本页的「连接/断开」是显式意图入口（与覆盖层「连接」同一 `desktop_ssh_*` 通道），另提供诊断入口。
 
 **Rejected alternatives（更新指示器）**：① import 官方 `DesktopUpdateIndicator`——跨插件边界，且它绑定官方账户侧栏与 `connectionIndicator` 事实，chamber 设置壳没有这两个前提；② 恢复折叠钮徽标（`sidebar.toggle.badge`）——该呈现差异已裁决不做（design 15 §D1），折叠态也不承载更新动作；③ 消费 `dshDesktop.updates.open`——chamber 自有入口直接打开设置更新组（`openSection(GENERAL_SECTION_ID)`），该通道的语义错配登记 = design 25 §9.2 P18，指示器不把它变成新消费者。
+
+**官方 opt-in bundle 的登记与开启**：官方 `dsh.bundle` 全集（vendor 包树里声明 `dsh.bundle` 的包，含 profile 模板 / OPTIONAL / ON_DEMAND / CONNECTOR 中已安装者；RETIRED 名单只用于「上游未开放」判据，不是包）由 `scripts/upstream/registry/opt-in-bundles.json` 逐条登记、`verify-opt-in-bundles` 判定；chamber **不预置任何 opt-in bundle**（本地托管实例的 profile 只读，启用写面属于 dsh 自己的插件页），用户自行在插件页/connector catalog 开启。可见性由该宿主自己的安装决定：本地/网关读本地闭包，SSH 远端读远端安装（chamber 只分发 4 个宿主包，不介入远端 bundle 面）。设置页的 `settings.general.group*` 分组由选中源自己的 `settings.section` 视图渲染（chamber 设置壳只按源 ledger 投影导航与 content），不需要额外接线。
 
 ## 6. 源码复用与构建链
 

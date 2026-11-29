@@ -15,7 +15,7 @@ import clsx from 'clsx'
 import {
   BrandWordmark, FishLogo, IconNewChatOutlineMedium, IconNewChatOutlineRegular, IconPanelLeftOutlineRegular,
   ShortcutKeys, Tooltip, focusWithoutRing, isBehindModal, isDarwinDesktop, useModalLayer,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ShortcutsHook, SidebarRootComponentProps, SidebarWorkspaceGitContext } from './contract/slots.ts'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { getInstanceClient, searchSessions } from '@dsh-chamber/dsh-chamber-client-core/instance-api'

@@ -1,14 +1,15 @@
 /**
  * Shared browser platform modules: seeding, bundling externals and Vite aliases consume this list so identities cannot drift.
  *
- * INVARIANT: a platform word must NEVER be a package the host boot graph can emit as a
- * client-plugin row — the module system resolves the seed table BEFORE registered
- * factories, so an id that is both materializes the static namespace (no `apply`) and
- * fails the boot with "invalid plugin". ui-attachment / web-react / schema-form are
- * excluded for that reason; client-store stays a shell-shared singleton like cordis.
- * ui-primitives and ui-dockkit are answered by the composite's covered factory instead
- * of this seed; every other word stays seed-answered, and an upstream PLATFORM_MODULES
- * change must be mirrored here and in seed.ts.
+ * Mirrors upstream `packages/client/web/src/platform.ts` word for word (alpha.3 list:
+ * the third-party identities + cordis + the `staticLinked` client-store + the three
+ * `immediately` client packages ui-slots/ui-primitives/ui-dockkit). The list is the
+ * ORACLE of "module identities every dynamic bundle requires", not the seed table:
+ * `seed.ts` seeds only the other eight words of this list (`Partial<Record<...>>`), and the
+ * three immediately packages are answered by the composite's covered factories. Seeding
+ * a package the host graph can emit as a client-plugin row is boot-fatal (the seed table
+ * resolves first and materializes a namespace with no `apply`), so the seed list is a
+ * strict subset of this one — the test locks both sides.
  */
 
 /**
@@ -26,7 +27,18 @@ export const PLATFORM_MODULES = [
   'zod', '@tanstack/react-virtual',
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-dockkit',
 ] as const
 
 /** One platform module specifier (a seed-table key). */
 export type PlatformModule = (typeof PLATFORM_MODULES)[number]
+
+/**
+ * Client externals the preload injects ahead of the module table (upstream shape,
+ * `packages/client/web/src/platform.ts`). Empty today — the Swift sidecar preloads
+ * nothing — but the symbol exists so a future upstream fill is adopted deliberately
+ * instead of silently skipped.
+ */
+export const PRELOADED_CLIENT_EXTERNALS = [
+] as const

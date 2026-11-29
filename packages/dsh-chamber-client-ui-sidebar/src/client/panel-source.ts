@@ -8,7 +8,7 @@
  * goes through `ctx.layout.selectPanel` directly; a missing method is a
  * misconfiguration that must fail loud instead of silently dropping the click.
  */
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 // 复用 dsh store 引擎的 createSnapshotStore（上游 ui-sidebar 同款构造，由
 // 复合 bundle 编译进本包）。

@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BootLoadError, collectExtraRows, failedIdsFromThrown, fetchHostGraph, findUnsatisfiableExternalDependencies, normalizeBundleUrl, toExtraRows, versionConflictMessage, type ExtraModuleRow, type HostGraphRow } from '../../src/host-graph.ts'
+import { BootLoadError, collectExtraRows, failedIdsFromThrown, fetchHostGraph, findUnsatisfiableExternalDependencies, normalizeBundleUrl, parseGraphRows, toExtraRows, versionConflictMessage, type ExtraModuleRow, type HostGraphRow } from '../../src/host-graph.ts'
 import {
   BundleLoadTimeoutError, clientPluginRowOwner, dedupeCoveredRows, loadClientPluginRows,
 } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
@@ -245,7 +245,7 @@ const graphResponse = (body: unknown): Response => new Response(JSON.stringify(b
 /** A merged kernel row for `id` under basePath (combo-form url, rev abc123). */
 const extra = (id: string, basePath = '/api/i/local', over: Partial<ExtraModuleRow> = {}): ExtraModuleRow => {
   const url = `${basePath}/plugins/??${id}&rev=abc123`
-  return { id, url, initialUrl: url, rev: 'abc123', inject: [], external: [], ...over }
+  return { id, url, initialUrl: url, rev: 'abc123', isolation: { script: false, style: false }, inject: [], external: [], ...over }
 }
 
 test('fetchHostGraph: success resolves the entries, carrying optional fields', async (t) => {
@@ -610,7 +610,7 @@ test('findUnsatisfiableExternalDependencies: names covered requires no registrat
   assert.ok(SEED_PLATFORM_IDS.includes(seedWord), 'the fixture seed word is a seed platform word')
   const rows: ExtraModuleRow[] = [
     {
-      id: 'a', url: '/plugins/a', initialUrl: '/plugins/a', rev: 'r', inject: [],
+      id: 'a', url: '/plugins/a', initialUrl: '/plugins/a', rev: 'r', isolation: { script: false, style: false }, inject: [],
       // The `/client` subpath form (upstream stripClientSuffix) and the bare id are
       // the SAME dependency: reported once, stripped. A first-screen factory, a covered
       // seed word (answered by the page seed) and a kernel-adopted id are satisfied; the
@@ -621,10 +621,10 @@ test('findUnsatisfiableExternalDependencies: names covered requires no registrat
       ],
     },
     {
-      id: 'b', url: '/plugins/b', initialUrl: '/plugins/b', rev: 'r', inject: [],
+      id: 'b', url: '/plugins/b', initialUrl: '/plugins/b', rev: 'r', isolation: { script: false, style: false }, inject: [],
       external: [otherDeferredId, MODULES_ID],
     },
-    { id: 'c', url: '/plugins/c', initialUrl: '/plugins/c', rev: 'r', inject: [], external: [] },
+    { id: 'c', url: '/plugins/c', initialUrl: '/plugins/c', rev: 'r', isolation: { script: false, style: false }, inject: [], external: [] },
   ]
   assert.deepEqual(findUnsatisfiableExternalDependencies(rows), [
     { rowId: 'a', dependencies: [deferredId, skipId] },
@@ -669,7 +669,24 @@ test('no platform seed word is a composite factory (a second registration is boo
   const block = platform.slice(platform.indexOf('PLATFORM_MODULES = ['))
   const words = [...block.slice(0, block.indexOf('] as const')).matchAll(/'([^']+)'/g)].map(match => match[1]!)
   assert.ok(words.length > 0, 'platform seed words extracted from the pinned source')
-  assert.deepEqual([...SEED_PLATFORM_IDS].sort(), [...words].sort(), 'SEED_PLATFORM_IDS mirrors PLATFORM_MODULES')
+  // alpha.3: the platform list and the seed table are DIFFERENT sets. The seed answers the
+  // eight staticLinked words; ui-slots / ui-primitives / ui-dockkit stay platform words
+  // (every dynamic bundle may require them without declaring them) but are `immediately`
+  // client packages answered by composite factories, so seeding one is boot-fatal.
+  const NOT_SEEDED = [
+    '@deepseek-ai/dsh-client-ui-slots',
+    '@deepseek-ai/dsh-client-ui-primitives',
+    '@deepseek-ai/dsh-client-ui-dockkit',
+  ]
+  assert.deepEqual(
+    [...SEED_PLATFORM_IDS].sort(),
+    words.filter(word => !NOT_SEEDED.includes(word)).sort(),
+    'SEED_PLATFORM_IDS is the seeded subset of PLATFORM_MODULES',
+  )
+  assert.equal(words.length, SEED_PLATFORM_IDS.length + NOT_SEEDED.length, 'PLATFORM_MODULES keeps every upstream word')
+  for (const word of NOT_SEEDED) {
+    assert.ok(CHAMBER_COVERED_FACTORY_IDS.includes(word), word + ' must be answered by a covered factory')
+  }
   // The composite's own bundle must not re-register a seed word: the factories table is
   // read as source text because importing chamber-entry pulls the whole React plugin graph.
   const entry = readFileSync(join(root, 'packages/renderer/src/chamber-entry.ts'), 'utf8')
@@ -677,7 +694,7 @@ test('no platform seed word is a composite factory (a second registration is boo
   assert.doesNotMatch(entry, /\['@deepseek-ai\/dsh-client-store',/, 'the store word must never be a COVERED_FACTORIES row')
   const factories = new Set(CHAMBER_COVERED_FACTORY_IDS)
   assert.deepEqual(
-    words.filter(word => factories.has(word)),
+    SEED_PLATFORM_IDS.filter(word => factories.has(word)),
     [],
     'a seed word must never also be a composite factory: the seed registers it first and the second registration is boot-fatal',
   )
@@ -1738,6 +1755,21 @@ test('collectExtraRows: an awaitBeforeLoad rejection fails the boot loud without
   assert.equal(loaded, false)
 })
 
+test('alpha.3 isolation: the wire mode decodes at the row→module boundary and unknown modes are refused', () => {
+  // Present-but-unknown mode: a wrong graph is a boot hazard (same policy as inject/external).
+  assert.throws(() => parseGraphRows([{ id: 'a', url: '/plugins/a', rev: 'r', isolation: 'realm' }]), /isolation must name a Client isolation mode/)
+  // null mirrors upstream's decoder (absent), not a violation.
+  const nullRow = parseGraphRows([{ id: 'b', url: '/plugins/b', rev: 'r', isolation: null }])
+  assert.equal('isolation' in nullRow[0], false)
+  // The mode travels unchanged on the wire row, and decodes to flags only when handed to the kernel.
+  const rows = parseGraphRows([{ id: 'c', url: '/plugins/c', rev: 'r', isolation: 'script' }])
+  assert.equal(rows[0].isolation, 'script')
+  const [extra] = toExtraRows(rows, '/api/i/local')
+  assert.deepEqual(extra.isolation, { script: true, style: false })
+  const [plain] = toExtraRows(parseGraphRows([{ id: 'd', url: '/plugins/d', rev: 'r' }]), '/api/i/local')
+  assert.deepEqual(plain.isolation, { script: false, style: false })
+})
+
 test('A4: the wire helpers are upstream\'s own and the parse stays entries-only', async (t) => {
   const source = normalize(stripComments(
     readFileSync(new URL('../../src/host-graph.ts', import.meta.url), 'utf8')))
@@ -1747,7 +1779,7 @@ test('A4: the wire helpers are upstream\'s own and the parse stays entries-only'
   // very file must resolve the real module without a bundler or ambient table.
   assert.match(
     source,
-    /import \{ optionalStringArray, stripClientSuffix \} from '\.\.\/\.\.\/\.\.\/vendor\/harness-packages\/@deepseek-ai\/dsh-client-modules\/src\/client\/manifest\.ts'/,
+    /import \{ isClientIsolation, optionalStringArray, parseClientIsolation, stripClientSuffix \} from '\.\.\/\.\.\/\.\.\/vendor\/harness-packages\/@deepseek-ai\/dsh-client-modules\/src\/client\/manifest\.ts'/,
     'the row validators must come from upstream, not from a local copy')
   assert.match(source, /optionalStringArray\(subject, 'inject', row\.inject\)/)
   assert.match(source, /optionalStringArray\(subject, 'external', row\.external\)/)

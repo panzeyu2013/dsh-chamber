@@ -1,6 +1,6 @@
 {
   "name": "dsh-chamber",
-  "version": "0.4.6-beta.2",
+  "version": "0.4.6-beta.3",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.28.5",
@@ -37,6 +37,7 @@
     "cli": "node packages/cli/src/index.ts",
     "smoke": "node packages/control-plane/test/smoke.test.ts",
     "verify:i18n": "node scripts/gates/checks/verify-i18n.mjs",
+    "verify:opt-in-bundles": "node scripts/upstream/verify/verify-opt-in-bundles.mjs",
     "verify:import-cycles": "node scripts/gates/checks/verify-import-cycles.mjs",
     "verify:file-budgets": "node scripts/gates/checks/verify-file-budgets.mjs",
     "verify:styles": "node scripts/gates/checks/verify-style-tokens.mjs",

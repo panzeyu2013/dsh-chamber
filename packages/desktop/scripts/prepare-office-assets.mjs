@@ -2,7 +2,7 @@
 /**
  * prepare-office-assets.mjs —— 上游 Office 技能资产的落位 / 校验（只读源 → 构建产物目录）。
  *
- * 上游口径（alpha.2）：`@deepseek-ai/dsh-skill-office` 只随包发布 1 个技能资产
+ * 上游口径（当前 pin）：`@deepseek-ai/dsh-skill-office` 只随包发布 1 个技能资产
  * （`office/SKILL.md`；alpha.1 起把 office-docx/office-pptx/office-xlsx 三技能折进
  * `office`，上游 SKILL_NAMES 收窄为 ['office']）；上游
  * primary-runtime prepare 不产出 `office-skills/` sibling（桌面由

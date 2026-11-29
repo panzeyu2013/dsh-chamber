@@ -20,11 +20,19 @@ import { PLATFORM_MODULES } from '../src/platform.ts'
 /** The require a module factory receives; the seed's factories bundle their namespace. */
 const refusingRequire = (() => { throw new Error('the seed namespace must be fully bundled') }) as never
 
-test('the static table is an array of manifests, one per platform word, in platform order', () => {
+test('the static table is an array of manifests, one per SEEDED platform word, in platform order', () => {
   const modules = getStaticModules()
   assert.ok(Array.isArray(modules), 'alpha.1 staticModules is a manifest ARRAY, not a specifier record')
-  assert.deepEqual(modules.map(module => module.id), [...PLATFORM_MODULES],
-    'one manifest per platform word, in PLATFORM_MODULES order')
+  // alpha.3: only the staticLinked words are seeded; the `immediately` client packages
+  // (ui-slots / ui-primitives / ui-dockkit) stay platform words but are answered by the
+  // composite factories, so they must not appear in the seed table.
+  const NOT_SEEDED = [
+    '@deepseek-ai/dsh-client-ui-slots',
+    '@deepseek-ai/dsh-client-ui-primitives',
+    '@deepseek-ai/dsh-client-ui-dockkit',
+  ]
+  assert.deepEqual(modules.map(module => module.id), PLATFORM_MODULES.filter(word => !NOT_SEEDED.includes(word)),
+    'one manifest per SEEDED platform word, in PLATFORM_MODULES order')
   for (const module of modules) {
     assert.equal(typeof module.id, 'string')
     assert.equal(typeof module.factory, 'function', module.id + ' must carry a JS factory')
@@ -57,7 +65,7 @@ test('compiledModule wraps a source-state library instead of throwing (chamber C
   // The fixture modules carry no __$dsh_client_module_manifest, exactly like the
   // pinned vendor sources; the local wrapper is the source-state answer.
   const modules = getStaticModules()
-  for (const id of ['@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots']) {
+  for (const id of ['@deepseek-ai/dsh-client-store']) {
     const module = modules.find(candidate => candidate.id === id)
     assert.ok(module !== undefined, id + ' must still be seeded')
     assert.equal(typeof module.factory(refusingRequire), 'object')

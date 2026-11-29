@@ -17,7 +17,7 @@ import { Component, useMemo, useSyncExternalStore, type FC, type ReactNode } fro
 import { observableHook } from '@deepseek-ai/dsh-client-ui-renderer/src/client/bindings.tsx'
 import type {
   HostObservable, LocaleFace, RenderOpts, StoredEntry, StoreInstanceLike, Translate,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { dispatchKeyedCell, dispatchListCells } from './cell-dispatch.ts'
 import type { SettingsSourceSlots } from './settings-source-face.ts'
 

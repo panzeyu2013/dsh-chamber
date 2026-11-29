@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import type { SlotMap } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SlotMap } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
 const source = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')

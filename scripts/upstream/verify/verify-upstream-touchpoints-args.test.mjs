@@ -500,13 +500,15 @@ const VENDOR_SPECIFIER = '../../../vendor/harness-packages/@deepseek-ai/dsh-clie
 const VENDOR_ENTRY = {
   consumer: VENDOR_CONSUMER,
   vendorFile: VENDOR_FILE,
-  symbols: ['optionalStringArray', 'stripClientSuffix'],
+  symbols: ['isClientIsolation', 'optionalStringArray', 'parseClientIsolation', 'stripClientSuffix'],
 }
 const VENDOR_TEXT = [
   'export function optionalStringArray(subject: string, field: string, value: unknown): string[] | undefined {',
   '  return undefined',
   '}',
   'export function stripClientSuffix(spec: string): string { return spec }',
+  'export function isClientIsolation(value: unknown): boolean { return false }',
+  'export function parseClientIsolation(subject: string, field: string, value: unknown): { script: boolean; style: boolean } { return { script: false, style: false } }',
   '',
 ].join('\n')
 const vendorImport = (overrides = {}) => ({
@@ -597,7 +599,7 @@ test('C16 wiring: the real host-graph vendor import is exactly the registered pa
   const imports = relativeVendorImports(VENDOR_CONSUMER, consumer)
   assert.equal(imports.length, 1, 'host-graph.ts must carry exactly one vendor-relative import')
   assert.equal(imports[0].vendorFile, VENDOR_FILE)
-  assert.deepEqual(imports[0].symbols, ['optionalStringArray', 'stripClientSuffix'])
+  assert.deepEqual(imports[0].symbols, ['isClientIsolation', 'optionalStringArray', 'parseClientIsolation', 'stripClientSuffix'])
   const verdict = c16(imports, registry.vendorSourceConsumers)
   assert.equal(verdict.ok, true, verdict.failures.join('\n'))
 })

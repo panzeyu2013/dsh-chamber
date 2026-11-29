@@ -22,7 +22,7 @@ import { createPluginActionTracker } from './plugin-action-tracker.ts'
 import { createOpenRetryScheduler, createPluginNavigation, type PluginNavigationTarget } from './plugin-navigation.ts'
 import { sectionLocales, type PluginManagerSectionLocaleKey } from './section-locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     'settings.pluginManagerSection': PluginManagerSectionLocaleKey
     pluginManager: PluginManagerLocaleKey

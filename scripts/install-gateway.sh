@@ -72,7 +72,7 @@ umask 077
 # DSH_CHAMBER_DSH_VERSION 是「内建/回退锚」默认版本（design 18 §9）：运行期
 # 可经 /chamber/runtime 切换，此常量仅决定本脚本安装的锚版本。
 # ---------------------------------------------------------------------------
-DSH_CHAMBER_DSH_VERSION="${DSH_CHAMBER_DSH_VERSION:-0.2.3-alpha.2}"
+DSH_CHAMBER_DSH_VERSION="${DSH_CHAMBER_DSH_VERSION:-0.2.3-alpha.3}"
 # node 下限 = pin 住的 dsh 运行期 package 的 engines（design 17 §15 / design 18 §9），
 # 不是本脚本/CI 的工具链版本。本常量必须与 pin 同批移动；verify-pin-alignment 校验它与
 # 上游 pin 树 engines 一致。install 与 update 共用同一判定（含 major/minor/patch，

@@ -261,7 +261,11 @@ final class CrossLanguageLockstepTests: XCTestCase {
                        "不得只按 data-platform 门控（无材质的 darwin 窗口形态会误伤）")
         let sidebar = try source("packages/dsh-chamber-client-ui-sidebar/src/client/SidebarRoot.module.css")
         for selector in [".root", ".brand", ".newSession"] {
-            XCTAssertTrue(sidebar.contains("[data-platform='darwin'][data-window-vibrancy]) \(selector) {"),
+            // alpha.3 drops the darwin fill in fullscreen, so the .newSession fills carry
+            // `:not([data-fullscreen])`; the vibrancy marker literal is the contract either way.
+            let marked = "[data-platform='darwin'][data-window-vibrancy]) \(selector) {"
+            let markedNoFullscreen = "[data-platform='darwin'][data-window-vibrancy]:not([data-fullscreen])) \(selector) {"
+            XCTAssertTrue(sidebar.contains(marked) || sidebar.contains(markedNoFullscreen),
                           "侧栏 \(selector) 的 darwin 规则必须挂 vibrancy 标记")
         }
         XCTAssertFalse(sidebar.contains(":global([data-platform='darwin']) .root"),

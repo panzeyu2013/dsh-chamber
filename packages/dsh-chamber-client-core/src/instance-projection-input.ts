@@ -32,7 +32,7 @@ export interface ProjectionSessionBaseline {
     displayTitle?: string
     cwd?: string
     parentId?: string
-    origin?: 'subagent'
+    origin?: 'subagent' | 'side'
     running?: boolean
     blank?: boolean
     updatedAt?: number

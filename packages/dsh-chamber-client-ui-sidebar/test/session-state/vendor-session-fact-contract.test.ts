@@ -409,7 +409,7 @@ vendorTest('上游：pin/unpin 的形态、座席顺序、文案与线协议（�
   const ambientSnapshot = /export interface WorkspaceSnapshot \{([\s\S]*?)\n  \}/u.exec(ambient)?.[1] ?? ''
   assert.ok(ambientSnapshot.includes('pinnedSessionIds: readonly string[]'),
     '环境面的 WorkspaceSnapshot 必须仍镜像 vendor 的 pinnedSessionIds（typecheck 不会替它报警）')
-  const icons = readVendor('dsh-client-ui-primitives/src/icons/index.tsx')
+  const icons = readVendor('dsh-client-ui-primitives/src/client/icons/index.tsx')
   // folder 族两枚是 workspace 组头的折叠状态对（ServerSection / ArchiveManagerDialog
   // 都 import）：展开=OpenOutline、折叠=Close。ambient 面手写，上游改名只在运行时炸。
   for (const icon of ['IconPinOutlineRegular', 'IconPinFillRegular', 'IconFolderOpenOutlineRegular', 'IconFolderCloseRegular'])

@@ -8,7 +8,7 @@
  * "completed" while another suppresses it (R2-K/INV7).
  */
 import { useMemo, type ReactNode } from 'react'
-import { IconChecklistOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChecklistOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { runningRingVisible } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { sessionRowState, type SessionRowStateResult } from '@dsh-chamber/dsh-chamber-client-core/session-row-state'

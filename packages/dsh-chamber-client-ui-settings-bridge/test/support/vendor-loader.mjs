@@ -32,5 +32,7 @@ import { createVendorResolve } from '../../../../scripts/dev/test-support/vendor
 
 /** Vendor specifier → vendor source entry, exactly as vite resolves it. */
 export const resolve = createVendorResolve(new Map([
-  ['@deepseek-ai/dsh-client-ui-slots', '../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-slots/src/index.ts'],
+  // The vendor package root is an empty-eval shim and the client face lives under src/client/;
+  // the consumer imports the /client subpath (section-rows.ts), so the loader maps THAT face.
+  ['@deepseek-ai/dsh-client-ui-slots/client', '../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'],
 ]), import.meta.url)

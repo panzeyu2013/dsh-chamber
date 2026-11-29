@@ -201,6 +201,8 @@ applied → 下一周期 checking；rollback/failed → 终态（回滚后可再
 - **Swift 装配/发布腿**：`build-sidecar` 拷 primary-runtime 与 office-skills 到 sidecar 同级；`--require-python` 走 `--verify`，`--require-node`/`--require-pnpm` 只核对 payload 内对应文件；`build-swift-app` 断 payload Node 存在/可执行、唯一 `office/SKILL.md` 齐全、Node 与 .app 架构有交集（`lipo`）、嵌套 Mach-O 用 Node entitlements、LibreOffice helper 按 `prebuilds.json engine.executable` 形状匹配并核 `allow-jit`；发布腿顺序 = prepare-python-payload → prepare-office-assets → build:sidecar（`--require-*`）→ build:swift-app → 再 `--verify`。
 - **拒绝方案**：① 两 flavor 共用 full payload；② `--with-pnpm` 不隐含 node（上游 `parsePrimaryRuntime` 要求 pnpm 必须有 node）；③ pnpm 另下 tarball（第二版本源与校验轴）；④ 运行时解压到 app 内（不可写、破坏签名）；⑤ 远程也 provisioning（远程不随包）。
 
+**LibreOffice 引擎包名随 Kit 代次移动**：Kit 新代（本代 pin 起）移除 wasm 引擎，Linux 目标使用 `libreoffice-kit-linux-<arch>-glibc`，darwin/win32 仍是 `libreoffice-kit-<platform>`；`build-sidecar` 的引擎断言按此映射校验（缺引擎 fail-closed，运行期不静默降级）。
+
 ## 5. 数据流与 UX
 
 状态/动作/文案与失败分支见 §3.3、§3.6、§3.7；安装与探测流程见 §3.1/§3.4，本文不重复流程图。

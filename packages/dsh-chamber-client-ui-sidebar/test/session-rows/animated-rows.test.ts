@@ -27,7 +27,7 @@ const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const VENDOR_ROOT = fileURLToPath(new URL('../../../../vendor/harness-packages/@deepseek-ai/', import.meta.url))
 // pin 0.2.2-alpha.2: upstream hosts the animator in ui-primitives now (it moved out of
 // ui-workspace/src/client/rows/), so the byte lock reads that copy.
-const VENDOR_DIR = VENDOR_ROOT + 'dsh-client-ui-primitives/src/'
+const VENDOR_DIR = VENDOR_ROOT + 'dsh-client-ui-primitives/src/client/'
 const VENDOR_TSX = VENDOR_DIR + 'AnimatedRows.tsx'
 const VENDOR_CSS = VENDOR_DIR + 'AnimatedRows.module.css'
 const MISSING = !existsSync(VENDOR_TSX)

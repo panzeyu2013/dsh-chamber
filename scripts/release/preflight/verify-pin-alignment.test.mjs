@@ -15,7 +15,7 @@ const SCRIPT = path.join(here, './verify-pin-alignment.mjs')
 const PIN = 'a'.repeat(40)
 const DSH = '7.7.7'
 const PNPM = '9.9.9'
-const KIT = '0.1.5'
+const KIT = '0.2.4'
 // The fixture's payload node（1.2.3）must satisfy the node engines single source; the
 // production range shape is ^x.y.z || >=a.b.c（see package.json / install-gateway.sh）。
 const ENGINES = '^1.2.3 || >=3.0.0'
@@ -46,7 +46,8 @@ const kitLines = [
   "'@deepseek-ai/libreoffice-kit@" + KIT + "':",
   "'@deepseek-ai/libreoffice-kit-darwin-arm64@" + KIT + "':",
   "'@deepseek-ai/libreoffice-kit-darwin-x64@" + KIT + "':",
-  "'@deepseek-ai/libreoffice-kit-wasm@" + KIT + "':",
+  "'@deepseek-ai/libreoffice-kit-linux-arm64-glibc@" + KIT + "':",
+  "'@deepseek-ai/libreoffice-kit-linux-x64-glibc@" + KIT + "':",
   "'@deepseek-ai/libreoffice-kit-win32-arm64@" + KIT + "':",
   "'@deepseek-ai/libreoffice-kit-win32-x64@" + KIT + "':",
 ].join('\n')
@@ -110,6 +111,18 @@ test('verify-pin-alignment：node engines 单源漂移（根 package.json）→ 
     const result = run(root)
     assert.equal(result.status, 1)
     assert.match(result.stderr, /node engines（根 package\.json）/u)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verify-pin-alignment：LibreOffice 引擎包版本漂移 → exit 1', () => {
+  const root = fixture()
+  try {
+    write(root, 'vendor/harness-checkout/pnpm-lock.yaml', kitLines.replaceAll(KIT, '9.9.9') + '\n')
+    const result = run(root)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /LibreOffice kit 引擎包版本集/u)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

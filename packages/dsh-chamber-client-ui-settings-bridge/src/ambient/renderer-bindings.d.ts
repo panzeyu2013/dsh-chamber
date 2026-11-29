@@ -23,7 +23,7 @@
  * signature, this declaration and the `bridge-outlet.tsx` import MUST move
  * together.
  */
-import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /**
  * Bind one observable source to an identity-stable selector Hook.

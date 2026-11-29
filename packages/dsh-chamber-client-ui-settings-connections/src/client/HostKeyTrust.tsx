@@ -5,7 +5,7 @@
  * M1 dialog (no re-import / no old-vs-new diff table); the desktop projection carries the facts.
  */
 import { useCallback, useState, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DesktopSshSurface, SshInstanceSpec, SshStatusProjection } from '../global.d.ts'
 import type { SettingsConnectionsKey } from '../locales.ts'
 import { hostKeyTrustActionable, hostKeyTrustView, probeAndTrustHostKey } from './host-key-trust.ts'

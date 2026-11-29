@@ -89,7 +89,7 @@ import { openInstanceSession, reconnectInstanceConnection, disposeAllShells, dis
 // 官方 Button atom，按 DEEP SOURCE PATH 导入：package BARREL 还会把 primitives 的
 // markdown / CodeBlock 家族带进 main graph（它在 App mount 前求值），deep path 只把
 // 它们留在 chamber entry。
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import {
   frameText, readDocumentLocale, subscribeDocumentLocale,
   type FrameKey,

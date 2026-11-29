@@ -66,14 +66,26 @@ import * as ApiRemotes from '@deepseek-ai/dsh-api-remotes/client'
 // The platform store word is NOT imported here: the page shell's seed registers
 // `@deepseek-ai/dsh-client-store` before any bundle executes (dsh-client-web/src/seed.ts
 // over PLATFORM_MODULES) and a second registration is boot-fatal (see chamber-covered.ts).
-// ui-primitives is another platform word answered by a covered factory (the seed does
-// not carry it). Static import, never ctx.plugin'd; the shell's pre-load gate evaluates
-// THIS bundle before any extra-row load, so their require edges land on this factory.
-import * as UiPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
-// ui-dockkit is a PLATFORM_MODULES word value-imported by several extra rows; the seed
-// does not carry it (chunk budget, same as ui-primitives), so this factory answers their
-// require edges. Pure library — no `dsh.client`, never a host-graph row.
-import * as UiDockkit from '@deepseek-ai/dsh-client-ui-dockkit'
+// ui-primitives is a platform word whose client face is answered by this covered factory
+// (the seed does not carry it; the package is an `immediately` client plugin with `dsh.client`).
+// Static import, never ctx.plugin'd; the shell's pre-load gate evaluates THIS bundle before
+// any extra-row load, so their require edges land on this factory.
+import * as UiPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
+// ui-dockkit is a platform word value-imported by several extra rows; the seed does not
+// carry it, so this factory answers their require edges. Like ui-primitives it is an
+// `immediately` client plugin, and its host-graph row is deduped by the covered list.
+import * as UiDockkit from '@deepseek-ai/dsh-client-ui-dockkit/client'
+// alpha.3: the slots library's client face. The seed no longer carries the word (the
+// package became an `immediately` client plugin), so this factory answers every
+// `@deepseek-ai/dsh-client-ui-slots/client` require edge of the extra host rows.
+import * as UiSlots from '@deepseek-ai/dsh-client-ui-slots/client'
+// The current pin makes ui-responsive a SERVICE provider (`uiResponsive`, default-exported
+// class). Covered conversation families hard-inject it, so it is covered AND mounted here —
+// a host graph without the row (older remote instances) would leave them PENDING. Two imports,
+// not one merged default+namespace: the audit roster derives each registered id's inject face
+// from a plain `import * as` line (`required-extra-rows.test.ts` registeredPlugins).
+import * as UiResponsive from '@deepseek-ai/dsh-client-ui-responsive/client'
+import UiResponsiveService from '@deepseek-ai/dsh-client-ui-responsive/client'
 import * as ApiSessionController from '@deepseek-ai/dsh-api-session-controller/client'
 import * as ApiWorkspaceController from '@deepseek-ai/dsh-api-workspace-controller/client'
 import * as Locale from '@deepseek-ai/dsh-client-locale/client'
@@ -492,6 +504,9 @@ export function apply(ctx: Context): void {
   // default class carries the static inject face the roster reads.
   register('@deepseek-ai/dsh-client-shortcuts', ShortcutsService)
   register('@deepseek-ai/dsh-client-ui-theme', UiTheme)
+  // Provides `uiResponsive` for the covered conversation families (alpha.3). Mounted the
+  // way ShortcutsService is: a default-exported Service class, never a namespace `apply`.
+  register('@deepseek-ai/dsh-client-ui-responsive', UiResponsiveService)
   register('@dsh-chamber/dsh-chamber-client-ui-layout', UiLayout)
   register('@dsh-chamber/dsh-chamber-client-ui-sidebar', UiSidebar)
   register('@dsh-chamber/dsh-chamber-client-ui-git', UiGit)
@@ -673,6 +688,9 @@ const COVERED_FACTORIES: ReadonlyArray<readonly [id: string, factory: ClientPlug
   ['@deepseek-ai/dsh-client-ui-primitives', coveredFactory(UiPrimitives)],
   // The docking-kit word: factory only, never ctx.plugin'd.
   ['@deepseek-ai/dsh-client-ui-dockkit', coveredFactory(UiDockkit)],
+  ['@deepseek-ai/dsh-client-ui-slots', coveredFactory(UiSlots)],
+  // The module-table face of the service provider; `register()` below provides uiResponsive.
+  ['@deepseek-ai/dsh-client-ui-responsive', coveredFactory(UiResponsive)],
   ['@deepseek-ai/dsh-api-session-controller', coveredFactory(ApiSessionController)],
   ['@deepseek-ai/dsh-api-workspace-controller', coveredFactory(ApiWorkspaceController)],
   ['@deepseek-ai/dsh-client-locale', coveredFactory(Locale)],

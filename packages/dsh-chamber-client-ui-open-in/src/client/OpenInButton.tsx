@@ -21,7 +21,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   IconChevronDownOutlineRegular, Menu, Tooltip, type MenuItem,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useInstanceViewDismissal } from './instance-view-guard.ts'
 import type { Translate } from '../shared/coordinator.ts'
 import { describeOpenInError } from '../shared/capabilities.ts'

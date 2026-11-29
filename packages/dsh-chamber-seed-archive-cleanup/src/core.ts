@@ -26,9 +26,11 @@ export const MAX_SWEEP_CONTENT_PROBES = 4_096
 
 export interface ArchivedSessionState {
   readonly sessionId: string
-  /** Coarse durable origin (wire: absent or 'subagent'). */
+  /** Coarse durable origin (wire: absent or 'subagent'). The vendor's 'side' forked origin
+   *  stays coarse-absent here: only 'subagent' edges carry lineage (design 24 §5). */
   readonly origin?: 'subagent'
-  /** Link to the parent session (subagent-origin rows only). */
+  /** Link to the parent session: for a 'subagent' row it is the lineage edge; a side fork's
+   *  parent only records its source and terminates the chain (origin stays coarse-absent). */
   readonly parentSessionId?: string
   /** Canonical working directory (header cwd) — lets the binding resolve the
    *  official artifact WITHOUT re-enumerating the corpus per delete. */

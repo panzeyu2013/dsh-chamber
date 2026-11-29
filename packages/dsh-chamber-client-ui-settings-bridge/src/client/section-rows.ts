@@ -12,7 +12,7 @@
  * official one. The label fallback is upstream's EXPORTED `resolveSlotLabel`, the same
  * projection upstream's own ledger→row code uses.
  */
-import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
+import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SectionNavRow } from './nav-active.ts'
 
 /** Structural read face of a slots ledger (the registry's public read API). */

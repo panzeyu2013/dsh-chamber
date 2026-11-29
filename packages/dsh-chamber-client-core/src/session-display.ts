@@ -92,3 +92,15 @@ export function sessionDisplayTitle(source: {
   }
   return source.sessionId
 }
+
+/**
+ * Origins the upstream workspace tree never renders: delegation children (`origin:
+ * 'subagent'`) and a forked side conversation (`origin: 'side'`; vendor ui-workspace
+ * `tree.ts` `sessionVisible`). Navigation, search, cwd grouping and checkout placement
+ * drop both; lineage still follows `subagent` edges only. Lives in this zero-import leaf
+ * so instance-api / derive / checkout-placement share one rule without a value edge
+ * between them (their remaining edges are type-only).
+ */
+export function isHiddenSessionOrigin(origin: string | undefined): boolean {
+  return origin === 'subagent' || origin === 'side'
+}

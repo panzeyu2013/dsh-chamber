@@ -19,7 +19,12 @@ import type { SyncedConfigValues } from './synced-config.ts'
 // by real-source relative path because the renderer has no install-tree copy
 // and plain-node tests must resolve the real module without a bundler.
 // Keep the local parse LOOSER than upstream's — see the fetchHostGraph comment.
-import { optionalStringArray, stripClientSuffix } from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts'
+import { isClientIsolation, optionalStringArray, parseClientIsolation, stripClientSuffix } from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts'
+
+/** Wire mode of the alpha.3 `isolation` field (mirror of the vendor union; `isClientIsolation` validates). */
+type ClientIsolation = 'script' | 'style' | 'scriptandstyle'
+/** Decoded flags, inferred from upstream's own decoder so the shapes cannot drift. */
+type ClientIsolationFlags = ReturnType<typeof parseClientIsolation>
 
 import type { PluginGraphDiagnostic, PluginGraphDiagnosticState } from '@dsh-chamber/dsh-chamber-client-core'
 import { hadSchedulingGap, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
@@ -79,6 +84,12 @@ export interface HostGraphRow {
    *  the kept rows: covered rows are filtered out of the merge but their values are the only
    *  source for the composite's synced-config supply (`synced-config.ts`). */
   config?: SyncedConfigValues
+  /** Script/style isolation requested for this row (alpha.3 wire field `isolation`,
+   *  optional). Parsed to flags at projection time because the module system reads
+   *  `isolation.script` BEFORE the factory short-circuit (`arriveScript`): a row handed
+   *  over without the field crashes the loader entry, which the boot then tolerates as a
+   *  dropped host plugin. */
+  isolation?: ClientIsolation
 }
 
 /** One extra module row handed to the boot kernel (mirror of the vendor
@@ -92,6 +103,9 @@ export interface ExtraModuleRow {
   url: string
   initialUrl: string
   rev: string
+  /** Script/style isolation flags (required by the vendor `BootModuleRow` contract:
+   *  `arriveScript` reads `row.isolation.script` before the factory short-circuit). */
+  isolation: ClientIsolationFlags
   inject: string[]
   external: string[]
   /** The row's raw synced-config values (wire shape); the MOUNT path wraps them into a
@@ -222,6 +236,9 @@ export function toExtraRows(rows: readonly HostGraphRow[], basePath: string): Ex
       // arrive() finds the factory already registered and does not re-fetch.
       initialUrl: url,
       rev: row.rev,
+      // The module system reads `isolation.script` before the factory short-circuit;
+      // the wire mode decodes to flags here (absent ⇒ both false).
+      isolation: parseClientIsolation(row.id, 'isolation', row.isolation),
       // The composite covers the shell; kept extras have no inject edges to arrive first.
       inject: [],
       // The wire's non-inject requests travel UNCHANGED; this merge decides
@@ -466,6 +483,14 @@ export function parseGraphRows(entries: readonly PluginGraphBaseEntry[]): HostGr
     const config = row.config === undefined
       ? undefined
       : { ...(row.config as Record<string, unknown>) }
+    // alpha.3 isolation: the wire field is the MODE string; decode it at the row→module
+    // boundary (`toExtraRows`), but reject a present-but-unknown mode here — a wrong graph
+    // is a boot hazard, like every other optional field.
+    // Upstream's decoder treats null exactly like absent (`manifest.ts:85-88`); the local
+    // parse stays looser than upstream everywhere else, so it must not turn null into a throw.
+    if (row.isolation !== undefined && row.isolation !== null && !isClientIsolation(row.isolation)) {
+      throw new Error(`${subject} isolation must name a Client isolation mode`)
+    }
     rows.push({
       id: row.id,
       url: row.url,
@@ -475,6 +500,7 @@ export function parseGraphRows(entries: readonly PluginGraphBaseEntry[]): HostGr
       ...(inject === undefined ? {} : { inject: [...inject] }),
       ...(external === undefined ? {} : { external: [...external] }),
       ...(typeof row.immediately === 'boolean' ? { immediately: row.immediately } : {}),
+      ...(row.isolation === undefined || row.isolation === null ? {} : { isolation: row.isolation }),
       ...(config === undefined ? {} : { config }),
     })
   }

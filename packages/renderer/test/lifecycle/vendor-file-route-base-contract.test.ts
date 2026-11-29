@@ -271,7 +271,7 @@ test('the instance-served preview package URL surface stays exactly the recorded
 })
 
 test('the markdown delegate provider outranks pathImages, so the chat fileImages patch is load-bearing', { skip: VENDOR_SKIP }, () => {
-  const render = vendorSource(join(VENDOR_ROOT, 'dsh-client-ui-primitives/src/markdown/render.tsx'))
+  const render = vendorSource(join(VENDOR_ROOT, 'dsh-client-ui-primitives/src/client/markdown/render.tsx'))
   // 0.2.2 拆分出 resolved 中间量并加了 freshImageUrl 的缓存 bust；委托优先级不变：
   // fileImages 解析成功即胜出，pathImages 只在委托缺席时兜底。
   assert.ok(

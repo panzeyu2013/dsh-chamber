@@ -80,7 +80,7 @@ const FILES = {
   chatViewport: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
   reasoningRow: VENDOR + 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
   conversationContent: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
-  markdownText: VENDOR + 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+  markdownText: VENDOR + 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDom: VENDOR + 'dsh-client-shortcuts/src/client/dom.ts',
 }
 
@@ -112,7 +112,7 @@ const IDS = {
   chatViewportReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-viewport.ts',
   reasoningRowReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
   conversationContentReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx',
-  markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/markdown/MarkdownText.tsx',
+  markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDomReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/dom.ts',
 }
 
@@ -1048,7 +1048,7 @@ test('the live registry declares a retirement form per patch and no orphan artif
   // TextShimmer and the intrinsic check became engine-independent. A
   // retire-candidate moves here and deletes its patch + marker in the same change.
   assert.deepEqual(RETIRED_PATCHES.map((entry) => entry.vendorFile), [
-    'dsh-client-ui-primitives/src/TextShimmer.module.css',
+    'dsh-client-ui-primitives/src/client/TextShimmer.module.css',
     'dsh-util-values/src/index.ts',
     // 0.2.3-alpha.1: upstream compiles theme CSS into bundle resources (plain CSS
     // imports) instead of appending per-shell <style data-plugin-css> tags, so the
@@ -1449,7 +1449,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts', key: 'chatViewport', real: IDS.chatViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx', key: 'reasoningRow', real: IDS.reasoningRowReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
-    { vendorFile: 'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/dom.ts', key: 'shortcutsDom', real: IDS.shortcutsDomReal, loader: 'ts', route: '' },
   ]
   assert.deepEqual(
@@ -1647,6 +1647,8 @@ function renderAttachments(code) {
   const element = component({
     attachments: [], canAcceptDrop: true, onAddFiles: () => {}, onRemoveAttachment: () => {},
     uploads: {}, onRetryFile: () => {}, dropLimits: {}, t: (key) => key,
+    // alpha.3: the renderer-bound `useDocumentPortal` seat (was injected differently before).
+    useDocumentPortal: () => () => null,
   })
   return { installed, refs, element }
 }
@@ -2178,6 +2180,9 @@ function styleRecord(ownerId, path, css) {
     ownerId,
     exports: {},
     edges: new Set(),
+    // alpha.3: `DocumentStyles.stylesOf` reads `record.isolation.style` before installing
+    // the sheet; a record without the flags loses its stylesheet to the containment catch.
+    isolation: { script: false, style: false },
     meta: () => ({ stylesheets: { [path]: { text: () => css } } }),
   }
 }
@@ -2186,7 +2191,13 @@ function styleRecord(ownerId, path, css) {
 async function importTransformedDocumentStyles(code) {
   const dir = mkdtempSync(join(tmpdir(), 'document-styles-dedupe-'))
   const file = join(dir, 'document-styles.mjs')
-  writeFileSync(file, esbuild.transformSync(code, { loader: 'ts', format: 'esm' }).code)
+  // alpha.3 split `scopeStylesheet` into `./style-scope.ts`; the transformed module keeps a
+  // relative import, so the temp dir needs the transformed dependency beside it.
+  const scopeSource = readFileSync(VENDOR + 'dsh-client-ui-renderer/src/client/styles/style-scope.ts', 'utf8')
+  writeFileSync(join(dir, 'style-scope.mjs'), esbuild.transformSync(scopeSource, { loader: 'ts', format: 'esm' }).code)
+  const transformed = esbuild.transformSync(code, { loader: 'ts', format: 'esm' }).code
+    .replaceAll("./style-scope.ts", './style-scope.mjs')
+  writeFileSync(file, transformed)
   return import(pathToFileURL(file).href + '?' + Date.now())
 }
 

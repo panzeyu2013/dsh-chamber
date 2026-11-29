@@ -1,0 +1,232 @@
+/**
+ * Negative controls for the D2 opt-in ledger gate (verify-opt-in-bundles.mjs).
+ *
+ * Every rule must REJECT its own bad shape: a gate that only passes the real ledger
+ * proves nothing (a deleted rule would stay green). The fixtures are synthetic — the
+ * gate's production wiring is exercised by `verify:opt-in-bundles` in check:static.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { DISPOSITIONS, judge, parseOfficialBundles, scanVendorBundles } from './verify-opt-in-bundles.mjs'
+
+const BUNDLES_TS = `
+/** doc mention with markdown [links](../../x.md) before every declaration */
+export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
+  acp: {
+    bundles: ['@scope/base', '@scope/acp'],
+  },
+  web: {
+    bundles: ['@scope/base', '@scope/web'],
+  },
+  'sdk-minimal': {
+    bundles: ['@scope/base'],
+  },
+}
+
+/** another docblock with [brackets] */
+export const OPTIONAL_BUNDLES: readonly string[] = [
+  '@scope/optional-one',
+]
+
+/** retired set */
+export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
+  '@scope/retired',
+])
+
+export const ON_DEMAND_BUNDLES: readonly string[] = ['@scope/on-demand']
+export const CONNECTOR_BUNDLES: readonly string[] = ['@scope/connector']
+`
+
+const OFFICIAL = parseOfficialBundles(BUNDLES_TS)
+
+const VENDOR = [
+  { package: '@scope/base', path: 'packages/base/package.json', listedByDefault: undefined, platforms: undefined },
+  { package: '@scope/web', path: 'packages/web/package.json', listedByDefault: undefined, platforms: undefined },
+  { package: '@scope/acp', path: 'packages/acp/package.json', listedByDefault: undefined, platforms: undefined },
+  { package: '@scope/optional-one', path: 'packages/optional-one/package.json', listedByDefault: undefined, platforms: undefined },
+  { package: '@scope/hidden', path: 'packages/hidden/package.json', listedByDefault: false, platforms: undefined },
+  { package: '@scope/connector', path: 'packages/connector/package.json', listedByDefault: undefined, platforms: undefined },
+]
+
+const FILES = {
+  'vendor/harness-checkout/packages/util/official-bundles/src/bundles.ts': BUNDLES_TS,
+  'vendor/harness-checkout/packages/base/package.json': '{}',
+}
+
+const HIDDEN = ['hidden-by-default', 'not-carried', 'upstream-unreleased', 'not-applicable']
+const entry = (pkg, disposition, extra = {}) => ({
+  package: pkg,
+  disposition,
+  scope: disposition === 'not-carried' ? 'remote-owned' : 'shipped-closure',
+  listedIn: HIDDEN.includes(disposition) ? [] : ['local', 'gateway'],
+  reason: 'fixture',
+  evidence: { path: 'vendor/harness-checkout/packages/util/official-bundles/src/bundles.ts', line: 1 },
+  ...extra,
+})
+
+const LEDGER = {
+  bundles: [
+    entry('@scope/base', 'default-enabled'),
+    entry('@scope/web', 'default-enabled'),
+    entry('@scope/acp', 'not-applicable'),
+    entry('@scope/optional-one', 'opt-in-visible'),
+    entry('@scope/hidden', 'hidden-by-default'),
+    entry('@scope/connector', 'not-carried'),
+  ],
+}
+
+const judgeWith = (overrides = {}) => judge({
+  ledger: LEDGER,
+  official: OFFICIAL,
+  vendorBundles: VENDOR,
+  cliDeps: new Set(),
+  rowDisablesText: '',
+  readFile: (path) => FILES[path] ?? 'one\ntwo\nthree\n',
+  exists: (path) => Object.keys(FILES).some((key) => path.endsWith(key)) || path.includes('package.json'),
+  evidenceRoot: '/repo',
+  ...overrides,
+})
+
+test('the clean fixture passes (and the dispositions are the declared set)', () => {
+  assert.deepEqual(judgeWith(), [])
+  assert.ok(DISPOSITIONS.includes('opt-in-visible'))
+})
+
+test('set equality rejects a vendor bundle missing from the ledger', () => {
+  const violations = judgeWith({ vendorBundles: [...VENDOR, { package: '@scope/new', path: 'packages/new/package.json', listedByDefault: undefined, platforms: undefined }] })
+  assert.equal(violations.length, 1)
+  assert.equal(violations[0].rule, 'set-equality')
+})
+
+test('set equality rejects a ledger package that is not a vendor bundle', () => {
+  const violations = judgeWith({ ledger: { bundles: [...LEDGER.bundles, entry('@scope/ghost', 'opt-in-visible')] } })
+  assert.ok(violations.some((violation) => violation.rule === 'set-equality'))
+})
+
+test('default-enabled must be a web template member', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/acp' ? entry('@scope/acp', 'default-enabled') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+})
+
+test('hidden-by-default demands listedByDefault=false (or a platform restriction)', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/connector' ? entry('@scope/connector', 'hidden-by-default') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+})
+
+test('a duplicate ledger entry is a ledger-shape failure', () => {
+  const violations = judgeWith({ ledger: { bundles: [...LEDGER.bundles, entry('@scope/base', 'default-enabled')] } })
+  assert.ok(violations.some((violation) => violation.rule === 'ledger-shape'))
+})
+
+test('not-applicable is rejected for a bundle outside every profile template', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/connector' ? entry('@scope/connector', 'not-applicable') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+})
+
+test('opt-in-visible is rejected for a manifest that hides itself', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/hidden' ? entry('@scope/hidden', 'opt-in-visible') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+})
+
+test('default-off also rejects a non-web package recorded as default-enabled', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/acp' ? entry('@scope/acp', 'default-enabled') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'default-off'))
+})
+
+test('a visible disposition with an empty listedIn is a visibility-shape failure', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/optional-one' ? entry('@scope/optional-one', 'opt-in-visible', { listedIn: [] }) : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'visibility-shape'))
+})
+
+test('row-disabled must be named by bundle-row-disables.ts', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/acp' ? entry('@scope/acp', 'row-disabled') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+  const proven = judgeWith({
+    ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/acp' ? entry('@scope/acp', 'row-disabled') : item) },
+    rowDisablesText: "export const X = { bundle: '@scope/acp', id: 'row' }",
+  })
+  assert.deepEqual(proven, [])
+})
+
+test('unsupported-swift needs the Swift reason and the electron-textures requirement', () => {
+  const bad = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/optional-one' ? entry('@scope/optional-one', 'unsupported-swift') : item) } })
+  assert.ok(bad.some((violation) => violation.rule === 'disposition'))
+  const good = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/optional-one' ? entry('@scope/optional-one', 'unsupported-swift', { reason: 'Swift shell has no textures', requires: ['electron-textures'] }) : item) } })
+  assert.deepEqual(good, [])
+})
+
+test('not-carried must stay out of the installation dependencies', () => {
+  const violations = judgeWith({ cliDeps: new Set(['@scope/connector']) })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+})
+
+test('upstream-unreleased must not be named by any official list', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/optional-one' ? entry('@scope/optional-one', 'upstream-unreleased') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+})
+
+test('a declared defaultEnabled field is forbidden (it is derived)', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/base' ? { ...item, defaultEnabled: true } : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'no-manifest-patch'))
+})
+
+test('evidence anchors must exist and be inside the file', () => {
+  const missing = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/base' ? entry('@scope/base', 'default-enabled', { evidence: { path: 'vendor/harness-checkout/packages/nope.json', line: 1 } }) : item) } })
+  assert.ok(missing.some((violation) => violation.rule === 'evidence'))
+  const outside = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/base' ? entry('@scope/base', 'default-enabled', { evidence: { path: 'vendor/harness-checkout/packages/base/package.json', line: 99 } }) : item) } })
+  assert.ok(outside.some((violation) => violation.rule === 'evidence'))
+})
+
+test('default-off: the derived set is exactly the shipped web template', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/web' ? entry('@scope/web', 'opt-in-visible') : item) } })
+  // The rule itself must fire — accepting any other rule (disposition) would let a deleted
+  // default-off check stay green (mutation-tested).
+  assert.ok(violations.some((violation) => violation.rule === 'default-off'))
+})
+
+test('visibility shape: scope mirrors not-carried and listedIn stays in the host domain', () => {
+  const swap = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/connector' ? entry('@scope/connector', 'not-carried', { scope: 'shipped-closure' }) : item) } })
+  assert.ok(swap.some((violation) => violation.rule === 'visibility-shape'))
+  const badHost = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/optional-one' ? entry('@scope/optional-one', 'opt-in-visible', { listedIn: ['web'] }) : item) } })
+  assert.ok(badHost.some((violation) => violation.rule === 'visibility-shape'))
+  const hiddenButListed = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/hidden' ? entry('@scope/hidden', 'hidden-by-default', { listedIn: ['local'] }) : item) } })
+  assert.ok(hiddenButListed.some((violation) => violation.rule === 'visibility-shape'))
+})
+
+test('opt-in-visible is rejected for a package no official opt-in list names', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/acp' ? entry('@scope/acp', 'opt-in-visible') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+})
+
+test('not-applicable is rejected for a shipped web template member', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/web' ? entry('@scope/web', 'not-applicable') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'))
+})
+
+test('parseOfficialBundles skips doc-comment brackets, type brackets and quoted keys', () => {
+  assert.deepEqual(OFFICIAL.templates.web, ['@scope/base', '@scope/web'])
+  assert.deepEqual(OFFICIAL.templates['sdk-minimal'], ['@scope/base'])
+  assert.deepEqual(OFFICIAL.lists.OPTIONAL_BUNDLES, ['@scope/optional-one'])
+  assert.deepEqual(OFFICIAL.lists.RETIRED_BUNDLES, ['@scope/retired'])
+  assert.deepEqual(OFFICIAL.lists.ON_DEMAND_BUNDLES, ['@scope/on-demand'])
+})
+
+test('scanVendorBundles keeps private fixtures out and reports listedByDefault', () => {
+  const files = {
+    '/v/a/package.json': JSON.stringify({ name: '@scope/a', dsh: { bundle: {} } }),
+    '/v/b/package.json': JSON.stringify({ name: '@scope/b', private: true, dsh: { bundle: {} } }),
+    '/v/c/package.json': JSON.stringify({ name: '@scope/c', dsh: { bundle: { listedByDefault: false } } }),
+    '/v/plain/package.json': JSON.stringify({ name: '@scope/plain' }),
+  }
+  const tree = {
+    '/v': [{ name: 'a', isDirectory: () => true }, { name: 'b', isDirectory: () => true }, { name: 'c', isDirectory: () => true }, { name: 'plain', isDirectory: () => true }],
+    '/v/a': [{ name: 'package.json', isDirectory: () => false }],
+    '/v/b': [{ name: 'package.json', isDirectory: () => false }],
+    '/v/c': [{ name: 'package.json', isDirectory: () => false }],
+    '/v/plain': [{ name: 'package.json', isDirectory: () => false }],
+  }
+  const found = scanVendorBundles('/v', (path) => files[path], (dir) => tree[dir] ?? [])
+  assert.deepEqual(found.map((bundle) => bundle.package).sort(), ['@scope/a', '@scope/c'])
+  assert.equal(found.find((bundle) => bundle.package === '@scope/c').listedByDefault, false)
+})

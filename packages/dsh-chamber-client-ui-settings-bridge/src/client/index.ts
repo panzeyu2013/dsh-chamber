@@ -14,7 +14,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the slot registry face (ctx.slots) and the sidebar seat
 // ('sidebar.settings') into this program.
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   SETTINGS_SHELL_ENTRY_ID, SETTINGS_SHELL_SHADOW_PRIORITY,
   chamberBridge, isValidProducerSourceFingerprint,
@@ -33,7 +33,7 @@ export type { SettingsShellInjected, SettingsShellProps } from './SettingsShell.
 export type { SettingsBridgeKey } from '../locales.ts'
 export type { DshRuntimeSectionProps, DshRuntimeSource } from './DshRuntimeSection.tsx'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The chamber settings shell copy. */
     'dsh-chamber.settings.bridge': SettingsBridgeKey

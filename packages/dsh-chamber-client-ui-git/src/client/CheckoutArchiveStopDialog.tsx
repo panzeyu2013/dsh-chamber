@@ -6,7 +6,7 @@
  * localized string.
  */
 import type { ReactNode } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './SidebarGit.module.css'
 
 export interface CheckoutArchiveStopDialogProps {

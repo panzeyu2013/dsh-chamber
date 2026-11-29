@@ -83,7 +83,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DSH_CHAMBER_DSH_VERSION: 0.2.3-alpha.2
+  DSH_CHAMBER_DSH_VERSION: 0.2.3-alpha.3
 
 jobs:
   create-release:
@@ -321,6 +321,9 @@ jobs:
         run: pnpm run verify:workflows
       - name: Verify workflow YAML scalars
         run: pnpm run verify:workflow-yaml
+      # Every official dsh.bundle package must carry a provable disposition in scripts/upstream/registry/opt-in-bundles.json; default-enabled is derived from the shipped web template, so a new upstream bundle forces a decision instead of silently shipping.
+      - name: Official opt-in bundle registration ledger (D2)
+        run: pnpm run verify:opt-in-bundles
       # Upstream touchpoint registry C1/C3-C16 (advisory mode: reads, never rebuilds artifacts). File-only, runs before the install for fail-fast.
       - name: Upstream touchpoint registry (C1/C3/C4/C5/C6/C7/C9/C10 + C11–C15)
         run: node scripts/upstream/verify/verify-upstream-touchpoints.mjs --no-artifact-rebuild

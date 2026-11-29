@@ -20,7 +20,7 @@ const CANDIDATES = [
   'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
   'dsh-client-shortcuts/src/client/dom.ts',
   'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
-  'dsh-client-ui-primitives/src/markdown/MarkdownText.tsx',
+  'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
   'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
 ]
 

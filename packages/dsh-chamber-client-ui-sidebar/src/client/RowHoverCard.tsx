@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createHoverIntent, HOVER_OPEN_DELAY_MS, type HoverIntent } from '@dsh-chamber/dsh-chamber-client-core/hover-intent'
 import { HOVER_GATE_SELECTOR } from './hover-motion-gate.ts'
 import cc from './sidebar-chamber.module.css'

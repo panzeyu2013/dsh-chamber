@@ -49,7 +49,15 @@ export const FORGE_BUNDLE_PACKAGE_NAME = '@deepseek-ai/dsh-experimental-forge-bu
 export const WEB_APP_BUNDLE_PACKAGE_NAME = '@deepseek-ai/dsh-web-app'
 
 /**
- * The forge bundle's GitHub provider row. P5b keeps GitHub off: with the provider disabled
+ * The forge bundle's GitHub provider row. RECORDED DIFFERENCE (2026-11-29 review): the PR/MR
+ * main panels are rendered by the vendor ui-conversation / ui-sidebar-right rows, but the
+ * chamber's self-built sidebar renders `sidebar.panellist` and `sidebar.session.row.hover` but
+ * does not adopt the `sidebar.session.row.trailing` family (design 09 §3.5), and
+ * the PR surface has no real-machine acceptance yet. Keeping the provider rows off keeps the
+ * un-accepted surface out of the default path; retire this target when the sidebar adopts
+ * those seats AND the surface passes acceptance.
+ *
+ * P5b keeps GitHub off: with the provider disabled
  * the worktree UI/tool stay complete (it only injects the GitHub host half), and the
  * trailing-glyph/PR surface is deferred. The bundle mounts the row itself, so the only
  * channel is this id-targeted disable.

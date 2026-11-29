@@ -9,7 +9,7 @@
  *                                  control-plane-module 的相对动态 import
  *                                  加载——包外裸说明符在打包态不可解析）
  *   <out>/primary-runtime/         全量 payload（python/node/pnpm）的拷贝；
- *   <out>/office-skills/           office 技能资产的拷贝（`office/SKILL.md`；alpha.2 资产面）。
+ *   <out>/office-skills/           office 技能资产的拷贝（`office/SKILL.md`；当前 pin 资产面）。
  *                                  **单 Node 裁决（swift-impl-contract）**：不
  *                                  下载/固定/重命名独立 Node，也没有
  *                                  `dsh-chamber-helper`——装配内唯一的 Node 就是
@@ -134,7 +134,7 @@ export function sidecarLayout(outDir) {
     primaryRuntime: path.join(outDir, 'primary-runtime'),
     payloadNode: payloadNodePath(outDir),
     payloadPnpmEntry: path.join(outDir, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'),
-    // office 技能资产（`office/SKILL.md`，alpha.2 资产面）：与 Electron extraResources 同布局，
+    // office 技能资产（`office/SKILL.md`，当前 pin 资产面）：与 Electron extraResources 同布局，
     // 随 build-swift-app 进 Contents/Resources/sidecar/office-skills。
     officeSkills: path.join(outDir, 'office-skills'),
   }
@@ -293,10 +293,11 @@ export function verifyVendorDshRuntime(vendorDir, platform = process.platform) {
     )
   }
   // LibreOffice 引擎载荷完整性（G39 延伸）：dsh 运行时闭包必须带 kit 闭包与
-  // 目标平台引擎包（rc.2 由 @deepseek-ai/dsh-office-kit 解析 Kit 与其引擎，Kit
-  // 0.2.3 的引擎包名不变：libreoffice-kit-<platform> / -wasm）——缺引擎不会让
-  // 构建变红，只会在运行期让 office 转换静默降级（office-kit unavailable），故
-  // 构建期 fail-closed。
+  // 目标平台引擎包（由 @deepseek-ai/dsh-office-kit 解析 Kit 与其引擎）。
+  // alpha.3 起 Kit 0.2.4 移除 wasm 引擎，Linux 走 glibc 原生引擎：
+  // `libreoffice-kit-linux-<arch>-glibc`（darwin/win32 仍是 `-<platform>`）——缺引擎
+  // 不会让构建变红，只会在运行期让 office 转换静默降级（office-kit unavailable），
+  // 故构建期 fail-closed。
   const kitDir = path.join(vendorDir, 'node_modules', '@deepseek-ai', 'libreoffice-kit')
   if (!existsSync(kitDir)) {
     throw new Error(
@@ -305,8 +306,9 @@ export function verifyVendorDshRuntime(vendorDir, platform = process.platform) {
     )
   }
   {
+    // alpha.3 / Kit 0.2.4: Linux ships the glibc native engine, not the retired wasm one.
     const enginePackage = runtimeManifest.dsh.platform.startsWith('linux-')
-      ? 'libreoffice-kit-wasm'
+      ? `libreoffice-kit-linux-${runtimeManifest.dsh.platform.slice('linux-'.length)}-glibc`
       : `libreoffice-kit-${runtimeManifest.dsh.platform}`
     const engineDir = path.join(vendorDir, 'node_modules', '@deepseek-ai', enginePackage)
     const prebuildsPath = path.join(engineDir, 'prebuilds.json')
@@ -333,7 +335,7 @@ export function verifyVendorDshRuntime(vendorDir, platform = process.platform) {
 }
 
 /**
- * dsh-doc 资料面的载荷断言（M19）：rc.2 起 `@deepseek-ai/dsh` 随包发布 `docs/`，dsh-doc 的
+ * dsh-doc 资料面的载荷断言（M19）：本代 pin 起 `@deepseek-ai/dsh` 随包发布 `docs/`，dsh-doc 的
  * `references/locate-docs.md` 在安装布局里读 `<root>/docs/user/index.md` 与
  * `<root>/docs/upgrade-guide/README.md`。缺目录/缺入口/不可读 = 发布物里文档能力静默失效，
  * 与 payload/office 资产同姿态在装配期 fail-closed。

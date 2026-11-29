@@ -202,8 +202,11 @@ const upstreamLockText = (linesOf('vendor/harness-checkout/pnpm-lock.yaml') ?? [
 const kitVersion = (text) => /'@deepseek-ai\/libreoffice-kit@([0-9][^':(]*)/u.exec(text)?.[1]
 check('LibreOffice kit ↔ 上游 pin 根锁', kitVersion(vendorLockText), kitVersion(upstreamLockText))
 const engineVersions = (text) => [...new Set(
-  [...text.matchAll(/'@deepseek-ai\/libreoffice-kit-(?:darwin-arm64|darwin-x64|wasm|win32-arm64|win32-x64)@([0-9][^':(]*)/gu)]
-    .map((match) => match[1]),
+  // Compare package NAME and version: engine package names move with the Kit generation
+  // (wasm retired; linux ships `<arch>-glibc`), so a version-only set would let a renamed
+  // engine pass as equal.
+  [...text.matchAll(/'@deepseek-ai\/(libreoffice-kit-[a-z0-9-]+)@([0-9][^':(]*)/gu)]
+    .map((match) => match[1] + '@' + match[2]),
 )].sort().join(',')
 check('LibreOffice kit 引擎包版本集', engineVersions(vendorLockText), engineVersions(upstreamLockText))
 

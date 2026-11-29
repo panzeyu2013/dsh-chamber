@@ -142,6 +142,8 @@ http+dsh 直连插件管理（无执行后端）；gateway 编排面回流；控
 
 ### 6.11 受保护集合与代耦合
 
+> 官方 opt-in bundle 不属于 A/B/C 对齐面：gateway 的 dsh 闭包随锚安装，插件页写面在被反代的 dsh UI（`/plugins/*` 转发），chamber 自己的插件对话框只投影 4 个宿主包；远端/网关都不存在 chamber 侧的一键开启面。形态与判据见 `opt-in-bundles.json` / `verify-opt-in-bundles`。
+
 **动机**：拒绝集不能按域名前缀猜（挡住官方 opt-in 层、挡不住组合被拆/族成员被跨代副本 shadow，且随上游改名失真）。规则按**目标实例的可验证事实**派生，对 install/remove 分相；现行只服务读面 `role`/`protected` 投影。
 
 #### 6.11.1 P 的定义（唯一权威）

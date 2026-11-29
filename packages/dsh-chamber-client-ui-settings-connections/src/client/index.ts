@@ -15,7 +15,7 @@ import { en, zh, type SettingsConnectionsKey } from '../locales.ts'
 export type { ConnectionsSectionInjected, ConnectionsSectionProps, PluginDiagnostic } from './ConnectionsSection.tsx'
 export type { SettingsConnectionsKey } from '../locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The connections settings section copy. */
     'dsh-chamber.settings.connections': SettingsConnectionsKey

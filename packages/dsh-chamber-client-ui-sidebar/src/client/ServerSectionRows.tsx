@@ -15,12 +15,12 @@ import {
   IconArchiveOutlineRegular, IconBranchOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
   IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, Menu,
   Tooltip, writeClipboard, type MenuItem,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 // alpha.3 的 copy 字形不在本包 tsc 解析到的 primitives barrel 面里（运行时/bundler 正常），
 // 走包已导出的 ./src/* 子路径；上游 SessionId 菜单项正是这一个字形。
 import {
   IconCopyOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx'
+} from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
 import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { relativeTimeBucket } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'

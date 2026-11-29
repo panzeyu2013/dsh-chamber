@@ -97,6 +97,7 @@ export const GROUPS = {
   // Upstream pin and touchpoint tooling (pin preflight, lockfile repair,
   // registry/touchpoint gates, protected-set and anchor gates).
   upstream: [
+    'scripts/upstream/verify/verify-opt-in-bundles.test.mjs',
     'scripts/upstream/pin/preflight-vendor-pin.test.mjs',
     'scripts/upstream/verify/artifact-gate.test.mjs',
     'scripts/upstream/pin/restore-lockfile-vendor-records.test.mjs',

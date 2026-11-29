@@ -17,7 +17,9 @@ export interface SessionHeaderLike {
   readonly id: string
   readonly cwd?: string
   readonly parentSession?: string
-  readonly origin?: 'subagent'
+  /** Durable origin recorded by the vendor: 'subagent' for delegated children, 'side' for
+   *  a forked side conversation (alpha.3). The coarse wire below keeps only 'subagent'. */
+  readonly origin?: 'subagent' | 'side'
 }
 
 export interface SessionRecordLike {
@@ -79,7 +81,11 @@ export function assertHeaderShape(header: unknown): void {
   if (h.parentSession !== undefined && typeof h.parentSession !== 'string') {
     malformed('parentSession', 'a string when present')
   }
-  if (h.origin !== undefined && h.origin !== 'subagent') malformed('origin', "exactly 'subagent' when present")
+  // Known durable origins only. alpha.3 added 'side' (a forked side conversation) next to
+  // 'subagent'; any other value is header drift and must refuse the read loudly.
+  if (h.origin !== undefined && h.origin !== 'subagent' && h.origin !== 'side') {
+    malformed('origin', "absent, 'subagent' or 'side' when present")
+  }
 }
 
 /** The jsonl backend's write-lease filename (vendor `LEASE_FILENAME`). */

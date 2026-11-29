@@ -22,7 +22,7 @@
  * 生命周期与 t(...) 映射。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { residentBridge } from '@dsh-chamber/dsh-chamber-client-core'
 import type { ChamberSettingsStatus } from '../ambient/settings-bridge.d.ts'
 import type { SettingsBridgeKey } from '../locales.ts'

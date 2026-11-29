@@ -110,8 +110,8 @@ export class GitWorktreeGateway extends TypertRemoteService {
           path: workspace.path,
           sessionIds: workspace.sessionIds.map(String),
         })),
-        // Agent-registry membership is live state; `origin` rides along for EVERY agent
-        // because only `origin === 'subagent'` edges are lineage for the running guard.
+        // Agent-registry membership is live state; only the `subagent` origin is a lineage
+        // edge for the running guard, so every other alpha.3 origin (`side`) is dropped here.
         listAgents: () => host.agents.list().map(agent => ({
           sessionId: String(agent.id),
           status: agent.status,
@@ -119,9 +119,9 @@ export class GitWorktreeGateway extends TypertRemoteService {
           ...(agent.session.header.parentSession === undefined
             ? {}
             : { parentSessionId: String(agent.session.header.parentSession) }),
-          ...(agent.session.header.origin === undefined
-            ? {}
-            : { origin: agent.session.header.origin }),
+          // alpha.3 widened SessionOrigin to 'subagent' | 'side'; the worktree lineage guard
+          // only follows subagent edges, so every other origin stays "no lineage" here.
+          ...(agent.session.header.origin === 'subagent' ? { origin: 'subagent' as const } : {}),
         })),
         // Authoritative archived set: a malformed/absent surface throws into a loud
         // `state-source-*` failure, and elements pass through RAW for core validation.

@@ -14,7 +14,7 @@
  * selecting one source would mount the same step twice. This module is the pure half; the
  * React wiring lives in ./onboarding-hooks.ts.
  */
-import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** The onboarding slot this coordinator projects. */
 export const ONBOARDING_SLOT = 'settings.onboarding'

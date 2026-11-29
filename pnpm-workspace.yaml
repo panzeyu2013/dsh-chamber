@@ -84,12 +84,13 @@ minimumReleaseAgeExclude:
   # 带本地补丁的发布（oar）：补丁随该 release 走，等 release age 等于让补丁失效。
   - '@botiverse/oar@0.67.0'
   # Office 引擎与其 API 同批发布。
-  - '@deepseek-ai/libreoffice-kit@0.1.5'
-  - '@deepseek-ai/libreoffice-kit-darwin-arm64@0.1.5'
-  - '@deepseek-ai/libreoffice-kit-darwin-x64@0.1.5'
-  - '@deepseek-ai/libreoffice-kit-win32-arm64@0.1.5'
-  - '@deepseek-ai/libreoffice-kit-win32-x64@0.1.5'
-  - '@deepseek-ai/libreoffice-kit-wasm@0.1.5'
+  - '@deepseek-ai/libreoffice-kit@0.2.4'
+  - '@deepseek-ai/libreoffice-kit-darwin-arm64@0.2.4'
+  - '@deepseek-ai/libreoffice-kit-darwin-x64@0.2.4'
+  - '@deepseek-ai/libreoffice-kit-linux-arm64-glibc@0.2.4'
+  - '@deepseek-ai/libreoffice-kit-linux-x64-glibc@0.2.4'
+  - '@deepseek-ai/libreoffice-kit-win32-arm64@0.2.4'
+  - '@deepseek-ai/libreoffice-kit-win32-x64@0.2.4'
   # Fresh pi-ai releases carry the model catalog updates that are the whole
   # point of bumping it; waiting out the release age would defeat that.
   - '@earendil-works/pi-ai@1.3.0'

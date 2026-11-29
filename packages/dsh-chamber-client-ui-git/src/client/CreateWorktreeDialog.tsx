@@ -7,7 +7,7 @@
  * unregistered row from the refreshed facts (design 08 PR1).
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, IconChevronRightOutlineRegular, Input, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronRightOutlineRegular, Input, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { basenameOf } from '@dsh-chamber/dsh-chamber-client-core'
 import { createFromPreview, gitCoordinator, previewCreate } from '../shared/coordinator.ts'
 import { gitActionErrorCode, gitActionErrorText } from '../shared/action-error.ts'

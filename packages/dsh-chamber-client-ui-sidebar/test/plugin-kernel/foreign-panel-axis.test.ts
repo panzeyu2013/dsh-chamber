@@ -262,7 +262,7 @@ test('the foreign entry form, the fallback axis table and the transcribed dictio
   assert.doesNotMatch(form, /renderSlot/, 'the foreign form never hand-rolls a slot binding')
 
   assert.match(normalize(axis),
-    /import \{ IconClockOutlineRegular \} from '@deepseek-ai\/dsh-client-ui-primitives'/)
+    /import \{ IconClockOutlineRegular \} from '@deepseek-ai\/dsh-client-ui-primitives\/client'/)
   assert.match(normalize(axis),
     /const FOREIGN_PANEL_GLYPHS: Readonly<Record<string, ReactNode>> = \{ schedules: <IconClockOutlineRegular size=\{14\} \/>, \}/,
     'the only known upstream panellist id falls back to the clock at the header icon size')

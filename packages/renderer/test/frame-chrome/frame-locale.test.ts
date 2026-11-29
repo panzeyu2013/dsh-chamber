@@ -197,7 +197,7 @@ test('the failure chrome rides the design system (T15: official Button, --dsw-* 
   const app = readCode('../../src/App.tsx')
   // The official atom, imported by deep source path (the barrel would pull the
   // markdown/highlight families into the main graph).
-  assert.ok(app.includes("import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'"),
+  assert.ok(app.includes("import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'"),
     'the frame must use the official Button atom')
   // All four retry/switch buttons are the atom: the primary CTA and the
   // per-source switch buttons (the escape hatch stays — 05 §4).

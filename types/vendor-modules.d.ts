@@ -64,7 +64,7 @@ declare module '@deepseek-ai/dsh-client-web' {
    * external lists the specifiers the row factory requires at create time.
    */
   export interface AppWebEntryOptions extends BootSeams {
-    extraRows?: { id: string; url: string; initialUrl: string; rev: string; inject: string[]; external: string[] }[]
+    extraRows?: { id: string; url: string; initialUrl: string; rev: string; isolation: { script: boolean; style: boolean }; inject: string[]; external: string[] }[]
     configureContext?: (ctx: Context) => void
   }
   /**
@@ -195,8 +195,17 @@ declare module '@deepseek-ai/dsh-client-shortcuts/client' {
   export type ShortcutCommandId = string
 }
 
+// alpha.3: ui-responsive client face — the root standard props (useMediaQuery/useMobile)
+// and the `uiResponsive` service provider the composite covers first-screen. Loose face:
+// the renderer only registers the default class and hands the namespace to the factory.
+declare module '@deepseek-ai/dsh-client-ui-responsive/client' {
+  export default class UiResponsiveService {
+    static readonly inject?: readonly string[]
+  }
+}
+
 // ui-slots contract faces (union of the loose per-plugin mirrors).
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   import type { ReactNode } from 'react'
   /** Augmentation targets: each plugin merges its own keys/holes. */
   export interface LocaleNamespaceMap {}
@@ -327,7 +336,7 @@ declare module '@deepseek-ai/dsh-client-ui-directory-picker-browse/client/Direct
 }
 
 // ui-primitives: union of every atom/icon the chamber packages consume.
-declare module '@deepseek-ai/dsh-client-ui-primitives' {
+declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
   export interface IconProps { size?: number; className?: string }
   export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar'
@@ -468,7 +477,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
 
 // The official Button atom, imported by the FRAME (App.tsx) by DEEP SOURCE PATH
 // so the primitives barrel's markdown/highlight families stay out of the main graph.
-declare module '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx' {
+declare module '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx' {
   import type { ButtonHTMLAttributes, ReactNode } from 'react'
   export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar'
   export function Button(props: {
@@ -510,7 +519,7 @@ declare module '@dsh-chamber/dsh-chamber-client-ui-settings-bridge/client' {
 // bare because the renderer only merges their ids into the per-instance boot
 // graph (chamber-entry.ts covered + deferred families, design 09 §4).
 declare module '@deepseek-ai/dsh-client-connection/client'
-declare module '@deepseek-ai/dsh-client-ui-dockkit'
+declare module '@deepseek-ai/dsh-client-ui-dockkit/client'
 declare module '@deepseek-ai/dsh-typert-registry/client'
 declare module '@deepseek-ai/dsh-api-gateway/client'
 declare module '@deepseek-ai/dsh-api-remotes/client'

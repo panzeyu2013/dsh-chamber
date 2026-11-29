@@ -35,7 +35,7 @@ const row = (id: string, over: Partial<HostGraphRow> = {}): HostGraphRow => ({
 
 const extra = (id: string, rev = 'abc123'): ExtraModuleRow => {
   const url = `${BASE}/plugins/??${id}&rev=${rev}`
-  return { id, url, initialUrl: url, rev, inject: [], external: [] }
+  return { id, url, initialUrl: url, rev, isolation: { script: false, style: false }, inject: [], external: [] }
 }
 
 const graphFrame = (rows: unknown[]): string => JSON.stringify({ type: 'graph', graph: { rev: 'g1', entries: rows } })

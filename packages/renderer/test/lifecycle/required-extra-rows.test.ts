@@ -214,6 +214,8 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
   ['@deepseek-ai/dsh-client-locale', ['slots', 'remote', 'configForms']],
   ['@deepseek-ai/dsh-client-shortcuts', ['locale']],
   ['@deepseek-ai/dsh-client-ui-theme', ['slots', 'locale', 'remote', 'configForms']],
+  // alpha.3: the uiResponsive service provider (root standard props + service).
+  ['@deepseek-ai/dsh-client-ui-responsive', ['slots']],
   ['@dsh-chamber/dsh-chamber-client-ui-layout', ['slots', 'theme', 'locale', 'shortcuts']],
   // 0.2.3-alpha.1: the sidebar producer reads the extracted Session status service
   // (`uiSession.sessionStatus`) directly instead of the old nested cast.
@@ -223,12 +225,13 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
   ['@dsh-chamber/dsh-chamber-client-ui-open-in', ['slots', 'locale']],
   ['@deepseek-ai/dsh-client-ui-settings', ['remote', 'remote.settings']],
   ['@deepseek-ai/dsh-client-ui-conversation',
-    ['slots', 'sessions', 'fileUpload', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'locale', 'configForms']],
+    ['slots', 'sessions', 'fileUpload', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'locale', 'configForms', 'uiResponsive']],
   ['@deepseek-ai/dsh-client-ui-commands', ['inputTriggers', 'sessions', 'remote', 'remote.commands', 'locale']],
   ['@deepseek-ai/dsh-client-ui-input-trigger', ['sessions', 'locale']],
   ['@deepseek-ai/dsh-client-ui-workspace',
     ['contextMenus', 'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'layout', 'shortcuts', 'remoteAccess', 'uiSession', 'uiSession.sessionStatus']],
-  ['@deepseek-ai/dsh-client-ui-model-selection', ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session']],
+  ['@deepseek-ai/dsh-client-ui-model-selection',
+    ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.subagents', 'uiResponsive']],
   ['@deepseek-ai/dsh-client-ui-session', ['sessions', 'slots', 'remoteAccess']],
   // alpha.1: the Session status table extracted from ui-session; the covered conversation/
   // workspace families and the chamber sidebar inject `uiSession.sessionStatus`.

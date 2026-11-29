@@ -21,8 +21,8 @@ import type { ReactNode } from 'react'
 import {
   IconBranchOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconTrashOutlineRegular,
   writeClipboard,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import { IconCopyOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconCopyOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core'
 import {
   clearActionError, createSessionHere, gitCoordinator, retryRecovery,

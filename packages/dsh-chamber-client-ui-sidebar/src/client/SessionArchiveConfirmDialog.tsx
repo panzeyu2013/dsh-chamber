@@ -4,7 +4,7 @@
  * 取消 + 危险确认）：chamber 拥有 Modal 与打开它的行菜单，停止由宿主完成。
  */
 import type { RefObject } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { archiveActivityLines, type SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
 import type { SidebarKey } from './locales.ts'
 import cc from './sidebar-chamber.module.css'

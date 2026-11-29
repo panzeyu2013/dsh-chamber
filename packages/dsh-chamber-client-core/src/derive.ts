@@ -23,7 +23,7 @@ import type { ChamberServerAggregate, ChamberServerWorkspace, InstanceRuntimeRep
 import { forgetMapSources } from './ledger.ts'
 import { assertSingletonModule } from './singleton.ts'
 import type { ArchivedSessionMetaRow } from './aggregate-types.ts'
-import { basenameOf, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
+import { basenameOf, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
 import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './instance-projection-input.ts'
 // Checkout row synthesis (design 08 PR2) is a pure leaf; derive owns visibility
 // and the ONE session-row builder, the leaf owns placement/identity.
@@ -435,7 +435,7 @@ export function projectRuntimeFacts(
   snapshot: {
     byId?: Record<string, {
       running?: boolean
-      origin?: 'subagent'
+      origin?: 'subagent' | 'side'
       updatedAt?: number
       /** The store row's `projectionValues` — read for the goal fact. */
       projectionValues?: Readonly<Record<string, unknown>>
@@ -461,7 +461,7 @@ export function projectRuntimeFacts(
   for (const [id, facts] of Object.entries(snapshot.byId ?? {})) {
     // subagent 行不进入运行时事实（与 projectInstanceSnapshot 的 origin 过滤同规）：导航不呈现
     // 子会话，通知边沿也不得对子代理完成/提问发通知（高频事件漏入会刷屏）。
-    if (facts?.origin === 'subagent') continue
+    if (isHiddenSessionOrigin(facts?.origin)) continue
     const row: {
       completed?: boolean
       failed?: boolean
@@ -679,7 +679,7 @@ export function projectInstanceSnapshot(
   const zeroAccounted = items.length > 0 && items.every(item => item.sessionIds.length === 0)
   const cwdRows = (sessions.ids ?? []).flatMap(id => {
     const row = byId[id]
-    return row !== undefined && row.origin !== 'subagent' && typeof row.cwd === 'string'
+    return row !== undefined && !isHiddenSessionOrigin(row.origin) && typeof row.cwd === 'string'
       ? [{ id: String(row.id), cwd: row.cwd }]
       : []
   })
@@ -709,7 +709,7 @@ export function projectInstanceSnapshot(
     workspaces: items,
     sessions: (sessions.ids ?? []).flatMap(id => {
       const row = byId[id]
-      if (row === undefined || row.origin === 'subagent') return []
+      if (row === undefined || isHiddenSessionOrigin(row.origin)) return []
       const sessionId = String(row.id)
       // Placement fact (design 08 PR2): the projected working directory rides
       // the snapshot row SPARSELY; derive reads `workingDirectory ?? cwd`.
@@ -1273,7 +1273,7 @@ export function __resetBlankGhostsForTests(): void {
  */
 function sessionVisible(
   serverId: string,
-  session: { sessionId: string; blank: boolean; origin?: 'subagent' },
+  session: { sessionId: string; blank: boolean; origin?: 'subagent' | 'side' },
   currentSessionId: string | undefined,
   archived: ReadonlySet<string>,
   now: number,
@@ -1286,7 +1286,7 @@ function sessionVisible(
   const ghostKey = `${serverId}:${session.sessionId}`
   const ghostExpiry = blankGhostUntil.get(ghostKey)
   if (ghostExpiry !== undefined && ghostExpiry <= now) blankGhostUntil.delete(ghostKey)
-  if (session.origin === 'subagent') return false
+  if (isHiddenSessionOrigin(session.origin)) return false
   // blank 先于三态判（上游 tree.ts 245-252 的次序）：非当前、非 ghost 的 blank 行在任何
   // 筛选下都不渲染；当前 blank 与 ghost 宽限行继续参与三态——归档墓碑仍能藏住它的回声
   // blank 行（session-echo 集成契约：default 隐藏、show/only 显示）。
@@ -1463,7 +1463,7 @@ export function deriveLocalSearchMatches(
   }
   const matches: { sessionId: string; updatedAt?: number }[] = []
   for (const session of snapshot.sessions) {
-    if (session.origin === 'subagent' || session.blank) continue
+    if (isHiddenSessionOrigin(session.origin) || session.blank) continue
     if (!archivedRowAdmitted(archivedFilter, archived.has(session.sessionId))) continue
     // The DISPLAY label is what the user reads, so search matches it: a row
     // labeled by its project directory must be findable by that directory,
@@ -1658,7 +1658,7 @@ export function findReusableBlankSession(
     // checkout is NOT the main directory's blank, so "+" on the source row must
     // create instead of reopening a row that now lives in a checkout.
     if ((session.workingDirectory ?? session.cwd) !== workspace.path) continue
-    if (session.origin === 'subagent' || session.parentSessionId !== undefined) continue
+    if (isHiddenSessionOrigin(session.origin) || session.parentSessionId !== undefined) continue
     if (!workspace.sessionIds.includes(session.sessionId)) continue
     if (archived.has(session.sessionId)) continue
     return session.sessionId

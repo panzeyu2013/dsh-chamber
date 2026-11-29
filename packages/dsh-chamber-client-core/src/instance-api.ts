@@ -14,7 +14,7 @@ import { DirectoryBrowseError } from './directory-browse-error.ts'
 // module builds unary rows, derive.ts resolves mounted-store titles, and the
 // two must share one rule without value-importing each other (every remaining
 // edge between instance-api/derive/aggregate-store is type-only).
-import { basenameOf, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
+import { basenameOf, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
 import {
   decodeSessionCreateValue, decodeWorkspaceCreateValue, decodeWorkspaceDeleteValue,
 } from './instance-mutation-values.ts'
@@ -661,7 +661,7 @@ export async function fetchInstanceSnapshot(client: InstanceApiClient, signal?: 
   const summaries = ((sessionResult.ok ? sessionResult.value?.items : undefined) ?? []) as any[]
   const sessions: SessionRow[] = summaries.flatMap((summary: any) => {
     // 非字符串 id 的行不是会话行：String() 伪造的假 id 会被导航与归档清理（按 id 行动）当真，丢弃。
-    if (summary?.origin === 'subagent' || typeof summary?.sessionId !== 'string' || summary.sessionId === '') return []
+    if (isHiddenSessionOrigin(summary?.origin) || typeof summary?.sessionId !== 'string' || summary.sessionId === '') return []
     const row: SessionRow = {
       sessionId: summary.sessionId,
       running: summary.running === true,
@@ -698,7 +698,7 @@ export async function fetchInstanceSnapshot(client: InstanceApiClient, signal?: 
   // — DISPLAY-ONLY, so the sidebar disables all workspace-scoped mutations.
   const byCwd = new Map<string, { workspaceId: string; sessions: SessionRow[]; newestAt: number }>()
   for (const session of sessions) {
-    if (session.origin === 'subagent' || session.cwd === undefined) continue
+    if (isHiddenSessionOrigin(session.origin) || session.cwd === undefined) continue
     let group = byCwd.get(session.cwd)
     if (group === undefined) {
       group = {
@@ -1111,10 +1111,10 @@ export async function purgeArchivedSessions(
  *
  * WHY: the host skips an archived TREE whose any member runs, and subagent rows
  * are never listed by the manager — a running descendant would be invisible and
- * permanently undeletable with roots-only cancels. SUBAGENT EDGES ONLY: fork
- * rows have no origin and the purge tree never contains a fork descendant, so
- * cancelling one would abort a live unrelated session (a parent is never
- * guessed).
+ * permanently undeletable with roots-only cancels. SUBAGENT EDGES ONLY: a fork
+ * row carries no origin (a side fork carries 'side') and the purge tree never
+ * contains a fork descendant, so cancelling one would abort a live unrelated
+ * session (a parent is never guessed).
  */
 export interface SessionRunningLineage {
   /** Running session ids (subagent-origin rows included). */

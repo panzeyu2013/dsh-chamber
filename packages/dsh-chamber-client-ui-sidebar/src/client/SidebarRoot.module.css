@@ -279,23 +279,25 @@
 
 /* macOS: the themed elevated fill reads as a foreign slab on the vibrancy
    sidebar; the glass tokens sit in the glass like native macOS controls and
-   lower their alpha in dark mode. */
-:global([data-platform='darwin'][data-window-vibrancy]) .newSession {
+   lower their alpha in dark mode. Upstream drops the glass fill in fullscreen
+   (the vendor rules carry `:not([data-fullscreen])` — the Web fill returns), so
+   the vibrancy gate below carries the same exclusion. */
+:global([data-platform='darwin'][data-window-vibrancy]:not([data-fullscreen])) .newSession {
   background: var(--dsw-specific-sidebar-glass-fill);
 }
 
-:global([data-platform='darwin'][data-window-vibrancy]) .newSession:hover {
+:global([data-platform='darwin'][data-window-vibrancy]:not([data-fullscreen])) .newSession:hover {
   background: var(--dsw-specific-sidebar-glass-hover);
 }
 
 /* The vibrancy gate lifts the darwin fills, so the rail’s plain `.collapsed`
    override below would lose. Re-establish the pair under the same gate — in the
    position upstream’s specificity order puts it: after the light pair. */
-:global([data-platform='darwin'][data-window-vibrancy]) .collapsed .newSession {
+:global([data-platform='darwin'][data-window-vibrancy]:not([data-fullscreen])) .collapsed .newSession {
   background: var(--dsw-specific-sidebar-glass-collapsed-fill);
 }
 
-:global([data-platform='darwin'][data-window-vibrancy]) .collapsed .newSession:hover {
+:global([data-platform='darwin'][data-window-vibrancy]:not([data-fullscreen])) .collapsed .newSession:hover {
   background: var(--dsw-specific-sidebar-glass-collapsed-hover);
 }
 

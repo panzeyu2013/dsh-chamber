@@ -4,11 +4,12 @@
  * {@link ./platform.ts} (single source of truth with the tsdown client externals);
  * values stay shell-static imports so every bundle sees the same instance.
  *
- * Here too a word must NEVER be a host-graph plugin row (seed resolves before
- * factories, so it would materialize as an "invalid plugin"). ui-primitives and
- * ui-dockkit are deliberately not seeded — the composite's covered factory answers
- * them, and seeding would pull those packages into the main-graph eval preceding the
- * App mount. Do not restore a word here without removing its factory path too.
+ * Since alpha.3 the platform list and the seed table are NOT the same set: ui-slots,
+ * ui-primitives and ui-dockkit are `immediately` dynamic client packages whose client
+ * faces are answered by the composite's covered factories, so none of them is seeded
+ * here (a seeded word that the host graph can also emit as a row is boot-fatal). The
+ * `satisfies Partial<Record<...>>` pin only allows the eight seeded entries; the
+ * tests lock the seed keys and the platform words separately.
  *
  * alpha.1 protocol: `staticModules` is an array of `DshClientModuleManifest`s
  * ({ id, factory, meta? }), not a specifier→namespace record.
@@ -21,7 +22,6 @@ import * as Cordis from '@deepseek-ai/cordis'
 import * as Zod from 'zod'
 import * as ReactVirtual from '@tanstack/react-virtual'
 import * as ClientStore from '@deepseek-ai/dsh-client-store'
-import * as UiSlots from '@deepseek-ai/dsh-client-ui-slots'
 import type { DshClientModuleManifest } from '@deepseek-ai/dsh-package-manifest'
 import { STATIC_MODULE_MANIFEST_EXPORT, type PlatformModule } from './platform.ts'
 
@@ -67,6 +67,5 @@ export function getStaticModules(): readonly DshClientModuleManifest[] {
     'zod': platform('zod', Zod),
     '@tanstack/react-virtual': platform('@tanstack/react-virtual', ReactVirtual),
     '@deepseek-ai/dsh-client-store': compiledModule('@deepseek-ai/dsh-client-store', ClientStore),
-    '@deepseek-ai/dsh-client-ui-slots': compiledModule('@deepseek-ai/dsh-client-ui-slots', UiSlots),
-  } satisfies Record<PlatformModule, DshClientModuleManifest>)
+  } satisfies Partial<Record<PlatformModule, DshClientModuleManifest>>)
 }

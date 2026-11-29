@@ -9,7 +9,7 @@
  * passes the label; this file owns only the chrome.
  */
 import type { ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 
 export function ReloadPageButton({ label }: { label: string }): ReactNode {
   return (

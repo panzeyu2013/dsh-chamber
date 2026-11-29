@@ -43,7 +43,7 @@ function isCaseInsensitiveFs(): boolean {
   }
 }
 
-function header(id: string, extra: Partial<{ cwd: string; parentSession: string; origin: 'subagent' }> = {}) {
+function header(id: string, extra: Partial<{ cwd: string; parentSession: string; origin: 'subagent' | 'side' }> = {}) {
   return { id, ...extra }
 }
 
@@ -624,7 +624,7 @@ test('binding: listSessionStates carries cwd + lineage into snapshot states', as
 const MALFORMED_HEADERS: Array<{ name: string; header: unknown; field: string }> = [
   { name: 'non-string id', header: { id: 42 }, field: 'header.id' },
   { name: 'numeric cwd', header: { id: 'h1', cwd: 42 }, field: 'header.cwd' },
-  { name: 'origin other than subagent', header: { id: 'h1', origin: 'other' }, field: 'header.origin' },
+  { name: 'unknown origin', header: { id: 'h1', origin: 'other' }, field: 'header.origin' },
   { name: 'non-string parentSession', header: { id: 'h1', parentSession: 7 }, field: 'header.parentSession' },
 ]
 
@@ -642,15 +642,22 @@ test('binding F3: listSessionStates refuses every malformed header shape loudly 
 })
 
 test('binding F3: absent optional header fields still pass and keep the cascade intact', async () => {
-  // No cwd/parentSession/origin — an older legitimate record must pass.
+  // No cwd/parentSession/origin — an older legitimate record must pass. A 'side' origin
+  // (a forked side conversation, alpha.3) is a KNOWN value and must not be read as drift,
+  // while its coarse wire origin stays absent so the lineage cascade never follows it.
   const host = makeHostBinding({
     sessionQuery: {
-      listSessions: async () => [{ header: header('plain') }, { header: header('sub', { origin: 'subagent', parentSession: 'plain' }) }],
+      listSessions: async () => [
+        { header: header('plain') },
+        { header: header('sub', { origin: 'subagent', parentSession: 'plain' }) },
+        { header: header('sidechat', { origin: 'side', parentSession: 'plain' }) },
+      ],
     },
   })
   const states = await host.listSessionStates()
-  assert.equal(states.length, 2)
+  assert.equal(states.length, 3)
   assert.equal(states.find(s => s.sessionId === 'sub')?.parentSessionId, 'plain')
+  assert.equal(states.find(s => s.sessionId === 'sidechat')?.origin, undefined)
 })
 
 test('binding F3: a malformed header refuses a full purge before ANY mutation', async () => {

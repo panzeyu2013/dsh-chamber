@@ -90,6 +90,11 @@ test('the darwin transparency rules keep the pinned upstream bodies', (context) 
   const vendor = read(vendorPath)
   const gated = (suffix: string): string => ":global([data-platform='darwin'][data-window-vibrancy])" + suffix
   const pinned = (suffix: string): string => ":global([data-platform='darwin'])" + suffix
+  // alpha.3 carries the darwin glass fill on a :not([data-fullscreen]) variant once the Web
+  // fullscreen fill is excluded; the gated rule mirrors that fill body, not the bare rule.
+  const pinnedNoFullscreen = (suffix: string): string => ":global([data-platform='darwin']:not([data-fullscreen]))" + suffix
+  // Ours mirrors the split: the fills carry the vibrancy gate AND the fullscreen exclusion.
+  const gatedNoFullscreen = (suffix: string): string => ":global([data-platform='darwin'][data-window-vibrancy]:not([data-fullscreen]))" + suffix
   // [name, ours selector, vendor selector]: the transparency rules add the
   // vibrancy gate on our side; `.brand` compares its ungated darwin body (the
   // upstream shape, which covers the Electron leg) and the gated twin the Swift
@@ -100,13 +105,14 @@ test('the darwin transparency rules keep the pinned upstream bodies', (context) 
     // 同一份 vendor 体也挂在 vibrancy 标记的那条上（Swift 锁步只检查选择器存在，
     // 这里补上「两份规则的声明体都必须等于上游」）。
     ['.brand（vibrancy 标记）', gated(' .brand'), pinned(' .brand')],
-    // alpha.3 guards the upstream darwin fill against the drawer dialog (role=dialog). Our
-    // rule body is identical; the vibrancy gate keeps the Swift lockstep selector, so the
-    // dialog guard is not mirrored here (STATUS carries the cosmetic difference).
-    ['.newSession', gated(' .newSession'), pinned(" :where(.root:not([role='dialog'])) .newSession")],
-    ['.newSession:hover', gated(' .newSession:hover'), pinned(" :where(.root:not([role='dialog'])) .newSession:hover")],
-    ['.collapsed .newSession', gated(' .collapsed .newSession'), pinned(" :where(.root:not([role='dialog'])).collapsed .newSession")],
-    ['.collapsed .newSession:hover', gated(' .collapsed .newSession:hover'), pinned(" :where(.root:not([role='dialog'])).collapsed .newSession:hover")],
+    // alpha.3 splits the upstream darwin fill in two: a :not([data-fullscreen]) rule carries the
+    // glass fill — the body our vibrancy-gated rule mirrors — and a bare rule carries the
+    // background transition. The dialog guard is not mirrored here; the vibrancy gate keeps the
+    // Swift lockstep selector (design 25 §5.6).
+    ['.newSession', gatedNoFullscreen(' .newSession'), pinnedNoFullscreen(" :where(.root:not([role='dialog'])) .newSession")],
+    ['.newSession:hover', gatedNoFullscreen(' .newSession:hover'), pinnedNoFullscreen(" :where(.root:not([role='dialog'])) .newSession:hover")],
+    ['.collapsed .newSession', gatedNoFullscreen(' .collapsed .newSession'), pinnedNoFullscreen(" :where(.root:not([role='dialog'])).collapsed .newSession")],
+    ['.collapsed .newSession:hover', gatedNoFullscreen(' .collapsed .newSession:hover'), pinnedNoFullscreen(" :where(.root:not([role='dialog'])).collapsed .newSession:hover")],
   ]
   // 只比声明体：本仓选择器多一层门控，比整条规则会把门控本身算成漂移。
   const body = (source: string, selector: string): string => {
@@ -124,7 +130,12 @@ test('the darwin transparency rules keep the pinned upstream bodies', (context) 
   // Swift 侧 CrossLanguageLockstepTests.testWindowVibrancyMarkerLockstep 逐字要求
   // `.root/.brand/.newSession` 三处都带 vibrancy 标记；.brand 的双份规则是有意的
   // （Electron darwin 腿同样命中但无标记）。
-  for (const selector of [' .root', ' .brand', ' .newSession'])
-    assert.notEqual(css.indexOf(gated(selector) + ' {'), -1,
+  for (const selector of [' .root', ' .brand', ' .newSession']) {
+    // alpha.3 drops the darwin fill in fullscreen, so the .newSession fills carry that guard;
+    // the marker literal is the contract, either form satisfies it (Swift lockstep checks it).
+    const marker = gated(selector)
+    const guarded = marker.replace('])', ']:not([data-fullscreen]))')
+    assert.ok(css.includes(marker + ' {') || css.includes(guarded + ' {'),
       selector + ' 必须有一份挂 vibrancy 标记的 darwin 规则（Swift 锁步契约）')
+  }
 })

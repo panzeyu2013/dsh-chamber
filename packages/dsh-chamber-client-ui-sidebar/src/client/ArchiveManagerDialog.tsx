@@ -27,7 +27,7 @@ import {
   IconTrashOutlineRegular,
   IconWarningOutlineRegular,
   Modal,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import cc from './sidebar-chamber.module.css'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'

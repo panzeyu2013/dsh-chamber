@@ -15,7 +15,7 @@ import { usePaintedExternalStore } from './sidebar-painted.ts'
 import clsx from 'clsx'
 import {
   IconChecklistOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import {

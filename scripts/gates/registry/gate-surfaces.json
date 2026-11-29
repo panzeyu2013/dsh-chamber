@@ -139,6 +139,26 @@
       "reason": "local-only by decision (2026-11-07): documentation/quality gate kept in check:static/check:full; CI carries only the i18n pair gate (policy.i18n)."
     },
     {
+      "id": "upstream.opt-in-bundles",
+      "title": "Official opt-in bundle registration ledger (D2)",
+      "command": "verify:opt-in-bundles",
+      "modes": [
+        "static"
+      ],
+      "tier": "upstream",
+      "surfaces": {
+        "local": true,
+        "ci": true,
+        "release": true
+      },
+      "workflow": {
+        "ciJob": "test",
+        "releaseJob": "validation",
+        "order": "pre"
+      },
+      "note": "Every official dsh.bundle package must carry a provable disposition in scripts/upstream/registry/opt-in-bundles.json; default-enabled is derived from the shipped web template, so a new upstream bundle forces a decision instead of silently shipping."
+    },
+    {
       "id": "upstream.registry",
       "title": "Upstream registry integrity (schema/references/views)",
       "command": "verify:registry",

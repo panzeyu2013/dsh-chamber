@@ -16,7 +16,7 @@
 |A 上游|§1–§13 上游提案、§14 漂移收口、§15 UI 对齐、§16 完成/未读被动信号待裁、§17 客户端插件页面 base path 上游化|A§1–A§17|
 |B 平台|macOS Swift 壳、Windows v1（冻结，不排期）|B§1–B§2|
 |C 功能|账户登录、侧栏 subagents、open-in 超集|C§1–C§3|
-|D 工程|结构性重构、产物新鲜度、页面性能残项、多实例常驻后续研究、右栏浏览器 v3 落地债、唤醒信号读取面|D§1–D§6|
+|D 工程|结构性重构、产物新鲜度、页面性能残项、多实例常驻后续研究、右栏浏览器 v3 落地债、唤醒信号读取面、本代 pin 基线后续|D§1–D§7|
 
 ## A. 上游依赖（A 类）
 
@@ -513,3 +513,10 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 - 现成事实：P2a/P2b 每个完成边沿已发一次 `session/follow` 并读同一份 records（只抽 turn/end）；记录里 `user/message.source.kind=subagent-settled` 即「唤醒即将发生」，纳入分类**零额外 RPC**。
 - 待裁：是否把该来源纳入收尾判定以关闭边界③④⑤⑨；两个约束 = `FOLLOW_MAX_MESSAGES=8` 窗口（溢出即取不到，需调大或加 turnWindow）与「何时判定收尾」的语义面变更（并需回归「两条都是真完成」的极窄竞态，见 design 19 §3.2.9 #4）。挂载壳（P1）侧没有 follow 读，可用不激活的一次性 `session/follow`（每边沿一次 RPC）。
 - 在此之前不加计数/时间/定时器启发。
+
+### 7. 本代 pin 基线后续（未排期）
+
+- **`ui-responsive` 双图行为测试**：现有覆盖 = covered/factory/register 的源文本锁 + `AUDITED_FIRST_SCREEN_FACES` + provider 表；缺「本代 pin 图与删除该行的降级图下 `ctx.get('uiResponsive')` 均非空」的运行期用例（需要能构造真 cordis ctx 的测试载体）。
+- **forge trailing 座席与 PR 面验收**：`bundle-row-disables` 保留 forge-github/forge-gitlab 两条 id-targeted disable（有记录差异，退役触发写在源文件注释）；采纳侧栏 `sidebar.session.row.trailing` 一族并完成真机 PR/MR 验收后删除。
+- **office 原生预览卡片说明（Swift）**：插件页把 office frame-forwarding bundle 列为可开，但 Swift 壳无纹理接收面；需要在卡片上给出「Swift 不可用」的说明（当前只有台账 disposition，无 UI 文案）。
+- **Linux glibc 引擎的 CI 覆盖**：`build-sidecar` 已按 Kit 新代映射 `libreoffice-kit-linux-<arch>-glibc`，但该断言只在 `test:macos` 腿（darwin）覆盖；Linux 装配腿冻结，复活时把引擎名正例纳入 Linux CI。
