@@ -195,6 +195,22 @@ test('openInstanceSession: a queued open flushed before the sessions service reg
   }
 })
 
+test('cold repeats share one open and A→B→A dispatches only the latest request', async (t) => {
+  const source = 'ssh-test-queued-repeat'
+  shellTestScope(t, {}, source)
+  const initial = openInstanceSession(source, 'a')
+  assert.equal(openInstanceSession(source, 'a'), initial)
+  const middle = openInstanceSession(source, 'b')
+  const latest = openInstanceSession(source, 'a')
+  assert.notEqual(latest, initial)
+  assert.equal(openInstanceSession(source, 'a'), latest)
+
+  const state = await bootInstanceShell(source, `/api/i/${source}`, {} as HTMLElement, () => {})
+  assert.equal(state.booted, true)
+  await Promise.all([initial, middle, latest])
+  assert.deepEqual(__testOpenedSessions(), [{ label: 'entry-1', sessionId: 'a' }])
+})
+
 test('openInstanceSession: a sessions service that never registers fails loud at the deadline with the boot-readiness report', async (t) => {
   const instanceId = 'ssh-test-service-never-ready'
   shellTestScope(t, {}, instanceId)

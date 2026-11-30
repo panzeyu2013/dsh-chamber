@@ -122,9 +122,9 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
    让整棵 dsh shell 脱离渲染与命中测试，同时 .instance-shell 用
    content-visibility:hidden 跳过 style/layout/paint 并缓存渲染状态（空闲成本
    ≈零、尺寸不变使 vendor 内 ResizeObserver 不触发）。reveal 时内容未变只
-   paint；隐藏期间仍在流式的 shell（活跃会话的 DOM 变更使缓存失效）付一次
-   增量重排——由 View Transition 的旧视图快照遮盖（view-transition.ts），
-   无黑帧；不支持 content-visibility 的浏览器自动降级为保留 layout 的
+   paint；隐藏期间仍在流式的 shell（活跃会话的 DOM 变更使缓存失效）揭示时仍需
+   增量重排。Swift 保留旧壳至新壳可提交，浏览器过渡使用旧视图快照。
+   不支持 content-visibility 的浏览器自动降级为保留 layout 的
    visibility 方案。 */
 .instance-view.instance-hidden {
   visibility: hidden;
@@ -134,6 +134,10 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
 
 .instance-view.instance-hidden .instance-shell {
   content-visibility: hidden;
+}
+
+.instance-view.instance-hidden[data-keep-hidden-layout] .instance-shell {
+  content-visibility: visible;
 }
 
 /* 「看不到但能点」的空白图标防御：无人渲染的壳里不得创建任何动画/

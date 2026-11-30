@@ -1,12 +1,13 @@
 /**
  * 发布门（design 09 §3.6）的机械半边：reason 带字面量 ADMISSION PENDING 的条目不得随
- * 发布构建，带记录式 waiver 的条目可以。2026-11-29 维护者裁决：本批 5 条候选（4 条独立
- * 条目 + assembly.ts 的打开期折叠编辑组）以 waiver 随发布出货，同机 A/B 仍欠。只按 reason
- * 文本判定——头注里也有该词，所以计数会被注释满足；逐条按 vendorFile 定位、在「下一条
- * Object.freeze」之前取 reason 窗口断言。
- * 门的 armed 行为不依赖当前登记表：用一份带合成 pending 条目的临时 registry 副本证明它
- * 仍会失败（登记表为空时门恒过也绿 = 弱锁）。
- * Run directly: node test/session-state/vendor-admission.test.ts
+ * 发布构建，带记录式准入/裁决文本的条目可以。2026-11-16/2026-11-29 裁决：viewport scroll
+ * 合帧与 5 条候选（assembly.ts 分级上屏编辑组等）以准入记录随发布出货；2026-11-30 维护者裁决：
+ * 其余 6 组编辑组（staged 回填预算 40k→20k、trajectory 订阅寿命、searchable 折叠属性写、
+ * 首屏 follow 240 上限、scroll-bottom 度量复用、长流延迟解析）以组级准入随发布出货，并
+ * 不设实机测试前置要求。本测试锁：registry 无 pending 标记；六条 entry 的 2026-11-30
+ * 裁决文本齐全、无旧裁决 A/B 欠账文本；release 门禁仍会拦截合成 pending 条目；源侧仍按字面量
+ * 匹配。
+ * Run directly: node packages/renderer/test/session-state/vendor-admission.test.ts
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -17,40 +18,44 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
-const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
-const PATCHES = read('../../scripts/vendor-patches.mjs')
+const registry = new URL('../../scripts/vendor-patches.mjs', import.meta.url).href
+const { VENDOR_PATCHES }: { VENDOR_PATCHES: readonly { vendorFile: string; reason: string }[] } = await import(registry)
 const GATE = fileURLToPath(new URL('../../../../scripts/gates/checks/verify-vendor-admission.mjs', import.meta.url))
 const run = (gate: string, env: Record<string, string>) => spawnSync(process.execPath, [gate], { env: { ...process.env, ...env }, encoding: 'utf8' })
 
-const WAIVED = [
-  // 打开期折叠编辑组（第二类第二形态）与 4 条独立候选按整条目随发布（组级排除无构建期机制）。
+const ADMITTED_2026_11_30 = [
+  'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
+  'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
+  'dsh-api-session-controller/src/client/sessions/session.ts',
   'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
+  'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
+  'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
+]
+
+const ADMITTED_EARLIER = [
   'dsh-client-shortcuts/src/client/dom.ts',
   'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
-  'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
   'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
 ]
 
-test('the release gate decides on the exact env value and the literal marker (behaviour)', () => {
-  // 行为锁（不只锁源文本）：advisory 档列出候选清单，release 档按同一集合失败。
+test('the 2026-11-30 ruling leaves no pending vendor patch (behaviour)', () => {
+  // 行为锁：advisory 与 release 两档都放行，且门禁显式报「无 pending」。
   const advisory = run(GATE, { DSH_CHAMBER_RELEASE: '' })
   assert.equal(advisory.status, 0, 'a branch build is advisory-only')
-  const listed = /candidate\(s\): (.*)$/m.exec(advisory.stdout)?.[1] ?? ''
-  const candidates = listed.split(', ').filter(part => part !== '')
-  // 登记表为空是 2026-11-29 waiver 之后的预期状态；新候选进来必须同批更新本锁与 waiver 表。
-  assert.deepEqual(candidates, [], 'no entry is ADMISSION PENDING: a new candidate must update this lock')
+  assert.match(advisory.stdout, /no ADMISSION PENDING patch registered/)
   const release = run(GATE, { DSH_CHAMBER_RELEASE: '1' })
-  assert.equal(release.status, 0, 'with no pending entry the release gate passes')
-  // 源侧：门按字面量匹配（别的措辞等于放行），且只有 '1' 切 release 档。
+  assert.equal(release.status, 0, 'the 2026-11-30 ruling must clear the release gate')
+  assert.match(release.stdout, /no ADMISSION PENDING patch registered/)
+  // 源侧：门按字面量匹配（别的措辞等于放行），且只有 '1' 切 release 档；registry 真的没有 pending。
   const gateSource = stripComments(readFileSync(GATE, 'utf8'))
   assert.match(gateSource, /\/ADMISSION PENDING\//, 'the gate greps the literal marker')
   assert.match(gateSource, /DSH_CHAMBER_RELEASE === '1'/, 'release mode is the exact string')
+  const pending = VENDOR_PATCHES.filter(patch => /ADMISSION PENDING/.test(patch.reason))
+  assert.deepEqual(pending.map(patch => patch.vendorFile), [])
 })
 
 test('a pending entry still fails the release gate (armed, synthetic registry)', () => {
-  // 真实登记表里已无 pending 条目 ⇒ 必须用合成 registry 证明门仍 armed；否则空表时
-  // 「门恒过」也会绿。布局按门的相对 import 保持：<tmp>/scripts/gates/checks/gate.mjs
-  // + <tmp>/packages/renderer/scripts/vendor-patches.mjs。
+  // 布局按门的相对 import 保持，可独立验证新候选和空登记表。
   const root = mkdtempSync(join(tmpdir(), 'vendor-admission-'))
   try {
     const gateDir = join(root, 'scripts', 'gates', 'checks')
@@ -70,23 +75,39 @@ test('a pending entry still fails the release gate (armed, synthetic registry)',
     assert.ok(release.stderr.includes('synthetic/pending.ts'), 'the failing entry is named in the gate output')
     const truthy = run(gate, { DSH_CHAMBER_RELEASE: 'true' })
     assert.equal(truthy.status, 0, 'only the literal "1" selects release mode')
+    writeFileSync(join(stubsDir, 'vendor-patches.mjs'), 'export const VENDOR_PATCHES = []\n')
+    assert.equal(run(gate, { DSH_CHAMBER_RELEASE: '1' }).status, 0)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })
 
-test('every waived candidate carries the recorded waiver instead of the pending marker', () => {
-  for (const vendorFile of WAIVED) {
-    const at = PATCHES.indexOf("vendorFile: '" + vendorFile + "'")
-    assert.ok(at >= 0, 'waived entry registered: ' + vendorFile)
-    const entry = PATCHES.slice(at, at + 6000)
-    const nextEntry = entry.indexOf('Object.freeze({')
-    const reasonWindow = nextEntry > 0 ? entry.slice(0, nextEntry) : entry
-    assert.match(reasonWindow, /reason: '[^']*ADMITTED BY WAIVER/,
-      'candidate must carry the recorded waiver in its own reason: ' + vendorFile)
-    assert.match(reasonWindow, /2026-11-29 maintainer ruling/,
-      'the waiver names the ruling date: ' + vendorFile)
-    assert.doesNotMatch(reasonWindow, /ADMISSION PENDING/,
-      'a waived candidate must not keep the pending marker: ' + vendorFile)
+test('every edited entry carries the 2026-11-30 admission and no real-machine-test requirement', () => {
+  const reasons = new Map(VENDOR_PATCHES.map(patch => [patch.vendorFile, patch.reason]))
+  for (const vendorFile of ADMITTED_2026_11_30) {
+    const reason = reasons.get(vendorFile)
+    assert.ok(reason, 'admitted entry registered: ' + vendorFile)
+    assert.match(reason, /ADMITTED \(2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite\)/)
+    assert.doesNotMatch(reason, /ADMISSION PENDING/)
   }
+  for (const vendorFile of ADMITTED_EARLIER) {
+    const reason = reasons.get(vendorFile)
+    assert.ok(reason, 'earlier admitted entry registered: ' + vendorFile)
+    assert.match(reason, /ADMITTED \(2026-11-29 maintainer ruling: the candidate rides the release\)/)
+    assert.doesNotMatch(reason, /ADMISSION PENDING/)
+  }
+  const viewport = reasons.get('dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts') ?? ''
+  assert.match(viewport, /ADMITTED 2026-11-16 by maintainer ruling \(no same-machine A\/B prerequisite\)/)
+  const staged = reasons.get('dsh-client-ui-conversation/src/client/conversation/assembly.ts') ?? ''
+  assert.match(staged, /staged-window edits of this entry .* are ADMITTED \(this edit group only; 2026-11-29 maintainer ruling/)
+  // assembly.ts 一个条目承载两条组级准入：20k 回填预算与 trajectory 订阅寿命。
+  const assembly = reasons.get('dsh-client-ui-conversation/src/client/conversation/assembly.ts') ?? ''
+  assert.match(assembly, /staged backfill-budget adjustment is ADMITTED \(2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite\)/)
+  assert.match(assembly, /trajectory subscription edit group is ADMITTED \(2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite\)/)
+})
+
+test('no vendor entry keeps a real-machine/A-B debt after the cleanup', () => {
+  const debts = VENDOR_PATCHES.filter(patch =>
+    /stays owed|A\/B protocol \(before release\)|must be recorded here|has not been recorded|ADMITTED BY WAIVER|waiv|仍欠|实机|A\/B 前置/.test(patch.reason))
+  assert.deepEqual(debts.map(patch => patch.vendorFile), [])
 })

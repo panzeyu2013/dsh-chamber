@@ -17,9 +17,9 @@
  * opens; a same-source HOT open (target is the painted shell) skips the arm/release —
  * the two gates only guard a view that is about to be revealed, and the hot path's
  * arm/release otherwise costs two App renders plus two whole-fleet derives. Released
- * on settle (success or terminal failure) guarded by session id, because a second
- * click REPLACES the intent and the older dispatch's `finally` must not clear the
- * newer one; retirement clears the source's slot. Never persisted, never polled.
+ * on settle (success or terminal failure) by the owner of that particular open.
+ * Reopening the same session replaces the owner without publishing a new
+ * projection. Retirement clears the source's slot.
  */
 import { assertSingletonModule } from './singleton.ts'
 
@@ -27,8 +27,12 @@ assertSingletonModule('open-intent')
 
 type OpenIntentListener = () => void
 
-/** sourceId → the session id the user asked to open (absent = nothing pending). */
-const intents = new Map<string, string>()
+interface OpenIntent {
+  sessionId: string
+  owner: symbol
+}
+
+const intents = new Map<string, OpenIntent>()
 const listeners = new Set<OpenIntentListener>()
 /**
  * Immutable snapshot of {@link intents}, rebuilt on every change. The App's
@@ -38,7 +42,7 @@ const listeners = new Set<OpenIntentListener>()
 let snapshot: Readonly<Record<string, string>> = {}
 
 function notify(): void {
-  snapshot = Object.fromEntries(intents)
+  snapshot = Object.fromEntries(Array.from(intents, ([sourceId, intent]) => [sourceId, intent.sessionId]))
   for (const listener of [...listeners]) {
     try {
       listener()
@@ -49,27 +53,22 @@ function notify(): void {
   }
 }
 
-/**
- * Record (or replace) the pending open of `sourceId`. Returns whether the slot
- * changed — a repeated arm for the same session is a no-op, so an idempotent
- * re-open cannot churn the projection.
- */
-export function armOpenIntent(sourceId: string, sessionId: string): boolean {
-  if (intents.get(sourceId) === sessionId) return false
-  intents.set(sourceId, sessionId)
-  notify()
-  return true
+/** Claim the source's pending slot and return the owner that can release it. */
+export function armOpenIntent(sourceId: string, sessionId: string): symbol {
+  const previous = intents.get(sourceId)
+  const owner = Symbol()
+  intents.set(sourceId, { sessionId, owner })
+  if (previous?.sessionId !== sessionId) notify()
+  return owner
 }
 
 /**
- * Release the pending open of `sourceId`. With `sessionId` the release is
- * conditional: a newer click that replaced the intent keeps it. Only the LAST
- * release of the current intent notifies.
+ * Release the pending open of `sourceId` if it still belongs to this dispatch.
+ * A late settlement after retirement or a repeated click cannot clear the slot.
  */
-export function releaseOpenIntent(sourceId: string, sessionId?: string): boolean {
+export function releaseOpenIntent(sourceId: string, owner: symbol): boolean {
   const current = intents.get(sourceId)
-  if (current === undefined) return false
-  if (sessionId !== undefined && current !== sessionId) return false
+  if (current?.owner !== owner) return false
   intents.delete(sourceId)
   notify()
   return true
@@ -77,7 +76,7 @@ export function releaseOpenIntent(sourceId: string, sessionId?: string): boolean
 
 /** The live intent for one source (read by the boot-ctx early-open arm). */
 export function getOpenIntent(sourceId: string): string | undefined {
-  return intents.get(sourceId)
+  return intents.get(sourceId)?.sessionId
 }
 
 /** Subscribe to intent changes; returns the unsubscribe. */

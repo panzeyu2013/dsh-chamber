@@ -1,72 +1,144 @@
-/* dsh-chamber 交互卡顿现场探针（只读；Safari Web Inspector 控制台粘贴）。
- * 用法：1) 整段粘贴回车，得到 window.__perfProbe；2) 做动作前调用 __perfProbe.arm('switch', 8000)
- *       （8 秒后自动打印 report，不需要再手动 report；也可以先 arm 再 await __perfProbe.report()）；
- *       3) 把控制台表格发我。arm 的第二个参数 = 自动 report 毫秒数，0 = 不自动。
- * 计数包装只读、可随时刷新页面还原；不写业务状态。 */
+/* Read-only WKWebView probe. Paste into Web Inspector and call
+ * __perfProbe.arm('switch', 8000, { refreshHz: 120, sessionClicks: true }).
+ * Session clicks capture timing only. Report and dispose can also be called manually.
+ * The expensive ghost scan is opt-in ({ ghosts: true }). */
 (() => {
   if (window.__perfProbe) return window.__perfProbe;
   const qsa = Document.prototype.querySelectorAll;
-  let qsaCount = 0; let qsaMs = 0;
-  Document.prototype.querySelectorAll = function (sel, ...rest) {
-    const t0 = performance.now();
-    const out = qsa.call(this, sel, ...rest);
-    qsaCount += 1; qsaMs += performance.now() - t0;
-    return out;
-  };
   const setItem = Storage.prototype.setItem;
-  let writeCount = 0; let writeMs = 0; let writeBytes = 0;
-  Storage.prototype.setItem = function (k, v) {
-    const t0 = performance.now();
-    const out = setItem.call(this, k, v);
-    writeCount += 1; writeMs += performance.now() - t0; writeBytes += String(v).length;
-    return out;
+  let armAt = null;
+  let frames = [];
+  let clicks = [];
+  let pending = null;
+  let label = '';
+  let options = {};
+  let raf = 0;
+  let reportTimer = 0;
+  let qsaCount = 0;
+  let qsaMs = 0;
+  let writeCount = 0;
+  let writeMs = 0;
+  let writeBytes = 0;
+  let ghostSeenAt = null;
+  let ghostGoneAt = null;
+
+  Document.prototype.querySelectorAll = function (selector, ...rest) {
+    if (armAt === null) return qsa.call(this, selector, ...rest);
+    const start = performance.now();
+    const result = qsa.call(this, selector, ...rest);
+    qsaCount += 1;
+    qsaMs += performance.now() - start;
+    return result;
   };
-  let armAt = 0; let frames = []; let raf = 0; let ghostSeenAt = null; let ghostGoneAt = null;
-  const ghostObserver = new MutationObserver(() => {
-    const present = document.querySelector('[data-chamber-ghost]') !== null;
-    if (present && ghostSeenAt === null) ghostSeenAt = performance.now();
-    if (!present && ghostSeenAt !== null && ghostGoneAt === null) ghostGoneAt = performance.now();
-  });
-  ghostObserver.observe(document.body, { subtree: true, childList: true, attributes: true });
-  const loop = (t) => {
-    if (armAt !== 0) frames.push(t);
+  Storage.prototype.setItem = function (key, value) {
+    if (armAt === null) return setItem.call(this, key, value);
+    const start = performance.now();
+    const result = setItem.call(this, key, value);
+    writeCount += 1;
+    writeMs += performance.now() - start;
+    writeBytes += String(value).length;
+    return result;
+  };
+
+  const capture = (event) => {
+    if (armAt === null || options.sessionClicks !== true || !event.isTrusted) return;
+    const row = event.target instanceof Element
+      ? event.target.closest('[data-chamber-row][data-session-id]')
+      : null;
+    const id = row?.dataset.sessionId;
+    const key = row?.dataset.chamberRow;
+    const suffix = '/session/' + id;
+    if (!id || !key?.endsWith(suffix)) return;
+    const at = performance.now();
+    const rowTiming = { clickMs: at - armAt, queueMs: Math.max(0, at - event.timeStamp), targetViewMs: null, transcriptMs: null };
+    clicks.push(rowTiming);
+    const source = key.slice(0, -suffix.length);
+    pending = {
+      at, rowTiming,
+      view: '.instance-view:not(.instance-hidden,.instance-pending)[data-instance="' + CSS.escape(source) + '"]',
+      transcript: '[data-conversation-session="' + CSS.escape(id) + '"]',
+    };
+  };
+  document.addEventListener('click', capture, true);
+
+  const loop = (time) => {
+    if (armAt === null) return;
+    frames.push(time);
+    if (options.ghosts === true) {
+      const present = document.querySelector('[data-chamber-ghost]') !== null;
+      if (present && ghostSeenAt === null) ghostSeenAt = time;
+      if (!present && ghostSeenAt !== null && ghostGoneAt === null) ghostGoneAt = time;
+    }
+    if (pending !== null) {
+      const view = document.querySelector(pending.view);
+      if (view !== null) {
+        const elapsed = performance.now() - pending.at;
+        pending.rowTiming.targetViewMs ??= elapsed;
+        const transcript = view.querySelector(pending.transcript);
+        if (transcript?.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)')) {
+          pending.rowTiming.transcriptMs = elapsed;
+          pending = null;
+        }
+      }
+    }
     raf = requestAnimationFrame(loop);
   };
-  raf = requestAnimationFrame(loop);
-  const arm = (label, autoReportMs = 0) => {
-    armAt = performance.now(); frames = []; qsaCount = 0; qsaMs = 0; writeCount = 0; writeMs = 0;
-    writeBytes = 0; ghostSeenAt = null; ghostGoneAt = null; lastLabel = label;
-    // 自动 report 只对这一次 arm 生效：新 arm 会换 armAt，旧的定时器自动作废。
-    if (autoReportMs > 0) {
-      const token = armAt;
-      setTimeout(() => { if (armAt === token) void report() }, autoReportMs);
-    }
-    console.log('[perfProbe] armed "' + label + '"' + (autoReportMs > 0 ? '（' + autoReportMs + 'ms 后自动 report）' : ''));
+
+  const arm = (nextLabel, autoReportMs = 0, nextOptions = {}) => {
+    clearTimeout(reportTimer);
+    cancelAnimationFrame(raf);
+    armAt = performance.now();
+    label = nextLabel;
+    options = nextOptions;
+    frames = [];
+    clicks = [];
+    pending = null;
+    qsaCount = qsaMs = writeCount = writeMs = writeBytes = 0;
+    ghostSeenAt = ghostGoneAt = null;
+    raf = requestAnimationFrame(loop);
+    if (autoReportMs > 0) reportTimer = setTimeout(report, autoReportMs);
   };
-  let lastLabel = '';
-  const report = async () => {
-    const stopAt = performance.now();
-    const gaps = [];
-    for (let i = 1; i < frames.length; i += 1) gaps.push(frames[i] - frames[i - 1]);
-    gaps.sort((a, b) => a - b);
-    const pick = (p) => gaps.length === 0 ? 0 : Math.round(gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * p))] * 10) / 10;
-    const rowCount = document.querySelectorAll('[data-chamber-row]').length;
-    const instCount = document.querySelectorAll('[data-instance]').length;
-    const counters = globalThis.__dshChamberRenderCounters ? globalThis.__dshChamberRenderCounters() : null;
+
+  const report = () => {
+    if (armAt === null) return null;
+    const elapsed = performance.now() - armAt;
+    clearTimeout(reportTimer);
+    cancelAnimationFrame(raf);
+    const gaps = frames.slice(1).map((time, index) => time - frames[index]).sort((a, b) => a - b);
+    const pick = (p) => gaps[Math.max(0, Math.ceil(gaps.length * p) - 1)] ?? 0;
+    const refreshMs = options.refreshHz > 0 ? 1_000 / options.refreshHz : pick(0.1);
+    const missedRefreshSlots = refreshMs > 0
+      ? gaps.reduce((count, gap) => count + Math.max(0, Math.round(gap / refreshMs) - 1), 0)
+      : 0;
     const out = {
-      label: lastLabel, windowMs: Math.round(stopAt - armAt), frames: frames.length,
-      frameP50: pick(0.5), frameP95: pick(0.95), frameMax: pick(0.999), framesOver32: gaps.filter(g => g > 32).length,
-      qsaCalls: qsaCount, qsaTotalMs: Math.round(qsaMs * 100) / 100,
-      storageWrites: writeCount, storageTotalMs: Math.round(writeMs * 100) / 100, storageBytes: writeBytes,
-      ghostSeenAtMs: ghostSeenAt === null ? null : Math.round(ghostSeenAt - armAt),
-      ghostGoneAtMs: ghostGoneAt === null ? null : Math.round(ghostGoneAt - armAt),
-      chamberRowsInDocument: rowCount, instanceShells: instCount, renderCounters: counters,
+      label, windowMs: Math.round(elapsed), frames: frames.length, refreshMs, missedRefreshSlots,
+      frameP50: pick(0.5), frameP95: pick(0.95), frameMax: gaps.at(-1) ?? 0,
+      framesOver32: gaps.filter(gap => gap > 32).length,
+      framesOver50: gaps.filter(gap => gap >= 50).length,
+      qsaCalls: qsaCount, qsaTotalMs: qsaMs,
+      storageWrites: writeCount, storageTotalMs: writeMs, storageBytes: writeBytes,
+      ghostSeenAtMs: ghostSeenAt === null ? null : ghostSeenAt - armAt,
+      ghostGoneAtMs: ghostGoneAt === null ? null : ghostGoneAt - armAt,
+      chamberRowsInDocument: qsa.call(document, '[data-chamber-row]').length,
+      instanceShells: qsa.call(document, '.instance-view[data-instance]').length,
+      renderCounters: window.__dshChamberRenderCounters?.() ?? null,
+      clicks,
     };
-    armAt = 0;
-    if (console.table) console.table(out); else console.log(out);
+    armAt = null;
+    pending = null;
+    console.log('[perfProbe]', out);
     return out;
   };
-  window.__perfProbe = { arm, report };
-  console.log('[perfProbe] ready: __perfProbe.arm("switch", 8000) / __perfProbe.arm("typing", 15000) 后直接做动作，report 会自动打印；也可手动 await __perfProbe.report()');
+
+  const dispose = () => {
+    clearTimeout(reportTimer);
+    cancelAnimationFrame(raf);
+    armAt = null;
+    document.removeEventListener('click', capture, true);
+    Document.prototype.querySelectorAll = qsa;
+    Storage.prototype.setItem = setItem;
+    delete window.__perfProbe;
+  };
+  window.__perfProbe = { arm, report, dispose };
   return window.__perfProbe;
 })();

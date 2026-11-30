@@ -926,7 +926,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     const budget = await acquireHttpBudget({
       sourceId: options.sourceId,
       kind: 'unary',
-      lane: httpBudgetLaneFor(options.sourceId),
+      lane: httpBudgetLaneFor(options.sourceId, 'background'),
       leaseMs: httpBudgetLeaseFor(SESSION_FACTS_PROBE_TIMEOUT_MS),
       // Bounded queue too: a probe that can never leave a saturated queue would
       // park the ladder's single flight forever. A refusal re-arms the ladder

@@ -354,6 +354,8 @@
 - [17](../gateway/17-server-side-gateway.md) §10.7：P2a goal 事实增量面（只读 `session/list` 投影 + `$events` activation、可选 `session-state.goal` capability、隐私白名单）；P2b 的 SSH/dsh 通路见本设计 §3.5。
 - [14](../runtime/14-sleep-background.md)：关窗/托盘/后台常驻——通知只在窗口不在前台/不可见时打扰；[15](./15-chamber-settings-page.md)：settings 壳平铺入口形态（通知并入 `__general`）；[16](../desktop/16-vscode-deeplink.md)：`pendingIntents` 队列 + drain（notification-open 重建竞态复用）；[01](../01-overview.md) §4：通知中心为移出域。
 
+同一任务内到达的待投递变更合并写 journal。首次派发前同步冲刷对应身份，页面隐藏时同步冲刷待写变更。原生派发同时在飞最多两条，并发授权查询共用一次系统查询。每条通知仍单独按真实宿主回执结算。完成事实按来源所有权与会话查找候选，复用原始投递键。
+
 ## 6. 投递账本与回执
 
 完成边沿先写入 renderer 的有界待投递账本，键包含来源化身、会话、类别与 host 水位；无水位的运行时边沿保留独立事件键，后到的可信 host 水位可补充该条记录。账本在重载后恢复；宿主进程重启（页面保留）时 durable 账本不因 proof 轮换而删除（proof 名册持久化）；应用新启动（fresh boot）仍按 §3.5 丢弃 complete 账本的 pending 结算位。native 投递 journal 是独立的 durable 投递记录：跨 reload 与跨应用重启继续投递（同一完成由身份门防重），不随 fresh boot 丢弃。原生回执明确区分 `shown`、策略性 `suppressed`、`retryable` 与 `permanent`；只有前两类结算通知水位。暂时读不到 `turn/end` 的事实保持待分类，后续基线继续读尾；观察者时间只用于未读，不能伪装成 host 完成水位。主进程用稳定 `eventKey` 识别回执丢失后的重试；设置页 `test` 每次点击都是新请求，不进入已显示回执表。账本另为每次 renderer→原生尝试签发单调回执票据；`eventKey` 在重试间保持稳定供原生防重，回执票据只准结算当前在途尝试。记录被撤销后即使同键重新入队，旧回执也不能删除或封锁新记录。过期回执不计入投递诊断与通知水位。

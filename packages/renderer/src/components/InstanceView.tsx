@@ -25,6 +25,7 @@ import {
 } from '../shell.ts'
 import { runViewTransition } from '../view-transition.ts'
 import { createFrameCoalescer } from '../frame-coalescer.ts'
+import type { WaitForSessionOpen } from '../session-open-pacer.ts'
 import {
   deferredBootReason, isTerminalUnreadyPhase, shouldAnnounceRetryQueue,
   type BootDeferralReason,
@@ -96,6 +97,7 @@ interface InstanceViewProps {
    * 投影成文档根的范围门控（host-path-scope.ts）；不感知切换意图。
    */
   active: boolean
+  keepHiddenLayout?: boolean
   /** 服务器显示名（骨架屏文案）。 */
   label: string
   /** 框架文案语言：App 按文档语言解析后传入；本组件只渲染，不读文档语言。 */
@@ -114,6 +116,7 @@ interface InstanceViewProps {
   /** 来源就绪门：实例仍在启动时先等它就绪再取客户端插件图，避免静默少一片插件
    *  （固定预算用尽会静默少一片，`ui-chat` 会因此永久 PENDING）。 */
   waitForServing?: (instanceId: string) => Promise<boolean>
+  waitForSessionOpen?: WaitForSessionOpen
   /**
    * 打开意图揭示门：App 用共享规则判定的**最终判定**——遮罩在干净 settle 后继续保留，
    * 直到壳显示要打开的会话。本组件只把事实交给共享 arbiter 并消费帧里的
@@ -149,8 +152,8 @@ interface InstanceViewProps {
 }
 
 export default function InstanceView({
-  instanceId, basePath, sourceFingerprint, transport, active, label, locale, onSettled, onStateChange,
-  retryToken, waitForServing, holdVeil, openIntentId, onRebootInstance,
+  instanceId, basePath, sourceFingerprint, transport, active, keepHiddenLayout, label, locale, onSettled, onStateChange,
+  retryToken, waitForServing, waitForSessionOpen, holdVeil, openIntentId, onRebootInstance,
   sourcePhase, bootDeferReason, failureOverlayVisible, switchTargets, onSwitchSource, onConnectSource, onRequestRetry,
   currentSessionId, currentSessionKnownBlank,
 }: InstanceViewProps) {
@@ -425,6 +428,7 @@ export default function InstanceView({
     bootTokenRef.current = bootToken
     void bootInstanceShell(instanceId, basePath, el, viewStore.setShell, sourceFingerprint, transport, {
       waitForServing,
+      waitForSessionOpen,
       // 结算后补发的事实（5s 探针判词、延迟簇失败）必须到达 **App**：shell 的
       // onState 是本视图的 React setter，只发它 App 的 shellStates 镜像收不到，
       // 而横幅/侧栏投射/自愈都读它。只由过栅栏的结算后路径调用。
@@ -434,13 +438,14 @@ export default function InstanceView({
       if (!aliveRef.current || bootToken !== bootTokenRef.current) return
       // 屏上视图用 View Transition 落位，后台 boot 即时落位；键 'settle' 与切换流隔离
       // （被同键吞并会导致骨架 veil 永驻），同视图连续 settle 单槽合并。
-      if (viewStore.getActive()) runViewTransition(() => viewStore.setShell(next), 'settle')
-      else viewStore.setShell(next)
+      if (viewStore.getActive() && window.dshChamber?.browser === undefined) {
+        runViewTransition(() => viewStore.setShell(next), 'settle')
+      } else viewStore.setShell(next)
       onSettled?.(instanceId)
       // 失败呈现由 App 统一负责（覆盖层）：每次 settle 上报最终状态。
       onStateChange?.(instanceId, next)
     })
-  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, bootDeferred])
+  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, waitForSessionOpen, bootDeferred])
 
   // 重试令牌：递增 → 复位 boot 状态 → boot effect 观察 shell 变化重新启动。
   const lastRetryTokenRef = useRef(retryToken)
@@ -614,7 +619,8 @@ export default function InstanceView({
   }, [active, instanceId])
 
   return (
-    <div className={shellHeld ? `${viewClass} instance-veil-held` : viewClass} data-instance={instanceId}>
+    <div className={shellHeld ? `${viewClass} instance-veil-held` : viewClass} data-instance={instanceId}
+      data-keep-hidden-layout={!active && shell.booted && keepHiddenLayout === true ? '' : undefined}>
       {/* 每次重试换一个容器元素：挂死尝试的 AppWebEntry 仍持有旧容器，复用会让新 boot
           页追加进已有 root（"一容器一 root"不变量）；旧容器随 key 变更被摘除。 */}
       <div key={retryToken ?? 0} ref={containerRef} className="instance-shell" />

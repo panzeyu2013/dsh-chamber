@@ -647,9 +647,9 @@ export async function collectExtraRows(
     let refusalRecorded = false
     let servingWaits = 0
     const healDeadline = deps.waitForServing === undefined ? 0 : Date.now() + SERVING_HEAL_BUDGET_MS
-    for (;;) {
-      // Per serving window: a fresh budget after waitForServing is the documented
-      // 503 recovery path (design 09), so the bound must be re-armed each window.
+    servingWindow: for (;;) {
+      // A confirmed startup response may hand off to the serving gate once.
+      // If readiness is published before the endpoint answers, normal bounded retries remain.
       const attemptDeadline = Date.now() + GRAPH_FETCH_TOTAL_BUDGET_MS
       for (let attempt = 1; attempt <= retry.attempts; attempt++) {
         if (Date.now() >= attemptDeadline) break
@@ -669,6 +669,12 @@ export async function collectExtraRows(
           }
           // null = 503 instance-unavailable: the host DID answer.
           reachedHost = true
+          if (deps.waitForServing !== undefined && servingWaits < MAX_SERVING_WAITS
+            && Date.now() < healDeadline) {
+            servingWaits += 1
+            if (await deps.waitForServing(instanceId)) continue servingWindow
+            return { rows: null, error: lastError, starting: true, cancelled, notAttempted, reachedHost }
+          }
         } catch (error) {
           // Budget refusal: no observation was made (provenance already recorded).
           if (error instanceof HostGraphNotAttemptedError) {
@@ -713,21 +719,7 @@ export async function collectExtraRows(
         }
         if (attempt < retry.attempts) await retry.sleep(retry.delayMs)
       }
-      // Only budget refusals and the host never answered: nothing was attempted,
-      // so waiting for `ready` cannot help (and must not take 10 serving waits).
-      if (notAttempted && !reachedHost) {
-        return { rows: null, error: null, starting: true, cancelled, notAttempted, reachedHost }
-      }
-      // Budget gone and the channel never answered non-503 → the source is still
-      // starting: wait for it (App-bounded) and retry on a fresh budget.
-      if (deps.waitForServing === undefined
-        || servingWaits >= MAX_SERVING_WAITS
-        || Date.now() >= healDeadline) {
-        return { rows: null, error: lastError, starting: true, cancelled, notAttempted, reachedHost }
-      }
-      servingWaits += 1
-      const serving = await deps.waitForServing(instanceId)
-      if (!serving) return { rows: null, error: lastError, starting: true, cancelled, notAttempted, reachedHost }
+      return { rows: null, error: lastError, starting: true, cancelled, notAttempted, reachedHost }
     }
   }
   const firstFetch = await fetchWithRetry()

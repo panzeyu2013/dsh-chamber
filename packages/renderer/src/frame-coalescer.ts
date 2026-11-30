@@ -29,6 +29,29 @@ export interface FrameCoalescer {
   cancel(): void
 }
 
+/** Give already queued UI updates a paint opportunity before starting a heavier task. */
+export function afterNextPaint(run: () => void): () => void {
+  let frame: number | undefined
+  let task: ReturnType<typeof setTimeout> | undefined
+  const cancel = (): void => {
+    clearTimeout(fallback)
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    if (task !== undefined) clearTimeout(task)
+  }
+  const finish = (): void => {
+    cancel()
+    run()
+  }
+  const fallback = setTimeout(finish, 64)
+  if (typeof requestAnimationFrame === 'function') {
+    frame = requestAnimationFrame(() => {
+      frame = undefined
+      task = setTimeout(finish, 0)
+    })
+  }
+  return cancel
+}
+
 /**
  * One request in flight at a time: the first request after an idle gap runs on the next frame,
  * requests arriving inside `minIntervalMs` of the last sample collapse into a single trailing run.

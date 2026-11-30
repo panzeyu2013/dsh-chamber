@@ -79,6 +79,8 @@ export interface AppWebEntryOptions extends BootSeams {
    * or prefetches them.
    */
   extraRows?: BootModuleRow[]
+  /** The native shell handles hit-testing against data-window-drag itself. */
+  nativeDragRegions?: boolean
   /**
    * Per-entry context initializer. N-ctx boots may overlap, so instance identity
    * and connection base paths must never ride page-global mutable knobs: the shell
@@ -144,7 +146,9 @@ export class AppWebEntry {
       // Install before the first mount, so the surface the renderer draws is the
       // one the first frame measures (the rc.2 shell seam, design-aligned with the
       // window-drag contract in src/window-drag/).
-      this.stopDragRecall = installWindowDragRecall({ document: this.container.ownerDocument })
+      if (this.seams?.nativeDragRegions !== true) {
+        this.stopDragRecall = installWindowDragRecall({ document: this.container.ownerDocument })
+      }
       await this.mountApp(ctx)
       perfMark('dsh:boot:settled')
     } catch (reason) {

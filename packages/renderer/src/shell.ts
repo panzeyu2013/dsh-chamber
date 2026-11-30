@@ -32,6 +32,7 @@ import {
 } from './boot-gap.ts'
 // The graph-channel decision (kind) is owned by source-readiness.ts; this module carries it.
 import type { GraphGapKind } from './source-readiness.ts'
+import type { WaitForSessionOpen } from './session-open-pacer.ts'
 import { isChamberSourceId, rawInstanceIdFromSourceId } from './transport-source.ts'
 import { collectExtraRows, failedIdsFromThrown, type CollectExtraRowsDeps, type ExtraModuleRow } from './host-graph.ts'
 import { installSyncedConfigSupply, type SyncedConfigValues } from './synced-config.ts'
@@ -597,18 +598,15 @@ const pendingOpens = new PendingOpenQueue(QUEUED_OPEN_TIMEOUT_MS)
 /**
  * The LAST session each instance was asked to open — the renderer-side record of the
  * per-source request stream (every open enters through {@link openInstanceSession}).
- * It survives the settle of the request that set it. Cleared by
- * {@link disposeInstanceShell} / {@link disposeAllShells}, so a same-id re-add is a NEW
- * generation whose first open is never judged as superseded by the previous incarnation's
- * request. Dispatch always writes its own request first, so leftover records elsewhere
- * are inert.
+ * A repeat shares the current request until it settles. Comparing request identity
+ * also cancels the original A in A→B→A. Retirement clears the source's record.
  */
-const lastRequestedSession = new Map<string, string>()
+const lastRequestedSession = new Map<string, { sessionId: string, task?: Promise<void> }>()
 
 /** Test-only seam: read one source's supersede record — its retirement is not observable
  *  through the public surface, so this is the only way to pin the map's stated invariant. */
 export function __testLastRequestedSession(instanceId: string): string | undefined {
-  return lastRequestedSession.get(instanceId)
+  return lastRequestedSession.get(instanceId)?.sessionId
 }
 
 /** settle 事实的唯一判据：booted 或已失败；常驻释放守卫、预热槽、挂死放弃臂与
@@ -634,6 +632,7 @@ export function bootInstanceShell(
    *  still-starting source instead of losing its client plugins. */
   options: {
     waitForServing?: (instanceId: string) => Promise<boolean>
+    waitForSessionOpen?: WaitForSessionOpen
     /** App-owned sink for post-settle republishes; the caller passes the SAME handler
      *  as `onStateChange` (the view's `onState` cannot reach the App's mirror). */
     onRepublish?: (instanceId: string, state: ShellState) => void
@@ -649,7 +648,7 @@ export function bootInstanceShell(
   } = {},
 ): Promise<ShellState> {
   // perf 埋点：boot 入口（含全局队列排队；注册表见 perf-marks.ts）。
-  perfMark(PERF_MARKS.shellBootStart)
+  perfMark(PERF_MARKS.shellBootStart, instanceId)
   // C4 安全模式：控制面注入的页面级开关，本次页面全程有效（值在 index.html
   // head 里、bundle 求值前写入）。
   const safeMode = readSafeModeFlag()
@@ -842,7 +841,7 @@ export function bootInstanceShell(
 
       // Bind instance facts to THIS entry instead of page globals: configureContext runs
       // synchronously before loader/plugin materialization. perf 埋点：boot 内核即将接管。
-      perfMark(PERF_MARKS.shellEntryReady)
+      perfMark(PERF_MARKS.shellEntryReady, instanceId)
       // Synced Config supply (alpha.1 W4-0): the covered rows' captured values plus the
       // extra rows' wire values, published on THIS instance's ctx before any plugin
       // materializes. The composite reads it for its covered `register` calls; the
@@ -862,11 +861,18 @@ export function bootInstanceShell(
         targetContext: Parameters<typeof configureContext>[0],
       ): void => {
         configureContext(targetContext)
+        const waitForSessionOpen = options.waitForSessionOpen
+        if (waitForSessionOpen !== undefined) {
+          targetContext.provide('chamberSessionOpenGate', {
+            wait: (signal: AbortSignal) => waitForSessionOpen(instanceId, signal),
+          })
+        }
         syncedConfigSupply.handle = installSyncedConfigSupply(targetContext, supply)
       }
       const entry = new AppWebEntry(el, {
         loadBundle: loadModuleBundle,
         extraRows,
+        nativeDragRegions: typeof window !== 'undefined' && window.dshChamber?.browser !== undefined,
         configureContext: configureContextWithSyncedConfig,
       })
       staleEntry = entry
@@ -1119,12 +1125,19 @@ export function tailWaitRemainingMs(deadlineAt: number | undefined, now: number)
  * and a pre-boot request keeps its original 68s total deadline across the flush).
  */
 export function openInstanceSession(instanceId: string, sessionId: string): Promise<void> {
-  // Record the request stream BEFORE dispatching: the dispatcher drops requests a newer
-  // one superseded, and the record must hold THIS request when its own dispatch starts.
-  lastRequestedSession.set(instanceId, sessionId)
+  const previous = lastRequestedSession.get(instanceId)
+  if (previous?.sessionId === sessionId && previous.task !== undefined) return previous.task
+  const request: { sessionId: string, task?: Promise<void> } = { sessionId }
+  lastRequestedSession.set(instanceId, request)
+  const isCurrent = () => lastRequestedSession.get(instanceId) === request
   const holder = entries.get(instanceId)
-  if (holder !== undefined) return dispatchOpen(instanceId, holder, sessionId)
-  return pendingOpens.enqueue(instanceId, sessionId)
+  const task = holder === undefined
+    ? pendingOpens.enqueue(instanceId, sessionId, isCurrent)
+    : dispatchOpen(instanceId, holder, sessionId, undefined, isCurrent)
+  request.task = task
+  const clearTask = () => { delete request.task }
+  void task.then(clearTask, clearTask)
+  return task
 }
 
 function currentSessionFace(instanceId: string): SessionsLoose | undefined {
@@ -1168,7 +1181,7 @@ export function rebuildInstanceSessionStream(instanceId: string, sessionId: stri
 function flushPendingOpens(instanceId: string): void {
   const holder = entries.get(instanceId)
   if (holder === undefined) return
-  pendingOpens.flush(instanceId, (sessionId, deadline) => dispatchOpen(instanceId, holder, sessionId, deadline))
+  pendingOpens.flush(instanceId, (sessionId, deadline, isCurrent) => dispatchOpen(instanceId, holder, sessionId, deadline, isCurrent))
 }
 
 /** Boot failed: the queued opens can never dispatch — drop them loud. */
@@ -1222,6 +1235,7 @@ function dispatchOpen(
   holder: ShellHolder,
   sessionId: string,
   queuedDeadline?: number,
+  isCurrent?: () => boolean,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const deadline = Math.min(queuedDeadline ?? Number.POSITIVE_INFINITY, Date.now() + OPEN_WAIT_MS)
@@ -1300,8 +1314,7 @@ function dispatchOpen(
       // ui-workspace.openSession 只是普通 select，一个已离开的旧请求会把壳翻回旧会话
       //（连点两个会话可见抖动）。
       // 静默 resolve：被放弃的请求不是失败，失败面归最新那次请求。
-      if (lastRequestedSession.get(instanceId) !== undefined
-        && lastRequestedSession.get(instanceId) !== sessionId) {
+      if (isCurrent?.() === false) {
         succeed()
         return
       }
@@ -1346,6 +1359,10 @@ function dispatchOpen(
         // getSnapshot() is external synchronous code and may re-enter teardown; re-check now.
         if (entries.get(instanceId) !== holder) {
           fail(new Error(`实例 ${instanceId} shell 已失效，会话 ${sessionId} 未打开`))
+          return
+        }
+        if (isCurrent?.() === false) {
+          succeed()
           return
         }
         if (Date.now() >= deadline) {

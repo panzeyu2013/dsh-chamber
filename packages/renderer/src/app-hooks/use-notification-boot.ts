@@ -37,7 +37,7 @@ export function useNotificationBoot() {
     onDiagnostic: (message, detail) => console.warn('[renderer] complete-ledger: ' + message, detail ?? ''),
   }))
   // native 投递 journal（唯一 native 调用层）：pending 行 durable，跨 reload 继续投递。
-  const [notificationOutbox] = useState(() => createNotificationOutbox(notificationsBoot.storage))
+  const [notificationOutbox] = useState(() => createNotificationOutbox(notificationsBoot.storage, Date.now, true))
   const notificationOutboxRef = useRef(notificationOutbox)
   return {
     notificationsBoot, notificationStorageRef, completeLedgerRef, notificationOutbox, notificationOutboxRef,

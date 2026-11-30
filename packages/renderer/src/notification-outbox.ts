@@ -162,12 +162,48 @@ function load(storage: NotificationStorageLike | undefined): { pending: PendingN
   return { pending: current, legacy, repaired }
 }
 
-export function createNotificationOutbox(storage?: NotificationStorageLike, now: () => number = Date.now) {
+export function createNotificationOutbox(
+  storage?: NotificationStorageLike,
+  now: () => number = Date.now,
+  batchWrites = false,
+) {
   const loaded = load(storage)
   const pending = new Map<string, PendingNotification>(loaded.pending.map(item => [item.key, item]))
   for (const entry of loaded.legacy) pending.set(entry.key, entry)
-  const persist = (): void => {
+  const sessionKey = (sourceId: string, fingerprint: string, sessionId: string): string =>
+    JSON.stringify([sourceId, fingerprint, sessionId])
+  const completionKeys = new Map<string, Set<string>>()
+  const indexCompletion = (entry: PendingNotification): void => {
+    if (entry.kind !== 'complete') return
+    const group = sessionKey(entry.sourceId, entry.sourceFingerprint, entry.sessionId)
+    const keys = completionKeys.get(group) ?? new Set<string>()
+    keys.add(entry.key)
+    completionKeys.set(group, keys)
+  }
+  for (const entry of pending.values()) indexCompletion(entry)
+  const drop = (key: string): boolean => {
+    const entry = pending.get(key)
+    if (entry === undefined) return false
+    pending.delete(key)
+    if (entry.kind === 'complete') {
+      const group = sessionKey(entry.sourceId, entry.sourceFingerprint, entry.sessionId)
+      const keys = completionKeys.get(group)
+      keys?.delete(key)
+      if (keys?.size === 0) completionKeys.delete(group)
+    }
+    return true
+  }
+  let dirty = false
+  const flush = (): void => {
+    if (!dirty) return
+    dirty = false
     try { storage?.setItem(NOTIFICATION_OUTBOX_KEY, JSON.stringify([...pending.values()])) } catch { /* in-memory delivery continues */ }
+  }
+  const persist = (): void => {
+    if (dirty) return
+    dirty = true
+    if (batchWrites) queueMicrotask(flush)
+    else flush()
   }
   if (loaded.repaired || loaded.legacy.length > 0) {
     try {
@@ -192,26 +228,6 @@ export function createNotificationOutbox(storage?: NotificationStorageLike, now:
         ...intent,
         runId: notificationRunId(intent),
       }
-      if (resolved.watermark === undefined && resolved.completionSeq === undefined) {
-        // A replayed runtime edge that carries its own identity (producer run id, host
-        // watermark or turn seq) resolves to the journal's ORIGINAL run id and returns its
-        // original entry, retaining the native eventKey; a new completion has its own id
-        // and creates its own event. An ANCHORLESS edge has no identity to resolve back to:
-        // it gets a fresh page nonce per call, so only the durable receipt can stop a
-        // replayed delivery (worst case = one repeat, never a swallow).
-        const prior = [...pending.values()].find(entry => entry.sourceId === resolved.sourceId
-          && entry.sourceFingerprint === resolved.sourceFingerprint && entry.sessionId === resolved.sessionId
-          && entry.kind === resolved.kind && entry.watermark === undefined
-          // A blocked entry can never deliver (due() skips it): answering a later
-          // run's edge with it silently swallows that run's completion.
-          && entry.completionSeq === undefined && !entry.blocked
-          // Identity is the run key: a REPLAYED edge resolves to the journal's run id
-          // and returns its original entry; a new completion or a new question has its
-          // own id and must create its own event/key (sharing one let the durable
-          // receipt drop the real second event).
-          && entry.runId === resolved.runId)
-        if (prior !== undefined) return prior
-      }
       const key = keyFor(resolved)
       const existing = pending.get(key)
       if (existing !== undefined) return existing
@@ -221,10 +237,11 @@ export function createNotificationOutbox(storage?: NotificationStorageLike, now:
         // bounded journal instead of making notification delivery die forever.
         const oldestBlocked = [...pending].find(([, entry]) => entry.blocked)?.[0]
         if (oldestBlocked === undefined) return null
-        pending.delete(oldestBlocked)
+        drop(oldestBlocked)
       }
       const entry: PendingNotification = { ...resolved, key, attempts: 0, nextAttemptAt: now(), blocked: false }
       pending.set(key, entry)
+      indexCompletion(entry)
       persist()
       return entry
     },
@@ -240,9 +257,11 @@ export function createNotificationOutbox(storage?: NotificationStorageLike, now:
      */
     associateCompletion(sourceId: string, fingerprint: string, sessionId: string,
                         observed: ObservedCompletion): boolean {
-      for (const [key, entry] of pending) {
-        if (entry.sourceId !== sourceId || entry.sourceFingerprint !== fingerprint
-            || entry.sessionId !== sessionId || entry.kind !== 'complete') continue
+      const keys = completionKeys.get(sessionKey(sourceId, fingerprint, sessionId))
+      if (keys === undefined) return false
+      for (const key of keys) {
+        const entry = pending.get(key)
+        if (entry === undefined) continue
         if (entry.watermark !== undefined || entry.blocked) {
           // Handled already (or terminally failed): it claims this completion only
           // through its OWN identity. An unwatermarked blocked entry never absorbs a
@@ -288,6 +307,7 @@ export function createNotificationOutbox(storage?: NotificationStorageLike, now:
     },
     begin(key: string): NotificationAttempt | null {
       if (!pending.has(key) || inFlight.has(key)) return null
+      flush() // The native receipt must always be able to identify a persisted delivery.
       const attempt = { key, id: nextAttemptId++ }
       inFlight.set(key, attempt.id)
       return attempt
@@ -298,7 +318,7 @@ export function createNotificationOutbox(storage?: NotificationStorageLike, now:
       const entry = pending.get(attempt.key)
       if (entry === undefined) return { accepted: false, delivered: null }
       if (outcome === 'shown' || outcome === 'suppressed') {
-        pending.delete(attempt.key)
+        drop(attempt.key)
         persist()
         return { accepted: true, delivered: entry }
       }
@@ -314,16 +334,18 @@ export function createNotificationOutbox(storage?: NotificationStorageLike, now:
       persist()
       return { accepted: true, delivered: null }
     },
+    flush,
     forgetSource(sourceId: string): void {
+      let changed = false
       for (const [key, entry] of pending) {
         if (entry.sourceId !== sourceId) continue
-        pending.delete(key)
+        changed = drop(key) || changed
         inFlight.delete(key)
       }
-      persist()
+      if (changed) persist()
     },
     forget(key: string): void {
-      if (!pending.delete(key)) return
+      if (!drop(key)) return
       inFlight.delete(key)
       persist()
     },
@@ -331,7 +353,7 @@ export function createNotificationOutbox(storage?: NotificationStorageLike, now:
       let changed = false
       for (const [key, entry] of pending) {
         if (live.has(entry.sourceId)) continue
-        pending.delete(key)
+        drop(key)
         inFlight.delete(key)
         changed = true
       }

@@ -22,7 +22,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { apply } from '../../src/client/index.ts'
 import { ClientUplinkQueue } from '../../src/client/stream-client.ts'
 import { createFakeContext } from '../support/client-service-context.ts'
-import { mountProbe } from '../support/generated-probe.ts'
+import { attachDescriptor, mountProbe, type GeneratedStreamHandle } from '../support/generated-probe.ts'
 
 /** Every logical stream the fake Connection was asked to open. */
 interface StreamOpenRecorder {
@@ -138,6 +138,41 @@ test('the same generated stream without an uplink still opens and yields the dow
   const payload = recorder.streams[0]?.payload as { args: Record<string, unknown> }
   assert.deepEqual(Object.entries(payload.args), [['topic', 'topic']])
   assert.equal(typeof handle.send, 'function', 'every generated stream returns the upstream handle shape')
+})
+
+test('session follow holds its opening lease through the first item and control remains independent', async (t) => {
+  const recorder: StreamOpenRecorder = { streams: [] }
+  const ctx = createFakeContext(fakeConnection(recorder, ['first', 'next']))
+  const get = ctx.get
+  let admit!: (release: () => void) => void
+  const opening = new Promise<() => void>(resolve => { admit = resolve })
+  ctx.get = key => key === 'chamberSessionOpenGate' ? { wait: () => opening } : get(key)
+  t.after(() => ctx.disposeAll())
+  apply(ctx as unknown as Context)
+  const descriptor = { ...attachDescriptor(false), namespace: 'session', service: 'session' }
+  const remote = ctx.remote as typeof ctx.remote & {
+    session: Record<'follow' | 'control', (topic: string) => GeneratedStreamHandle<string>>
+  }
+  assert.ok(remote)
+  await remote.$mount({ package: '@fixture/session', descriptors: [
+    { ...descriptor, id: '@fixture/session#session/follow', method: 'follow' },
+    { ...descriptor, id: '@fixture/session#session/control', method: 'control' },
+  ] })
+
+  const journal = remote.session.follow('topic')[Symbol.asyncIterator]()
+  const first = journal.next()
+  assert.deepEqual(recorder.streams, [])
+  const control = remote.session.control('topic')
+  assert.deepEqual(recorder.streams.map(stream => stream.endpoint), ['session/control'])
+  control.dispose()
+
+  let releases = 0
+  admit(() => { releases += 1 })
+  assert.deepEqual(await first, { value: 'first', done: false })
+  assert.equal(releases, 1)
+  assert.deepEqual(await journal.next(), { value: 'next', done: false })
+  await journal.return?.(undefined)
+  assert.equal(releases, 1)
 })
 
 test('the answer leg registers exactly one generation source (real Connection semantics)', () => {

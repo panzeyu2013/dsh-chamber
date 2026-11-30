@@ -320,6 +320,18 @@ test('capture falls back to a raw scroll when no row is visible', (t) => {
   assert.deepEqual(captured, { id: null, offset: 0, scrollTop: 42 })
 })
 
+test('a sidebar at its top stays there without measuring geometry', (t) => {
+  installFakeDom(t)
+  const container = makeContainer([makeRow('first', 0)], false)
+  container.getBoundingClientRect = () => assert.fail('scroll at the top needs no geometry')
+  views.push(makeView('x', container))
+  const captured = captureSidebarScrollAnchor('x')
+  assert.deepEqual(captured, { id: null, offset: 0, scrollTop: 0 })
+  container.scrollTop = 120
+  restoreSidebarScroll('x', captured!)
+  assert.equal(container.scrollTop, 0)
+})
+
 test('the anchored row is resolved with one attribute lookup (no per-row scan)', (t) => {
   installFakeDom(t)
   // The anchor row is NOT first: a full scan would walk every row.

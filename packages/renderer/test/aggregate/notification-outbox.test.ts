@@ -15,6 +15,25 @@ function storage() {
 
 const completion = { sourceId: 'ssh-a', sourceFingerprint: 'host-1', sessionId: 's1', kind: 'complete' as const, watermark: 100 }
 
+test('batched records become durable together before the first native dispatch', async () => {
+  const disk = storage()
+  let writes = 0
+  const journal = createNotificationOutbox({
+    ...disk,
+    setItem: (key, value) => { writes += 1; disk.setItem(key, value) },
+  }, Date.now, true)
+  const a = journal.enqueue(completion)
+  const b = journal.enqueue({ ...completion, sessionId: 's2' })
+  assert.ok(a && b)
+  assert.equal(writes, 0)
+  assert.ok(journal.begin(a.key))
+  assert.ok(journal.begin(b.key))
+  assert.equal(writes, 1)
+  assert.deepEqual(createNotificationOutbox(disk).entries().map(entry => entry.key), [a.key, b.key])
+  await Promise.resolve()
+  assert.equal(writes, 1)
+})
+
 /** 同一个宿主完成在 outbox 层的两种身份族：调用方已持身份的回执/重放路径（显式 runId）与事实通道的宿主事件序（`completionSeq`）；R1 起壳边沿在有新鲜锚时也带 seq。 */
 function edgeOf(options: { runId?: string; hostObservedAt?: number; completionSeq?: number }) {
   return {

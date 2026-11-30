@@ -14,21 +14,23 @@ const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(n
 const APP = read('../../src/App.tsx')
 const INTENT = read('../../../dsh-chamber-client-core/src/open-intent.ts')
 
-test('a settled painted-source open skips the intent round-trip, a cold/cross-source open keeps it', () => {
+test('a ready presentation skips the intent round-trip, a cold or different session keeps it', () => {
   assert.match(APP, /const targetShell = shellStates\[instanceId\]/,
     'the hot path must look at the target shell state')
   assert.match(APP, /const hotOpen = viewStore\.getSnapshot\(\)\.painted === instanceId[\s\S]{0,120}?isSettledShellState\(targetShell\)/,
     'the hot path must require a SETTLED shell (boot keeps the full intent)')
-  assert.match(APP, /if \(!hotOpen\) armOpenIntent\(instanceId, sessionId\)/,
+  assert.match(APP, /const paintReady = nativeSidebar && !hotOpen && targetShell\?\.booted === true\s+&& getOpenIntentsSnapshot\(\)\[instanceId\] === undefined\s+&& factsStore\.getSnapshot\(\)\.runtime\[instanceId\]\?\.current === sessionId/,
+    'an atomic warm switch requires the requested session already presented in a booted shell')
+  assert.match(APP, /const intentOwner = hotOpen \|\| paintReady \? undefined : armOpenIntent\(instanceId, sessionId\)/,
     'a hot open must not arm the page-wide intent')
-  assert.match(APP, /if \(!hotOpen\) releaseOpenIntent\(instanceId, sessionId\)/,
+  assert.match(APP, /if \(intentOwner !== undefined\) releaseOpenIntent\(instanceId, intentOwner\)/,
     'a hot open must not release an intent it never armed')
-  assert.match(APP, /if \(hotOpen\) stepCompletionArmFor\(instanceId\)/,
+  assert.match(APP, /if \(intentOwner === undefined\) stepCompletionArmFor\(instanceId\)/,
     'a hot open emits no openIntents edge, so it must step the read arm explicitly')
   assert.match(APP, /shellStates, stepCompletionArmFor\]\)/,
     'openSession must depend on the settled shell state and the completion step')
   // intent 仍是跨源/冷 boot 的唯一门：热开分支只跳过它的读写，不删除契约本身。
-  assert.match(INTENT, /export function armOpenIntent\(sourceId: string, sessionId: string\): boolean/)
+  assert.match(INTENT, /export function armOpenIntent\(sourceId: string, sessionId: string\): symbol/)
   assert.match(INTENT, /export function shouldHoldViewVeil\(opts: \{/)
 })
 
@@ -39,7 +41,7 @@ test('the hot-open shortcut never skips the real open or bypasses the settled ga
   const finallyAt = APP.indexOf('} finally {', tryAt)
   assert.ok(tryAt > start && finallyAt > tryAt, 'the hot path keeps a try/finally around the open')
   const body = APP.slice(tryAt, finallyAt)
-  assert.match(body, /selectView\(instanceId\)/, 'the hot path still selects the view')
+  assert.match(body, /selectView\(instanceId, undefined, paintReady\)/, 'the hot path still selects the view')
   assert.match(body, /await openInstanceSession\(instanceId, sessionId\)/, 'the hot path still opens the session')
   assert.equal(body.includes('return'), false, 'no early return may bypass the open')
 })

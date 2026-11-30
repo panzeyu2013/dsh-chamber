@@ -20,6 +20,7 @@
 - **流程**：输入 → sanitize（去 `\0`、500 UTF-16 截断、trim）→ 空则回 idle；非空建 `AbortController` → 250ms 防抖 → `searchSessions(client, query, signal)` → 未中止则提交 ready/error。Escape 清空并收起；outside-click 仅在 query 为空时收起（官方语义）。断连来源的搜索状态被裁剪（重连从干净收起态开始）。
 - **结果渲染**：query 非空时该来源的 `workspaceList` 整体替换为结果列表（来源头与状态保留；折叠入口隐藏）。行 = 标题（聚合解析：官方链 `durable title → cwd 目录名 → 会话 id`，**永不为空**，见 05 §2.1）+ 所属 workspace 标签（本地命中行）+ snippet 行（远程内容命中携带，同会话双命中时补入）；点击 → `chamberBridge.requestOpenSession`。状态行：loading → `search.pending`；error → `search.unavailable` 横幅（**本地命中仍显示**——内容搜索失败不吞本地元数据命中；文案为「仅显示名称匹配」）；空 → `search.noMatches`；`hasMore` → `search.hasMore`（n=20 取常量）。**结果树可访问名**：`role="tree"` + `search.results.aria`（浏览树同批补名，§7 a11y）；命中行不渲染 chamber 自有 schedule 标记（活动 schedule 标记只在 owning 行首座席由上游 occupant 渲染，§4.3）。
 - **取舍**：聚合拉取失败（`aggregateError`）的来源隐藏搜索入口（标题无法解析，与"错误行替换列表"一致）；已挂载来源标题随 store 事件即时更新；仅未挂载或 reconnect baseline 不完整的来源可能在 30s 兜底窗口内暂显兜底名。
+- **正文入口**：宿主缺少 `sessionQuery` 或明确返回索引 `openAt: never` 时，胶囊显示当前来源仅支持名称匹配。该来源后续输入在 30 秒内复用这一观察，期限届满后由该来源的下一次新输入触发正文查询。收起重开、断连和来源换代清除观察。宿主的其余失败显示暂不可用，下一条查询照常派发。来源换代撤销旧查询，迟到的结果或错误随该请求丢弃。
 
 ### 1.3 代码落点
 

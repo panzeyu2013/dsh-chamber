@@ -62,7 +62,7 @@ export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayP
           runWithHttpBudget({
             sourceId: chamberInstanceId,
             kind: 'unary',
-            lane: httpBudgetLaneFor(chamberInstanceId),
+            lane: httpBudgetLaneFor(chamberInstanceId, 'background'),
             leaseMs: remaining + 5_000,
             queueDeadlineAt: deadline,
             signal: controller.signal,

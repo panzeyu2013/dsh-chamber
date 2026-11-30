@@ -187,11 +187,16 @@ test('collectExtraRows: a 503 window re-arms the graph budget after the serving 
     loadModuleBundle: async () => { throw new Error('no rows to load') },
     reportDiagnostic: () => {},
     onGraphUnavailable: () => {},
-    waitForServing: async () => { waits += 1; return true },
+    waitForServing: async () => {
+      waits += 1
+      assert.equal(calls.length, 1, 'the first confirmed startup response hands off immediately')
+      fakeNow += 10_000
+      return true
+    },
     retry: { attempts: 10, delayMs: 600, sleep: async (ms) => { fakeNow += ms } },
   })
-  assert.ok(waits >= 1, 'the 503 path reaches the serving gate')
-  assert.ok(calls.length > 10, 'the serving gate must re-arm a fresh attempt budget (calls=' + String(calls.length) + ')')
+  assert.equal(waits, 1)
+  assert.ok(calls.length >= 9, 'the serving gate re-arms a fresh attempt budget after the wait')
 })
 
 test('collectExtraRows: a cancelled observation never settles a gap', async (t) => {

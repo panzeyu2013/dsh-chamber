@@ -17,6 +17,7 @@ import {
   subscribeSearch,
 } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { InstanceRpcError } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 
 function server(id: string, connected: boolean): ChamberServerAggregate {
   return { id, sourceFingerprint: 'a'.repeat(64), kind: 'dsh', transport: 'ssh', label: id, connected,
@@ -121,13 +122,83 @@ test('search-state: one debounced job per expanded connected source, results lan
   assert.equal(getSearchStates().get('a'), undefined)
 })
 
-test('search-state: a failing search lands an error state (never lingers on pending)', async () => {
+test('search-state: a transient host failure remains retryable on new input', async () => {
   chamberBridge.publish([server('a', true)])
-  setSearchFetcher(async () => { throw new Error('search backend down') })
+  setSearchFetcher(async (_source, query) => {
+    if (query === 'foo') throw new InstanceRpcError('gateway/internal', 'search failed temporarily')
+    return { items: [{ sessionId: 'found', snippet: query }], hasMore: false }
+  })
   expandSearch('a')
   setSearchQuery('a', 'foo')
   await waitFor(() => getSearchStates().get('a')?.status === 'error')
   assert.deepEqual(getSearchStates().get('a')?.items, [])
+  setSearchQuery('a', 'new query')
+  await waitFor(() => getSearchStates().get('a')?.status === 'ready')
+  assert.deepEqual(getSearchStates().get('a')?.items, [{ sessionId: 'found', snippet: 'new query' }])
+  collapseSearch('a')
+})
+
+test('search-state: the disabled-index lease only retries on this source’s new input', async (t) => {
+  chamberBridge.publish([server('a', true), server('b', true)])
+  const now = Date.now.bind(Date)
+  let clockOffset = 0
+  t.mock.method(Date, 'now', () => now() + clockOffset)
+  const calls: string[] = []
+  setSearchFetcher(async (sourceId, query) => {
+    calls.push(`${sourceId}:${query}`)
+    if (sourceId === 'a') {
+      throw new InstanceRpcError('gateway/internal',
+        'session search failed: SessionQueryError: session search is disabled: this deployment configures the session-query index with openAt "never"')
+    }
+    return { items: [{ sessionId: 'found', snippet: '正文' }], hasMore: false }
+  })
+  expandSearch('a')
+  setSearchQuery('a', 'first')
+  await waitFor(() => getSearchStates().get('a')?.status === 'disabled')
+  setSearchQuery('a', 'second')
+  assert.equal(getSearchStates().get('a')?.status, 'disabled')
+
+  clockOffset = 30_001
+  expandSearch('b')
+  setSearchQuery('b', 'first')
+  await waitFor(() => getSearchStates().get('b')?.status === 'ready')
+  assert.deepEqual(calls, ['a:first', 'b:first'])
+
+  setSearchQuery('a', 'after expiry')
+  assert.equal(getSearchStates().get('a')?.status, 'loading')
+  await waitFor(() => getSearchStates().get('a')?.status === 'disabled')
+  assert.deepEqual(calls, ['a:first', 'b:first', 'a:after expiry'])
+
+  collapseSearch('a')
+  expandSearch('a')
+  setSearchQuery('a', 'retry')
+  await waitFor(() => getSearchStates().get('a')?.status === 'disabled')
+  assert.deepEqual(calls, ['a:first', 'b:first', 'a:after expiry', 'a:retry'])
+  collapseSearch('a')
+  collapseSearch('b')
+})
+
+test('search-state: replacing a source incarnation clears the old query and ignores its late response', async () => {
+  chamberBridge.publish([server('a', true)])
+  let settleOld: (() => void) | undefined
+  let oldSignal: AbortSignal | undefined
+  setSearchFetcher((_sourceId, _query, signal) => new Promise(resolve => {
+    oldSignal = signal
+    settleOld = () => resolve({ items: [{ sessionId: 'old', snippet: '' }], hasMore: false })
+  }))
+  expandSearch('a')
+  setSearchQuery('a', 'old query')
+  await waitFor(() => settleOld !== undefined)
+  chamberBridge.publish([{ ...server('a', true), sourceFingerprint: 'b'.repeat(64) }])
+  assert.equal(oldSignal?.aborted, true)
+  assert.equal(getSearchStates().get('a'), undefined)
+  settleOld?.()
+
+  setSearchFetcher(async (_sourceId, query) => ({ items: [{ sessionId: 'new', snippet: query }], hasMore: false }))
+  expandSearch('a')
+  setSearchQuery('a', 'new query')
+  await waitFor(() => getSearchStates().get('a')?.status === 'ready')
+  assert.deepEqual(getSearchStates().get('a')?.items, [{ sessionId: 'new', snippet: 'new query' }])
   collapseSearch('a')
 })
 

@@ -108,6 +108,48 @@ test('local reserve is strict: background cannot borrow it while local is waitin
   }
 })
 
+test('the default background cap leaves a non-local slot for interaction', async () => {
+  resetHttpBudgetForTests()
+  try {
+    const a = granted(await acquireHttpBudget(request('a')))
+    const b = granted(await acquireHttpBudget(request('b')))
+    const nextBackground = acquireHttpBudget(request('c'))
+    const interaction = granted(await acquireHttpBudget(request('c', 'foreground')))
+    const local = granted(await acquireHttpBudget(request('local', 'local')))
+    assert.equal(readHttpBudgetStats().queued, 1)
+    assert.equal(readHttpBudgetStats().inflightByLane.background, 2)
+    a.slot.release()
+    granted(await nextBackground).slot.release()
+    local.slot.release()
+    interaction.slot.release()
+    b.slot.release()
+  } finally {
+    resetHttpBudgetForTests()
+  }
+})
+
+test('an interaction can pass fresh background work but aged work retains its FIFO slot', async () => {
+  const restoreLimits = configureHttpBudgetForTests({ totalMax: 1, localReserve: 0 })
+  let clock = 10_000
+  const restoreClock = configureHttpBudgetClockForTests(() => clock)
+  try {
+    const holder = granted(await acquireHttpBudget(request('held')))
+    const background = acquireHttpBudget(request('bg'))
+    const foreground = acquireHttpBudget(request('fg', 'foreground'))
+    holder.slot.release()
+    const user = granted(await foreground)
+    const next = acquireHttpBudget(request('next', 'foreground'))
+    clock = 11_000
+    user.slot.release()
+    granted(await background).slot.release()
+    granted(await next).slot.release()
+  } finally {
+    restoreClock()
+    resetHttpBudgetForTests()
+    restoreLimits()
+  }
+})
+
 test('queue deadline resolves unscheduled with the queue wait, never a fake grant', async () => {
   const restore = configureHttpBudgetForTests({ totalMax: 1, localReserve: 0, queueMax: 8 })
   try {
@@ -593,6 +635,7 @@ test('the shipped budget table is pinned (the per-source queue share included)',
     totalMax: 4,
     localReserve: 1,
     bundleMax: 2,
+    backgroundMax: 2,
     queueMax: 64,
     perSourceQueueMax: 8,
     watchdogMs: 1_000,

@@ -1008,6 +1008,8 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
    * completed/goal、added/removed、可判性、baselines）都改摘要 ⇒ 必交付，通知候选不会被吞。
    * lastEventAt 与 cursor 刻意不进摘要：本模块外无读取（cursor 恒 0 只是结构占位）。
    */
+  // Published rows are immutable. Mutations replace the row in the source map.
+  const rowDigests = new WeakMap<SessionFactsRow, string>()
   function snapshotDigest(next: SessionFactsSnapshot): string {
     const parts: string[] = [
       next.verdict,
@@ -1017,13 +1019,16 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       next.baselines === undefined ? 'u' : String(next.baselines),
     ]
     for (const row of Object.values(next.rows)) {
-      parts.push(
-        JSON.stringify(row.sessionId) + '\u0000' + sessionFactsRowSignature(row)
-        + '|' + (row.completedAtDomain ?? '')
-        + '|' + (row.factAt > 0 ? String(Math.floor(row.factAt / FACT_AT_PUBLISH_BUCKET_MS)) : '')
-        + '|' + (row.firstSeenByDelta === true ? 'f' : '')
-        + '|' + (row.identityConfirmed === false ? '0' : ''),
-      )
+      let digest = rowDigests.get(row)
+      if (digest === undefined) {
+        digest = JSON.stringify(row.sessionId) + '\u0000' + sessionFactsRowSignature(row)
+          + '|' + (row.completedAtDomain ?? '')
+          + '|' + (row.factAt > 0 ? String(Math.floor(row.factAt / FACT_AT_PUBLISH_BUCKET_MS)) : '')
+          + '|' + (row.firstSeenByDelta === true ? 'f' : '')
+          + '|' + (row.identityConfirmed === false ? '0' : '')
+        rowDigests.set(row, digest)
+      }
+      parts.push(digest)
     }
     return parts.join('\u0001')
   }
@@ -1131,7 +1136,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     const budget = await acquireHttpBudget({
       sourceId: deps.sourceId,
       kind: 'unary',
-      lane: httpBudgetLaneFor(deps.sourceId),
+      lane: httpBudgetLaneFor(deps.sourceId, 'background'),
       queueDeadlineAt: Date.now() + timeoutMs,
       leaseMs: httpBudgetLeaseFor(timeoutMs),
       label: 'mux:' + method,
@@ -1973,13 +1978,20 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
    * unhandled rejection（本缺陷的原始形状）。所有调用点都经这里：按失败记账并按
    * 「有旧基线则进宽限、没有则立刻降级」的同一策略重新判定可判性。
    */
+  let baselineInFlight: number | undefined
   function runBaseline(): void {
+    const owner = generation
+    if (stopped || baselineInFlight === owner) return
+    baselineInFlight = owner
     clearBaselineFailureRetry()
     // 只保证「不静默」+ 重新判定可判性：不做失败记账——内部失败路径已经记过，消费者抛错再记
     // 一次会把一次失败计成两次、并用消费者错误覆盖真正的原因（探针实测 baselineFailures=2）。
     void baseline().catch(() => {
+      if (stopped || generation !== owner) return
       carrierOrBaselineLost()
       scheduleBaselineFailureRetry()
+    }).finally(() => {
+      if (baselineInFlight === owner) baselineInFlight = undefined
     })
   }
 

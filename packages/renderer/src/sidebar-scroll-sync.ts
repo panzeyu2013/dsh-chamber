@@ -75,8 +75,9 @@ function findRow(container: HTMLElement, id: string): HTMLElement | null {
 export function captureSidebarScrollAnchor(instanceId: string): SidebarScrollAnchor | null {
   const container = findScrollContainer(instanceId)
   if (container === null) return null
+  const scrollTop = Math.max(0, container.scrollTop)
+  if (scrollTop === 0) return { id: null, offset: 0, scrollTop }
   const containerRect = container.getBoundingClientRect()
-  const scrollTop = container.scrollTop
   // Row rects are viewport-relative and already account for scrollTop: the visible
   // top is the container's top edge (adding scrollTop would pick a row ~scrollTop
   // px BELOW the true topmost one and make restore land at ~2·scrollTop).
@@ -151,6 +152,7 @@ export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAn
     // here would only force a synchronous layout of the incoming shell on each 80 ms
     // retry (up to 8 s) while its height is still settling.
     container.scrollTop = anchor.scrollTop
+    if (anchor.id === null && anchor.scrollTop === 0) return
     // REFINE: rect-based, only trustworthy once the shell is actually rendered.
     if (typeof container.checkVisibility === 'function' && container.checkVisibility() === false) {
       if (!expired) timerRetry()

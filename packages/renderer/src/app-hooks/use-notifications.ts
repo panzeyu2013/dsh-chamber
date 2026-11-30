@@ -48,6 +48,8 @@ import { createStepGate, type StepGate } from '../step-gate.ts'
 import { createLatestSlot, createStepPool, type StepPool } from './facts-apply-pool.ts'
 import { createFactsHealthRecorder, createFactsStepGuard, type FactsHealthRecorder, type FactsStepGuard } from '../facts-health.ts'
 
+const MAX_NATIVE_NOTIFICATIONS_IN_FLIGHT = 2
+
 /**
  * 通知组装请求（唯一组装点 emitSessionNotification 的入参）：watermark 是 host 域内容
  * 水位，进 renderer 身份键（主进程 claim 键的第五元组）；runId 是运行身份（facts 入口
@@ -148,9 +150,7 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     notificationStorageRef, notificationSaveTimerRef, flushNotificationsRef,
   } = deps
 
-  // 通知事件组装镜像（设计 19）：onRuntimeReport effect（依赖 []）经 ref 读取最新
-  // aggregates/serverLabels——effect 闭包拿不到 state/useMemo（与 commit 同步，
-  // 微任务/事件回调安全；注册表投影已由 host/remotes-store.ts 承担同一职责）。
+  // Native delivery reads the latest source and session labels.
   const aggregatesRef = useRef(aggregates)
   aggregatesRef.current = aggregates
   const serverLabelsRef = useRef(serverLabels)
@@ -159,11 +159,7 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
   const openIntentsRef = useRef(openIntents)
   openIntentsRef.current = openIntents
 
-  /**
-   * 本拍由 outbox 待发壳边沿认领的会话（associateCompletion 返回 true）。facts 组装与
-   * reconcile 在同一个同步调用里先后发生：认领过的完成由 pending 边沿投递，reconcile
-   * 的 facts 候选必须让行（否则同一次完成会以两条身份各入一次 journal）。消费即清。
-   */
+  // The facts lane yields a completion claimed by a pending runtime delivery.
   const pendingOutboxClaimsRef = useRef<ReadonlySet<string>>(new Set())
 
   /** 事实健康环（本 hook 的记录点：派生异常写它，never-throw；观察者不可判由生命周期 hook 采样）。 */
@@ -179,6 +175,7 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
    * never-throw。修正臂是纯内存，不在这里落盘。
    */
   const flushNotifications = useCallback((): void => {
+    notificationOutboxRef.current.flush()
     if (notificationSaveTimerRef.current !== null) {
       clearTimeout(notificationSaveTimerRef.current)
       notificationSaveTimerRef.current = null
@@ -192,12 +189,7 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     saveNotifications(notificationStorageRef.current, payload)
   }, [])
   flushNotificationsRef.current = flushNotifications
-  /**
-   * immediate 落盘的微任务合并器（OPT P1 热路径）：voided/dropped/flushed 常一波到达，逐次全量
-   * prune+stringify（208KB 实测约 6.5ms）会阻塞主线程；同一 tick 的多次 immediate 只落一次盘，
-   * 仍远早于下面 1s 节流。pagehide/hidden/unmount 走 flushNotifications 同步关键路径——取消待办 + 立即
-   * 落最新状态，不丢也不重复。
-   */
+  // Immediate updates coalesce in one task. Hidden/pagehide still flush synchronously.
   const notificationImmediateSave = useMemo(
     () => createNotificationSaveCoalescer(() => flushNotificationsRef.current()),
     [],
@@ -306,8 +298,23 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
   applyPoolRef.current ??= createStepPool(sourceId => { runApplyRef.current(sourceId) })
   const pumpNotificationsRef = useRef<() => void>(() => {})
   const notificationRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (notificationRetryTimerRef.current !== null) clearTimeout(notificationRetryTimerRef.current)
+  const nativeInFlightRef = useRef(0)
+  const pumpScheduledRef = useRef(false)
+  const pumpAliveRef = useRef(true)
+  const scheduleNotificationPump = useCallback((): void => {
+    if (pumpScheduledRef.current) return
+    pumpScheduledRef.current = true
+    queueMicrotask(() => {
+      pumpScheduledRef.current = false
+      pumpNotificationsRef.current()
+    })
+  }, [])
+  useEffect(() => {
+    pumpAliveRef.current = true
+    return () => {
+      pumpAliveRef.current = false
+      if (notificationRetryTimerRef.current !== null) clearTimeout(notificationRetryTimerRef.current)
+    }
   }, [])
 
   /** One native call site. The outbox owns the event until an honest host result arrives. */
@@ -320,10 +327,8 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     }
     const attempt = notificationOutboxRef.current.begin(entry.key)
     if (attempt === null) return true
-    // 注意力门（3 元，design 19 §3.3 / design 06 §4.2）：屏上来源交付中 **且** 该来源的
-    // current 行就是本会话 **且** 页面此刻在前台（文档可见 ∧ 壳窗口在屏未遮挡 ∧ 应用激活 /
-    // 页面聚焦；单点 = page-attention.ts，本文件不再自拼 hasFocus/visibilityState/壳事实）。
-    // 只有三者同时成立才能诚实宣称用户正在看这个会话；否则不抑制横幅（宁可多一条通知，不漏）。
+    nativeInFlightRef.current += 1
+    // Suppress only a visible session using the shared attention predicate.
     const requireHidden = viewStore.getSnapshot().painted === entry.sourceId
       && factsStore.getSnapshot().runtime[entry.sourceId]?.current === entry.sessionId
       && currentPageForeground()
@@ -337,25 +342,20 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     /** W2 身份诊断：本条 complete 回执所用的身份与来源（无回执载荷时 undefined）。 */
     let identityDiagnostic: { runId: string; source: string } | undefined
     const settle = (outcome: DeliveryOutcome, error?: string): void => {
+      nativeInFlightRef.current -= 1
+      scheduleNotificationPump()
       const result = notificationOutboxRef.current.settle(attempt, outcome)
       if (!result.accepted) return
       const delivered = result.delivered
       if (delivered?.kind === 'complete') {
-        // One durable write: the run identity the facts projection will compute for
-        // this completion. A runtime edge without any host-domain evidence has no
-        // identity yet - mark it pending so the next facts snapshot adopts its run
-        // id through the runtimeSettled branch without notifying again.
-        // W2 身份诊断：同一次计算既用于持久写，也进台账（identitySource 让「哪条分支产出的身份」可读）。
+        // Record the host run identity once it is known.
         const diagnosed = notificationIdentityOf({
           sourceFingerprint: delivered.sourceFingerprint,
           sessionId: delivered.sessionId,
           ...(delivered.completionSeq === undefined ? {} : { completionSeq: delivered.completionSeq }),
           ...(delivered.watermark === undefined ? {} : { watermark: delivered.watermark }),
         })
-        // durable 身份用**投递载荷里的 host 域判别符**（host:turn/N 或水位 id），不是 outbox
-        // 行自己的 runId：行可以先无锚入队、事后被 associateCompletion 补上锚，此时行身份仍是
-        // 页内 nonce——写进 notifiedRuns 就永远不会被后续 facts 观察命中（身份门失效 ⇒ 重复）。
-        // 行身份只用于 journal/receipt 键（宿主回执的 eventKey）；两种用途分离，不得合并。
+        // Association can add a host watermark after the delivery key was minted.
         identityDiagnostic = diagnosed
         const identity = delivered.watermark === undefined && delivered.completionSeq === undefined
           ? undefined
@@ -376,7 +376,6 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
           : { identity: identityDiagnostic.runId, identitySource: identityDiagnostic.source }),
       })
       publishNotificationInstrument()
-      pumpNotificationsRef.current()
     }
     const bridge = window.dshChamber?.notifications
     if (bridge === undefined) {
@@ -394,8 +393,6 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
         if (row?.title !== undefined && row.title !== '') return row.title
         return frameText(copyLocale, 'session.untitled')
       }
-      // 标题身份（v5 §3.4/§4）：complete 的缺省标题是「会话已完成」（onComplete 语义不变）；
-      // 目标标题每个 goalId 至多一次，由收敛器的 outcomes 一次性身份决定。ask/request 文案不变。
       const completeTitle =
         entry.title === 'goal-completed' ? frameText(copyLocale, 'notification.goalCompleted')
         : entry.title === 'goal-blocked' ? frameText(copyLocale, 'notification.goalBlocked')
@@ -414,9 +411,7 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
         ...(entry.origin === undefined ? {} : { origin: entry.origin }),
         ...(entry.pendingAge === undefined ? {} : { pendingAge: entry.pendingAge }),
       })
-      // The host owns an earlier deadline, but a broken IPC hop must not hold
-      // this outbox entry in flight forever. The stable eventKey lets a retry
-      // recognize an already shown banner at the host.
+      // Free the slot on a lost IPC receipt. The host deduplicates retries by eventKey.
       let timer: ReturnType<typeof setTimeout> | undefined
       const deadline = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new Error('notification reply deadline')), 60_000)
@@ -431,21 +426,22 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
   }
 
   pumpNotificationsRef.current = (): void => {
+    if (!pumpAliveRef.current) return
     if (notificationRetryTimerRef.current !== null) clearTimeout(notificationRetryTimerRef.current)
     notificationRetryTimerRef.current = null
     let waitingForLifecycle = false
     for (const entry of notificationOutboxRef.current.due() as QueuedNotification[]) {
+      if (nativeInFlightRef.current >= MAX_NATIVE_NOTIFICATIONS_IN_FLIGHT) return
       if (!sendPending(entry)) waitingForLifecycle = true
     }
+    if (nativeInFlightRef.current >= MAX_NATIVE_NOTIFICATIONS_IN_FLIGHT) return
     const nextAt = notificationOutboxRef.current.nextDueAt()
     if (nextAt !== null) {
       const delay = waitingForLifecycle ? Math.max(5_000, nextAt - Date.now()) : Math.max(1, nextAt - Date.now())
       notificationRetryTimerRef.current = setTimeout(() => pumpNotificationsRef.current(), delay)
     }
   }
-  // A reload may restore pending delivery without producing a fresh edge.
-  // Start the journal pump independently of facts/runtime callbacks; it waits
-  // for source lifecycle ownership when the roster has not hydrated yet.
+  // Start independently of live events so a reload replays the persisted queue.
   useEffect(() => { pumpNotificationsRef.current() }, [])
 
   /** Both runtime and facts edges enter the same durable delivery journal. */
@@ -463,9 +459,9 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
       publishNotificationInstrument()
       return false
     }
-    pumpNotificationsRef.current()
+    scheduleNotificationPump()
     return true
-  }, [])
+  }, [scheduleNotificationPump])
 
   /**
    * 完成观测组装 + 收敛的**实体**（facts 轨的唯一入口；壳轨在桥的 onRuntimeReport 里用同一

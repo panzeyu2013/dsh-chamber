@@ -165,6 +165,9 @@ class ClientRemoteService extends Service implements ClientRemote {
   private hostFacts: RemoteHostFacts | undefined
   private readonly streams: RemoteStreamMuxClient
   private readonly events: ClientRemoteEvents | undefined
+  private readonly sessionOpenGate: {
+    wait(signal: AbortSignal): (() => void) | Promise<(() => void) | undefined> | undefined
+  } | undefined
   /** chamber (design 14 §D4): page-level carrier-failure fact for the active source (diagnostics only). */
   private readonly reportCarrierFailure: (error: unknown) => void
   private mutations = Promise.resolve()
@@ -172,6 +175,7 @@ class ClientRemoteService extends Service implements ClientRemote {
   constructor(ctx: Context, basePath = '') {
     super(ctx, 'remote')
     this.ownerCtx = ctx
+    this.sessionOpenGate = ctx.get('chamberSessionOpenGate', false) as ClientRemoteService['sessionOpenGate']
     this.reportCarrierFailure = createCarrierFailureReporter({
       // Same seam the sidebar/layout forks read (published by the shell per boot).
       instanceId: (ctx as { readonly chamberInstanceId?: string }).chamberInstanceId,
@@ -312,10 +316,27 @@ class ClientRemoteService extends Service implements ClientRemote {
   ): AsyncIterable<unknown> {
     const connection = this.ownerCtx.get('connection') as ConnectionHandle | undefined
     if (connection === undefined) throw new Error(noConnection)
-    const local = connection.rpc.open?.('/api', endpoint, payload, signal, uplink)
-    const source = local === undefined
-      ? this.streams.open(endpoint, payload, signal, uplink)
-      : normalizeConnectionStream(local)
+    const open = (): AsyncIterable<unknown> => {
+      const local = connection.rpc.open?.('/api', endpoint, payload, signal, uplink)
+      return local === undefined
+        ? this.streams.open(endpoint, payload, signal, uplink)
+        : normalizeConnectionStream(local)
+    }
+    const gate = endpoint === 'session/follow' ? this.sessionOpenGate : undefined
+    const paced = async function* (): AsyncGenerator<unknown> {
+      let releaseOpening = await gate?.wait(signal)
+      try {
+        signal.throwIfAborted()
+        for await (const item of open()) {
+          releaseOpening?.()
+          releaseOpening = undefined
+          yield item
+        }
+      } finally {
+        releaseOpening?.()
+      }
+    }
+    const source = gate === undefined ? open() : paced()
     // chamber patch (G43 carrier code): the retry lane classifies a carrier loss by its
     // `gateway/carrier-lost` code, not by class identity — a domain `ended()` may return a
     // plain Error with that code. A Host RemoteError never counts, and the auth close code is

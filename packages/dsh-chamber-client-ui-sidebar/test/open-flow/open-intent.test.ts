@@ -2,7 +2,7 @@
  * open-intent.ts unit tests (plain node:test): the page-wide "the user asked to open
  * session X on source S" slot (design 05 §2.2 revision; switching to a remote
  * session must not flash a new "新会话" before the requested one). Covers arm/replace/release
- * (the session-id guard keeps a NEWER click alive), retirement, subscriber fan-out with
+ * (the open owner keeps a NEWER click alive), retirement, subscriber fan-out with
  * per-listener isolation, and the two pure gates (current projection + veil hold). The
  * veil rule is pinned on all four inputs: `blankCurrent` keeps a
  * warm shell from being covered by an opaque loading veil.
@@ -24,57 +24,49 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { __resetOpenIntentsForTests } from '../../../dsh-chamber-client-core/src/open-intent.ts'
 
-test('arm records the requested session; a repeated arm for the same session is a no-op', () => {
+test('the last open owns the slot even when two clicks target the same session', () => {
   __resetOpenIntentsForTests()
-  assert.equal(armOpenIntent('ssh-b', 's1'), true)
+  const first = armOpenIntent('ssh-b', 's1')
+  const second = armOpenIntent('ssh-b', 's1')
+  assert.equal(releaseOpenIntent('ssh-b', first), false)
   assert.equal(getOpenIntent('ssh-b'), 's1')
+  assert.equal(releaseOpenIntent('ssh-b', second), true)
+  assert.equal(getOpenIntent('ssh-b'), undefined)
+  assert.equal(releaseOpenIntent('ssh-b', second), false)
+})
+
+test('a late dispatch cannot clear a different or a reselected session', () => {
+  __resetOpenIntentsForTests()
+  const first = armOpenIntent('ssh-b', 's1')
+  const middle = armOpenIntent('ssh-b', 's2')
+  assert.equal(getOpenIntent('ssh-b'), 's2')
+  const last = armOpenIntent('ssh-b', 's1')
+  assert.equal(releaseOpenIntent('ssh-b', first), false)
+  assert.equal(releaseOpenIntent('ssh-b', middle), false)
   assert.equal(getOpenIntent('ssh-b'), 's1')
-  assert.equal(armOpenIntent('ssh-b', 's1'), false, 'the idempotent re-open must not churn the projection')
-})
-
-test('arming a NEWER session on the same source replaces the intent', () => {
-  __resetOpenIntentsForTests()
-  armOpenIntent('ssh-b', 's1')
-  assert.equal(armOpenIntent('ssh-b', 's2'), true)
-  assert.equal(getOpenIntent('ssh-b'), 's2')
-})
-
-test('release is session-guarded: an older dispatch settling late never clears a newer click', () => {
-  __resetOpenIntentsForTests()
-  armOpenIntent('ssh-b', 's1')
-  armOpenIntent('ssh-b', 's2')
-  // s1's open promise settles after the user already asked for s2.
-  assert.equal(releaseOpenIntent('ssh-b', 's1'), false, 'the stale finally must not release the live intent')
-  assert.equal(getOpenIntent('ssh-b'), 's2')
-  assert.equal(releaseOpenIntent('ssh-b', 's2'), true)
-  assert.equal(getOpenIntent('ssh-b'), undefined)
-})
-
-test('release without a session id (unconditional) clears whatever is pending, and a second release is a no-op', () => {
-  __resetOpenIntentsForTests()
-  armOpenIntent('ssh-b', 's1')
-  assert.equal(releaseOpenIntent('ssh-b'), true)
-  assert.equal(releaseOpenIntent('ssh-b'), false, 'nothing pending → no change, no notification')
-  assert.equal(getOpenIntent('ssh-b'), undefined)
+  assert.equal(releaseOpenIntent('ssh-b', last), true)
 })
 
 test('intents are per source: clearing one leaves the others pending', () => {
   __resetOpenIntentsForTests()
-  armOpenIntent('ssh-b', 's1')
+  const owner = armOpenIntent('ssh-b', 's1')
   armOpenIntent('ssh-c', 's2')
-  releaseOpenIntent('ssh-b')
+  releaseOpenIntent('ssh-b', owner)
   assert.equal(getOpenIntent('ssh-b'), undefined)
   assert.equal(getOpenIntent('ssh-c'), 's2')
 })
 
-test('clearOpenIntents retires exactly the removed sources (same-id re-add starts clean)', () => {
+test('clearOpenIntents retires exactly the removed sources, even after a same-id re-add', () => {
   __resetOpenIntentsForTests()
-  armOpenIntent('ssh-b', 's1')
+  const retired = armOpenIntent('ssh-b', 's1')
   armOpenIntent('ssh-c', 's2')
   assert.equal(clearOpenIntents(['ssh-b', 'ssh-unknown']), true)
   assert.equal(getOpenIntent('ssh-b'), undefined)
   assert.equal(getOpenIntent('ssh-c'), 's2')
-  assert.equal(clearOpenIntents(['ssh-unknown']), false, 'no match → no notification')
+  assert.equal(clearOpenIntents(['ssh-unknown']), false)
+  const current = armOpenIntent('ssh-b', 's1')
+  assert.equal(releaseOpenIntent('ssh-b', retired), false)
+  assert.equal(releaseOpenIntent('ssh-b', current), true)
 })
 
 test('subscribers fire on every real change, and one throwing subscriber cannot abort the fan-out', () => {
@@ -88,8 +80,8 @@ test('subscribers fire on every real change, and one throwing subscriber cannot 
   console.error = (...args: unknown[]) => { logged.push(args) }
   try {
     armOpenIntent('ssh-b', 's1')
-    armOpenIntent('ssh-b', 's1')   // no-op → no notification
-    releaseOpenIntent('ssh-b')
+    const owner = armOpenIntent('ssh-b', 's1')   // owner changes without republishing the session
+    releaseOpenIntent('ssh-b', owner)
   } finally {
     console.error = originalError
   }

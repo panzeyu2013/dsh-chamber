@@ -668,13 +668,13 @@ test('continuous baseline failures never renew the carrier grace', async () => {
   } finally { facts.stop() }
 })
 
-test('a late same-connection baseline cannot overwrite a newer result', async () => {
+test('same-generation reconciles share one baseline and keep its completion', async () => {
   const socket = new FakeSocket()
   const rpc = deferredRpc()
   const snapshots: Array<{ rows: Record<string, { running: boolean }> }> = []
   const facts = createSourceMuxFacts({
     sourceId: 'ordered', origin: 'http://cp', onSnapshot: snapshot => snapshots.push(snapshot),
-    reconcileIntervalMs: 25,
+    reconcileIntervalMs: 60_000,
     openSocket: () => socket, fetchImpl: rpc.fetchImpl as never,
   })
   try {
@@ -684,12 +684,19 @@ test('a late same-connection baseline cannot overwrite a newer result', async ()
     await waitFor(() => rpc.lists.length >= 1, 'initial list not requested')
     rpc.lists[0]!({ items: [{ sessionId: 's1', running: true, updatedAt: 1 }] })
     await waitFor(() => facts.status().ready, 'initial baseline did not settle')
-    await waitFor(() => rpc.lists.length >= 3, 'two periodic requests not made')
-    rpc.lists[2]!({ items: [{ sessionId: 's1', running: false, updatedAt: 2 }] })
-    await waitFor(() => socket.followOpens.length === 1, 'newer completion did not read tail')
-    socket.replyFollow(0, { type: 'snapshot', records: [{ event: { type: 'turn/end', data: { reason: { kind: 'completed' } } } }] })
-    rpc.lists[1]!({ items: [{ sessionId: 's1', running: true, updatedAt: 1 }] })
-    await new Promise(resolve => setTimeout(resolve, 2))
+    facts.reconcile()
+    await waitFor(() => rpc.lists.length === 2, 'the next reconcile did not request a list')
+    facts.reconcile()
+    facts.reconcile()
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(rpc.lists.length, 2, 'recovery and periodic reconciles cannot duplicate a pending list')
+    rpc.lists[1]!({ items: [{ sessionId: 's1', running: false, updatedAt: 2 }] })
+    await waitFor(() => socket.followOpens.length === 1, 'completion did not read tail')
+    socket.replyFollow(0, {
+      type: 'snapshot',
+      records: [{ event: { type: 'turn/end', data: { reason: { kind: 'completed' } } } }],
+    })
+    await waitFor(() => facts.status().edges === 1, 'the completion did not settle')
     assert.equal(snapshots.at(-1)?.rows.s1?.running, false)
     assert.equal(facts.status().edges, 1)
   } finally { facts.stop() }

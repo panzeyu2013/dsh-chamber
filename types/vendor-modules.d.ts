@@ -64,6 +64,7 @@ declare module '@deepseek-ai/dsh-client-web' {
    * external lists the specifiers the row factory requires at create time.
    */
   export interface AppWebEntryOptions extends BootSeams {
+    nativeDragRegions?: boolean
     extraRows?: { id: string; url: string; initialUrl: string; rev: string; isolation: { script: boolean; style: boolean }; inject: string[]; external: string[] }[]
     configureContext?: (ctx: Context) => void
   }

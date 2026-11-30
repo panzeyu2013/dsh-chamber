@@ -24,7 +24,7 @@
  * are collected ONLY while the settings panel is subscribed, and the snapshot is built at
  * most once per relevant React commit (one dedicated publish effect).
  */
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
 import { useInputActivity } from './use-input-activity.ts'
 import {
@@ -70,7 +70,9 @@ export interface ResidentGuardDeps {
   /** Roster label per source id (local included). */
   readonly labels: Readonly<Record<string, string>>
   /** The single disposal entry (App's reclaimView). */
-  readonly reclaimView: (id: string, reason?: 'release' | 'harvest') => void
+  readonly reclaimView: (id: string, reason?: 'release' | 'harvest' | 'pressure') => void
+  readonly pressurePrewarmPending: boolean
+  readonly resumePressurePrewarm: () => void
 }
 
 /** Switch-settle delay before an automatic release: never race a View Transition. */
@@ -116,7 +118,7 @@ function shellDomNodes(id: string): number | undefined {
   }
 }
 
-export function useResidentGuard(deps: ResidentGuardDeps): { releaseSource: (id: string, reason?: ResidentReleaseFact['reason']) => boolean } {
+export function useResidentGuard(deps: ResidentGuardDeps) {
   const { lastInputAt, clearInput } = useInputActivity()
   const depsRef = useRef(deps)
   depsRef.current = deps
@@ -128,6 +130,7 @@ export function useResidentGuard(deps: ResidentGuardDeps): { releaseSource: (id:
   const inFlightRef = useRef<Set<string>>(new Set())
   const lastReleaseRef = useRef<ResidentReleaseFact | undefined>(undefined)
   const pressureRef = useRef<PressureDecision | null>(null)
+  const [memoryAllowsLayout, setMemoryAllowsLayout] = useState(true)
 
   /** Last-input timestamps for mounted sources (budget: mounted only). */
   const buildLastInputRecord = useCallback((d: ResidentGuardDeps): Record<string, number> => {
@@ -203,7 +206,7 @@ export function useResidentGuard(deps: ResidentGuardDeps): { releaseSource: (id:
     if (!isSettledShell(d.shellStates[id])) return false
     inFlightRef.current.add(id)
     try {
-      d.reclaimView(id, 'release')
+      d.reclaimView(id, reason === 'pressure' ? 'pressure' : 'release')
     } finally {
       inFlightRef.current.delete(id)
     }
@@ -282,15 +285,16 @@ export function useResidentGuard(deps: ResidentGuardDeps): { releaseSource: (id:
   // v1.1 pressure valve: armed only while the front phase is runnable with more than one
   // mounted shell (page visible + shell window visible/unoccluded; one upstream gate). The
   // dependency is the boolean, not the count: 2→3 mounts must not rebuild the interval.
-  const pressureArmed = deps.mountedViews.length > 1
+  const pressureArmed = deps.mountedViews.length > 1 || deps.pressurePrewarmPending
   useEffect(() => {
     if (!pressureArmed) return
     if (typeof document === 'undefined' || typeof window === 'undefined') return
     let stopped = false
     let sampling = false
+    let normalSamples = 0
     const poll = async (): Promise<void> => {
       if (stopped || sampling || !shouldRunBackgroundPhase(document.visibilityState)) return
-      if (depsRef.current.mountedViews.length <= 1) return
+      if (depsRef.current.mountedViews.length <= 1 && !depsRef.current.pressurePrewarmPending) return
       const settings = (window as unknown as { dshChamber?: { settings?: { get?: () => Promise<unknown> } } }).dshChamber?.settings
       if (settings?.get === undefined) return
       sampling = true
@@ -301,11 +305,16 @@ export function useResidentGuard(deps: ResidentGuardDeps): { releaseSource: (id:
         const freeRatio = typeof available === 'number' && typeof total === 'number' && total > 0 ? available / total : null
         const decision = classifyPressure({ freeRatio, previous: pressureRef.current, now: monotonicNow() })
         pressureRef.current = decision
-        if (decision.band === 'normal') return
         // The front phase may have stopped while the snapshot was in flight (document
         // hidden, or the shell window occluded/ordered out): a hidden window must not
         // start tearing shells down.
         if (stopped || !shouldRunBackgroundPhase(document.visibilityState)) return
+        setMemoryAllowsLayout(decision.band === 'normal' && decision.pendingBand === undefined)
+        if (freeRatio !== null && Number.isFinite(freeRatio) && freeRatio >= 0.15) {
+          normalSamples += 1
+          if (normalSamples >= 2) depsRef.current.resumePressurePrewarm()
+        } else normalSamples = 0
+        if (decision.band === 'normal') return
         const releases = pickPressureReleases(buildContext(), decision.band)
         releases.forEach((id, index) => {
           setTimeout(() => {
@@ -333,5 +342,5 @@ export function useResidentGuard(deps: ResidentGuardDeps): { releaseSource: (id:
     publish()
   }, [deps.mountedViews, deps.labels, deps.shellStates, deps.activeView, deps.paintedView, publish])
 
-  return { releaseSource }
+  return { releaseSource, memoryAllowsLayout }
 }

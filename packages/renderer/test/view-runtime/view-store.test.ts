@@ -10,7 +10,65 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { createViewStore } from '../../src/host/view-store.ts'
+import { createViewStore, type ViewSnapshot } from '../../src/host/view-store.ts'
+import { createSessionOpenPacer } from '../../src/session-open-pacer.ts'
+
+test('queued background streams are promoted immediately when their source is selected', async () => {
+  const store = createViewStore('local')
+  const pace = createSessionOpenPacer(store)
+  const controller = new AbortController()
+  const release = pace('remote-a', controller.signal)
+  assert.equal(typeof release, 'function')
+  const waiting = pace('remote-b', controller.signal)
+  assert.ok(waiting)
+  store.select('remote-b')
+  assert.equal(await waiting, undefined)
+  assert.equal(pace('remote-b', controller.signal), undefined)
+  const aborted = pace('remote-c', controller.signal)
+  assert.ok(aborted instanceof Promise)
+  controller.abort()
+  await assert.rejects(aborted, { name: 'AbortError' })
+  if (typeof release === 'function') release()
+})
+
+test('background first-item leases cap openings and expired leases unblock the queue at a stagger', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+  t.mock.method(performance, 'now', () => Date.now())
+  const store = createViewStore('local')
+  const pace = createSessionOpenPacer(store)
+  const signal = new AbortController().signal
+  const first = pace('a', signal)
+  assert.equal(typeof first, 'function')
+  const second = pace('b', signal)
+  const third = pace('c', signal)
+  const fourth = pace('d', signal)
+  let thirdReleased: (() => void) | undefined
+  let fourthReleased: (() => void) | undefined
+  void Promise.resolve(third).then(release => { thirdReleased = release })
+  void Promise.resolve(fourth).then(release => { fourthReleased = release })
+
+  t.mock.timers.tick(120)
+  const secondReleased = await second
+  assert.equal(typeof secondReleased, 'function')
+  assert.equal(thirdReleased, undefined)
+  assert.equal(fourthReleased, undefined)
+
+  t.mock.timers.tick(1_080)
+  await Promise.resolve()
+  assert.equal(typeof thirdReleased, 'function', 'first lease expires when the host is slow')
+  assert.equal(fourthReleased, undefined)
+  secondReleased?.()
+  t.mock.timers.tick(119)
+  await Promise.resolve()
+  assert.equal(fourthReleased, undefined)
+  t.mock.timers.tick(1)
+  await Promise.resolve()
+  assert.equal(typeof fourthReleased, 'function')
+  const releaseThird = await third
+  const releaseFourth = await fourth
+  releaseThird?.()
+  releaseFourth?.()
+})
 
 test('select and paint move one field each, publishing once per real change', () => {
   const store = createViewStore('local')
@@ -25,6 +83,10 @@ test('select and paint move one field each, publishing once per real change', ()
   store.paint('a')
   assert.deepEqual(store.getSnapshot(), { active: 'a', painted: 'a' })
   assert.equal(notifications, 2)
+  assert.equal(store.getSelectionRevision(), 1, 'painting and reselecting preserve a pending click')
+  store.select('local')
+  store.select('a')
+  assert.equal(store.getSelectionRevision(), 3, 'leaving and returning supersede a pending click')
 })
 
 test('retire falls back BOTH fields in one synchronous snapshot', () => {
@@ -37,6 +99,20 @@ test('retire falls back BOTH fields in one synchronous snapshot', () => {
   assert.deepEqual(store.getSnapshot(), { active: 'local', painted: 'local' },
     'event callbacks read the fallback immediately, before React commits')
   assert.equal(seen.length, 1, 'active and painted fall back together — no intermediate pair')
+})
+
+test('a ready presentation publishes selection and paint in one snapshot', () => {
+  const store = createViewStore('local')
+  const seen: ViewSnapshot[] = []
+  store.subscribe(() => { seen.push(store.getSnapshot()) })
+  store.select('ready', true)
+  assert.deepEqual(seen, [{ active: 'ready', painted: 'ready' }])
+  const hidden = store.getLastHidden()
+  assert.equal(hidden?.sourceId, 'local')
+  store.select('local')
+  assert.equal(store.getLastHidden(), hidden, 'requesting a source leaves the layout grace attached to the actual last paint')
+  store.paint('local')
+  assert.equal(store.getLastHidden()?.sourceId, 'ready')
 })
 
 test('retire leaves a non-retired pair untouched and identity-preserving', () => {

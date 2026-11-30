@@ -16,13 +16,13 @@
 | 空闲（遮挡）页面能量占比 | 90 min 画像：84% 时间、≈13% 能量 | 记录项 | — |
 | 真实使用负载 | 45 min：流式 64% 时间、≈87% 能量；页面平均 ≈1.9 W | 记录项 | — |
 
-vendor 候选补丁（渲染器内的分级上屏、摘要门控、parse 缓存、modal 缓存收窄）的 A/B 协议单源 = [design 09 §3.6](../../design/client/09-client-plugin-runtime-loading.md)；未登记协议时回落到该节的默认口径（同机打/不打各 ≥3 次、以未打补丁版极差为噪声界、数值与条件随 PR 归档、无记录即未过）。
+vendor 候选补丁（渲染器内的分级上屏、摘要门控、parse 缓存、modal 缓存收窄）的 A/B 协议单源 = [design 09 §3.6](../../design/client/09-client-plugin-runtime-loading.md)；默认口径（同机打/不打各 ≥3 次、以未打补丁版极差为噪声界、数值与条件随 PR 归档、无记录即未过）只约束后续新登记条目——2026-11-16/2026-11-29/2026-11-30 已准入的编辑组不补测、A/B 非发布前置，已录证据在条目 `reason`。
 
 ## 2. 四阶段交互窗口（脚本化）
 
 前置：重建并启动本地构建的 app，窗口置前台，确认无回合在流式；记录相位事实（`pmset -g` 的 powermode/电池/最后一行）——相位不符时读数不可作判据。
 
-页内渲染计数由仓库内的**控制台探针**取（不是 CLI 脚本）：把 [`scripts/perf/render-interaction-probe.js`](../../../scripts/perf/render-interaction-probe.js) 整段粘进 Web Inspector 控制台得到 `__perfProbe`；每段开始前 `__perfProbe.arm('<phase>', <段时长ms>)`，段结束自动打印 report（qSA / 每键存储写 / 帧分布 / ghost 到期 / 渲染计数），把 `console.table` 的输出贴进证据。
+页内渲染计数由仓库内的**控制台探针**取（不是 CLI 脚本）：把 [`scripts/perf/render-interaction-probe.js`](../../../scripts/perf/render-interaction-probe.js) 整段粘进 Web Inspector 控制台得到 `__perfProbe`；每段开始前 `__perfProbe.arm('<phase>', <段时长ms>)`，段结束自动打印 report（qSA / 每键存储写 / 帧分布 / 渲染计数；ghost 到期仅在 `{ ghosts: true }` 时采），把 `[perfProbe]` 的 console 输出（对象/JSON 导出）贴进证据。
 
 CPU / 能量按 §1 的 `proc_pid_rusage` 口径在同一时间窗内采（≥1 s 均值）；采样器与其 JSON 随 PR 归档、不提交进仓库。
 
@@ -33,11 +33,11 @@ CPU / 能量按 §1 的 `proc_pid_rusage` 口径在同一时间窗内采（≥1 
 `scripts/perf/render-interaction-probe.js` 粘贴到控制台后：
 
 ```js
-__perfProbe.arm('switch', 8000)   // 8 s 内切 3 次；report 自动打印
+__perfProbe.arm('switch', 8000, { refreshHz: 120, sessionClicks: true })
 __perfProbe.arm('typing', 15000)  // 15 s 内打 20 字再删；report 自动打印
 ```
 
-看 `qsaCalls`（每键全文档 modal 查询）、`storageWrites`（每键同步写）、`framesOver32`/`frameP95`、`ghostSeenAtMs/ghostGoneAtMs`（450 ms 到期）、`renderCounters`（publishes/derivations）。
+填写本轮实际刷新率。首选直接点击另一来源的会话行，另采两方向暖会话、首次跟随、冷挂载和恢复后首次点击。记录 `clicks` 中输入等待、目标壳和正文首次帧，另外比较 `frameMax`、`missedRefreshSlots` 和 `frameP95`。只在查占位时打开 `ghosts`。用 `__perfProbe.dispose()` 结束探针。
 
 ## 4. 稀疏/后台相位（长窗）
 
@@ -47,6 +47,6 @@ __perfProbe.arm('typing', 15000)  // 15 s 内打 20 字再删；report 自动打
 
 ## 5. 证据归档
 
-- CPU/能量采样 JSON 与 probe 输出（`console.table` 文本或导出）随 PR 归档；**它们不提交进仓库**（体积与机器相关）。
+- CPU/能量采样 JSON 与 probe 输出（console 对象/JSON 导出）随 PR 归档；**它们不提交进仓库**（体积与机器相关）。
 - 设备/系统/刷新率/LPM/是否 AC 必须写进 PR 的 Validation；跨环境绝对值不可比。
 - 未跑 A/B 时 Validation 必须写「未实测」，不得用静态推理代替。

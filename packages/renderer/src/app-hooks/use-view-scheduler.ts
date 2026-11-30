@@ -26,6 +26,10 @@ import { chamberBridge, intentPrewarmSpent, linkReady, managedRuntimeUnusable, t
 import type { HealthResponse } from '../api.ts'
 import type { MapLedgerView, SetLedgerView } from '@dsh-chamber/dsh-stream-state'
 import type { SshInstanceSpec, SshStatusProjection } from '../global.d.ts'
+import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
+import { usePressurePrewarmRecovery } from './use-prewarm-queue.ts'
+
+export type ViewReclaimReason = 'release' | 'harvest' | 'pressure'
 
 export interface ViewSchedulerDeps {
   activeView: string
@@ -55,28 +59,24 @@ export interface ViewSchedulerDeps {
   prewarmInflightRef: { current: string | null }
   prewarmQueueRef: { current: string[] }
   prewarmSuppressedRef: { current: SetLedgerView }
-  reclaimViewRef: { current: (id: string, reason?: 'release' | 'harvest') => void }
+  reclaimViewRef: { current: (id: string, reason?: ViewReclaimReason) => void }
+  sourceLifecyclesRef: { current: SourceOwnershipRegistry | null }
   settingsTargetRef: { current: string | undefined }
   viewBootStartedAtRef: { current: Record<string, number> }
   MAX_PREWARMED_REMOTE_VIEWS: number
 }
 
 export interface ViewScheduler {
-  /** 渲染期镜像的预热资格集（提交推送 effect 读它）。 */
   prewarmEligible: ReadonlySet<string>
-  /** 既有后台预热 drain（设置项/定时器 effect 直调）。 */
   drainPrewarm: () => void
-  /** 单壳回收（显式/策略释放与收割回收），JSX 与 effect 共用。 */
-  reclaimView: (id: string, reason?: 'release' | 'harvest') => void
-  /** 条件 watchdog 的清扫臂（挂死放弃 + 收割截止/放弃）；定时器与可见性恢复补偿直调。 */
+  reclaimView: (id: string, reason?: ViewReclaimReason) => void
+  pressurePrewarmPending: boolean
+  resumePressurePrewarm: () => void
   reclaimHiddenViews: () => void
   handleInstanceSettled: (instanceId: string) => void
   handleShellState: (instanceId: string, state: ShellState) => void
-  /** 条件 watchdog 的开关：存在未 settle 的挂载壳或待处理收割意图时才需要 20s tick。 */
   watchdogNeeded: boolean
-  /** 定时器驱动的最新闭包（reclaim 周期任务读它）。 */
   reclaimHiddenViewsRef: { current: () => void }
-  /** 桥订阅（意图预热）与视图调度共享的最新 drain 闭包。 */
   drainPrewarmRef: { current: () => void }
 }
 
@@ -90,9 +90,10 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
     intentPriorityRef, localSettledRef, pendingViewRef,
     prewarmEligibleRef, prewarmInflightRef, prewarmQueueRef,
     prewarmSuppressedRef, reclaimViewRef, settingsTargetRef, viewBootStartedAtRef,
-    MAX_PREWARMED_REMOTE_VIEWS,
+    MAX_PREWARMED_REMOTE_VIEWS, sourceLifecyclesRef,
   } = deps
-
+  const { recordPressureRelease, resumePressurePrewarm, pressureRevision, pressurePrewarmPending } =
+    usePressurePrewarmRecovery(sourceLifecyclesRef, prewarmSuppressedRef)
   const prewarmEligible = useMemo(() => {
     const liveRemoteIds = new Set(remoteInstances.map(sourceIdForInstance))
     for (const id of autoPrewarmedRef.current) {
@@ -135,7 +136,7 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
     return new Set(prewarmCandidates(harvestIds, warmIds, slotBudget))
     // activeView 是刻意的依赖（判定体不直接读它）：纯激活会让 selectView 摘除
     // autoPrewarmed 标记、从而改变后台槽预算，必须随激活重算，否则下一次投机预热被静默饿死。
-  }, [remoteInstances, remoteStatus, mountedViews, activeView, managedRuntime, shellStates])
+  }, [remoteInstances, remoteStatus, mountedViews, activeView, managedRuntime, shellStates, pressureRevision])
   prewarmEligibleRef.current = prewarmEligible
 
   const drainPrewarm = useCallback(() => {
@@ -233,14 +234,11 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
    * 任务不受影响；重开 = selectView 冷 boot + entry 重放。
    *
    * reason 只有两个维护事实：
-   * - 'release'：显式/策略释放（遮罩切换的放弃臂、常驻上限与压力释放）——写「回收后禁
-   *   预热」抑制键，否则 drainPrewarm 会立刻把刚释放的源重新 boot，释放空转；
-   * - 'harvest'：收割回收（首屏基线收割的失败/截止/放弃）——不写抑制键，那会把从未推送
-   *   的降级源永久钉在兜底视图里，与收割目的相反。
+   * release 与 pressure 都 suppress 预热，只有符合条件的压力释放可恢复投机槽。harvest 回收不 suppress。
    * 壳撤回只撤掉有壳路径的 runtime-facts：无壳（facts-only provenance）来源的完成蓝点由
    * 修正臂按逐行 host 运行边沿补、通知判定走 facts 通道（design 06 §4.2、design 19 §3.2）。
    */
-  const reclaimView = useCallback((id: string, reason: 'release' | 'harvest' = 'release') => {
+  const reclaimView = useCallback((id: string, reason: ViewReclaimReason = 'release') => {
     if (id === LOCAL_INSTANCE_ID || !mountedViews.includes(id)) return
     // **屏上的壳永不被回收**——持有窗内 painted 仍是旧视图而 active 已是目标，只查
     // active/pending 会拆掉用户正看的那一屏。守卫放这里覆盖所有调用臂。
@@ -256,10 +254,11 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
     }
     if (id === prewarmInflightRef.current) return
     harvestIntentRef.current.delete(id)
+    recordPressureRelease(id, reason === 'pressure' && autoPrewarmedRef.current.has(id))
     autoPrewarmedRef.current.delete(id)
     // 释放后禁止自动预热（否则 drainPrewarm 立刻重 boot，释放空转）；用户点开或注册表
     // 删除时清除。收割回收不写抑制键——那会把从未推送的降级源永久钉在兜底视图里。
-    if (reason === 'release') prewarmSuppressedRef.current.add(id)
+    if (reason !== 'harvest') prewarmSuppressedRef.current.add(id)
     prewarmQueueRef.current = withoutRemovedSourceIds(prewarmQueueRef.current, new Set([id]))
     if (prewarmEligibleRef.current.has(id)) {
       const next = new Set(prewarmEligibleRef.current)
@@ -277,7 +276,7 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
     setMountedViews(prev => withoutRemovedSourceIds(prev, new Set([id])))
     setShellStates(prev => withoutRemovedSourceKeys(prev, new Set([id])))
     setRetryTokens(prev => withoutRemovedSourceKeys(prev, new Set([id])))
-  }, [mountedViews, forgetDegradedRetry])
+  }, [mountedViews, forgetDegradedRetry, recordPressureRelease])
 
   // 遮罩「切换来源」的落地臂：切换落地后回收被放弃的视图；reclaimView 自己的
   // 活动/待开守卫**不被绕过**——标记留到真正拆掉为止。
@@ -363,6 +362,7 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
   })
   return {
     prewarmEligible, drainPrewarm, reclaimView, reclaimHiddenViews,
+    pressurePrewarmPending, resumePressurePrewarm,
     handleInstanceSettled, handleShellState, watchdogNeeded, reclaimHiddenViewsRef, drainPrewarmRef,
   }
 }

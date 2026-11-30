@@ -231,7 +231,7 @@ export interface BridgeSubscriptionsDeps {
   // 回调（App 侧既有实现）
   acknowledgeDeepLink: (delivery: RendererDeliveryCoordinates) => Promise<void>
   emitSessionNotification: (request: BridgeNotificationRequest) => boolean
-  openSession: (instanceId: string, sessionId: string) => Promise<unknown>
+  openSession: (instanceId: string, sessionId: string, fromSidebar?: boolean) => Promise<unknown>
   /** 完成点步进（官方位 ∪ 修正臂的唯一入口，见 client-core completion-arm.ts）。 */
   stepCompletionArmFor: (sourceId: string) => void
   /**
@@ -345,7 +345,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
   /** 侧边栏插件打开请求：请求单向（插件→App），终态经 outcome 回报（行内错误呈现）。 */
   useEffect(() => {
     const unsubscribe = chamberBridge.onOpenSession(({ sourceId, sessionId }) => {
-      void openSession(sourceId, sessionId).then(
+      void openSession(sourceId, sessionId, true).then(
         () => { chamberBridge.reportOpenSessionOutcome({ sourceId, sessionId }) },
         (err) => {
           const message = errorMessage(err)

@@ -96,7 +96,7 @@ export async function recheckPluginGraphDiagnostic(
     outcome = await runWithHttpBudget({
       sourceId,
       kind: 'unary',
-      lane: httpBudgetLaneFor(sourceId),
+      lane: httpBudgetLaneFor(sourceId, 'background'),
       leaseMs: httpBudgetLeaseFor(30_000),
       queueDeadlineAt: Date.now() + 10_000,
       label: 'graph-return:clientGraph/graph',

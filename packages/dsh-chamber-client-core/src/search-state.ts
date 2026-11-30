@@ -14,13 +14,15 @@ import type { SearchRow } from './instance-api.ts'
 import { chamberBridge } from './aggregate-store.ts'
 import { sanitizeSearchQuery } from './derive.ts'
 import { assertSingletonModule } from './singleton.ts'
+import { recordEvidence } from './evidence-log.ts'
+import { InstanceRpcError } from './instance-rpc-error.ts'
 
 assertSingletonModule('search-state')
 
 export interface SourceSearchState {
   expanded: boolean
   query: string
-  status: 'idle' | 'loading' | 'ready' | 'error'
+  status: 'idle' | 'loading' | 'ready' | 'disabled' | 'error'
   items: SearchRow[]
   hasMore: boolean
 }
@@ -44,17 +46,39 @@ const listeners = new Set<SearchListener>()
 const states = new Map<string, SourceSearchState>()
 
 interface Job {
-  query: string
   timer: ReturnType<typeof globalThis.setTimeout>
   timeout: ReturnType<typeof globalThis.setTimeout>
   controller: AbortController
 }
 const jobs = new Map<string, Job>()
+const disabledUntil = new Map<string, number>()
+const openFingerprints = new Map<string, string>()
 
 /** Debounce between the latest keystroke and a Host content-search request. */
 const SEARCH_DEBOUNCE_MS = 250
 /** Caller-side search deadline (the wire merges its own 30s). */
 const SEARCH_TIMEOUT_MS = 30_000
+const DISABLED_SEARCH_RECHECK_MS = 30_000
+
+function stopJob(sourceId: string, job: Job): void {
+  jobs.delete(sourceId)
+  globalThis.clearTimeout(job.timer)
+  globalThis.clearTimeout(job.timeout)
+  job.controller.abort()
+}
+
+function searchFailureCategory(error: unknown, aborted: boolean): string {
+  if (!(error instanceof InstanceRpcError)) return aborted ? 'deadline' : 'transport'
+  if (error.code !== 'gateway/internal') return 'host-rejection'
+  const message = error.message.slice('gateway/internal: '.length)
+  if (message.startsWith('session search is unavailable: this deployment does not mount')) {
+    return 'missing-search-provider'
+  }
+  if (message === 'session search failed: SessionQueryError: session search is disabled: this deployment configures the session-query index with openAt "never"') {
+    return 'search-index-disabled'
+  }
+  return 'host-internal'
+}
 
 /** Snapshot cache: a fresh Map only when the state changed (identity-preserving for React). */
 let snapshot: ReadonlyMap<string, SourceSearchState> | null = null
@@ -83,17 +107,24 @@ function setState(sourceId: string, next: SourceSearchState): void {
 }
 
 export function expandSearch(sourceId: string): void {
-  const prev = states.get(sourceId)
-  if (prev !== undefined && prev.expanded) return
-  setState(sourceId, { expanded: true, query: prev?.query ?? '', status: 'idle', items: [], hasMore: false })
-  reconcileJobs()
+  if (states.has(sourceId)) return
+  const server = chamberBridge.getServers().find(server => server.id === sourceId && server.connected)
+  if (server !== undefined) openFingerprints.set(sourceId, server.sourceFingerprint)
+  setState(sourceId, { expanded: true, query: '', status: 'idle', items: [], hasMore: false })
 }
 
 /** Close the capsule for a source (idempotent; drops its query/results). */
 export function collapseSearch(sourceId: string): void {
-  if (!states.delete(sourceId)) return
-  notify()
-  reconcileJobs()
+  if (forgetSearch(sourceId)) notify()
+}
+
+function forgetSearch(sourceId: string): boolean {
+  if (!states.delete(sourceId)) return false
+  openFingerprints.delete(sourceId)
+  disabledUntil.delete(sourceId)
+  const job = jobs.get(sourceId)
+  if (job !== undefined) stopJob(sourceId, job)
+  return true
 }
 
 /** Set (sanitized) query of an expanded source; arms a fresh debounced job. */
@@ -101,107 +132,63 @@ export function setSearchQuery(sourceId: string, query: string): void {
   const sanitized = sanitizeSearchQuery(query)
   const prev = states.get(sourceId)
   if (prev === undefined || prev.query === sanitized) return
-  setState(sourceId, { ...prev, query: sanitized, status: 'loading', items: [], hasMore: false })
-  reconcileJobs()
+  const previousJob = jobs.get(sourceId)
+  if (previousJob !== undefined) stopJob(sourceId, previousJob)
+  const status = sanitized === '' ? 'idle' : (disabledUntil.get(sourceId) ?? 0) > Date.now() ? 'disabled' : 'loading'
+  if (status === 'loading' && chamberBridge.getServers().some(server => server.id === sourceId && server.connected)) {
+    startJob(sourceId, sanitized)
+  }
+  setState(sourceId, { ...prev, query: sanitized, status, items: [], hasMore: false })
 }
 
 export function clearSearch(sourceId: string): void {
   collapseSearch(sourceId)
 }
 
-/**
- * Reconcile debounced jobs against current states + projection: abort jobs no
- * longer wanted, then arm newly-wanted ones. Only the CHANGED source is touched,
- * so sibling in-flight searches survive.
- */
-function reconcileJobs(): void {
-  const wanted = new Map<string, string>()
-  for (const server of chamberBridge.getServers()) {
-    if (!server.connected) continue
-    const state = states.get(server.id)
-    if (state === undefined || !state.expanded) continue
-    const query = sanitizeSearchQuery(state.query)
-    if (query === '') continue
-    wanted.set(server.id, query)
-  }
-  let changed = false
-  // Abort stale jobs; reset sources that are no longer wanted at all to idle.
-  for (const [sourceId, job] of [...jobs]) {
-    if (wanted.get(sourceId) === job.query) continue
-    globalThis.clearTimeout(job.timer)
-    globalThis.clearTimeout(job.timeout)
-    job.controller.abort()
+/** Arm a search only for the source whose query changed. */
+function startJob(sourceId: string, query: string): void {
+  const controller = new AbortController()
+  const settleJob = (): SourceSearchState | undefined => {
+    const job = jobs.get(sourceId)
+    if (job?.controller !== controller) return
     jobs.delete(sourceId)
-    if (!wanted.has(sourceId)) {
-      const state = states.get(sourceId)
-      if (state !== undefined && state.status !== 'idle') {
-        states.set(sourceId, { ...state, status: 'idle', items: [], hasMore: false })
-        changed = true
-      }
-    }
+    globalThis.clearTimeout(job.timeout)
+    return states.get(sourceId)
   }
-  // Arm new queries only: an existing same-query job stays in flight (re-creating it
-  // would abort/restart every other source's search on each keystroke).
-  for (const [sourceId, query] of wanted) {
-    if (jobs.has(sourceId)) continue
-    const controller = new AbortController()
-    const state = states.get(sourceId)
-    if (state !== undefined && state.status !== 'loading') {
-      states.set(sourceId, { ...state, status: 'loading', items: [], hasMore: false })
-      changed = true
-    }
-    const timer = globalThis.setTimeout(() => {
-      searchFetcher(sourceId, query, controller.signal)
-        .then((result) => {
-          // 所有权镜像（与 .catch 同构）：被替换（abort 且 job 已易主/删除）的旧结果静默丢弃；
-          // 若 abort 只来自 30s 超时而 wire 仍成功返回，仍提交结果——绝不把来源留在 loading。
-          if (controller.signal.aborted && jobs.get(sourceId)?.controller !== controller) return
-          const current = states.get(sourceId)
-          if (current === undefined) return
-          states.set(sourceId, { ...current, status: 'ready', items: result.items, hasMore: result.hasMore })
-          // 结果已落地，停掉本 job 的超时定时器；job 条目保留到下次 query 变更/收起/断连
-          // 由 reconcileJobs 清理——在此删除会导致下次 reconcile 对同一 query 重复 arm。
-          const job = jobs.get(sourceId)
-          if (job !== undefined) globalThis.clearTimeout(job.timeout)
-          notify()
-        })
-        .catch(() => {
-          // 30s caller timeout aborts: if THIS job still owns the controller it is a
-          // timeout → 落 error 状态，绝不停留 pending；被替换的 job 静默退出，由新 job /
-          // cleanup 接管其状态。
-          if (controller.signal.aborted && jobs.get(sourceId)?.controller !== controller) return
-          const current = states.get(sourceId)
-          if (current === undefined) return
-          states.set(sourceId, { ...current, status: 'error', items: [], hasMore: false })
-          // 错误落地后同样停掉超时定时器（否则 30s 后会 abort 一个已 settled 的 promise——悬空定时器）。
-          const job = jobs.get(sourceId)
-          if (job !== undefined) globalThis.clearTimeout(job.timeout)
-          notify()
-        })
-    }, SEARCH_DEBOUNCE_MS)
-    const timeout = globalThis.setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS)
-    jobs.set(sourceId, { query, timer, timeout, controller })
-  }
-  if (changed) notify()
+  const timer = globalThis.setTimeout(() => {
+    searchFetcher(sourceId, query, controller.signal)
+      .then((result) => {
+        const current = settleJob()
+        if (current === undefined) return
+        setState(sourceId, { ...current, status: 'ready', items: result.items, hasMore: result.hasMore })
+      })
+      .catch((error: unknown) => {
+        const current = settleJob()
+        if (current === undefined) return
+        const category = searchFailureCategory(error, controller.signal.aborted)
+        const disabled = category === 'search-index-disabled' || category === 'missing-search-provider'
+        if (disabled) disabledUntil.set(sourceId, Date.now() + DISABLED_SEARCH_RECHECK_MS)
+        recordEvidence('session-search', category, { source: sourceId }, false)
+        setState(sourceId, { ...current, status: disabled ? 'disabled' : 'error', items: [], hasMore: false })
+      })
+  }, SEARCH_DEBOUNCE_MS)
+  const timeout = globalThis.setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS)
+  jobs.set(sourceId, { timer, timeout, controller })
 }
 
-// 断连来源丢弃搜索状态并中止其 in-flight job（重连从干净折叠胶囊开始）。
+// A query and its capability observation both belong to one connected source incarnation.
 chamberBridge.subscribe(() => {
-  const live = new Set(
-    chamberBridge.getServers().filter(server => server.connected).map(server => server.id),
-  )
+  if (states.size === 0) return
+  const servers = chamberBridge.getServers()
   let changed = false
-  for (const sourceId of [...states.keys()]) {
-    if (live.has(sourceId)) continue
-    states.delete(sourceId)
-    changed = true
-  }
-  for (const [sourceId, job] of [...jobs]) {
-    if (live.has(sourceId)) continue
-    globalThis.clearTimeout(job.timer)
-    globalThis.clearTimeout(job.timeout)
-    job.controller.abort()
-    jobs.delete(sourceId)
+  for (const sourceId of states.keys()) {
+    const live = servers.find(server => server.id === sourceId && server.connected)
+    const owner = openFingerprints.get(sourceId)
+    if (live !== undefined && (owner === undefined || owner === live.sourceFingerprint)) {
+      if (owner === undefined) openFingerprints.set(sourceId, live.sourceFingerprint)
+      continue
+    }
+    changed = forgetSearch(sourceId) || changed
   }
   if (changed) notify()
 })

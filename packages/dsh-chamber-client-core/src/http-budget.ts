@@ -15,7 +15,7 @@
  *
  * 契约：
  * - 调度：只有 `local` 车道有严格保留（lane 级，不承诺多个 local 请求下的基线优先）；
- *   `foreground`/`background` 目前同权（词汇保留给将来的分级）；`bundle` 另有子帽。
+ *   交互优先于新排队的后台请求，等待过一秒的后台请求恢复 FIFO 顺位。后台与 bundle 各有子帽。
  * - 队列：只有显式带 `queueDeadlineAt` 的调用方受 `queueMax`/`perSourceQueueMax` 约束；
  *   无 deadline 的调用方由各自生产者的单飞/波控收敛，永不因队列深度被拒，local 永不被拒。
  * - 租约：已派发槽带 lease；watchdog 只回收不重派——回收后真实连接可能短暂超帽
@@ -37,7 +37,7 @@ import { recordEvidence } from './evidence-log.ts'
 
 assertSingletonModule('http-budget')
 
-/** 调度车道：只有 `local` 有严格保留；`foreground`/`background` 目前同权（词汇保留）。 */
+/** 调度车道：local 保留、交互优先、后台有界。 */
 export type HttpBudgetLane = 'local' | 'foreground' | 'background'
 /** 两类受预算约束的请求。bundle 的槽位语义由调用方按 script 生命周期释放。 */
 export type HttpBudgetKind = 'unary' | 'bundle'
@@ -49,6 +49,8 @@ export interface HttpBudgetLimits {
   readonly localReserve: number
   /** bundle 类同时在飞上限（boot 脚本装载不得吃满全池）。 */
   readonly bundleMax: number
+  /** Non-local background work leaves a slot for an arriving interaction. */
+  readonly backgroundMax: number
   /** 全局排队上限（仅约束带 queueDeadlineAt 的调用方）。 */
   readonly queueMax: number
   /** 每来源排队上限（同上；local 车道不受此限）。 */
@@ -65,6 +67,7 @@ export const HTTP_BUDGET_LIMITS: HttpBudgetLimits = Object.freeze({
   totalMax: 4,
   localReserve: 1,
   bundleMax: 2,
+  backgroundMax: 2,
   queueMax: 64,
   perSourceQueueMax: 8,
   watchdogMs: 1_000,
@@ -217,10 +220,11 @@ function inflightByKindCount(kind: HttpBudgetKind): number {
   return count
 }
 
-function nonLocalInflightCount(): number {
+function nonLocalInflightCount(backgroundOnly = false): number {
   let count = 0
   for (const slot of active.values()) {
-    if (!slot.released && slot.record.lane !== 'local') count += 1
+    if (slot.released || slot.record.lane === 'local') continue
+    if (!backgroundOnly || slot.record.lane === 'background') count += 1
   }
   return count
 }
@@ -233,6 +237,7 @@ function canStart(lane: HttpBudgetLane, kind: HttpBudgetKind): boolean {
   // non-local quota a second time (review M2).
   if (inflightCount() >= limits.totalMax) return false
   if (lane === 'local') return true
+  if (lane === 'background' && nonLocalInflightCount(true) >= limits.backgroundMax) return false
   return nonLocalInflightCount() < limits.totalMax - limits.localReserve
 }
 
@@ -391,9 +396,16 @@ function grantEntry(entry: QueueEntry): void {
 
 function pump(): void {
   for (;;) {
-    const index = queue.findIndex(entry => canStart(entry.request.lane, entry.request.kind))
-    if (index < 0) return
-    const entry = queue[index] as QueueEntry
+    const at = now()
+    let firstBackground: QueueEntry | undefined
+    const preferred = queue.find(entry => {
+      if (!canStart(entry.request.lane, entry.request.kind)) return false
+      if (entry.request.lane !== 'background' || at - entry.enqueuedAt >= 1_000) return true
+      firstBackground ??= entry
+      return false
+    })
+    const entry = preferred ?? firstBackground
+    if (entry === undefined) return
     grantEntry(entry)
   }
 }
@@ -649,8 +661,11 @@ export function remainingDispatchBudgetMs(timeoutMs: number, queuedMs: number): 
 }
 
 /** The lane a source id belongs to: only `local` is privileged (strict reserve). */
-export function httpBudgetLaneFor(sourceId: string): HttpBudgetLane {
-  return sourceId === 'local' ? 'local' : 'foreground'
+export function httpBudgetLaneFor(
+  sourceId: string,
+  priority: 'foreground' | 'background' = 'foreground',
+): HttpBudgetLane {
+  return sourceId === 'local' ? 'local' : priority
 }
 
 /** Hard cap for one page-level slot lease on ORDINARY reads. Long uploads/calls may

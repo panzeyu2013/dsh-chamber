@@ -20,8 +20,12 @@ export interface ViewStore {
   subscribe(listener: () => void): () => void
   /** Synchronous latest pair for callbacks, microtasks and guards. */
   getSnapshot(): ViewSnapshot
-  /** Commit a selection (the reveal gate paints it later). */
-  select(viewId: string): void
+  /** Changes only when active selection changes, even if it later returns to the same source. */
+  getSelectionRevision(): number
+  /** The most recently hidden shell, with a distinct object per switch. */
+  getLastHidden(): { sourceId: string } | undefined
+  /** Commit a selection. A ready presentation can land in the same snapshot. */
+  select(viewId: string, paintReady?: boolean): void
   /** Land a view on screen. */
   paint(viewId: string): void
   /** Authoritative retirement: both fields fall back in the same beat. */
@@ -30,16 +34,22 @@ export interface ViewStore {
 
 export function createViewStore(initial: string): ViewStore {
   let snapshot: ViewSnapshot = { active: initial, painted: initial }
+  let selectionRevision = 0
+  let lastHidden: { sourceId: string } | undefined
   const listeners = createListenerSet()
   const emit = (next: ViewSnapshot): void => {
     if (next.active === snapshot.active && next.painted === snapshot.painted) return
+    if (next.active !== snapshot.active) selectionRevision += 1
+    if (next.painted !== snapshot.painted) lastHidden = { sourceId: snapshot.painted }
     snapshot = next
     listeners.notify()
   }
   return {
     subscribe: listeners.subscribe,
     getSnapshot: () => snapshot,
-    select(viewId) { emit({ ...snapshot, active: viewId }) },
+    getSelectionRevision: () => selectionRevision,
+    getLastHidden: () => lastHidden,
+    select(viewId, paintReady) { emit({ active: viewId, painted: paintReady ? viewId : snapshot.painted }) },
     paint(viewId) { emit({ ...snapshot, painted: viewId }) },
     retire(retired, fallback) {
       emit({

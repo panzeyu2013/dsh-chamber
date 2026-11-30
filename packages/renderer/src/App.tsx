@@ -14,7 +14,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   retainSourceIds,
-  waitForCondition,
   LADDER_TABLES,
   sessionAuthorityEscalationLadder,
 } from '@dsh-chamber/dsh-stream-state'
@@ -78,7 +77,7 @@ import { useVisibilityCompensation } from './app-hooks/use-visibility-compensati
 import { usePageChannelLinkNotify } from './app-hooks/use-page-channel-link-notify.ts'
 import { useSessionFactsLifecycle } from './app-hooks/use-session-facts-lifecycle.ts'
 import { useConnectionBootstrap } from './app-hooks/use-connection-bootstrap.ts'
-import { useServingGatePhases } from './app-hooks/use-serving-gate-phases.ts'
+import { useServingGatePhases, useServingWait } from './app-hooks/use-serving-gate-phases.ts'
 import { usePrewarmQueue } from './app-hooks/use-prewarm-queue.ts'
 import { useHostHealthStream } from './app-hooks/use-host-health-stream.ts'
 import { useProjectionPublish } from './app-hooks/use-projection-publish.ts'
@@ -94,7 +93,7 @@ import {
   frameText, readDocumentLocale, subscribeDocumentLocale,
   type FrameKey,
 } from './locales.ts'
-import {AGGREGATE_RECONNECT_BACKOFF_MS, HEALTH_ERROR_GRACE_MS, LISTENER_READY_RETRY_LIMIT, LISTENER_READY_RETRY_MS, MAX_PENDING_ROSTER_NOTIFICATION_OPENS, MAX_PREWARMED_REMOTE_VIEWS, SERVING_POLL_MS, SERVING_WAIT_MS} from './host/budgets.ts'
+import {AGGREGATE_RECONNECT_BACKOFF_MS, HEALTH_ERROR_GRACE_MS, LISTENER_READY_RETRY_LIMIT, LISTENER_READY_RETRY_MS, MAX_PENDING_ROSTER_NOTIFICATION_OPENS, MAX_PREWARMED_REMOTE_VIEWS} from './host/budgets.ts'
 import type { HostFacts } from './host/servers.ts'
 import { createSourceLedger, pruneSourceLedger } from './host/source-ledger.ts'
 import { useDeadline } from './host/use-deadline.ts'
@@ -103,8 +102,8 @@ import { createCompletedStore } from './host/completed-store.ts'
 import { createFactsStore } from './host/facts-store.ts'
 import { createMountedSourcesStore } from './host/mounted-sources-store.ts'
 import { createViewStore } from './host/view-store.ts'
+import { createSessionOpenPacer } from './session-open-pacer.ts'
 import { useManagedRuntime } from './host/use-managed-runtime.ts'
-import { WAIT_SCHEDULER } from './wait-scheduler.ts'
 // Settled-boot gap → render decision: the pure module owns the copy key, the retry verdict
 // and the "will the self-heal re-mount this?" rule; the frame only maps its keys through `t`.
 import { bootGapNotice } from './boot-gap.ts'
@@ -130,7 +129,7 @@ import {
   statusWriteAccepted,
 } from './transport-source.ts'
 import {shouldRunBackgroundPhase} from './background-phase.ts'
-import { bootDeferralReasonForSource, decideServingGate, type BootDeferralReason } from './source-readiness.ts'
+import { bootDeferralReasonForSource, type BootDeferralReason } from './source-readiness.ts'
 import { harvestSatisfied } from './baseline-harvest.ts'
 import InstanceView from './components/InstanceView.tsx'
 import { ReloadPageButton } from './components/ReloadPageButton.tsx'
@@ -143,9 +142,11 @@ import { useSshBridgeProbe } from './app-hooks/use-ssh-bridge-probe.ts'
 
 import { useNotifications } from './app-hooks/use-notifications.ts'
 import { useAbandonedViewsView, useDegradedRetriedView } from './app-hooks/use-source-ledger-views.ts'
-import { useViewScheduler } from './app-hooks/use-view-scheduler.ts'
+import { useViewScheduler, type ViewReclaimReason } from './app-hooks/use-view-scheduler.ts'
 import { useResidentGuard } from './app-hooks/use-resident-guard.ts'
+import { useRecentPaintedLayout } from './app-hooks/use-recent-painted-layout.ts'
 import { PERF_MARKS, perfMark } from './perf-marks.ts'
+import { afterNextPaint } from './frame-coalescer.ts'
 
 /** 会话事实权威升级 ladder 的引擎实例；tick 与 reconnect/notice 执行端在
  *  app-hooks/use-aggregate-refresh.ts，两者都要求 stuck 证据。 */
@@ -256,6 +257,7 @@ export default function App() {
   // 视图对（active=选择 / painted=屏上）单一权威：host/view-store.ts。事件回调、
   // 微任务与保留/揭示守卫读 store 快照（旧的两条渲染期 ref 镜像删除）。
   const [viewStore] = useState(() => createViewStore(LOCAL_INSTANCE_ID))
+  const [waitForSessionOpen] = useState(() => createSessionOpenPacer(viewStore))
   const view = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot, viewStore.getSnapshot)
   const activeView = view.active
   /**
@@ -280,44 +282,11 @@ export default function App() {
   } = useSourceLifecycle(sourceLifecyclesRef)
   // reclaimView 的 ref 镜像：定义在下方（依赖 mountedViews），而 handleShellState / onInstanceSnapshot
   // 是 [] 依赖的回调——它们只能经此拿到最新闭包（同 reclaimHiddenViewsRef 纪律）。
-  const reclaimViewRef = useRef<(id: string, reason?: 'release' | 'harvest') => void>(() => undefined)
+  const reclaimViewRef = useRef<(id: string, reason?: ViewReclaimReason) => void>(() => undefined)
   // chamber：每视图 shell 终态（InstanceView 经 onStateChange 上报）——活动视图 boot 失败时由 App
   // 渲染统一失败覆盖层（失败报告 + 重试 + 服务器切换）。retryTokens 递增驱动 InstanceView 重 boot。
   const [shellStates, setShellStates] = useState<Record<string, ShellState>>({})
-  /**
-   * 来源就绪门 + 降级自愈：① 实例仍启动时让取图等它就绪（冷启动/重启跨越窗口不丢整套 profile 客户端
-   * 插件）；② boot 以降级收尾而来源随后 ready 时自动重挂一次，每个 ready 世代一次；③ 干净 boot 但没取到
-   * 图的壳在宿主后来才有图时重检 + 重挂一次（图回归，graph-return.ts）。相位从 servers 的
-   * 渲染期镜像读取，门带绝对上限，来源被移除即放弃。
-   */
-  const serversPhaseRef = useRef<Record<string, string | undefined>>({})
-  const waitForServing = useCallback(async (instanceId: string): Promise<boolean> => {
-    // 终态宽限：用户点来源时 App 会先触发一次即时重连，相位要一两个 tick 才翻到 connecting——
-    // 终态必须**持续**一段时间才判"不可服务"，否则会把正在恢复的来源误报成未连接。
-    let terminalSince: number | null = null
-    // The wait is the shared primitive; the bound is a WALL-CLOCK budget (`now`), because counting
-    // TICKS would let a delayed event loop overrun the boot budget. Gate judged first, bound second.
-    let verdict: boolean | null = null
-    const outcome = await waitForCondition({
-      pollMs: SERVING_POLL_MS,
-      boundMs: SERVING_WAIT_MS,
-      scheduler: WAIT_SCHEDULER,
-      now: () => Date.now(),
-      isDone: () => {
-        const phase = serversPhaseRef.current[instanceId]
-        // undefined（投影未到）交给纯判定：事实未到不是"未连接"，预算内继续等。
-        if (phase === 'ready') { verdict = true; return true }
-        // 相位感知：`error`（快速重试耗尽）与 idle（手动断开）不烧满整个 boot 预算；
-        // `connecting`/`degraded`（恢复中）继续在预算内等。判定是纯逻辑，本处只接线。
-        const decision = decideServingGate({ phase, nowMs: Date.now(), terminalSinceMs: terminalSince })
-        if (decision.action === 'serve') { verdict = true; return true }
-        if (decision.action === 'unavailable') { verdict = false; return true }
-        terminalSince = decision.terminalSinceMs
-        return false
-      },
-    })
-    return outcome === 'expired' ? false : verdict === true
-  }, [])
+  const { waitForServing, serversPhaseRef, servingPhaseListeners } = useServingWait(sourceLifecyclesRef)
   // The once-per-ready-epoch self-heal mark, projected from the SAME container: the scheduler's
   // clear (`[id] = false`) translates to the container's `retryForgotten`, so it has one owner.
   const degradedRetriedRef = useDegradedRetriedView({
@@ -497,7 +466,7 @@ export default function App() {
   })
 
   // 就绪门相位镜像（waitForServing 读它；语义见 app-hooks/use-serving-gate-phases.ts）。
-  useServingGatePhases({ servers, remoteStatus, serversPhaseRef })
+  useServingGatePhases({ servers, remoteStatus, serversPhaseRef, servingPhaseListeners })
 
   /**
    * boot 推迟集合与来路：**手动断开**（idle）或 ready+链路 down 的来源不启动 shell——一次注定
@@ -1140,7 +1109,7 @@ export default function App() {
    */
   // 视图选择/重试/遮罩切换：实现在 app-hooks/use-view-selection.ts（依赖全部显式入参）。
   const {
-    ensureRemoteConnected, retryView, selectView, switchSourceFromVeil, connectSourceFromVeil,
+    retryView, selectView, switchSourceFromVeil, connectSourceFromVeil,
   } = useViewSelection({
     remotesStore, viewStore, liveServerIdsRef, abandonedViewsRef, autoPrewarmedRef,
     prewarmSuppressedRef, harvestStateRef, harvestIntentRef, pendingViewRef, setMountedViews, setRetryTokens,
@@ -1224,6 +1193,7 @@ export default function App() {
   // 视图调度簇（预热资格 / 收割保温 / 条件 watchdog / 后台相位）是命名 hook；App 取回调用面接线。
   const {
     prewarmEligible, drainPrewarm, reclaimView,
+    pressurePrewarmPending, resumePressurePrewarm,
     handleInstanceSettled, handleShellState, watchdogNeeded,
     reclaimHiddenViewsRef, drainPrewarmRef,
   } = useViewScheduler({
@@ -1235,17 +1205,15 @@ export default function App() {
     intentBudgetRef, intentPriorityRef, localSettledRef,
     pendingViewRef, prewarmEligibleRef, prewarmInflightRef,
     prewarmQueueRef, prewarmSuppressedRef, reclaimViewRef, settingsTargetRef,
-    viewBootStartedAtRef, MAX_PREWARMED_REMOTE_VIEWS,
+    viewBootStartedAtRef, MAX_PREWARMED_REMOTE_VIEWS, sourceLifecyclesRef,
   })
-  // 常驻壳（keep-all）观察与策略：硬上限/压力阀释放、手动释放命令通道、设置面板快照发布。
-  useResidentGuard({
+  const { memoryAllowsLayout } = useResidentGuard({
     mountedViews, activeView, paintedView, viewStore,
     pendingView: pendingViewRef, settingsTarget: settingsTargetRef,
     shellStates, localId: LOCAL_INSTANCE_ID, autoPrewarmed: autoPrewarmedRef.current,
-    labels: serverLabels, reclaimView,
+    labels: serverLabels, reclaimView, pressurePrewarmPending, resumePressurePrewarm,
   })
-
-  // 前台恢复补偿（hidden → visible）：实现在 app-hooks/use-visibility-compensation.ts（ref 注入）。
+  const recentLayoutSource = useRecentPaintedLayout(viewStore, runtimeFacts, memoryAllowsLayout)
   useVisibilityCompensation({
     runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
@@ -1326,12 +1294,16 @@ export default function App() {
           return 'cut'
         }
       }
-      runViewTransition(() => {
+      const reveal = (): void => {
         if (viewStore.getSnapshot().active !== selected) return
         if (selected !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(selected)) return
         viewStore.paint(target)
         perfMark(PERF_MARKS.appViewReveal, target)
-      }, 'view', paint)
+      }
+      // The Swift carrier substitutes the shell in one commit. WKWebView's
+      // whole-document snapshot and forced React commit are expensive here.
+      if (window.dshChamber?.browser !== undefined) reveal()
+      else runViewTransition(reveal, 'view', paint)
     })
   }, [activeView, paintedView, shellStates, mountedViews, revealTick])
 
@@ -1358,16 +1330,15 @@ export default function App() {
   // 预热队列补种 + 意图优先级作废 + drain：实现在 app-hooks/use-prewarm-queue.ts。
   usePrewarmQueue({
     remoteInstances, remoteStatus, mountedViews, activeView, drainPrewarm,
-    prewarmEligibleRef, prewarmQueueRef, intentPriorityRef,
+    prewarmEligible, prewarmQueueRef, intentPriorityRef,
   })
 
   /** 打开某来源的会话：切到该来源 shell（未挂载先挂载）并分发到运行时。进入时 arm 一条打开意图、
-   *  settle 时按 sessionId 守卫地释放——它是"这次打开还没落地"的唯一事实源，同时驱动①投影门
+   *  settle 时按本次打开的所有权释放。它是"这次打开还没落地"的唯一事实源，同时驱动①投影门
    *  （该窗口内不投影 current）②揭示门（遮罩留到本次 open 落定）③boot 期早开（目标 ctx 内的
-   *  侧栏插件读活槽位）。守卫式释放保证"点 X 后马上点 Y"时 X 的迟到 finally 不会撤掉 Y 的闸门。 */
-  const openSession = useCallback(async (instanceId: string, sessionId: string) => {
-    // 用户要在这个来源上工作：error/degraded 隧道立即再试（同上）。
-    ensureRemoteConnected(instanceId)
+   *  侧栏插件读活槽位）。同一会话连点也各有所有权，旧请求的 finally 不会清除新意图。 */
+  const openAttemptRef = useRef(0)
+  const openSession = useCallback(async (instanceId: string, sessionId: string, fromSidebar = false) => {
     // 与 selectView 同款注册表守卫：来源已删除时拒绝入队——否则 open 会挂进 pendingOpens 永不分发，留死键。
     if (instanceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(instanceId)) {
       // The open-failure texts cross the frame→plugin boundary (the sidebar renders whatever text the
@@ -1375,24 +1346,29 @@ export default function App() {
       // read at throw time through the module's out-of-render reader.
       throw new Error(frameText(readDocumentLocale(), 'open.failed.sourceGone', { source: instanceId }))
     }
-    // 同源热开（目标就是屏上那个壳）：跳过 openIntent 的 arm/release。intent 服务的是
-    // 跨源/冷 boot 的两个门（projectableCurrent 防冷 boot 空行闪现、shouldHoldViewVeil
-    // 揭示门）与无壳来源的已读边沿；热壳上它只换来 App 两次 render + 两次全 fleet derive
-    // （current 未变时 projectableCurrent 本就返回原值）。已读边沿由下面的
-    // stepCompletionArmFor 显式步进（热开没有 intent 边沿），不依赖这次 arm。
-    // 「热」= 目标就是屏上壳**且该壳已 settle**：view store 的初值 painted 就是 initial，
-    // 冷 boot 期（壳仍在 await entry.run()）若只看 painted，会跳过 intent 的三道门——
-    // 启动期经通知 drain 的 open 正是这条路径，blank 会话会被投影成高亮行、boot 早开臂
-    // 也读不到意图（gate 要防的「先闪新会话」回归）。未 settle ⇒ 走完整 intent。
+    const attempt = ++openAttemptRef.current
+    // Already visible, settled shells can open in place. A cold shell still needs the
+    // intent gates even if it is the view store's initial painted source.
     const targetShell = shellStates[instanceId]
     const hotOpen = viewStore.getSnapshot().painted === instanceId
       && targetShell !== undefined && isSettledShellState(targetShell)
+    const nativeSidebar = fromSidebar && window.dshChamber?.browser !== undefined
+    if (nativeSidebar && !hotOpen && isSettledShellState(targetShell)
+      && document.visibilityState === 'visible') {
+      const selectionRevision = viewStore.getSelectionRevision()
+      const owner = sourceLifecyclesRef.current!.capture(instanceId)
+      await new Promise<void>(resolve => { afterNextPaint(resolve) })
+      if (attempt !== openAttemptRef.current || viewStore.getSelectionRevision() !== selectionRevision
+        || !sourceLifecyclesRef.current!.owns(owner)) return
+    }
+    const paintReady = nativeSidebar && !hotOpen && targetShell?.booted === true
+      && getOpenIntentsSnapshot()[instanceId] === undefined
+      && factsStore.getSnapshot().runtime[instanceId]?.current === sessionId
+    const intentOwner = hotOpen || paintReady ? undefined : armOpenIntent(instanceId, sessionId)
     try {
-      if (!hotOpen) armOpenIntent(instanceId, sessionId)
-      selectView(instanceId)
+      selectView(instanceId, undefined, paintReady)
       await openInstanceSession(instanceId, sessionId)
-      // 热开不发 intent ⇒ 没有 openIntents 边沿去驱动已读步进；显式补一次（点开即消点）。
-      if (hotOpen) stepCompletionArmFor(instanceId)
+      if (intentOwner === undefined) stepCompletionArmFor(instanceId)
     } catch (err) {
       // Dictionary copy around a raw cause: `{detail}` is the underlying error text, still whatever
       // the crossing boundary produced (shell.ts's open-failure diagnostics and the dsh runtime's own
@@ -1400,9 +1376,9 @@ export default function App() {
       // The frame's half is dictionary copy; translating another module's error text would drift.
       throw new Error(frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(err) }))
     } finally {
-      if (!hotOpen) releaseOpenIntent(instanceId, sessionId)
+      if (intentOwner !== undefined) releaseOpenIntent(instanceId, intentOwner)
     }
-  }, [selectView, ensureRemoteConnected, viewStore, shellStates, stepCompletionArmFor])
+  }, [selectView, viewStore, factsStore, shellStates, stepCompletionArmFor])
 
   type NotificationOpen = NotificationOpenDelivery & {
     phase: 'live' | 'held'
@@ -1622,9 +1598,8 @@ export default function App() {
               basePath={instanceBasePath(viewId)}
               sourceFingerprint={sourceFingerprint}
               transport={transport}
-              // 可见性由 **paintedView**（屏上是谁）驱动，不是选择——点击后旧视图保持可见到揭示门
-              // 放行，目标壳（未 settle 时仍是 instance-pending）绝不在持有窗内提前露出。activeView 仍管选择语义。
               active={paintedView === viewId}
+              keepHiddenLayout={recentLayoutSource === viewId}
               label={serverLabels[viewId] ?? (viewId === LOCAL_INSTANCE_ID ? t('source.local') : viewId)}
               locale={locale}
               currentSessionId={currentSessionId}
@@ -1634,6 +1609,7 @@ export default function App() {
               retryToken={retryTokens[viewId]}
               onRebootInstance={retryView}
               waitForServing={waitForServing}
+              waitForSessionOpen={waitForSessionOpen}
               // 遮罩的事实输入与动作（导航/回收顺序仍由 App 拥有）。
               sourcePhase={servers.find(server => server.id === viewId)?.phase}
               bootDeferReason={deferredBootReasons.get(viewId)}

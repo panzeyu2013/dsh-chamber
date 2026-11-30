@@ -6,19 +6,24 @@
  * delayed projection as 'not connected'. Local keeps its derived phase; undefined = fact not
  * here yet, the gate keeps waiting within its budget. Extracted from App.tsx (B1-3k).
  */
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
+import { waitForCondition } from '@dsh-chamber/dsh-stream-state'
+import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
+import { SERVING_POLL_MS, SERVING_WAIT_MS } from '../host/budgets.ts'
+import { WAIT_SCHEDULER } from '../wait-scheduler.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
-import { servingGatePhase } from '../source-readiness.ts'
+import { decideServingGate, servingGatePhase } from '../source-readiness.ts'
 import { rawInstanceIdFromSourceId } from '../transport-source.ts'
 
 export interface ServingGatePhasesInputs {
   servers: readonly { id: string; phase: string }[]
   remoteStatus: Record<string, unknown>
   serversPhaseRef: { current: Record<string, string | undefined> }
+  servingPhaseListeners: { current: ReadonlySet<() => void> }
 }
 
 export function useServingGatePhases(inputs: ServingGatePhasesInputs): void {
-  const { servers, remoteStatus, serversPhaseRef } = inputs
+  const { servers, remoteStatus, serversPhaseRef, servingPhaseListeners } = inputs
   useEffect(() => {
     const phases: Record<string, string | undefined> = {}
     for (const server of servers) {
@@ -30,6 +35,45 @@ export function useServingGatePhases(inputs: ServingGatePhasesInputs): void {
         : servingGatePhase(server.phase, remoteStatus[rawId] !== undefined)
     }
     serversPhaseRef.current = phases
-  }, [servers, remoteStatus])
+    for (const listener of servingPhaseListeners.current) listener()
+  }, [servers, remoteStatus, serversPhaseRef, servingPhaseListeners])
 
+}
+
+/** Wait for a boot graph's source to serve, using phase changes to wake existing waiters. */
+export function useServingWait(sourceLifecyclesRef: { current: SourceOwnershipRegistry | null }) {
+  const serversPhaseRef = useRef<Record<string, string | undefined>>({})
+  const servingPhaseListeners = useRef(new Set<() => void>())
+  const waitForServing = useCallback(async (instanceId: string): Promise<boolean> => {
+    const owners = sourceLifecyclesRef.current
+    const owner = owners?.capture(instanceId) ?? null
+    if (owners === null || owner === null) return false
+    let terminalSinceMs: number | null = null
+    const wake = new AbortController()
+    const observePhase = (): void => {
+      if (serversPhaseRef.current[instanceId] === 'ready' || !owners.owns(owner)) wake.abort()
+    }
+    servingPhaseListeners.current.add(observePhase)
+    try {
+      const outcome = await waitForCondition({
+        pollMs: SERVING_POLL_MS,
+        boundMs: SERVING_WAIT_MS,
+        scheduler: WAIT_SCHEDULER,
+        now: Date.now,
+        isDone: () => {
+          if (!owners.owns(owner)) return true
+          const decision = decideServingGate({
+            phase: serversPhaseRef.current[instanceId], nowMs: Date.now(), terminalSinceMs,
+          })
+          if (decision.action !== 'wait') return true
+          terminalSinceMs = decision.terminalSinceMs
+          return false
+        },
+      }, wake.signal)
+      return outcome !== 'expired' && owners.owns(owner) && serversPhaseRef.current[instanceId] === 'ready'
+    } finally {
+      servingPhaseListeners.current.delete(observePhase)
+    }
+  }, [sourceLifecyclesRef])
+  return { waitForServing, serversPhaseRef, servingPhaseListeners }
 }

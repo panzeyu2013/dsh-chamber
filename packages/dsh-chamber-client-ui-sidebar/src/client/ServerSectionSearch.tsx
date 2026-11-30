@@ -69,7 +69,7 @@ export function ServerSectionSearchCapsule({ server, search, searchRoot, searchI
 export interface ServerSectionSearchResultsProps {
   server: ChamberServerAggregate
   merged: { items: SearchRow[]; hasMore: boolean }
-  currentRemote: { status: 'idle' | 'loading' | 'ready' | 'error' }
+  currentRemote: Pick<SourceSearchState, 'status'>
   currentId: string | undefined
 }
 
@@ -169,7 +169,10 @@ export function ServerSectionSearchResults({ server, merged, currentRemote, curr
                           {currentRemote.status === 'error' && (
                             <div className={cc.searchWarning} role="status">{t('search.unavailable')}</div>
                           )}
-                          {currentRemote.status !== 'loading' && merged.items.length === 0 && (
+                          {currentRemote.status === 'disabled' && (
+                            <div className={cc.searchStatus} role="status">{t('search.disabled')}</div>
+                          )}
+                          {currentRemote.status === 'ready' && merged.items.length === 0 && (
                             <div className={cc.empty}>{t('search.noMatches')}</div>
                           )}
                           {merged.hasMore && (

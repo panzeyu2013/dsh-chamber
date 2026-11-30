@@ -15,6 +15,7 @@ import { createSourceMuxFacts, isMuxObservableSourceKind, type SourceMuxFacts } 
 import { createFactsHealthRecorder, createFactsStepGuard, type FactsHealthRecorder, type FactsStepGuard } from '../facts-health.ts'
 import { shouldDispatchRefreshHint } from '../source-refresh-hint.ts'
 import type { NotificationSaveCoalescer } from '../notification-store.ts'
+import { createFactsReconcileQueue } from '../source-facts-reconcile.ts'
 
 /**
  * A3 **调试开关**（devtools/测试用，**默认关闭**）：打开后不再为「已挂载壳」的来源创建
@@ -155,10 +156,7 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
   const factsStepGuard = factsStepGuardRef.current
 
   useEffect(() => {
-    const reconcile = (): void => {
-      for (const source of sessionFactsSourcesRef.current.values()) source.reconcile()
-      for (const observer of sourceMuxObserversRef.current.values()) observer.reconcile()
-    }
+    const { reconcile, cancel } = createFactsReconcileQueue(sessionFactsSourcesRef.current, sourceMuxObserversRef.current)
     window.addEventListener('dsh-chamber:sidecar-ready', reconcile)
     // 相位边沿不在这里订阅：唯一 owner 是 use-visibility-compensation（它的 compensate()
     // 调 reconcileFactsRef.current()）；本 hook 只把同一条 reconcile 面注册出去，避免第二套
@@ -167,6 +165,7 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
     return () => {
       reconcileFactsRef.current = () => {}
       window.removeEventListener('dsh-chamber:sidecar-ready', reconcile)
+      cancel()
     }
   }, [])
 

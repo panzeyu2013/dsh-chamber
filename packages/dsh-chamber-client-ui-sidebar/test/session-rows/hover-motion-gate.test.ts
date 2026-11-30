@@ -82,8 +82,8 @@ test('行键对拍前置条件漂移锁：keyed 行没有 CSS 动画/过渡，WA
     { recursive: true, encoding: 'utf8' })
     .filter((name) => /\.(?:ts|tsx)$/u.test(name))
   const offenders = srcFiles.filter((name) => name !== 'rows/animated-rows.tsx'
-    && read('../../src/client/' + name).includes('.animate('))
-  assert.deepEqual(offenders, [], 'element.animate 只允许出现在 port（animated-rows.tsx）')
+    && /\.animate\??\.\(/u.test(read('../../src/client/' + name)))
+  assert.deepEqual(offenders, [], 'element.animate / animate?.( 只允许出现在 port（animated-rows.tsx）')
   // 行元素自身（选择器 subject = 最后一个顶层复合段）不得带动画/过渡；`.sessionRow:hover .sessionTitle`
   // 这类后代规则动画的是子元素，不违反「keyed 行动画唯一来源 = FLIP」的前提。
   // 切分必须尊重 () [] 与引号：`:nth-child(2n+1)` / `[data-row-key~="k"]` / `:has(.a + .b)`
