@@ -97,7 +97,7 @@ export interface AppWebEntryOptions extends BootSeams {
  */
 export class AppWebEntry {
   private readonly container: HTMLElement
-  private readonly seams: BootSeams | undefined
+  private readonly seams: AppWebEntryOptions | undefined
   private readonly extraRows: BootModuleRow[] | undefined
   private readonly configureContext: ((ctx: Context) => void) | undefined
   private readonly page: BootPage
