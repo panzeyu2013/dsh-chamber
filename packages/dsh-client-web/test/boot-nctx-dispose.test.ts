@@ -40,3 +40,19 @@ test('the install-or-reuse seam stays the one module-system owner', () => {
   assert.match(source, /const shared = win\.__DSH_MODULES__\s*\n\s*if \(shared !== undefined\) return shared/u,
     'later shells must adopt the parked page-level system, never create a second one')
 })
+
+test('caller seams reach the module system (the package-asset resolver travels through them)', () => {
+  // The chamber shell passes `resolveAsset` to ensureWebModuleSystem (design 09 §4); the
+  // seam must reach target.create unchanged and must not be shadowed after `...seams`.
+  const code = codeOnly(source)
+  const createAt = code.indexOf('const modules = target.create({')
+  assert.ok(createAt >= 0, 'ensureWebModuleSystem must create the module system in one block')
+  assert.match(code.slice(createAt), /\.\.\.seams,\s*\}\)/u,
+    'ensureWebModuleSystem must forward its caller seams and add no override after them')
+})
+
+test('AppWebEntry adopts the caller seams when it creates the module system', () => {
+  // The shell installs the module system first; this is run()'s fallback creation path.
+  assert.match(codeOnly(source), /this\.modules = ensureWebModuleSystem\(this\.seams\)/u,
+    'run() must hand its seams (loadBundle + resolveAsset) to a fallback module-system creation')
+})

@@ -382,13 +382,14 @@ export function ensureWebModuleSystem(seams?: BootSeams): ClientModuleSystem {
     target.load({ id: UI_RENDERER_ID, factory: () => UiRenderer })
   }
 
-  // The transport hook wins over constructor seams only when the transport defines it.
+  // Transport fields are applied first; an explicit caller seam wins when both are present.
   // NOTE: the chamber shell parks one shared module system on its first call (see
   // `ensureWebModuleSystem`); a later AppWebEntry with `resolveAsset` in its options cannot
-  // retrofit it — only the `__DSH_TRANSPORT__` read above reaches that already-created system:
-  // a carrier that owns bundle AND package-asset bytes (the worker tunnel) supplies both,
-  // the served web app neither (same-origin script tags and identity asset refs are the
-  // module system's defaults).
+  // retrofit it, so the first shell boot carries the chamber seam. A carrier that owns
+  // bundle AND package-asset bytes (the worker tunnel) supplies both; the chamber N-ctx page
+  // supplies only the package-asset resolver (extra-row assets need the claiming instance's
+  // proxy base, design 09 §4); a plain served dsh page needs neither (same-origin script tags
+  // and identity asset refs are the module system's defaults).
   const transport = (globalThis as {
     __DSH_TRANSPORT__?: Pick<ClientModuleCreateOptions, 'loadBundle' | 'resolveAsset'>
   }).__DSH_TRANSPORT__

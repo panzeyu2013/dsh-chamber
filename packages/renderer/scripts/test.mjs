@@ -71,6 +71,8 @@ export const GROUPS = {
     'test/lifecycle/client-plugin-patches.test.ts',
     // 装载半行为测试（loader 契约/超时 outcome/fetch 文本守卫/new Function 注入面）。
     'test/lifecycle/patched-bundle-load.test.ts',
+    // N-ctx 包资产解析（design 09 §4）：上游 require.asset 的 document-relative 引用按认领来源补 /api/i/<id>。
+    'test/lifecycle/package-assets.test.ts',
     // 可选 profile 插件适配层（design 09 §4）：通用工厂包裹/baseURI 令牌改写/显式锚点/
     // 组合分类/双 ctx 行为 harness；全部 fixture 为合成插件，注册表为空时也必须全绿。
     'test/lifecycle/profile-plugin-adapters.test.ts',
