@@ -47,7 +47,7 @@ namespace 固定为 `gitWorktree`：
 | `previewCreate(input)` | 验证 repo id、来源必须是主 checkout、本地分支、目标 parent/basename 和当前 HEAD，返回短期 capability token；preview 不是最终授权 |
 | `create(input)` | 在 common-dir mutex 中重新验证；`operationId` 合并重复请求；只产生 checkout（无 workspace/session/rollback） |
 | `enter(input)` | 薄契约 `{sessionId,path}`：校验会话根、checkout 为权威 topology 中的精确 worktree 根且在会话根之内，然后经宿主 `workingDirectory` 服务切换会话目录；不建会话、不改注册表 |
-| `remove(input)` | path-based，只删权威 worktree list 中的 linked worktree；main、locked、registered、嵌套 workspace、身份变化都拒绝；running 读 effective cwd；dirty 默认拒绝，显式 `discardChanges` 才 `--force`；不触碰任何会话/归档 |
+| `remove(input)` | path-based，只删权威 worktree list 中的 linked worktree；main、locked、registered、嵌套 workspace、**live 嵌套 worktree**、身份变化都拒绝；running 读 effective cwd；dirty 默认拒绝，显式 `discardChanges` 才 `--force`；不触碰任何会话/归档 |
 RPC 只接受领域 operation，不接受任意 Git argv。`branches` 是只读查询：不产生 mutation、不取 common-dir mutex。所有 mutation 的锁键是 canonical common-dir，不是 renderer 提供的 repo path。**没有 `rollbackCreate`**：创建失败不自动删树（原因见 §2.3 与 §6.2），也没有 registered remove / workspace.delete 分支。
 
 Typert carrier 把普通业务异常归并为 `internal`，故所有方法都在 carrier success 内返回第二层领域 envelope：`{ok:true,value}` 或 `{ok:false,error:{code,message,retryable?,details?}}`。客户端必须同时验证两层 envelope，并对每个 success value 做运行时 shape 与请求相关性校验；路径、operation/worktree/repo id、branch 或 HEAD 任一错配都不得推进 delete 副作用。
@@ -182,11 +182,12 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 ```
 ### 5.1 状态机与守卫
 - 删除只有 **`removeUnregisteredWorktree(sourceId, {repoId, worktreeId, path, branch, head}, options)`**：先 fresh refresh（预算拒绝的旧状态不算 fresh），再在 host 内按路径发现仓库、校验身份、跑守卫、path-based remove；返回 `next:'none'`，**没有 workspace.delete 分支**。
-- 客户端守卫（`checkoutRemoveBlockReason`）：`main`、`current`（仅当当前会话正在该树运行）、 `running`（非 INERT）、`locked`、`unhealthy`、`dirty`（需显式丢弃）、`status-unknown`； `unregistered` 不是 block——它是 path-based 删除的**前提**。没有 `runtime-unknown` 腿： checkout 行没有 workspace membership，不存在“运行时通道缺失掩盖 running”的问题；host 在 mutation mutex 内重读 running 事实并 fail-closed。
+- 客户端守卫（`checkoutRemoveBlockReason`）：`main`、`current`（仅当当前会话正在该树运行）、 `running`（非 INERT）、`locked`、`unhealthy`、`nested`（同 repo 内另一条 live worktree 路径严格位于目标之下；硬阻断，dirty/discard 对话框不能授权）、`dirty`（需显式丢弃）、`status-unknown`； `unregistered` 不是 block——它是 path-based 删除的**前提**。没有 `runtime-unknown` 腿： checkout 行没有 workspace membership，不存在“运行时通道缺失掩盖 running”的问题；host 在 mutation mutex 内重读 running 事实并 fail-closed。
 - **idle 当前会话允许删除**：当前会话若 idle，删除后下一次消息由宿主 `workingDirectory.ensure()` 回落到源项目；只有运行中的当前会话阻塞。blank/从未提交的当前会话同样按 idle 处理（没有内容可保护）。
 - 删除**默认不**停止、不取消、不归档、不删除任何会话；宿主 `remove` 本身不碰归档。“同时归档这些会话（含子会话）”是 §5.4 的可选、默认关闭的**客户端**授权，在 remove 之前执行官方两段式归档，不是删除的前置。归档只通过 running 的 INERT 判据影响阻塞（§5.2），归档动作归侧栏/归档管理器。
 - 身份/锁/主 checkout/注册前置全保留；`remove` 对已注册路径 fail-closed `workspace-registered`（§3.4），不做 registration-only 删除。
 - 响应丢失后以权威 topology 已无该 worktree 为成功对账条件；删除后不反向重建 Git 树，也不隐藏会话。
+- **live 嵌套 worktree 硬拒**：Git 的普通（非 force）`worktree remove` 在父树自身 clean 时也会连同嵌套 checkout 目录一起删除；池自忽略使父树 `git status` 看不到嵌套改动。host 在首次 preflight、replay reconcile 与 `commitBoundRemove` 的 topology 复验后、dirty/submodule 探测前，若目标内还有另一条**非 missing** 的 worktree（Git topology，不依赖 dsh workspace 注册）→ 确定性 `nested-worktree`（`retryable:false`，列出至多 3 条路径），不发起任何 Git 变更；缺失行的 record-only 清理跳过该守卫（目录已不存在，子树不可能存在）。客户端同判据预检并硬阻断，旧 host 由 host 守卫兜底；TOCTOU 与上游 archive cleanup 的残余见 §6.4。
 
 ### 5.2 running 判据（INERT）与 current
 - **判据（宿主侧 `assertNoRunningAtPath`；所有 mutation 腿共用）**：运行中的会话 **INERT** （不阻断）当且仅当 `workspaceRegistry.archivedSessionIds` 含其 id，**或**它经 **subagent-origin 边**链到的祖先在该集合中。lineage 只走 subagent-origin 边（与 design 24 的 purge tree 同构）；缺 `origin` 的边是 fork lineage，**fork 边终止链条**（照旧阻塞）；先判归档、后判成环；不含已归档成员的环永不 INERT；无法解析的链条绝不 INERT（fail closed）。
@@ -215,7 +216,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 ### 5.5 missing 记录清理
 - 目录被手工删除（`rm -rf` 而非 `git worktree remove`/`prune`）后，admin 记录存于主 checkout 的 `.git/worktrees/<name>/`（`git worktree list --porcelain` 继续列出并标 `prunable gitdir file points to non-existent location`）。未注册删除预检对 `path-unavailable` 路由到 `removeMissingUnregistered`：目录不存在则从注册 workspace 反查所属仓库（`locateMissingRecord`：逐一 discover + `worktree list`，按 RAW 路径与 expected repoId 匹配；孤儿 workspace 跳过不阻塞），再在 common-dir mutex 内复验（身份/locked/main/ghost-workspace raw 相等守卫全保留；无目录则 dirty/submodule/running 探测天然免检）后执行普通 `git worktree remove -- <记录路径>`（实测 git 2.50 对缺失目录 exit 0，仅清 admin 记录、不用 `--force`）。更老 git 拒绝时走确定性 `retryable:false` 重分类，不产生重试环。
 - 幂等/重放沿用既有对账链（`verifyRemovedReplay`/`reconcileBoundRemove` 同路径收敛）；目录在预检与提交之间**重现**时确定性拒绝 `worktree-invalid`（证明未变更，绝不清除已恢复的树）；“目录重现”判定在锁内 topology 读时刻。未注册删除在锁内遇 topology 解析为 missing 的行即按 `path-unavailable` 当次降级残留记录清理（不留到同 id 下次重试才收敛）。
-- ghost workspace（raw 路径等于缺失路径）拥有该记录，一律拒绝未注册清理（registration-first）；错误码全部落在客户端既有确定性拒绝集合内（`expected-mismatch`/`worktree-locked`/`main-worktree`/`workspace-registered`/ `worktree-invalid`/`worktree-not-found`），不产生新的 recovery 死锁类别。
+- ghost workspace（raw 路径等于缺失路径）拥有该记录，一律拒绝未注册清理（registration-first）；错误码全部落在客户端既有确定性拒绝集合内（`expected-mismatch`/`worktree-locked`/`main-worktree`/`workspace-registered`/ `worktree-invalid`/`worktree-not-found`/`nested-worktree`），不产生新的 recovery 死锁类别。
 
 ## 6. 失败、并发与安全不变量
 ### 6.1 不变量
@@ -245,6 +246,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **旧 subagent 行没有 `origin`**：只能按“非 subagent-origin”处理 ⇒ 该边终止、会话照旧阻塞（fail-closed）。
 - **来源面漂移分两类**：agent 行的列漂移逐行诊断（`agent-origin-unknown`/ `agent-status-unknown`/`agent-cwd-unknown`），真正损坏的来源面（归档集非数组/元素非法、 workspace 行畸形）让整次读取以可重试 `state-source-*` 失败；此时没有 mutation 被尝试。
 - **外部 Git TOCTOU**：锁检查、目录重现、递归删除失败后的目录残留只能靠紧邻终态验证缩小，不能消除。
+- **嵌套 worktree 的残余**：chamber remove 与上游 `worktree` 服务的 create/archive cleanup 没有共享锁（final topology 读后仍有 TOCTOU 窗口）；上游 archive cleanup 可以删除含嵌套树的父树，chamber 无法拦截（owner 是上游，用户文案不得承诺相反）。客户端 `nested` 预检依赖 fresh snapshot；池外/旧 host 不可见的嵌套树由 host topology 守卫兜底，旧 host 无该守卫时只在客户端可见范围内阻止。
 - **unary 抛错期间孤儿入口缺席**：一轮 unary 直接抛错时客户端拿不到新快照，新出现的 `path-unavailable` 无从合并出 `orphaned`，直到下一轮成功快照或重启来源。空快照分支由 `effectiveSnapshot` 合并 errors 收口。
 - **池外 worktree 不可见**：只报池内是发布前提的反面；用户若在池外手工建树，它不会出现在侧栏（可从主 checkout 的 git 命令或 forge 自身视图查看）。这是“旧池不提示”的必要代价。
 - **restore 不对称**：仅 forge record 可 restore，seed 树无 restore（§4.3）。

@@ -1113,3 +1113,50 @@ test('remove with deleteBranch deletes at most once and reports a failed delete 
   assert.equal(typeof failed.branchDeleteError, 'string')
   assert.ok((failed.branchDeleteError ?? '').length > 0)
 })
+
+test('removing a live worktree that contains another live worktree is refused before mutation', async () => {
+  const registered = setup({ linked: true })
+  registered.repo.addLinked({ path: `${LINKED}/.agents/worktrees/nested`, branch: 'nested', head: FEATURE_HEAD })
+  const { expected } = await targetOf(registered.core)
+  await assert.rejects(
+    registered.core.remove({ operationId: 'op-nested-registered', workspaceId: 'ws-feature', expected, discardChanges: true }),
+    refuses('nested-worktree', /nested/),
+  )
+  assert.equal(mutationCalls(registered.repo, 'remove').length, 0)
+
+  const unregistered = setup({ linked: true })
+  const outer = unregistered.repo.addLinked({ path: `${WORKTREES_ROOT}/outer`, branch: 'outer', head: FEATURE_HEAD })
+  unregistered.repo.addLinked({ path: `${outer.path}/.agents/worktrees/inner`, branch: 'inner', head: FEATURE_HEAD })
+  const unregisteredTarget = await targetOf(unregistered.core, outer.path)
+  await assert.rejects(
+    unregistered.core.remove({ operationId: 'op-nested-unregistered', expected: unregisteredTarget.expected, path: outer.path }),
+    refuses('nested-worktree'),
+  )
+  assert.equal(mutationCalls(unregistered.repo, 'remove').length, 0)
+})
+
+test('a vanished nested admin record does not block removing the live parent', async () => {
+  const { core, repo } = setup({ linked: true })
+  const vanished = repo.addLinked({ path: `${LINKED}/.agents/worktrees/vanished`, branch: 'vanished', head: FEATURE_HEAD })
+  repo.existing.delete(vanished.path)
+  const { expected } = await targetOf(core)
+  const removed = await core.remove({ operationId: 'op-nested-missing', workspaceId: 'ws-feature', expected })
+  assert.equal(removed.removed, true)
+})
+
+test('a nested worktree appearing after the first preflight is refused at the final commit read', async () => {
+  const { core, repo } = setup({ linked: true })
+  const { expected } = await targetOf(core)
+  let lists = 0
+  repo.onWorktreeList = () => {
+    lists += 1
+    if (lists === 2) {
+      repo.addLinked({ path: `${LINKED}/.agents/worktrees/late`, branch: 'late', head: FEATURE_HEAD })
+    }
+  }
+  await assert.rejects(
+    core.remove({ operationId: 'op-nested-late', workspaceId: 'ws-feature', expected }),
+    refuses('nested-worktree'),
+  )
+  assert.equal(mutationCalls(repo, 'remove').length, 0)
+})

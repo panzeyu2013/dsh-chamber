@@ -149,3 +149,16 @@ test('the VIEWED session: running blocks it, an IDLE one is removable (ensure() 
   // current-session block; the host's path-based running guard stays authoritative.
   assert.equal(checkoutRemoveBlockReason(idleHere, undefined), undefined)
 })
+
+test('a LIVE worktree nested inside the checkout is a hard block (Git would delete it with the parent)', () => {
+  const nested = worktree({ path: `${CHECKOUT}/.agents/worktrees/nested` })
+  assert.equal(checkoutRemoveBlockReason(worktree({ path: CHECKOUT }), undefined, [nested]), 'nested')
+  // The block is path-segment bounded: a sibling whose name merely shares the prefix is not nested.
+  assert.equal(checkoutRemoveBlockReason(worktree({ path: CHECKOUT }), undefined, [worktree({ path: `${CHECKOUT}-other` })]), undefined)
+  // A vanished nested admin record has no directory to protect; the parent stays removable
+  // (this mirrors the host's record-only cleanup exception).
+  assert.equal(checkoutRemoveBlockReason(worktree({ path: CHECKOUT }), undefined, [worktree({ path: nested.path, status: 'missing' })]), undefined)
+  // A dirty parent with a nested live tree reports the hard nested block first (the
+  // discard dialog must not be able to authorize deleting the nested tree).
+  assert.equal(checkoutRemoveBlockReason(worktree({ path: CHECKOUT, dirty: true }), undefined, [nested]), 'nested')
+})

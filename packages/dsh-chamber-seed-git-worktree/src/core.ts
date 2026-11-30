@@ -1131,6 +1131,7 @@ export class GitWorktreeCore {
             // inside the mutex so the outer catch routes to the leftover-record cleanup.
             fail('path-unavailable', `cannot resolve '${target.path}': the worktree directory is gone`)
           }
+          this.assertNoNestedWorktree(topology, target)
           if (await this.isDirty(target.path) && input.discardChanges !== true) {
             fail('worktree-dirty', 'dirty worktrees cannot be removed')
           }
@@ -1179,6 +1180,7 @@ export class GitWorktreeCore {
       const worktreeId = opaqueId('worktree', topology.commonDir, target.path)
       if (worktreeId !== input.expected.worktreeId) fail('expected-mismatch', 'worktree identity changed')
       this.assertRemovableTarget(target === topology.worktrees[0], target.locked, target.branch, target.head, input.expected)
+      this.assertNoNestedWorktree(topology, target)
       if (await this.isDirty(target.path) && input.discardChanges !== true) {
         fail('worktree-dirty', 'dirty worktrees cannot be removed')
       }
@@ -1381,6 +1383,7 @@ export class GitWorktreeCore {
     if (boundDiff === 'main') fail('operation-conflict', 'bound linked worktree became the main checkout')
     if (boundDiff === 'locked') fail('worktree-locked', 'locked worktrees cannot be removed')
     if (boundDiff !== null) fail('operation-conflict', 'bound removal target changed while its outcome was uncertain')
+    this.assertNoNestedWorktree(topology, target)
 
     if (input.workspaceId === undefined) {
       // UNREGISTERED replay: skip registry guards, keep the path-level running and identity checks.
@@ -1513,6 +1516,7 @@ export class GitWorktreeCore {
     if (boundDiff !== null) {
       fail('operation-conflict', 'removal target changed immediately before mutation')
     }
+    this.assertNoNestedWorktree(finalTopology, finalTarget)
     // The final re-read may resolve the row MISSING: it has no content to protect or probe, and
     // the plain remove below only clears the leftover admin record.
     if (finalTarget.missing !== true && await this.isDirty(finalTarget.path) && intent.discardChanges !== true) {
@@ -2061,6 +2065,26 @@ export class GitWorktreeCore {
   private containsPath(root: string, candidate: string): boolean {
     const suffix = relative(root, candidate)
     return suffix === '' || (!isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith(`..${sep}`))
+  }
+
+  /** Refuse removing a LIVE checkout that contains another live worktree. Git's plain
+   *  `worktree remove` deletes the nested checkout directory with the parent even when the
+   *  parent's own status is clean (the pool `.gitignore` hides the nested tree), so the
+   *  nested worktree's uncommitted files would vanish silently. A vanished row's admin
+   *  record cannot contain a live tree; the record-only cleanup path deliberately skips
+   *  this guard (the directory is already gone). */
+  private assertNoNestedWorktree(topology: WorktreeTopology, target: RawWorktree): void {
+    if (target.missing === true) return
+    const nested = topology.worktrees
+      .filter(worktree => worktree.path !== target.path && worktree.missing !== true)
+      .filter(worktree => this.containsPath(target.path, worktree.path))
+      .map(worktree => worktree.path)
+    if (nested.length === 0) return
+    throw new GitWorktreeError(
+      'nested-worktree',
+      `worktree contains nested worktree(s): ${nested.slice(0, 3).join(', ')}`,
+      { retryable: false },
+    )
   }
 
   private async assertNoOtherWorkspaceWithin(

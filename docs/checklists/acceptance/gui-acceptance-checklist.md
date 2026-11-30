@@ -89,6 +89,7 @@
 - **Office 技能与 pypdf**：/office 与技能可用（资产面 = 唯一 `office/SKILL.md`，清单单源 = `prepare-office-assets.mjs` 的 `OFFICE_SKILL_FILES`）；Python 载荷含 pypdf（版本单源 = `packages/desktop/primary-runtime-lock.json` 的 `pythonPackages`；`predev`/dry-run 清单核对）。
 - **worktree 进退**：enter checkout 的会话可正常 exit 回源根（不再 `WORKTREE_NOT_ENTERED`）；重复 enter 不产生重复记录。
 - **worktree 未发送草稿复用**（[design 08 §4.2](../../design/plugins/08-git-worktree-plugin.md)）：新建 worktree → 行内「+」→ 输入文本不发送 → 切到别的会话 → 再点该行「+」→ 回到同一会话且草稿仍在；legacy 双 blank 场景（旧草稿 blank + 新空 blank）→ 打开最早的带草稿 blank（前提=升级前旧数据；无旧数据时按「把该 checkout 路径注册为 workspace → 用其 workspace 行「+」铸出第二个空 blank（header cwd=该路径）→ 解注册」构造）；删除该 worktree 后行内入口随行消失（记录残余，不按丢数据崩溃判）。
+- **nested worktree 删除守卫**（[design 08 §5.1](../../design/plugins/08-git-worktree-plugin.md)）：在已验证的 checkout 内手工建一个嵌套 worktree（或让 agent 从该 checkout 内 `enter_worktree` 创建）→ 侧栏出现嵌套行 → 删除父 checkout 被 `nested-worktree` 硬拒（即使父树 clean 或勾选丢弃）；先删嵌套树再删父树成功；缺失父记录的清理不受影响。
 - **免费继承（covered/extra 行）冒烟**：① `ui-session-panel` 会话头折叠/浮层、环境区与 cwd；② `action-cards` 推荐卡默认开、General 开关可达；③ `connector-account` 落设置 → 插件管理页（若 runtime 提供）；④ 压缩摘要右栏预览。逐项只验出现与基本交互，不预实现。
 
 ## 5. 证据与记录纪律

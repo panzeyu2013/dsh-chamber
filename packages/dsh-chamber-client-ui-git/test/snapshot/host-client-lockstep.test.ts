@@ -418,7 +418,7 @@ test('host flag-only pre-mutation proofs stay outside the static deterministic s
  *  submodule gate, plus the commitBoundRemove reclassification). The client must
  *  classify each one deterministically; the reclassification path reuses the
  *  inner error's code and is covered by the flag, not by this list. */
-const HOST_EXPLICIT_PRE_MUTATION_CODES = ['worktree-submodules']
+const HOST_EXPLICIT_PRE_MUTATION_CODES = ['worktree-submodules', 'nested-worktree']
 
 /** Host codes the removal proof may serialize with an explicit `retryable: false`
  *  (core.ts `PROVEN_PRE_MUTATION_CODES`). Parsed from the host source because the

@@ -17,6 +17,8 @@ export const zh = {
   unhealthyInvalidBlocked: '工作树不可用（.git 指向异常或非 Git 仓库）：请在仓库终端执行 git worktree repair 修复；确认废弃时删除该目录并执行 git worktree prune，即可正常删除。',
   dirtyBlocked: '有未提交改动，请先提交或清理后再删除。',
   dirtyUnknownBlocked: '无法确认工作树是否干净，不能删除。',
+  nestedWorktreeBlocked: '该工作树内还有另一棵活动工作树；删除父树会连同嵌套树的未提交文件一起删除。请先删除嵌套工作树。',
+  nestedWorkspaceBlocked: '该工作树包含已注册的工作区，不能直接删除；请先解除嵌套工作区的注册。',
   dirtyDiscardWarning: '该工作树有未提交的更改（已修改或未跟踪的文件）。移除将永久丢弃这些文件。',
   unhealthyTarget: '工作树不可用，不能作为会话目标。',
   // checkout create/enter + source-rooted session copy.
@@ -134,6 +136,8 @@ export const en: Record<GitSidebarKey, string> = {
   unhealthyInvalidBlocked: 'The worktree is unusable (broken .git pointer or not a Git repository): run git worktree repair in the repository; if you intend to discard it, delete the directory and run git worktree prune — removal works afterwards.',
   dirtyBlocked: 'Uncommitted changes prevent removal — commit or clean up first.',
   dirtyUnknownBlocked: 'Removal is disabled because cleanliness is unknown.',
+  nestedWorktreeBlocked: 'Another live worktree is nested inside this one; removing the parent would delete the nested worktree and its uncommitted files. Remove the nested worktree first.',
+  nestedWorkspaceBlocked: 'A registered workspace is nested inside this worktree, so it cannot be removed directly; unregister the nested workspace first.',
   dirtyDiscardWarning: 'This worktree has uncommitted changes (modified or untracked files). Removing will permanently discard those files.',
   unhealthyTarget: 'The worktree is unhealthy and cannot be a session target.',
   // checkout create/enter + source-rooted session copy.
