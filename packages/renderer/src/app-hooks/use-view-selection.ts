@@ -33,7 +33,7 @@ export interface ViewSelectionInputs {
   recordPrewarm: (event: Parameters<typeof recordPrewarm>[0], sourceId: string) => void
   harvestSatisfied: (record: Parameters<typeof harvestSatisfied>[0]) => ReturnType<typeof harvestSatisfied>
   captureSidebarScrollAnchor: (instanceId: string) => ReturnType<typeof captureSidebarScrollAnchor>
-  restoreSidebarScroll: (instanceId: string, anchor: NonNullable<ReturnType<typeof captureSidebarScrollAnchor>>) => void
+  restoreSidebarScroll: (instanceId: string, anchor: ReturnType<typeof captureSidebarScrollAnchor>) => void
 }
 
 export function useViewSelection(inputs: ViewSelectionInputs) {
@@ -90,13 +90,14 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     setRetryTokens(prev => ({ ...prev, [viewId]: (prev[viewId] ?? 0) + 1 }))
   }, [ensureRemoteConnected, probeRemoteReady])
 
-  /** 未就绪的视图切换只提交 activeView + mountedViews。Swift 已呈现目标会话时可合并选中和揭示。通常屏上仍是
-   * paintedView 那个视图，直到揭示 effect 判定"目标首帧可用"才经既有 'view' 过渡键收敛。不在这里包 VT：
-   * VT 的"新状态渲染就绪后动画才开始"做不到"boot 期保持旧视图"，于是点击后屏上没有任何变化，也就不存在
-   * "旧视图输入栏 × 新遮罩"的混色窗口（cut 判据只在揭示节上）。prefers-reduced-motion 仍由
-   * view-transition.ts 直通模式接管（揭示即时落地，持有窗不变——持有是内容决策，不是动效）。注册表守卫
-   * （视图生命周期 = 注册表条目生命周期）：来源已被删除时不挂载/不切换（点击时与提交时各查一次）。local 常驻。 */
-  const selectView = useCallback((viewId: string, onApply?: (applied: boolean) => void, paintReady = false): boolean => {
+  /** 未就绪的视图切换只提交 activeView + mountedViews。Swift 温壳的目标会话正文已可呈现时
+   * （`paintReady`）可合并选中和揭示，否则 `revealSession` 让揭示门等正文。通常屏上仍是
+   * paintedView，直到揭示门判定"目标可用"才经既有 'view' 过渡键收敛。不在这里包 VT：
+   * VT 的"新状态渲染就绪后动画才开始"做不到"boot 期保持旧视图"，点击后屏上没有任何变化，
+   * 也就不存在"旧视图输入栏 × 新遮罩"的混色窗口（cut 判据只在揭示节上）。prefers-reduced-motion
+   * 仍由 view-transition.ts 直通模式接管（揭示即时落地，持有窗不变——持有是内容决策，不是动效）。
+   * 注册表守卫：来源已被删除时不挂载/不切换（点击时与提交时各查一次）。local 常驻。 */
+  const selectView = useCallback((viewId: string, onApply?: (applied: boolean) => void, paintReady = false, revealSession?: string): boolean => {
     // 用户又选中这个视图 = 撤回"放弃"意图（否则它下一次离开会被遮罩切换的放弃臂立即释放）；切换来源的动作写在**另一个** id 上，不会被误删。
     abandonedViewsRef.current.delete(viewId)
     // 用户点击 = 意图使用该来源：ready 但会话/远端已死的来源立即探测一次（heartbeat 即时加速）。
@@ -117,40 +118,43 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     // （"在途"由 painted != selected 表达）。pendingViewRef 只是这段同步提交里的意图槽。
     if (viewId === pendingViewRef.current) return true
     const view = viewStore.getSnapshot()
-    if (pendingViewRef.current === null && viewId === view.active && (!paintReady || view.painted === viewId)) return true
+    if (pendingViewRef.current === null && viewId === view.active && (!paintReady || view.painted === viewId)) {
+      if (revealSession !== view.revealSession) viewStore.select(viewId, paintReady, revealSession)
+      return true
+    }
     // Anchor the outgoing shell's sidebar scroll BEFORE the switch, or the incoming shell's stale
     // scrollTop makes the whole sidebar jump (each N-ctx shell owns its own .chamberList scrollTop).
-    // restoreSidebarScroll runs inside the apply: its PARK phase synchronously copies the raw scroll
-    // before the transition's new-state snapshot, and the row-anchored REFINE corrects sub-row deltas
-    // once the shell is visible (booting / rail-collapsed shells are covered by the retry chain).
-    const scrollAnchor = captureSidebarScrollAnchor(view.painted)
+    // restoreSidebarScroll parks the raw scroll once the incoming container mounts, then refines the
+    // anchored row once it is visible; a missing row keeps the parked position and real pointer /
+    // wheel / keyboard input cancels the refinement.
+    const scrollAnchor = viewId === view.painted ? null : captureSidebarScrollAnchor(view.painted)
     pendingViewRef.current = viewId
     // perf 仪器：switchFrameMs = view-request → view-reveal 两条 mark 之差（纯观测，无业务语义）。
     perfMark(PERF_MARKS.appViewRequest, viewId)
     // 同步提交（不包 VT——头注）。提交与登记同拍（无异步间隙）：pendingViewRef
     // 只是本次同步提交的意图槽，rapid click 由下一次 selectView 覆盖。
     pendingViewRef.current = null
-    viewStore.select(viewId, paintReady)
+    viewStore.select(viewId, paintReady, revealSession)
     if (paintReady) perfMark(PERF_MARKS.appViewReveal, viewId)
     // 释放路径（显式/策略）会把视图从 mountedViews 摘除；live 来源在此重新挂载——冷 boot +
     // entry 重放（shell.ts 同 id 串行 barrier 保证与释放的异步 teardown 不交错）。
     setMountedViews(prev => (prev.includes(viewId) ? prev : [...prev, viewId]))
-    if (scrollAnchor !== null) restoreSidebarScroll(viewId, scrollAnchor)
+    restoreSidebarScroll(viewId, scrollAnchor)
     onApply?.(true)
     return true
   }, [ensureRemoteConnected, probeRemoteReady])
 
   /**
    * 遮罩「切换来源」的放弃意图：记下意图后切到目标来源，**等切换落地**再由下方 effect 回收被放弃的
-   * 视图。不就地回收：reclaimView 拒绝活动/待开视图，而 selectView 的 apply 经 View Transition 单槽
-   * 队列可能延迟，"先拆再切"会在切换失败时留下没有内容的窗口。标记只由这个显式用户动作写入；目标不合法
+   * 视图。不就地回收：reclaimView 拒绝活动/待开视图；而 selectView 的目标可能在注册表竞态或提交时早退，
+   * "先拆再切"会在切换失败时留下没有内容的窗口。标记只由这个显式用户动作写入；目标不合法
    * 或同步抛出时立即撤回。
    */
   const switchSourceFromVeil = useCallback((fromViewId: string, targetId: string) => {
     if (fromViewId === targetId) return
     if (targetId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(targetId)) return
     if (fromViewId !== LOCAL_INSTANCE_ID) abandonedViewsRef.current.set(fromViewId, targetId)
-    // selectView 的"没落地"**不抛异常**（注册表竞态早退、apply 期目标被删除都只是 return），
+    // selectView 的"没落地"**不抛异常**（注册表竞态早退、提交时目标被删除都只是 return），
     // 所以用"落地即回调"的返回值收口：只有切换真的落地，放弃标记才保留，否则撤回
     // （否则该视图下一次离开会被立即释放）。
     const revoke = (): void => { abandonedViewsRef.current.delete(fromViewId) }

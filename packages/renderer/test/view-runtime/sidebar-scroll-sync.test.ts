@@ -4,8 +4,8 @@
  * The module is dependency-free and DOM-only, so the tests run under plain
  * node:test against a minimal fake DOM. The behaviour under test:
  *
- * - PARK: the raw `anchor.scrollTop` is copied onto the incoming container on
- *   EVERY attempt, synchronously and BEFORE the checkVisibility gate. A
+ * - PARK: the raw `anchor.scrollTop` is copied when the incoming container is
+ *   first found, synchronously and before the checkVisibility gate. A
  *   settled shell's first attempt runs inside the view-transition apply
  *   callback, so the transition's new-state snapshot already captures the
  *   parked position — the incoming sidebar must never reveal at its own
@@ -15,8 +15,8 @@
  * - REFINE: the row-anchored computation stays gated on checkVisibility
  *   (rects are not trustworthy while hidden) and corrects sub-row content
  *   deltas once visible.
- * - Generation supersession stops a superseded chain; the deadline forces the
- *   raw-scrollTop fallback; clamping bounds every apply.
+ * - A newer selection or scroll input cancels refinement. The raw position
+ *   remains when no anchor row appears, and clamping bounds a refinement.
  */
 import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
@@ -43,8 +43,11 @@ interface FakeContainer {
   querySelector(selector: string): FakeRow | null
   /** How many single-lookup row resolutions ran (proves the O(1) path). */
   attributeLookups: number
-  getBoundingClientRect(): { top: number; bottom: number }
+  getBoundingClientRect(): { top: number; bottom: number; left?: number; width?: number }
   checkVisibility(): boolean
+  contains(row: FakeRow): boolean
+  addEventListener: EventTarget['addEventListener']
+  dispatchEvent: EventTarget['dispatchEvent']
   readonly scrollHeight: number
 }
 
@@ -65,6 +68,7 @@ function makeRow(id: string | null, top: number, height = 40, ghost = false): Fa
 }
 
 function makeContainer(rows: FakeRow[], visible: boolean): FakeContainer {
+  const events = new EventTarget()
   return {
     rows,
     scrollTop: 0,
@@ -83,7 +87,10 @@ function makeContainer(rows: FakeRow[], visible: boolean): FakeContainer {
       return this.rows.find(row => row.dataset.chamberRow === wanted) ?? null
     },
     attributeLookups: 0,
-    getBoundingClientRect: () => ({ top: 0, bottom: 0 }),
+    getBoundingClientRect: () => ({ top: 0, bottom: 400, left: 0, width: 240 }),
+    contains: row => rows.includes(row),
+    addEventListener: events.addEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
     checkVisibility(): boolean {
       return this.visible
     },
@@ -110,6 +117,7 @@ const views: FakeView[] = []
 interface FakeDocument {
   visibilityState: string
   querySelectorAll(selector: string): FakeView[]
+  elementFromPoint?(x: number, y: number): { closest(selector: string): FakeRow | null } | null
 }
 interface FakeWindow {
   setTimeout(fn: () => void, ms: number): unknown
@@ -120,8 +128,9 @@ function installFakeDom(t: { after: (fn: () => void) => void }): { fakeDocument:
   views.length = 0
   // Deterministic timers: rAF is stubbed as a 16ms timer (one frame), so
   // mock.timers drives the retry chain exactly like the real frame loop.
-  mock.timers.enable({ apis: ['setTimeout'] })
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   t.after(() => {
+    restoreSidebarScroll('x', null)
     mock.timers.reset()
   })
   const fakeWindow: FakeWindow = {
@@ -138,6 +147,7 @@ function installFakeDom(t: { after: (fn: () => void) => void }): { fakeDocument:
   ;(globalThis as unknown as { document: FakeDocument }).document = fakeDocument
   globalThis.requestAnimationFrame = (fn: (time: number) => void): number =>
     setTimeout(() => fn(0), FRAME_MS) as unknown as number
+  globalThis.cancelAnimationFrame = (id: number) => clearTimeout(id)
   // Minimal DOM harness: `CSS.escape` is the one selector utility the module
   // uses, and ids in these fixtures are selector-safe, so identity keeps the
   // fake honest while still exercising the single-lookup path.
@@ -234,6 +244,35 @@ test('parks while the anchored row is not rendered yet, refines when it appears'
   assert.equal(container.scrollTop, 570)
 })
 
+test('wheel input takes ownership while the target sidebar lacks the outgoing row', (t) => {
+  installFakeDom(t)
+  const container = makeContainer([], true)
+  views.push(makeView('x', container))
+  restoreSidebarScroll('x', anchor(), 60_000)
+  container.dispatchEvent(new Event('wheel'))
+  container.scrollTop = 460
+  container.rows.push(makeRow('a', 100))
+  const lookups = container.attributeLookups
+  mock.timers.tick(240)
+  assert.equal(container.scrollTop, 460, 'a late row must not take the scroll position back')
+  assert.equal(container.attributeLookups, lookups, 'the canceled lookup stops immediately')
+})
+
+test('scrollbar and momentum movement cancel refinement without another wheel event', (t) => {
+  installFakeDom(t)
+  const container = makeContainer([], true)
+  views.push(makeView('x', container))
+  restoreSidebarScroll('x', anchor(), 60_000)
+  container.dispatchEvent(new Event('scroll')) // the park's scroll event keeps the lookup alive
+  mock.timers.tick(80)
+  assert.equal(container.attributeLookups, 2)
+  container.scrollTop = 450
+  container.dispatchEvent(new Event('scroll'))
+  mock.timers.tick(240)
+  assert.equal(container.scrollTop, 450)
+  assert.equal(container.attributeLookups, 2)
+})
+
 test('a newer restore supersedes an in-flight chain', (t) => {
   installFakeDom(t)
   const container = makeContainer([makeRow('a', 100)], false)
@@ -308,6 +347,19 @@ test('capture picks the topmost visible row and skips ghosts', (t) => {
 
   const captured = captureSidebarScrollAnchor('x')
   assert.deepEqual(captured, { id: 'a', offset: 140, scrollTop: 120 })
+})
+
+test('deep capture uses the row hit at the viewport edge without a prefix geometry scan', (t) => {
+  const { fakeDocument } = installFakeDom(t)
+  const first = makeRow('earlier', -1500)
+  first.getBoundingClientRect = () => assert.fail('offscreen geometry must not be read')
+  const hit = makeRow('anchor', -12)
+  const container = makeContainer([first, hit], true)
+  container.scrollTop = 1512
+  views.push(makeView('x', container))
+  fakeDocument.elementFromPoint = () => ({ closest: () => hit })
+
+  assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'anchor', offset: -12, scrollTop: 1512 })
 })
 
 test('capture falls back to a raw scroll when no row is visible', (t) => {

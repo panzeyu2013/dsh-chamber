@@ -14,6 +14,8 @@ import { createListenerSet } from '@dsh-chamber/dsh-chamber-client-core'
 export interface ViewSnapshot {
   active: string
   painted: string
+  /** A cross-source navigation waiting for this session's main body. */
+  revealSession?: string
 }
 
 export interface ViewStore {
@@ -25,7 +27,7 @@ export interface ViewStore {
   /** The most recently hidden shell, with a distinct object per switch. */
   getLastHidden(): { sourceId: string } | undefined
   /** Commit a selection. A ready presentation can land in the same snapshot. */
-  select(viewId: string, paintReady?: boolean): void
+  select(viewId: string, paintReady?: boolean, revealSession?: string): void
   /** Land a view on screen. */
   paint(viewId: string): void
   /** Authoritative retirement: both fields fall back in the same beat. */
@@ -38,7 +40,8 @@ export function createViewStore(initial: string): ViewStore {
   let lastHidden: { sourceId: string } | undefined
   const listeners = createListenerSet()
   const emit = (next: ViewSnapshot): void => {
-    if (next.active === snapshot.active && next.painted === snapshot.painted) return
+    if (next.active === snapshot.active && next.painted === snapshot.painted
+      && next.revealSession === snapshot.revealSession) return
     if (next.active !== snapshot.active) selectionRevision += 1
     if (next.painted !== snapshot.painted) lastHidden = { sourceId: snapshot.painted }
     snapshot = next
@@ -49,13 +52,16 @@ export function createViewStore(initial: string): ViewStore {
     getSnapshot: () => snapshot,
     getSelectionRevision: () => selectionRevision,
     getLastHidden: () => lastHidden,
-    select(viewId, paintReady) { emit({ active: viewId, painted: paintReady ? viewId : snapshot.painted }) },
-    paint(viewId) { emit({ ...snapshot, painted: viewId }) },
+    select(viewId, paintReady, revealSession) {
+      const painted = paintReady ? viewId : snapshot.painted
+      emit({ active: viewId, painted, ...(painted === viewId || revealSession === undefined ? {} : { revealSession }) })
+    },
+    paint(viewId) { emit({ active: snapshot.active, painted: viewId }) },
     retire(retired, fallback) {
-      emit({
-        active: retired.has(snapshot.active) ? fallback : snapshot.active,
-        painted: retired.has(snapshot.painted) ? fallback : snapshot.painted,
-      })
+      const active = retired.has(snapshot.active) ? fallback : snapshot.active
+      const painted = retired.has(snapshot.painted) ? fallback : snapshot.painted
+      const revealSession = active === snapshot.active && active !== painted ? snapshot.revealSession : undefined
+      emit({ active, painted, ...(revealSession === undefined ? {} : { revealSession }) })
     },
   }
 }

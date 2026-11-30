@@ -140,7 +140,7 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   assert.doesNotMatch(PROJ, /serversStore\.set/, 'the projection must not schedule a second render on reveal')
   assert.doesNotMatch(PROJ, /const \[serversStore\]/, 'the frozen store is replaced by the snapshot rule')
   assert.match(ROOT, /useSidebarProjection\(chamberInstanceId\)/, 'the shell must hand its own instance id to the gate')
-  assert.match(APP, /useLayoutEffect\(\(\) => \{ setPaintedSource\(paintedView\) \}, \[paintedView\]\)/,
+  assert.match(APP, /useLayoutEffect\(\(\) => \{\s*setPaintedSource\(paintedView\)[\s\S]{0,230}?\}, \[paintedView\]\)/,
     'the painted fact must be published before paint on a reveal commit')
   // git flags 与 viewPrefs 的共享订阅走同一道闸：隐藏壳冻结快照，reveal 时补一次。
   const SIDEBAR_PAINTED = stripComments(read('../../src/client/sidebar-painted.ts'))

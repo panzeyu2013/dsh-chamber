@@ -427,10 +427,10 @@ test('App publishes the on-screen source to the page-language owner', () => {
   // not leave the page language behind for a frame. The body may carry SIBLING
   // document-global publications (the theme lock is written the same tolerant
   // way), so the effect is located first and both calls are asserted inside it.
-  const effect = /useLayoutEffect\(\(\) => \{([\s\S]*?)\}, \[activeView\]\)/.exec(app)
-  assert.ok(effect !== null, 'the active view must be published in a layout effect keyed on activeView')
-  assert.match(effect[1]!, /chamberBridge\.setActiveSource\(activeView\)/, 'the page-wide bridge publish must stay')
-  assert.match(effect[1]!, /setPageActiveSource\(activeView\)/, 'the page-language owner publish must stay')
+  const effect = /useLayoutEffect\(\(\) => \{([\s\S]*?)\}, \[paintedView\]\)/.exec(app)
+  assert.ok(effect !== null, 'the visible view must be published in a layout effect keyed on paintedView')
+  assert.match(effect[1]!, /chamberBridge\.setActiveSource\(paintedView\)/, 'the page-wide bridge publish must stay')
+  assert.match(effect[1]!, /setPageActiveSource\(paintedView\)/, 'the page-language owner publish must stay')
 })
 
 test('the composite decorates the vendor locale mount with the ownership hook', () => {

@@ -7,6 +7,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  BLANK_GHOST_GRACE_MS,
+  armBlankGhost,
   cachedServersProjectionSignature,
   countChangedProjectionSources,
   createChamberProjectionSignatureCache,
@@ -20,6 +22,7 @@ import {
   type WorkspacePlacementLedger,
   type WorkspaceRemovalLedger,
 } from '@dsh-chamber/dsh-chamber-client-core'
+import { __resetBlankGhostsForTests } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { createServerProjectionCache, deriveServers, type ServerProjectionCache } from '../../src/host/servers.ts'
 import { sourceIdForInstance } from '../../src/transport-source.ts'
 import type { HealthResponse } from '../../src/api.ts'
@@ -82,9 +85,10 @@ function deriveWithFacts(
   runtimeFacts: Record<string, InstanceRuntimeReport | undefined>,
   sessionFacts: Record<string, SessionFactsSnapshot | undefined>,
   cache?: ServerProjectionCache,
+  activeViewId = 'local',
 ): ChamberServerAggregate[] {
   return deriveServers(READY_HEALTH, [], f.remoteInstances, f.remoteStatus, f.aggregates,
-    {}, runtimeFacts, {}, 'local', {}, {}, {}, {}, {}, {}, {}, 'zh', sessionFacts, cache)
+    {}, runtimeFacts, {}, activeViewId, {}, {}, {}, {}, {}, {}, {}, 'zh', sessionFacts, cache)
 }
 
 test('facts authority: a producer-owned source is not degraded by the no-shell observer', () => {
@@ -193,6 +197,48 @@ test('projection cache: TTL expiry recomputes even when every input is identical
   assert.notEqual(second[1], first[1])
   assert.deepEqual(second.map(server => server.workspaces), first.map(server => server.workspaces),
     'fresh objects, same derived rows')
+})
+
+test('cross-source selection preserves stable rosters and updates runtime current independently', () => {
+  const f = fixture()
+  const local = aggregate('Local')
+  if (local.state !== 'ok') throw new Error('fixture roster unavailable')
+  f.aggregates.local = { ...local, sessions: [...local.sessions, { ...local.sessions[0], sessionId: 's2' }] }
+  const runtime = { local: { current: 's1', reportedAt: 0, sessions: {} } }
+  const cache = createServerProjectionCache(Infinity)
+  const first = deriveWithFacts(f, runtime, {}, cache)
+  const switched = deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)
+  assert.equal(switched[0], first[0])
+  assert.equal(switched[1], first[1])
+
+  const opened = deriveWithFacts(f, { local: { ...runtime.local, current: 's2' } }, {}, cache)
+  assert.equal(opened[0].runtime?.current, 's2')
+  assert.equal(opened[0].workspaces, first[0].workspaces)
+  assert.equal(opened[1], first[1])
+})
+
+test('blank selection and a short-lived ghost invalidate only their source roster', (t) => {
+  const f = fixture()
+  const local = aggregate('Local')
+  if (local.state !== 'ok') throw new Error('fixture roster unavailable')
+  f.aggregates.local = { ...local, sessions: [{ ...local.sessions[0], blank: true }] }
+  const runtime = { local: { current: 's1', reportedAt: 0, sessions: {} } }
+  const cache = createServerProjectionCache(Infinity)
+  let now = 10_000
+  t.mock.method(Date, 'now', () => now)
+  t.after(__resetBlankGhostsForTests)
+  const selected = deriveWithFacts(f, runtime, {}, cache)
+  const switched = deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)
+  assert.equal(selected[0].workspaces[0].sessions[0]?.id, 's1')
+  assert.equal(switched[0].workspaces[0].sessions.length, 0)
+  assert.equal(switched[1], selected[1])
+
+  armBlankGhost('local', 's1', now)
+  const ghosted = deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)
+  assert.equal(ghosted[0].workspaces[0].sessions[0]?.id, 's1')
+  assert.equal(ghosted[1], selected[1])
+  now += BLANK_GHOST_GRACE_MS
+  assert.equal(deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)[0].workspaces[0].sessions.length, 0)
 })
 
 test('projection cache: the placement ledger is a cache-key component', () => {

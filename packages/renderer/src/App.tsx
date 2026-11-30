@@ -52,7 +52,6 @@ import { setPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-s
 // Desktop-observed stall evidence：桌面帧/输入探针的打击计数进页内注册表，供恢复阶梯同源消费。
 import { publishRendererStallObservation } from './renderer-stall-evidence.ts'
 // native 投递 journal（唯一 native 调用层的 durable 队列；run 身份 key + 稳定 eventKey）。
-import { monotonicNow } from './monotonic-now.ts'
 // 观测状态（goal-aware v5 §3.2）：App 持有每来源观测代状态，裁决在 useNotifications
 // 与桥 hook 的 observeSource/applyObservationBatch 接线里。
 import { withdrawObservationState, type SourceObservationState } from './completion-observation.ts'
@@ -108,9 +107,9 @@ import { useManagedRuntime } from './host/use-managed-runtime.ts'
 // and the "will the self-heal re-mount this?" rule; the frame only maps its keys through `t`.
 import { bootGapNotice } from './boot-gap.ts'
 import { setPageActiveSource } from './page-language.ts'
-import { runViewTransition, type PaintIntent } from './view-transition.ts'
 // 揭示门（纯叶子）：持有窗/立即揭示的全部规则在那里，本文件只做接线。
-import { revealHoldRemainingMs, revealHoldStartedAt, shouldReveal } from './reveal-gate.ts'
+import { findInstanceView, useViewReveal } from './app-hooks/use-view-reveal.ts'
+import { isSessionPresentationReady } from './session-surface.ts'
 import { captureSidebarScrollAnchor, restoreSidebarScroll } from './sidebar-scroll-sync.ts'
 import {
   AggregateRefreshQueue,
@@ -261,18 +260,21 @@ export default function App() {
   const view = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot, viewStore.getSnapshot)
   const activeView = view.active
   /**
-   * 延迟揭示：**屏上真正可见的那个视图**，与 activeView（选择）分离——点击只改选择，painted 由揭示
-   * effect 在「目标首帧可用」时经 'view' 过渡键收敛。两者相等 = 稳态；不等 = 一次在途揭示（至多一个）。
+   * 延迟揭示：**屏上真正可见的那个视图**，与 activeView（选择）分离——点击只改选择，painted 由
+   * use-view-reveal（温壳等正文、其余等首帧可用）收敛。相等 = 稳态；不等 = 一次在途揭示（至多一个）。
    * 必须分离：View Transition 只有"新状态渲染就绪后"才开始，而冷 boot 的"新状态首帧"就是遮罩本身。
-   * 驱动面（只有这些消费者读 painted，其余读选择语义的 activeView）：`InstanceView active=`、hover 卡
-   * 关闭、常驻释放的"展示中"保护、`projectableCurrent` 高亮、常驻阀的 lastActive 时钟。
+   * painted 的驱动面：页面级发布（主题 / 页面语言 / 侧栏订阅 / 首启门）、`InstanceView active=`、
+   * hover 卡关闭、常驻释放的"展示中"保护、`projectableCurrent` 高亮、常驻阀的 lastActive 时钟。
    */
   const paintedView = view.painted
-  // 页面级「屏上来源」事实（N-ctx 隐藏壳侧栏冻结的输入，design 06 §2.5）：只有 renderer 知道
-  // painted；client-core 的页面级 store 把它交给每个壳的侧栏，隐藏壳据此推迟投影渲染。
-  // useLayoutEffect（不是 useEffect）：揭示在 App 的 flushSync 里 commit；这一发布若落在 paint
-  // 之后，目标壳的侧栏要等下一帧才 flush，违背「reveal 前完成、不闪旧内容」的设计契约。
-  useLayoutEffect(() => { setPaintedSource(paintedView) }, [paintedView])
+  // Publish the visible source before paint. The incoming sidebar catches up in
+  // this commit, and the retained outgoing shell keeps its palette and language
+  // until the incoming conversation is shown.
+  useLayoutEffect(() => {
+    setPaintedSource(paintedView)
+    chamberBridge.setActiveSource(paintedView)
+    setPageActiveSource(paintedView)
+  }, [paintedView])
   const [mountedViews, setMountedViews] = useState<string[]>([LOCAL_INSTANCE_ID])
   // 来源生命周期账本 + 派发 + 四个 live view（预热抑制 / 收割 / 隐藏窗）：实现在
   // app-hooks/use-source-lifecycle.ts；hook 次序与内部声明次序不变。
@@ -515,11 +517,6 @@ export default function App() {
   // selectView 的早期返回必须查已落地的 active（store 快照，永远最新）而非闭包：
   // 过渡在途时 UI 仍显示旧视图，用闭包里的 activeView 会把「切回旧视图」的撤销
   // 意图误判为无操作丢弃——违反 view-transition.ts 的「最后一次意图胜出」性质。
-  /** 揭示门的持有窗起点（单调钟 ms；null = 当前稳态）：一次在途揭示从分叉那一拍起算，
-   *  回到稳态即清空（见 reveal-gate.ts）。 */
-  const revealHoldStartedAtRef = useRef<number | null>(null)
-  /** 持有窗到期的一次性重算触发器（照 InstanceView 的 surfaceFallbackTick 形态）。 */
-  const [revealTick, setRevealTick] = useState(0)
   const pendingViewRef = useRef<string | null>(null)
   /**
    * 用户在遮罩上显式放弃的视图：只由遮罩的「切换来源」写入，由 `selectView`（用户又点回 =
@@ -1219,93 +1216,7 @@ export default function App() {
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
   })
 
-  // 共享文档的主题投影归属：文档级 color-scheme / body 调色板属性是 DOCUMENT-global 的，而 N 个实例壳
-  // 挂在同一份文档里，每个挂载视图都跑自己的 ui-layout theme presenter。App 是「谁在屏上」的唯一权威，
-  // 把它发布到 page-wide chamberBridge，document-theme 投影器据此只让活动视图写文档。useLayoutEffect：
-  // 必须在切换视图那一帧**绘制前**发布，否则两个主题不同的视图互切会先画一帧旧调色板。同一份权威也是
-  // 文档级 `<html lang>` 的归属来源：page-language 归属器只让**屏上来源、且其宿主设置已回答**的语言落地。
-  useLayoutEffect(() => {
-    chamberBridge.setActiveSource(activeView)
-    setPageActiveSource(activeView)
-  }, [activeView])
-
-  /**
-   * 揭示门（延迟揭示）：painted 收敛到 selected 的**唯一入口**。
-   * 判定全在纯叶子 reveal-gate.ts（node 直测）；这里只提供事实并走既有 'view'
-   * 过渡键：
-   *  - shellStates：目标 settle（成功或失败）就是"首帧可用"的信号；
-   *  - revealTick：持有窗到期的一次性重算（单调钟；照 InstanceView 的
-   *    surfaceFallbackTick 形态）；
-   *  - 回调内必须重验 `viewStore.getSnapshot().active === target`：揭示意图可能已过期
-   *    （用户点了 B 又点回 A；或来源被退役）——过期揭示绝不能把已撤销的目标画回
-   *    屏上（selectView 的 pendingViewRef 守卫
-   *    是同一族纪律）。
-   * flushSync 出场方式：runViewTransition 在直通模式（reduced-motion / 无
-   * startViewTransition）会**同步** flushSync，而 React 不允许在 commit 相位内
-   * flushSync（它自己给的处置就是"挪到 microtask"）；microtask 仍在下一帧绘制前
-   * 执行，揭示时机与 layout effect 直调等价，且非直通模式下浏览器本来就在下一帧
-   * 才回调 update。
-   */
-  useLayoutEffect(() => {
-    const selected = activeView
-    const nowMs = monotonicNow()
-    revealHoldStartedAtRef.current = revealHoldStartedAt(revealHoldStartedAtRef.current, {
-      inFlight: selected !== paintedView,
-      nowMs,
-    })
-    const targetState = shellStates[selected]
-    const verdict = shouldReveal({
-      selectedViewId: selected,
-      paintedViewId: paintedView,
-      targetMountable: selected === LOCAL_INSTANCE_ID
-        || (mountedViews.includes(selected) && liveServerIdsRef.current.has(selected)),
-      targetSettled: isSettledShellState(targetState),
-      targetFailed: (targetState?.error ?? null) !== null,
-      holdStartedAtMs: revealHoldStartedAtRef.current,
-      nowMs,
-    })
-    if (!verdict.reveal) {
-      if (verdict.reason !== 'painted') return
-      // revealTick is this effect's own dependency and revealHoldRemainingMs clamps to
-      // [0, REVEAL_HOLD_MAX_MS]: a clamped 0 means "nothing to wait for", never a 0 ms arm.
-      const remainingMs = revealHoldRemainingMs(revealHoldStartedAtRef.current, nowMs)
-      if (!(remainingMs > 0)) return
-      const handle = setTimeout(
-        () => setRevealTick(tick => tick + 1),
-        remainingMs,
-      )
-      return () => { clearTimeout(handle) }
-    }
-    queueMicrotask(() => {
-      // 排队期间屏上目标可能已被改写/该壳已画上：揭示前重验（与回调内重验同纪律）。
-      if (viewStore.getSnapshot().active !== selected) return
-      const mountable = selected === LOCAL_INSTANCE_ID
-        || (mountedViews.includes(selected) && liveServerIdsRef.current.has(selected))
-      // 目标不可挂载（退役/被删的竞态）：绝不把死视图留在屏上——回落 local（唯一恒挂载视图）。
-      const target = mountable ? selected : LOCAL_INSTANCE_ID
-      if (viewStore.getSnapshot().painted === target) return
-      // 目标落地后是否显示遮罩的 DOM 事实：在场 ⇒ 'cut'（旧视图快照不与新遮罩交叉混色），否则
-      // 'crossfade'。判不出来（无 CSS.escape / 选择器抛错）保守取 'cut'。
-      const paint = (): PaintIntent => {
-        try {
-          const el = document.querySelector(`.instance-view[data-instance="${CSS.escape(target)}"]`)
-          return el !== null && el.querySelector('.instance-loading') === null ? 'crossfade' : 'cut'
-        } catch {
-          return 'cut'
-        }
-      }
-      const reveal = (): void => {
-        if (viewStore.getSnapshot().active !== selected) return
-        if (selected !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(selected)) return
-        viewStore.paint(target)
-        perfMark(PERF_MARKS.appViewReveal, target)
-      }
-      // The Swift carrier substitutes the shell in one commit. WKWebView's
-      // whole-document snapshot and forced React commit are expensive here.
-      if (window.dshChamber?.browser !== undefined) reveal()
-      else runViewTransition(reveal, 'view', paint)
-    })
-  }, [activeView, paintedView, shellStates, mountedViews, revealTick])
+  useViewReveal(viewStore, view, shellStates, mountedViews, liveServerIdsRef)
 
   // 挂载视图的 boot 计时 + 条件 watchdog（仅存在未 settle 挂载或待处理收割时建 20s tick；
   // 稳态不建定时器）。隐藏壳常驻后不再有 idle 回收时钟。
@@ -1361,12 +1272,13 @@ export default function App() {
       if (attempt !== openAttemptRef.current || viewStore.getSelectionRevision() !== selectionRevision
         || !sourceLifecyclesRef.current!.owns(owner)) return
     }
-    const paintReady = nativeSidebar && !hotOpen && targetShell?.booted === true
-      && getOpenIntentsSnapshot()[instanceId] === undefined
-      && factsStore.getSnapshot().runtime[instanceId]?.current === sessionId
+    const revealSession = nativeSidebar && !hotOpen && targetShell?.booted === true ? sessionId : undefined
+    const readySurface = revealSession !== undefined && getOpenIntentsSnapshot()[instanceId] === undefined
+      && factsStore.getSnapshot().runtime[instanceId]?.current === sessionId ? findInstanceView(instanceId) : null
+    const paintReady = readySurface !== null && isSessionPresentationReady(readySurface, sessionId)
     const intentOwner = hotOpen || paintReady ? undefined : armOpenIntent(instanceId, sessionId)
     try {
-      selectView(instanceId, undefined, paintReady)
+      selectView(instanceId, undefined, paintReady, revealSession)
       await openInstanceSession(instanceId, sessionId)
       if (intentOwner === undefined) stepCompletionArmFor(instanceId)
     } catch (err) {
@@ -1506,7 +1418,6 @@ export default function App() {
   useEffect(() => {
     if (activeShellError === null && !controlUnreachable) return
     if (viewStore.getSnapshot().painted === activeView) return
-    revealHoldStartedAtRef.current = null
     viewStore.paint(activeView)
   }, [activeShellError, controlUnreachable, activeView])
   // The failed boot's plugin ids as the official report lists them (shell.ts collectFailedEntries reads
@@ -1599,7 +1510,7 @@ export default function App() {
               sourceFingerprint={sourceFingerprint}
               transport={transport}
               active={paintedView === viewId}
-              keepHiddenLayout={recentLayoutSource === viewId}
+              keepHiddenLayout={view.revealSession === undefined ? recentLayoutSource === viewId : memoryAllowsLayout && activeView === viewId}
               label={serverLabels[viewId] ?? (viewId === LOCAL_INSTANCE_ID ? t('source.local') : viewId)}
               locale={locale}
               currentSessionId={currentSessionId}

@@ -13,6 +13,19 @@ import { fileURLToPath } from 'node:url'
 import { createViewStore, type ViewSnapshot } from '../../src/host/view-store.ts'
 import { createSessionOpenPacer } from '../../src/session-open-pacer.ts'
 
+test('a later click replaces the reveal target even within the same incoming source', () => {
+  const store = createViewStore('local')
+  store.select('remote', false, 'first')
+  const superseded = store.getSnapshot()
+  store.select('remote', false, 'second')
+  assert.notEqual(store.getSnapshot(), superseded)
+  assert.deepEqual(store.getSnapshot(), { active: 'remote', painted: 'local', revealSession: 'second' })
+  store.select('local')
+  assert.deepEqual(store.getSnapshot(), { active: 'local', painted: 'local' })
+  store.select('remote', true, 'second')
+  assert.deepEqual(store.getSnapshot(), { active: 'remote', painted: 'remote' })
+})
+
 test('queued background streams are promoted immediately when their source is selected', async () => {
   const store = createViewStore('local')
   const pace = createSessionOpenPacer(store)

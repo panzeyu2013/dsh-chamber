@@ -6,8 +6,8 @@
  * workspaces keep wire membership order, and stray sessions trail in one
  * synthetic ungrouped bucket.
  * Deliberate mutable exceptions, single-instance via assertSingletonModule:
- * the blank-row ghost grace (`armBlankGhost` / `sessionVisible`, swept on
- * read), the create membership grace, and the fork first-observation grace.
+ * the create membership grace and the fork first-observation grace (the
+ * blank-row ghost grace lives in blank-ghost.ts and is read through sessionVisible).
  * All only ever SUPPRESS a row placement; derives stay deterministic for a
  * given (snapshot, current, now) plus the grace maps.
  */
@@ -29,13 +29,13 @@ import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './i
 // and the ONE session-row builder, the leaf owns placement/identity.
 import { checkoutWorkspaceOf, planCheckoutPlacements } from './checkout-placement.ts'
 import type { RepoGitLayout } from './workspace-git-flags.ts'
+import { isLiveBlankGhost } from './blank-ghost.ts'
 
 export { basenameOf, sessionDisplayTitle } from './session-display.ts'
+export { BLANK_GHOST_GRACE_MS, __resetBlankGhostsForTests, armBlankGhost, hasLiveBlankGhost } from './blank-ghost.ts'
 export type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 
-// `blankGhostUntil` is CROSS-BOUNDARY shared state — armed by the sidebar
-// bundle, read by the App's derive. Register it so a bundling drift that
-// duplicates the module surfaces as a diagnostic, not split state per shell.
+// Projection grace and diagnostics are shared by the renderer and client plugins.
 assertSingletonModule('derive')
 
 /** Synthetic id of the trailing group that collects sessions outside every workspace. */
@@ -1218,47 +1218,6 @@ export function serversProjectionSignature(servers: readonly ChamberServerAggreg
 }
 
 /**
- * How long a departed blank "new session" row keeps its layout slot as a
- * non-interactive GHOST. Without it a double click below the blank row
- * mis-targets: click1 opens the session, the blank row disappears, rows shift
- * up, and click2 hits the row that was BELOW the target. Must exceed the
- * 350ms double-click window; 450ms covers it plus re-derive latency.
- */
-export const BLANK_GHOST_GRACE_MS = 450
-
-/**
- * Module-level ghost grace map: departed blank `sourceId:sessionId` -> expiry
- * epoch-ms. Source-scoped, because cloned instances can carry the SAME session
- * UUID and a bare sessionId key would cross sources. Written by `armBlankGhost`
- * (the sidebar, at the transition click) and read by `sessionVisible`; the row
- * keeps its slot until expiry so the list never shifts inside the double-click
- * window, and the sidebar stops RENDERING the ghost at the same expiry so the
- * placeholder cannot linger. Expired entries are lazily swept on write and
- * read — bounded either way.
- */
-const blankGhostUntil = new Map<string, number>()
-
-/**
- * Arm (or refresh) the ghost-slot grace for a blank session that just stopped
- * being current. The sidebar calls this SYNCHRONOUSLY in a row onClick, BEFORE
- * requesting the open, so the App's next derive keeps the row; refreshing
- * overwrites the expiry, so a later real transition always wins over an
- * earlier stale arm. Expired entries are swept lazily (at most one blank row
- * per source).
- */
-export function armBlankGhost(sourceId: string, sessionId: string, now = Date.now()): void {
-  for (const [id, expiry] of blankGhostUntil) {
-    if (expiry <= now) blankGhostUntil.delete(id)
-  }
-  blankGhostUntil.set(`${sourceId}:${sessionId}`, now + BLANK_GHOST_GRACE_MS)
-}
-
-/** Test-only: clear the ghost grace map (node tests share the module instance). */
-export function __resetBlankGhostsForTests(): void {
-  blankGhostUntil.clear()
-}
-
-/**
  * Navigation visibility. Subagent-origin rows are always hidden. Blank rows
  * follow the official order (upstream tree.ts): a non-current, non-ghost blank
  * is hidden in EVERY filter state; the ghost-slot exception — a blank row that
@@ -1279,20 +1238,13 @@ function sessionVisible(
   now: number,
   archivedFilter: ArchivedFilter = 'default',
 ): boolean {
-  // Lazy SWEEP on read: an expired ghost entry is dropped the first time a
-  // derive consults it; the currentness branch keeps a CURRENT blank row
-  // visible regardless. At most one blank row per source, so this stays O(1);
-  // the source-scoped key keeps cloned UUIDs ACROSS SOURCES from sharing ghost grace.
-  const ghostKey = `${serverId}:${session.sessionId}`
-  const ghostExpiry = blankGhostUntil.get(ghostKey)
-  if (ghostExpiry !== undefined && ghostExpiry <= now) blankGhostUntil.delete(ghostKey)
   if (isHiddenSessionOrigin(session.origin)) return false
   // blank 先于三态判（上游 tree.ts 245-252 的次序）：非当前、非 ghost 的 blank 行在任何
   // 筛选下都不渲染；当前 blank 与 ghost 宽限行继续参与三态——归档墓碑仍能藏住它的回声
   // blank 行（session-echo 集成契约：default 隐藏、show/only 显示）。
   if (session.blank) {
     const isCurrent = session.sessionId === currentSessionId
-    const isGhost = (ghostExpiry ?? 0) > now
+    const isGhost = isLiveBlankGhost(serverId, session.sessionId, now)
     if (!isCurrent && !isGhost) return false
     return archivedRowAdmitted(archivedFilter, archived.has(session.sessionId))
   }

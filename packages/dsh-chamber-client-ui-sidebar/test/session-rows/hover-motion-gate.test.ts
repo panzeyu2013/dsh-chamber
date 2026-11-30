@@ -22,7 +22,6 @@ import {
   HOVER_GATE_ATTR,
   HOVER_GATE_SELECTOR,
   needsHoverGate,
-  rowKeySequenceDiffers,
 } from '../../src/client/hover-motion-gate.ts'
 
 /** Source locks must see code, not comments: a commented-out line must not satisfy them. */
@@ -30,6 +29,7 @@ const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(n
 const readCss = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '')
 
 const GATE = read('../../src/client/hover-motion-gate.ts')
+const MOTION = read('../../src/client/rows/animated-rows-motion.tsx')
 const HOOK = read('../../src/client/use-hover-motion-gate.ts')
 const SECTION = read('../../src/client/ServerSection.tsx')
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
@@ -52,30 +52,15 @@ test('only a row that moved under a stationary pointer is gated', () => {
   assert.equal(HOVER_GATE_SELECTOR, '[data-hover-gate]')
 })
 
-test('the expensive animation scan runs only when the row-key sequence changed (B6)', () => {
-  // 真值表：null（首次）/长度 / 顺序 / 内容变化 → 需要扫描；全等 → 跳过 getAnimations。
-  assert.equal(rowKeySequenceDiffers(null, 0, () => undefined), true, '首次扫描没有可比序列')
-  assert.equal(rowKeySequenceDiffers(null, 1, () => 'a'), true, '首次扫描且已有行')
-  assert.equal(rowKeySequenceDiffers(['a'], 1, index => ['a'][index]), false,
-    '序列未变 ⇒ 本提交不可能有新 FLIP 位移，跳过分配主站')
-  assert.equal(rowKeySequenceDiffers(['a', 'b'], 2, index => ['a', 'b'][index]), false)
-  assert.equal(rowKeySequenceDiffers(['a'], 2, index => ['a', 'b'][index]), true, '行数变化')
-  assert.equal(rowKeySequenceDiffers(['a', 'b'], 2, index => ['b', 'a'][index]), true,
-    '顺序变化 = FLIP 位移的真实信号')
-  assert.equal(rowKeySequenceDiffers(['a', 'b'], 2, index => ['a', 'c'][index]), true, '内容变化')
-  assert.equal(rowKeySequenceDiffers(['a'], 0, () => undefined), true, '行被清空')
-
-  // 接线顺序（源码文本）：对拍必须先于 getAnimations，且读的是 data-row-key 的真实序列。
-  const gateAt = GATE.indexOf('rowKeySequenceDiffers(lastRowKeys')
-  const scanAt = GATE.indexOf('getAnimations({ subtree: true })')
-  assert.ok(gateAt !== -1 && scanAt !== -1 && gateAt < scanAt,
-    '行键对拍必须在 getAnimations 之前（否则热点没有降下来）')
-  assert.match(GATE, /querySelectorAll<HTMLElement>\('\[data-row-key\]'\)/u)
-  assert.match(GATE, /!root\.isConnected/u, '离屏 / 卸载中的 section 不扫')
-  assert.match(GATE, /lastRoot = null[\s\S]{0,160}?lastRowKeys = null/u, 'dispose 清掉缓存')
+test('only an admitted row-motion commit invokes the hover gate', () => {
+  const update = MOTION.indexOf('super.componentDidUpdate(previous, state, snapshot)')
+  const notify = MOTION.indexOf('if (snapshot !== null) this.props.onMotion?.()')
+  assert.ok(update !== -1 && notify > update, 'the port must create animations before the gate reads them')
+  assert.doesNotMatch(GATE, /querySelectorAll/u, 'selection-only commits must not walk the keyed row DOM')
+  assert.match(GATE, /!root\.isConnected/u)
 })
 
-test('行键对拍前置条件漂移锁：keyed 行没有 CSS 动画/过渡，WAAPI 只在 port 里创建', () => {
+test('keyed rows animate only through the motion port', () => {
   // 前置条件 = keyed 行的唯一动画来源是 FLIP（port）。任何给行选择器加 animation/
   // transition、或在别处直接 element.animate 的改动都会让 B6 静默漏门控。
   const srcFiles = readdirSync(fileURLToPath(new URL('../../src/client/', import.meta.url)),
@@ -146,8 +131,8 @@ test('行键对拍前置条件漂移锁：keyed 行没有 CSS 动画/过渡，WA
 test('the machine stays React-free and releases only on real pointer input', () => {
   assert.ok(!/from 'react'/u.test(GATE), '纯机器不得依赖 React（否则 plain-node 行为测无法 import）')
   assert.match(HOOK, /import \{ createHoverMotionGate, type HoverMotionGate \} from '\.\/hover-motion-gate\.ts'/u)
-  assert.match(HOOK, /useLayoutEffect\(\(\) => \{[\s\S]{0,220}?gateRef\.current === null[\s\S]{0,120}?gateRef\.current = createHoverMotionGate\(\)[\s\S]{0,80}?gateRef\.current\.scan\(ref\.current\)/u,
-    '每次提交后的 layout 阶段 scan；机器在此补建（首次挂载与 StrictMode 重挂载），渲染期不建')
+  assert.match(HOOK, /return useCallback\(\(\) => \{[\s\S]{0,220}?gateRef\.current = createHoverMotionGate\(\)[\s\S]{0,80}?gateRef\.current\.scan\(ref\.current\)/u,
+    'only the motion callback may create and scan the gate')
   assert.match(HOOK, /gateRef\.current\?\.dispose\(\)[\s\S]{0,80}?gateRef\.current = null/u,
     'dispose 后必须把 ref 置空：StrictMode 的 setup→cleanup→setup 否则会复用一台永久 inert 的机器，scan 加上的门控再无人解除')
   assert.match(GATE, /document\.addEventListener\('pointermove', onPointer, \{ capture: true, passive: true \}\)/u)
@@ -164,7 +149,8 @@ test('the machine stays React-free and releases only on real pointer input', () 
 test('the section root, the marquee and the hover card all honour the gate', () => {
   assert.match(SECTION, /import \{ useHoverMotionGate \} from '\.\/use-hover-motion-gate\.ts'/u)
   assert.match(SECTION, /const sectionRef = useRef<HTMLElement \| null>\(null\)/u)
-  assert.match(SECTION, /useHoverMotionGate\(sectionRef\)/u)
+  assert.match(SECTION, /const gateRowMotion = useHoverMotionGate\(sectionRef\)/u)
+  assert.match(SECTION, /onMotion=\{gateRowMotion\}/u)
   assert.match(SECTION, /<section\n\s+ref=\{sectionRef\}/u, 'scan 的根就是该节段')
   assert.match(ROWS, /import \{ HOVER_GATE_ATTR \} from '\.\/hover-motion-gate\.ts'/u)
   assert.match(ROWS, /if \(event\.currentTarget\.hasAttribute\(HOVER_GATE_ATTR\)\) return/u)

@@ -6,11 +6,9 @@
  * topmost visible row + offset + raw scrollTop are captured, then applied to the
  * incoming shell.
  *
- * Restore is two-phase with a generation counter (a newer call supersedes an
- * in-flight chain): PARK copies the raw scrollTop before any visibility gate (the
- * transition snapshot / skeleton→content reveal then captures the parked
- * position); REFINE, gated on checkVisibility, puts the anchored row at the same
- * screen offset once rects are trustworthy. GHOST rows are never anchors.
+ * Restore copies scrollTop when the target mounts, then refines once when the
+ * anchor can be measured. Input and newer selections cancel that refinement.
+ * Ghost rows are never anchors.
  *
  * Dependency-free, DOM-only, no React import.
  */
@@ -82,6 +80,19 @@ export function captureSidebarScrollAnchor(instanceId: string): SidebarScrollAnc
   // top is the container's top edge (adding scrollTop would pick a row ~scrollTop
   // px BELOW the true topmost one and make restore land at ~2·scrollTop).
   const visibleTop = containerRect.top
+  // Browsing deep in a long list usually leaves a row across the top edge.
+  // Hit-test that row directly before reading the geometry of earlier rows.
+  if (typeof document.elementFromPoint === 'function') {
+    const x = containerRect.left + containerRect.width * 0.7
+    const y = Math.max(0, visibleTop) + 1
+    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>(ROW_SELECTOR)
+    if (row != null && container.contains(row) && row.dataset.chamberGhost === undefined) {
+      const rect = row.getBoundingClientRect()
+      if (rect.top <= visibleTop && rect.bottom > visibleTop) {
+        return { id: row.dataset.chamberRow ?? null, offset: rect.top - visibleTop, scrollTop }
+      }
+    }
+  }
   // First row (document order) whose bottom reaches the visible top.
   for (const row of container.querySelectorAll<HTMLElement>(ROW_SELECTOR)) {
     // Skip GHOST rows (data-chamber-ghost — the departed blank "New Session" slot
@@ -98,84 +109,104 @@ export function captureSidebarScrollAnchor(instanceId: string): SidebarScrollAnc
   return { id: null, offset: 0, scrollTop }
 }
 
-/**
- * Monotonic generation counter: rapid A→B→A→B switches can otherwise run several
- * bounded retry chains against one container. Every attempt of a superseded chain
- * stops immediately; there is no unmount hook, so this is the cheap mechanism.
- */
-let restoreGeneration = 0
+/** Only the latest cross-source selection may still refine its scroll anchor. */
+let cancelRestore: (() => void) | undefined
 
 /**
  * Restore the captured anchor on the INCOMING shell's sidebar container.
  * PARK copies the raw `anchor.scrollTop` before any visibility gate (no rects
  * needed — safe while hidden, and the reveal cannot flicker); REFINE, gated on
  * checkVisibility, puts the anchored row at the same screen offset once rects
- * are trustworthy, or falls back to the raw scrollTop at the deadline. Retry
- * cadence is phase-split (rAF only while the container is missing, then timer);
- * bounded by `timeoutMs`, one-shot, superseded by a newer call.
+ * are trustworthy. A missing row keeps the parked position during the bounded
+ * lookup. After user input, the scroll position belongs to the user.
  */
-export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAnchor, timeoutMs = 8000): void {
-  const generation = ++restoreGeneration
-  const deadline = Date.now() + timeoutMs
-  // Frame-tight retry only while the container is missing: the first park after
-  // mounting must land within a frame. The timer fallback covers hidden documents
-  // (rAF stops) and old environments.
-  const chainStartedAt = Date.now()
-  const rafRetry = (): void => {
-    const frameTight = Date.now() - chainStartedAt < FRAME_TIGHT_BUDGET_MS
-    if (frameTight && typeof requestAnimationFrame === 'function' && document.visibilityState !== 'hidden') {
-      requestAnimationFrame(attempt)
-    } else {
-      window.setTimeout(attempt, RETRY_MS)
-    }
+export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAnchor | null, timeoutMs = 8000): void {
+  cancelRestore?.()
+  if (anchor === null) return
+  const startedAt = Date.now()
+  let cancelRetry: (() => void) | undefined
+  let input: AbortController | undefined
+  let parkedContainer: HTMLElement | null = null
+  let parkedTop = 0
+  let wasVisible = false
+
+  const finish = (): void => {
+    cancelRetry?.()
+    input?.abort()
+    if (cancelRestore === finish) cancelRestore = undefined
   }
-  // Timer cadence once the container exists: re-parks self-correct as content
-  // grows, and the rect-based REFINE must measure SETTLED content — rects read
-  // before the projection re-publish re-renders would stick one row off.
-  const timerRetry = (): void => {
-    window.setTimeout(attempt, RETRY_MS)
+  const retry = (containerMissing: boolean): void => {
+    const elapsed = Date.now() - startedAt
+    if (elapsed >= timeoutMs) {
+      finish()
+      return
+    }
+    if (containerMissing && elapsed < FRAME_TIGHT_BUDGET_MS
+      && typeof requestAnimationFrame === 'function' && document.visibilityState !== 'hidden') {
+      const frame = requestAnimationFrame(attempt)
+      cancelRetry = () => cancelAnimationFrame(frame)
+      return
+    }
+    const timer = window.setTimeout(attempt, RETRY_MS)
+    cancelRetry = () => window.clearTimeout(timer)
   }
   const attempt = (): void => {
-    // A newer restoreSidebarScroll superseded this chain — stop entirely.
-    if (generation !== restoreGeneration) return
-    const expired = Date.now() > deadline
+    if (cancelRestore !== finish) return
+    cancelRetry = undefined
     const container = findScrollContainer(instanceId)
     if (container === null) {
-      if (!expired) rafRetry()
+      retry(true)
       return
     }
-    const maxScroll = (): number => container.scrollHeight - container.clientHeight
-    // PARK: raw scroll, no rects — runs synchronously on the first attempt (inside
-    // the view-transition apply callback for a settled shell), so the incoming
-    // shell's first painted frame is already at the anchored position. The browser
-    // clamps an out-of-range assignment itself, so reading scrollHeight/clientHeight
-    // here would only force a synchronous layout of the incoming shell on each 80 ms
-    // retry (up to 8 s) while its height is still settling.
-    container.scrollTop = anchor.scrollTop
-    if (anchor.id === null && anchor.scrollTop === 0) return
-    // REFINE: rect-based, only trustworthy once the shell is actually rendered.
-    if (typeof container.checkVisibility === 'function' && container.checkVisibility() === false) {
-      if (!expired) timerRetry()
+    if (anchor.scrollTop === 0 && anchor.id === null) {
+      if (container.scrollTop !== 0) container.scrollTop = 0
+      finish()
       return
     }
-    let target = anchor.scrollTop
-    if (anchor.id !== null) {
-      const row = findRow(container, anchor.id)
-      if (row !== null) {
-        const containerRect = container.getBoundingClientRect()
-        const rowRect = row.getBoundingClientRect()
-        // rowRect.top reflects the incoming container's own stale scrollTop, so
-        // subtract the anchor offset and add back the container's scrollTop —
-        // algebraically scrolling to the outgoing's scrollTop, positioned by the row.
-        target = rowRect.top - containerRect.top + container.scrollTop - anchor.offset
-      } else if (!expired) {
-        // Container mounted but the row is not rendered yet: the park above holds
-        // the position; only copy the raw scrollTop refinement at the deadline.
-        timerRetry()
-        return
+    const containerChanged = container !== parkedContainer
+    if (containerChanged) {
+      input?.abort()
+      input = new AbortController()
+      parkedContainer = container
+      wasVisible = false
+      if (container.scrollTop !== anchor.scrollTop) container.scrollTop = anchor.scrollTop
+      parkedTop = container.scrollTop
+      const options = { passive: true, signal: input.signal }
+      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+        container.addEventListener(event, finish, options)
       }
+      // Momentum and scrollbar changes can arrive without a new pointer event.
+      container.addEventListener('scroll', () => {
+        if (wasVisible && Math.abs(container.scrollTop - parkedTop) > 1) finish()
+      }, options)
     }
-    container.scrollTop = Math.max(0, Math.min(target, maxScroll()))
+    if (container.checkVisibility?.({ visibilityProperty: true }) === false) {
+      retry(false)
+      return
+    }
+    // Hidden layout can clamp the first park. Give the visible layout one chance
+    // to accept it. Never re-park while waiting for an absent anchor row.
+    if (!containerChanged && !wasVisible && Math.abs(parkedTop - anchor.scrollTop) > 1) {
+      container.scrollTop = anchor.scrollTop
+      parkedTop = container.scrollTop
+    }
+    wasVisible = true
+    if (anchor.id === null) {
+      finish()
+      return
+    }
+    const row = findRow(container, anchor.id)
+    if (row === null || row.dataset.chamberGhost !== undefined) {
+      retry(false)
+      return
+    }
+    const current = container.scrollTop
+    const target = row.getBoundingClientRect().top - container.getBoundingClientRect().top + current - anchor.offset
+    if (Math.abs(target - current) > 1) {
+      container.scrollTop = Math.max(0, Math.min(target, container.scrollHeight - container.clientHeight))
+    }
+    finish()
   }
+  cancelRestore = finish
   attempt()
 }

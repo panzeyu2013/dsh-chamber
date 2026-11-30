@@ -8,6 +8,7 @@
 import {
   deriveArchivedSessions,
   deriveServerWorkspaces,
+  hasLiveBlankGhost,
   linkHealthOf,
   linkReady,
   managedRuntimeDown,
@@ -46,8 +47,16 @@ import { toServerBootGap } from '../boot-gap.ts'
 import type { SshInstanceSpec, SshStatusProjection, TransportKind } from '../global.d.ts'
 import { instanceConnected, isServiceableLocalStatus, sourceIdForInstance } from '../transport-source.ts'
 
+interface WorkspaceProjection {
+  readonly key: readonly unknown[]
+  readonly at: number
+  readonly workspaces: ChamberServerAggregate['workspaces']
+  readonly archivedSessions: NonNullable<ChamberServerAggregate['archivedSessions']>
+}
+
 /**
- * 按来源投影缓存（性能 A1）：键 = 影响该来源条目的全部输入（对象按身份、标量按值）。
+ * 按来源投影缓存（性能 A1）：`key` 覆盖该来源 server 条目的全部输入（对象按身份、标量按值）；
+ * `workspaceProjection` 另带一条只覆盖工作区行集与归档元数据的键，让运行时/连接提示的变化复用它。
  * 各 store 都是 identity-preserving（同内容不换对象），因此身份相等即内容相等；原地突变由不可变性契约禁止。
  * TTL 只兜住按 now 判定的时间分支（ghost/成员宽限）：超时重算一次，语义不比现状更陈旧。
  */
@@ -55,6 +64,8 @@ export interface ServerProjectionCacheEntry {
   readonly key: readonly unknown[]
   readonly at: number
   readonly server: ChamberServerAggregate
+  /** Workspace rows + archive metadata, reusable while their own inputs are unchanged. */
+  readonly workspaceProjection?: WorkspaceProjection
   /**
    * 这次派生出的 server 行里最后一个**真实** workspace 的 id（跳过合成的"未分组"桶与
    * cwd 派生组）——删除意图账本的"上一次投影的尾部"证据（见 workspace-removal.ts）：尾部那段
@@ -74,6 +85,10 @@ export const SERVER_PROJECTION_CACHE_TTL_MS = 1_000
 
 export function createServerProjectionCache(ttlMs: number = SERVER_PROJECTION_CACHE_TTL_MS): ServerProjectionCache {
   return { entries: new Map(), ttlMs }
+}
+
+function sameProjectionInputs(previous: readonly unknown[], next: readonly unknown[]): boolean {
+  return previous.length === next.length && previous.every((value, index) => value === next[index])
 }
 
 /**
@@ -250,7 +265,6 @@ export function deriveServers(
     const remoteLink = matchedProjection
     const linkUp = kind === 'local' ? isServiceableLocalStatus(health?.dsh?.status) : linkReady(remoteLink)
     const linkState = remoteLink?.phase === 'ready' ? linkHealthOf(remoteLink) : null
-    let workspaces: ChamberServerAggregate['workspaces'] = []
     const aggregate = aggregates[id]
     // 该来源的归档筛选三态（缺省 default = 现状）。**降级出处门**：归档集未知
     // （archiveSetKnown !== true，unary 兜底 / 未挂载）时按 default 渲染、存储值保留
@@ -284,27 +298,33 @@ export function deriveServers(
         })),
       })),
     )
-    // 命中即复用上次条目（引用稳定：下游 memo 与签名片段缓存都靠它）。键覆盖本条目的全部输入。
+    // Selection affects workspace membership only for the source's provisional
+    // blank. An open intent suppresses that blank until its actual target lands.
+    const current = projectableCurrent(activeViewId, id, runtimeFacts[id]?.current, openIntents[id])
+    const currentIsBlank = current !== undefined && aggregate?.state === 'ok'
+      && (aggregate.sessions.find(session => session.sessionId === current)?.blank
+        ?? sessionEcho[id]?.some(session => session.sessionId === current && session.blank))
+    const blankCurrent = currentIsBlank ? current : undefined
+    const ghostLive = hasLiveBlankGhost(id, now)
+    const workspaceKey: readonly unknown[] = [
+      sourceFingerprint, aggregate ?? null, repoLayoutSignature, archivedFilter, blankCurrent, ghostLive,
+      workspaceEcho[id], sessionEcho[id], sessionArchive[id], workspacePlacements?.[id], workspaceRemovals?.[id],
+    ]
+    // Runtime reports and connection chrome can change without rebuilding workspaces.
     const cacheKey: readonly unknown[] = [
-      kind, transport, id, label, sourceFingerprint, rawId ?? null, statusKind ?? null,
-      repoLayoutSignature,
+      kind, transport, id, label, rawId ?? null, statusKind ?? null,
       transportPhase, managedDown, managedTransient, connected, linkUp, linkState,
-      aggregate ?? null,
-      archivedFilter,
       runtimeFacts[id] ?? null, correctionArms[id] ?? null, sessionFacts[id] ?? null,
       hostFacts[id] ?? null, pluginDiagnostics[id] ?? null, shellStates[id] ?? null,
-      managedRuntime[id] ?? null, openIntents[id] ?? null,
-      workspaceEcho[id] ?? null, sessionEcho[id] ?? null, sessionArchive[id] ?? null,
-      workspacePlacements?.[id] ?? null,
-      workspaceRemovals?.[id] ?? null,
-      activeViewId, locale,
+      managedRuntime[id] ?? null, locale, ...workspaceKey,
     ]
     // 上一条目：既做缓存命中判定，也做删除意图的**下沉证据**（上一条目记录的"上一次投影
     // 的真实尾部"；尾部的连续 pending 段向前走到它为止，只摘它之后沉下来的那部分——
     // 见 workspace-removal.ts 与 ServerProjectionCacheEntry.tailWorkspaceId）。
     const cachedEntry = cache?.entries.get(id)
-    if (cachedEntry !== undefined && cache !== undefined && now - cachedEntry.at <= cache.ttlMs && cachedEntry.key.length === cacheKey.length
-      && cachedEntry.key.every((value, index) => value === cacheKey[index])) {
+    if (!ghostLive && cachedEntry !== undefined && cache !== undefined
+      && now - (cachedEntry.workspaceProjection?.at ?? cachedEntry.at) <= cache.ttlMs
+      && sameProjectionInputs(cachedEntry.key, cacheKey)) {
       servers.push(cachedEntry.server)
       return
     }
@@ -312,77 +332,41 @@ export function deriveServers(
     // 命中缓存，证据可能沿用上一代的尾部——后果只有"漏摘一次 / 提前摘一个 doomed 行"，且意图随来源
     // 退役一并清空（forgetPendingRemovals），pending 集合为空时该证据根本用不到。
     const previousTailWorkspaceId = cachedEntry?.tailWorkspaceId
-    let archivedSessions: ChamberServerAggregate['archivedSessions']
-    let archiveSetKnown: ChamberServerAggregate['archiveSetKnown']
+    let workspaceProjection: WorkspaceProjection | undefined
     if (connected && aggregate !== undefined && aggregate.state === 'ok') {
-      // 当前会话事实只给活动来源：blank（新建未首发的）会话行只在正在查看的
-      // 来源投影（design 06 全局单选纪律）——否则每个已挂载来源都会冒出它的
-      // 空"新建会话"行。其他来源 blank 行照旧不进入导航列表。
-      // chamber (design 05 §2.2 修订)：该来源还有在途 open、且官方运行时
-      // 当前选中的**不是**用户要打开的那个会话时，不投影 current——冷 boot 期间官方
-      // 初始导航策略会先给自己选中一个 blank 会话，此刻投影它就会渲染出一行高亮的
-      // "新会话"，下一次分发（最多 400ms 后）又消失，正是该问题的可见形态。
-      // 幂等重开（current 已经就是要打开的那个会话）不受影响：投影本就正确，
-      // 为一次分发把高亮摘掉再装回去是纯闪烁、零信息。
-      const current = projectableCurrent(
-        activeViewId,
-        id,
-        runtimeFacts[id]?.current,
-        openIntents[id],
-      )
-      // Positional contract of deriveServerWorkspaces (derive.ts): (snapshot,
-      // serverId, ungroupedTitle, currentSessionId?, now?, archivedFilter?,
-      // layouts?, layoutVersion?). `current` must ride
-      // the currentSessionId slot so the
-      // blank-row currentness branch (and the sidebar ghost-key arming on the
-      // REAL source id) actually fires; the ungrouped bucket title is
-      // display-only (''), overridden by the sidebar's own t('list.ungrouped').
-      // chamber (design 05 §2.2 revision): the workspace-creation echo
-      // rides the SAME projection pass — one choke point for every workspace
-      // row (derived or echoed), so the echo needs no second copy inside the
-      // aggregate. `withWorkspaceEcho` and `withWorkspacePlacements` are
-      // identity-preserving for an absent or empty ledger, so they add nothing to
-      // the derive output.
-      workspaces = deriveServerWorkspaces(
-        // 顺序是契约：①归档墓碑先把本页刚归档的 id 并进归档集（可见性规则只认这个
-        // 字段，回声行也一并被它过滤）；②工作区回声补齐可能刚建的工作区行；③位置意图
-        // 只搬动**权威行**（不造行），把宿主 create 短暂渲染在列表头部的行按回锚点后；
-        // ④会话回声再按 workspaceId/路径把新建的会话挂进那一行；⑤删除意图在**最外层**：
-        // 它必须在回声/位置/会话三步都跑完之后再摘行——那是唯一"谁都别想把它再放回来"
-        // 的位置（回声行同 id 时也在内）。它只在观察到下沉的那一帧摘掉沉到尾部的 pending 段
-        // （向前保留到上一次投影的真实尾部），权威 remove 帧随后带走它们。五步都只做纯投影。
-        withoutPendingWorkspaceRemovals(
-          withSessionEcho(
-            withWorkspacePlacements(
-              withWorkspaceEcho(withPendingArchives(aggregate, sessionArchive[id]), workspaceEcho[id]),
-              workspacePlacements?.[id],
+      const removalsPending = workspaceRemovals?.[id] !== undefined
+      const key = removalsPending ? [...workspaceKey, previousTailWorkspaceId] : workspaceKey
+      const prior = cachedEntry?.workspaceProjection
+      if (!ghostLive && prior !== undefined && cache !== undefined
+        && now - prior.at <= cache.ttlMs && sameProjectionInputs(prior.key, key)) {
+        workspaceProjection = prior
+      } else {
+        const workspaces = deriveServerWorkspaces(
+          // Order matters: archive tombstones also hide echoed sessions. Workspace
+          // echoes and placement must exist before session echoes can join them.
+          // Apply removals after all additions, after witnessing the tail sink.
+          withoutPendingWorkspaceRemovals(
+            withSessionEcho(
+              withWorkspacePlacements(
+                withWorkspaceEcho(withPendingArchives(aggregate, sessionArchive[id]), workspaceEcho[id]),
+                workspacePlacements?.[id],
+              ),
+              sessionEcho[id],
             ),
-            sessionEcho[id],
+            workspaceRemovals?.[id],
+            previousTailWorkspaceId,
           ),
-          workspaceRemovals?.[id],
-          previousTailWorkspaceId,
-        ),
-        id,
-        '',
-        current,
-        undefined,
-        archivedFilter,
-        repoLayouts,
-        gitFlagsVersion,
-      )
-      // 诊断仪表（design 05 §3）：一次投影真正派生出的侧栏会话行数（未变化来源命中投影缓存、不计数）。
-      let derivedRowCount = 0
-      for (const workspace of workspaces) derivedRowCount += workspace.sessions.length
-      recordSidebarRowDerivations(derivedRowCount)
-      // Archive-manager metadata (design 24 revision): archived rows
-      // of this source's snapshot ride the same aggregate; the manager UI
-      // never issues its own session read. archiveSetKnown is the provenance
-      // tri-state: the mounted baseline reports an authoritative set (even
-      // when empty); the unary-fallback view reports NOT known — consumers
-      // must never read its set as "no archived sessions" (it may be empty OR
-      // the remembered authoritative set).
-      archivedSessions = deriveArchivedSessions(aggregate)
-      archiveSetKnown = aggregate.archiveSetKnown === true
+          id,
+          '',
+          blankCurrent,
+          now,
+          archivedFilter,
+          repoLayouts,
+          gitFlagsVersion,
+        )
+        recordSidebarRowDerivations(workspaces.reduce((count, workspace) => count + workspace.sessions.length, 0))
+        workspaceProjection = { key, at: now, workspaces, archivedSessions: deriveArchivedSessions(aggregate) }
+      }
     }
     const entry: ChamberServerAggregate = {
       id,
@@ -396,13 +380,15 @@ export function deriveServers(
       linkUp,
       linkState,
       ...(managedDown ? { managedRuntimeDown: true } : {}),
-      workspaces,
+      workspaces: workspaceProjection?.workspaces ?? [],
       // 置顶集（最新在前）与出处门：pin 渲染分区读它；快照缺席/降级时两个字段都缺席
       // （未挂载来源的 unary 兜底带着空集 + pinSetKnown:false，分区门照旧不宣称）。
       ...(aggregate?.pinnedSessionIds === undefined
         ? {}
         : { pinnedSessionIds: aggregate.pinnedSessionIds.map(String), pinSetKnown: aggregate.pinSetKnown === true }),
-      ...(archivedSessions === undefined ? {} : { archivedSessions, archiveSetKnown }),
+      ...(workspaceProjection === undefined ? {} : {
+        archivedSessions: workspaceProjection.archivedSessions, archiveSetKnown: aggregate?.archiveSetKnown === true,
+      }),
       aggregateReady: aggregate !== undefined && aggregate.state === 'ok',
       updatedAt: now,
     }
@@ -470,6 +456,7 @@ export function deriveServers(
       key: cacheKey,
       at: now,
       server: entry,
+      ...(workspaceProjection === undefined || ghostLive ? {} : { workspaceProjection }),
       ...(projectedTailWorkspaceId === undefined ? {} : { tailWorkspaceId: projectedTailWorkspaceId }),
     })
     servers.push(entry)

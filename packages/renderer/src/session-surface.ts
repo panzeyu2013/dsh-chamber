@@ -9,12 +9,16 @@
  * `data-phase` 在同一容器里有多个发射点（composer 也发），读取**不靠"第一个** `[data-phase]`，
  * 而是从恒在的 {@link SESSION_SCROLL_ANCHOR} 反查最近的 `[data-phase]` 祖先；取不到按 `absent`。
  *
+ * 正文就绪是另一条 **body 级**契约（{@link isSessionPresentationReady}）：`[data-conversation-content]`
+ * 自带 `data-conversation-session` 与 `data-content-phase`，正文行是 `[data-chat-flow-key]`。它与
+ * `data-phase` 是两个上游发射点，升级 pin 时两处都要核。
+ *
  * 释放规则：兜底窗必须从"已 settle 且揭示门首次持有"起算，**绝不能**锚在 shell settle 时刻——
  * 温壳上 settle 早已是几分钟前，会让持有窗第一帧就过期。`active` ⇒ 立即释放；`absent`/`unknown`
  * ⇒ 共享表 2s 兜底；`hero`/`settling` ⇒ 保持，只留 70s 外层保险；未 settle 或时钟未建立 ⇒
  * 永不释放（新持有时第一帧相位可能是上一代残留）。释放是**电平**而非闩锁：相位回到
  * `hero`/`settling` 遮罩仍会回来，否则一次瞬时 `active` 会让空白"新会话"在整个 open 窗内裸露。
- * 叶子（零运行时 import）；DOM 访问只在 {@link readSessionSurfacePhase} 的入参接口上（接线在 InstanceView）。
+ * 叶子（零运行时 import）；DOM 访问只在两个入参接口上（{@link readSessionSurfacePhase} / {@link isSessionPresentationReady}）。
  */
 
 /** 会话根相位取值域。`unknown` 独立于 `hero`：读不懂的取值与 `absent` 同走 2s 兜底，
@@ -61,4 +65,20 @@ export function readSessionSurfacePhase(root: SessionSurfaceRoot): SessionSurfac
   const raw = node.getAttribute(SESSION_PHASE_ATTRIBUTE)
   if (raw === 'active' || raw === 'settling' || raw === 'hero') return raw
   return 'unknown'
+}
+
+interface SessionPresentationRoot {
+  querySelector(selector: string): {
+    getAttribute(name: string): string | null
+    querySelector(selector: string): object | null
+  } | null
+}
+
+/** A warm cross-source reveal needs the requested main body, not merely a settled shell:
+ * the body names the requested session, is in the active phase, and has a rendered flow row. */
+export function isSessionPresentationReady(root: SessionPresentationRoot, sessionId: string): boolean {
+  const body = root.querySelector('[data-conversation-content]')
+  return body !== null && body.getAttribute('data-conversation-session') === sessionId
+    && body.getAttribute('data-content-phase') === 'active'
+    && body.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)') !== null
 }

@@ -103,9 +103,13 @@ test('the renderer projection wires the per-source filter as a projection input 
     'the stored filter only applies while the archive set is known (stored value kept in prefs)')
   assert.ok(SECTION.includes('const archivedFilter = server.archiveSetKnown === true'),
     'the section applies the same fallback gate (search / empty state / notice link)')
-  assert.ok(SERVERS.includes('      aggregate ?? null,\n      archivedFilter,'),
-    'the filter is a per-source cache key component (a filter change must invalidate the entry)')
-  assert.ok(SERVERS.includes("        current,\n        undefined,\n        archivedFilter,"),
+  const workspaceKey = /const workspaceKey:[^=]+ = \[([\s\S]*?)\n    \]/u.exec(SERVERS)?.[1]
+  assert.match(workspaceKey ?? '', /\barchivedFilter\b/u,
+    'a filter change must invalidate the cached workspace rows')
+  const cacheKey = /const cacheKey:[^=]+ = \[([\s\S]*?)\n    \]/u.exec(SERVERS)?.[1]
+  assert.match(cacheKey ?? '', /\.\.\.workspaceKey/u,
+    'the full source projection also depends on the workspace inputs')
+  assert.match(SERVERS, /blankCurrent,\s*now,\s*archivedFilter,\s*repoLayouts,/u,
     'the filter reaches deriveServerWorkspaces in the archivedFilter slot')
 
   // The view-prefs subscription and the deriveServers call moved into the projection
@@ -118,7 +122,7 @@ test('the renderer projection wires the per-source filter as a projection input 
     'the map rides the deriveServers call (and the removal ledger + the Git layout version are appended after it — parameter order is a wiring contract)')
   assert.ok(APP.includes('projectionCaches, archivedFilters, gitFlagsVersion]'),
     'the map is a memo dependency (the Git layout version joins it, PR2)')
-  assert.ok(SERVERS.includes('      repoLayoutSignature,'),
+  assert.match(workspaceKey ?? '', /\brepoLayoutSignature\b/u,
     'the per-source layout signature invalidates exactly the sources whose Git layouts changed')
 
   const DERIVE = read('../../../../packages/dsh-chamber-client-core/src/derive.ts')

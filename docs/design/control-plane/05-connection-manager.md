@@ -72,11 +72,11 @@ Swift 窗口（WKWebView，单 frame，载控制面 origin）→ dsh 官方前�
 3. **boot 期早开臂**：目标 ctx 内的侧栏插件读**活**意图，在 sessions 列表可寻址的瞬间调用官方视图所有者的 `uiWorkspace.openSession(intent)`（`packages/dsh-chamber-client-ui-sidebar/src/client/early-open.ts`：预算 8s、50ms 节奏、按 id 探针（不物化 id 集合）、一次成功即退位、绝不自行上报终态——终态报告归 App 分发）。presentation 归 ui-workspace：`openSession` 用 `retain(target,{source:'mainView'})` 持有目标并释放被替换的 reference，同时把 `mainReference` 立起来——官方 `UiWorkspaceService.watchNavigation()` 的初始导航策略只要看到 `mainReference !== undefined` 就跳过自己的 restore/新建（该策略需 workspace + session **两条**基线 ready 才会"复用或新建（宿主侧 `session.create`！）blank 会话并打开"），因此本臂胜出时宿主上**不再留 blank**，不再只是抢在两条基线之前的竞速。**诚实边界**：策略若已先进入 `restoreSelection` 的异步 `connectWorkspace`（宿主侧 `session.create` 已在飞），本臂无法取消它，blank 仍可能出现；此时挡住可见性的是上面两道闸门而非本臂。
 4. **被取代的请求不得再开**（`packages/renderer/src/shell.ts` 的 `lastRequestedSession`）。同一来源的 open 以最近一次请求为准。同一会话连续打开时共享在途分发，A→B→A 时两次 A 仍是不同请求。冷启动 flush、运行时轮询和最终打开均检查请求身份，被覆盖的请求静默结算，行内错误由当前请求负责。记录随来源退役清除。
 
-Swift 的跨源暖会话点击先给侧栏行一次绘制机会。目标壳已启动、正呈现所点会话且没有待处理的打开意图时，选中及揭示由同一个视图快照发布，已读边沿在分发后推进。其他跨源目标继续走打开意图和揭示门。滚动锚点从实际屏上的来源捕获。侧栏已在顶部时直接沿用顶部位置，滚动后仍按可见行精调。
+Swift 的跨源暖会话点击先给侧栏行一次绘制机会。目标壳已启动且主会话面已呈现所点会话时，选中和揭示可由同一个快照发布。若暖壳还没有该会话的正文，保留屏上的视图，直到目标会话进入 active 且正文行到达。沿用一次切换最多 1 秒的持有窗，目标世代或会话意图被取代时撤销旧揭示。内存允许时仅为待揭示的目标壳保留布局，目标正文提交后在同一轮调度揭示。壳启动完成或先收到 runtime current 都可能领先于正文。以这两个信号单独揭示会让右侧先出现无正文的一帧。 [主栏揭示](../../../packages/renderer/src/app-hooks/use-view-reveal.ts)
 
 Swift 最多短留上一个屏上壳的布局 3 秒，以降低快速折返的布局重建。仅在窗口可见、当前会话空闲且内存采样允许时启用。窗口隐藏或遮挡、会话开始运行以及内存压力均结束这次保留。隐藏壳继续使用隐藏容器原有的绘制及交互限制。
 
-**Rejected alternatives（Swift 暖壳切换与布局短留）**：① 对所有跨源切换都先 arm 打开意图再揭示（暖壳上多两次全 fleet 派生与 App render，无收益）；② 不用 `afterNextPaint` 直接同步揭示（侧栏行的点击反馈被同一提交吞掉）；③ 用 View Transition 承载 Swift 切换（WKWebView 整文档快照 + 强制 React 提交成本高于原生一帧替换）；④ 常留全部隐藏壳布局（内存与耗电不可控；3s 有界保留 + 结束后恢复隐藏容器限制是折中）；⑤ 切换时重建外壳替代布局保留（快速折返重新 layout，正是要消除的成本）。
+**Rejected alternatives（Swift 暖壳切换与布局短留）**：① 对所有跨源切换都先 arm 打开意图再揭示（暖壳上多两次全 fleet 派生与 App render，无收益）；② 不用 `afterNextPaint` 直接同步揭示（侧栏行的点击反馈被同一提交吞掉）；③ 用 View Transition 承载 Swift 切换（WKWebView 整文档快照 + 强制 React 提交成本高于原生一帧替换）；④ 常留全部隐藏壳布局（内存与耗电不可控；3s 有界保留 + 结束后恢复隐藏容器限制是折中）；⑤ 切换时重建外壳替代布局保留（快速折返重新 layout，正是要消除的成本）；⑥ 只按壳 booted 或 runtime current 揭示——两者都可能领先正文，单独作为揭示依据会先画一帧无正文的目标视图。
 
 **揭示门的会话面信号（"白屏 / 直接显示载入中"交替的可见形态）**：上面第 2 条的持有判据完全建立在 App 侧两个**异步镜像事实**上——`runtimeFacts[viewId].current`（推送）与聚合里的 session `blank` 行（未知按 blank 处理）——两者迟到或抖动时，遮罩会挂在**已经渲染好的壳**上直到 open 预算烧完（单次 8s、排队 68s 后才失败），同一动作时快时慢。设计把它收敛到**壳自己暴露的 DOM 事实**：官方会话根 `div[data-phase]`（上游锚点，见 `docs/checklists/upgrade/upstream-touchpoints.md` §4）。语义按相位分档：
 
@@ -198,7 +198,7 @@ chamberBridge = {
   registerInstanceRuntimeProducer / registerInstanceSnapshotProducer / retireInstanceProducers
                                                            // 每 ctx 一代生产者：token+sourceFingerprint+代际栅栏；report 命中才发布，retire 同步撤销
   reportPluginDiagnostic/clearPluginDiagnostic/getPluginDiagnostics // 客户端插件图 boot 健康（与设置面可渲染不同事实面）
-  setActiveSource/getActiveSource/onActiveSource           // 文档级状态唯一权威 = 活动视图；同值 no-op、未发布 undefined（消费者 fail open）
+  setActiveSource/getActiveSource/onActiveSource           // 文档级状态唯一权威 = 屏上视图（painted）；同值 no-op、未发布 undefined（消费者 fail open）
 }
 ```
 
@@ -206,9 +206,10 @@ chamberBridge = {
 
 **App 层（renderer main entry）写入职责**：
 - 启动即 auto-start 本地实例（连接行不存在则 `POST /api/connections`）。**远程自动连接不在页面**：sidecar 在 bindPlane + ready 帧后对全部行对账（startup），权威保存的新增行（added）与 OS 唤醒（wake）由同一宿主调度器触发（§7.8）；页面只在显式动作里调 `desktopSsh.connect` / `desktopSsh.disconnect`。
-- 活动视图发布：`useLayoutEffect` 在**绘制前**把 `activeView` 写入`setActiveSource`（延迟到 passive effect 会先画一帧旧主题）。
+- 屏上来源发布。App 在 `useLayoutEffect` 中用 `paintedView` 同步主题、语言与侧栏订阅，切换等待期间保留屏上来源的全局样式。
 - 状态合并发布：控制面 `/health`（页面级通道 `/api/page-channel` 的 `health` 订阅推送，design 26）+ `/api/connections`（30s）+ desktopSsh status 推送（onStatusChanged）+已挂载 ctx 的完整快照上报；仅无完整生产者的 ready 来源 30s unary 兜底 →`chamberBridge.publish`；另在每个 not-ready → ready 连接代边沿执行一次 unary，收敛生产者同内容去重后的聚合空窗。拉取失败的来源带 `aggregateError` 文本发布。每行同时携带当前权威 `sourceFingerprint`；共享发布签名必须纳入该字段，使“同 id、其余投影不变”的 replacement 仍会通知来源所有者。
 - 发布门与投影缓存：旧成本是每次可渲染变更做全量 `deriveServers` 派生加签名闸 x(1+2N) 次整 fleet JSON 序列化（实机 fleet 7x130x3 实测 7.3~7.8 ms、2.9 MB 瞬态串）。App 现在常驻两个缓存：`packages/dsh-chamber-client-core/src/projection-signature-cache.ts#cachedServersProjectionSignature`用 WeakMap 记住“发布的那一个数组”的签名、并按来源对象身份缓存单来源片段；`packages/renderer/src/host/servers.ts#deriveServers` 的按来源投影缓存以“该来源全部输入的身份／解析值”为键（TTL 1s 兜住按 now 判定的宽限分支，来源消失即裁剪），于是订阅壳的再比较退化为 O(1)。发布语义不变：等值仍不发布、壳的再比较仍是防未门控发布者的第二道闸、发布数组不可变契约不变。否决的替代：①把片段缓存塞进 `serversProjectionSignature` 函数体——纯函数从此按对象身份记忆，契约含混，且 `derive.ts` 受 god-file 棘轮约束只许减行；②按内容哈希做键——要省掉的成本正是那次序列化本身；③由 `chamberBridge.publish` 携带签名——改动桥载荷契约与所有订阅方；④删掉壳的再比较闸——它是未门控发布者的唯一防线。
+- **工作区行的缓存边界**。来源条目按独立输入复用。运行时 current、会话状态或连接提示变化时，工作区与归档行按结构输入复用，普通历史会话选中不会改变行集。活动来源的空白会话、ghost 宽限、宿主成员顺序、归档筛选、Git 分组以及成员或回声变更仍参与各自的派生。时间相关的宽限继续受投影缓存 TTL 约束。 [来源投影实现](../../../packages/renderer/src/host/servers.ts)
 - 订阅 `onOpenSession` → 激活对应来源视图 + `openInstanceSession`（§4）；每次尝试 settle 后经 `reportOpenSessionOutcome` 回报所有侧边栏 shell（成功清残留失败文本；失败携带 §4 终态报告文案，行内呈现见 §2.2）。
 - 订阅 `onActivateSource` → 仅切换活动来源视图（不打开会话）。
 - 订阅 `onRefresh` → 每个 live 来源无条件执行一次即时 mutation-pull（与§2.3 同规：mounted 来源 host-store 推送为主、requestRefresh 即时 unary pull 双通道并行，不是 mounted no-op）。

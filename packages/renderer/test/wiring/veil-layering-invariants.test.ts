@@ -183,12 +183,13 @@ test('P3：揭幕信号来自会话面 DOM 事实，窗口锚在本次持有起�
   // 只能按本仓既有惯例（baseline-harvest/session-authority-wiring 同款）读源码钉住——
   // 否则"改回静态 cut 或漏传第三参"会让命名组硬切静默消失。
   const app = read('../../src/App.tsx')
-  assert.ok(app.includes('if (!(remainingMs > 0)) return'), 'the reveal hold timer must refuse a clamped 0')
+  const reveal = read('../../src/app-hooks/use-view-reveal.ts')
+  assert.ok(reveal.includes('if (!(remainingMs > 0)) return'), 'the reveal hold timer must refuse a clamped 0')
   assert.ok(
-    app.includes("el.querySelector('.instance-loading') === null ? 'crossfade' : 'cut'"),
+    reveal.includes("el.querySelector('.instance-loading') === null ? 'crossfade' : 'cut'"),
     'App 的 paint 判据必须按目标视图落地后的遮罩事实（settled 镜像不是判据）',
   )
-  assert.ok(app.includes(", 'view', paint)"), 'W3 揭示节必须把 resolver 交给 view 键过渡')
+  assert.ok(reveal.includes(", 'view', paint)"), 'W3 揭示节必须把 resolver 交给 view 键过渡')
   assert.ok(
     app.includes('openIntentId={openIntents[viewId]}'),
     '持有窗的请求身份必须来自 openIntents（同视图换代＝新一次持有，窗口重新起算）',
@@ -219,27 +220,21 @@ test('P4/W3：可见性由 paintedView 驱动，选择与绘制分离', () => {
     false,
     '不得回到 activeView 驱动可见性——那会让持有窗内目标壳提前露出（未 settle 时是 pending）',
   )
-  // 揭示回调的重验：单槽队列里的揭示意图可能已过期（用户点了 B 又点回 A；来源退役）。
-  // 没有这道守卫，一个过期揭示会把已撤销的目标画回屏上。
-  assert.ok(
-    app.split('if (viewStore.getSnapshot().active !== selected) return').length - 1 >= 2,
-    '揭示的 microtask 与 view 过渡 update 回调都必须重验 store 的 active === selected',
-  )
-  assert.ok(
-    app.includes('if (viewStore.getSnapshot().painted === target) return'),
-    '揭示前必须再确认屏上目标未变（排队期间的改写不得重复起节）',
-  )
-  const revealEffect = /useLayoutEffect\(\(\) => \{[\s\S]*?shouldReveal\(\{[\s\S]*?\}, \[activeView, paintedView, shellStates, mountedViews, revealTick\]\)/.exec(app)
-  assert.ok(revealEffect !== null, '揭示 effect 必须以 [activeView, paintedView, shellStates, mountedViews, revealTick] 为依赖')
-  assert.ok(revealEffect[0].includes('queueMicrotask('), 'flushSync 出场必须经 microtask（commit 相位内不得 flushSync）')
-  assert.ok(
-    revealEffect[0].includes('revealHoldRemainingMs(revealHoldStartedAtRef.current, nowMs)'),
-    '持有窗到期必须用单调钟重臂一次性定时器（墙钟回拨会让它不再重臂）',
-  )
-  assert.ok(
-    app.includes('revealHoldStartedAt(revealHoldStartedAtRef.current, {'),
-    '持有起点必须经纯叶子推进（分叉锚定一次、稳态清空）',
-  )
+  const reveal = read('../../src/app-hooks/use-view-reveal.ts')
+  assert.match(app, /useViewReveal\(viewStore, view, shellStates, mountedViews, liveServerIdsRef\)/u,
+    'the App passes the complete selection snapshot to the reveal hook')
+  assert.match(reveal, /const ownsReveal = .*viewStore\.getSnapshot\(\) === view/u,
+    'a replaced session on the same source invalidates the older reveal')
+  assert.ok(reveal.split('if (!ownsReveal()) return').length - 1 >= 2,
+    'guard across both the microtask and a queued transition')
+  assert.ok(reveal.includes('if (viewStore.getSnapshot().painted === target) return'))
+  assert.ok(reveal.includes('queueMicrotask('), 'the transition cannot flush inside a layout commit')
+  assert.ok(reveal.includes('revealHoldRemainingMs(holdStartedAt.current, nowMs)'),
+    'hold and expiry share a monotonic clock')
+  assert.ok(reveal.includes('revealHoldStartedAt(holdStartedAt.current, {'),
+    'anchor the hold once, including while a user changes targets')
+  assert.match(reveal, /isSessionPresentationReady\(surface, revealSession\)/u,
+    'a settled shell must still wait for its requested main conversation')
 })
 
 test('P4/W3：回收 / 侧栏高亮 / 退役都跟随 paintedView', () => {

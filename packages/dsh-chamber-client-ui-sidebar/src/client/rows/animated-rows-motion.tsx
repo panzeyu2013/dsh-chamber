@@ -26,6 +26,8 @@ type AnimatedRowsPortSnapshot = ReturnType<AnimatedRows['getSnapshotBeforeUpdate
  * 动，其余提交即时落位。
  */
 export class AnimatedRowsMotion extends AnimatedRows {
+  declare readonly props: AnimatedRowsPortProps & { onMotion?: () => void }
+
   /** 上一轮真正启动 FLIP 的时刻（performance.now()；-Infinity = 尚未启动过）。 */
   private motionStartedAt = Number.NEGATIVE_INFINITY
 
@@ -36,5 +38,12 @@ export class AnimatedRowsMotion extends AnimatedRows {
     const snapshot = super.getSnapshotBeforeUpdate(previous)
     if (snapshot !== null) this.motionStartedAt = now
     return snapshot
+  }
+
+  override componentDidUpdate(previous: AnimatedRowsPortProps, state: unknown, snapshot: AnimatedRowsPortSnapshot): void {
+    super.componentDidUpdate(previous, state, snapshot)
+    // The port creates its animations here. Hover still describes the previous
+    // pointer position until the browser updates it for the moved rows.
+    if (snapshot !== null) this.props.onMotion?.()
   }
 }

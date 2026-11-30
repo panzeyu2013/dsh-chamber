@@ -1,0 +1,114 @@
+/**
+ * Reveal-gate wiring (the rules live in reveal-gate.ts): while the hold window is
+ * open, observe the target conversation body and reveal as soon as the requested
+ * session's active body has a rendered row; a replaced selection or session intent
+ * invalidates the queued reveal. Swift paints directly, other carriers use the
+ * 'view' transition.
+ */
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import type { ViewSnapshot, ViewStore } from '../host/view-store.ts'
+import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
+import { monotonicNow } from '../monotonic-now.ts'
+import { PERF_MARKS, perfMark } from '../perf-marks.ts'
+import { revealHoldRemainingMs, revealHoldStartedAt, shouldReveal } from '../reveal-gate.ts'
+import { isSessionPresentationReady } from '../session-surface.ts'
+import { isSettledShellState, type ShellState } from '../shell.ts'
+import { runViewTransition, type PaintIntent } from '../view-transition.ts'
+
+export function findInstanceView(instanceId: string): HTMLElement | null {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return document.querySelector<HTMLElement>(`.instance-view[data-instance="${CSS.escape(instanceId)}"]`)
+  }
+  for (const view of document.querySelectorAll<HTMLElement>('.instance-view')) {
+    if (view.dataset.instance === instanceId) return view
+  }
+  return null
+}
+
+export function useViewReveal(
+  viewStore: ViewStore,
+  view: ViewSnapshot,
+  shellStates: Readonly<Record<string, ShellState | undefined>>,
+  mountedViews: readonly string[],
+  liveServerIdsRef: RefObject<ReadonlySet<string>>,
+): void {
+  const holdStartedAt = useRef<number | null>(null)
+  const [revealTick, setRevealTick] = useState(0)
+  useLayoutEffect(() => {
+    const { active: selected, painted, revealSession } = view
+    const nowMs = monotonicNow()
+    holdStartedAt.current = revealHoldStartedAt(holdStartedAt.current, { inFlight: selected !== painted, nowMs })
+    const targetState = shellStates[selected]
+    const targetSettled = isSettledShellState(targetState)
+    const targetMountable = selected === LOCAL_INSTANCE_ID
+      || (mountedViews.includes(selected) && liveServerIdsRef.current.has(selected))
+    const surface = revealSession !== undefined && targetSettled ? findInstanceView(selected) : null
+    const targetSessionPending = revealSession !== undefined
+      && (surface === null || !isSessionPresentationReady(surface, revealSession))
+    const verdict = shouldReveal({
+      selectedViewId: selected,
+      paintedViewId: painted,
+      targetMountable,
+      targetSettled,
+      targetFailed: (targetState?.error ?? null) !== null,
+      targetSessionPending,
+      holdStartedAtMs: holdStartedAt.current,
+      nowMs,
+    })
+    const ownsReveal = (): boolean => viewStore.getSnapshot() === view
+    const enqueueReveal = (): void => {
+      // The transition fallback can call flushSync. Leave the layout commit
+      // before dispatching and recheck ownership again inside the transition.
+      queueMicrotask(() => {
+        if (!ownsReveal()) return
+        const mountable = selected === LOCAL_INSTANCE_ID
+          || (mountedViews.includes(selected) && liveServerIdsRef.current.has(selected))
+        const target = mountable ? selected : LOCAL_INSTANCE_ID
+        if (viewStore.getSnapshot().painted === target) return
+        const paint = (): PaintIntent => {
+          try {
+            const el = findInstanceView(target)
+            return el !== null && el.querySelector('.instance-loading') === null ? 'crossfade' : 'cut'
+          } catch {
+            return 'cut'
+          }
+        }
+        const reveal = (): void => {
+          if (!ownsReveal()) return
+          if (target !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(target)) return
+          viewStore.paint(target)
+          perfMark(PERF_MARKS.appViewReveal, target)
+        }
+        if (window.dshChamber?.browser !== undefined) reveal()
+        else runViewTransition(reveal, 'view', paint)
+      })
+    }
+    if (verdict.reveal) {
+      enqueueReveal()
+      return
+    }
+    if (verdict.reason !== 'painted') return
+    const remainingMs = revealHoldRemainingMs(holdStartedAt.current, nowMs)
+    if (!(remainingMs > 0)) return
+    const timeout = setTimeout(() => setRevealTick(tick => tick + 1), remainingMs)
+    // DOM mutations already arrive as a batch after the conversation commits.
+    // Reveal in that turn to avoid waiting behind another render/backfill frame.
+    const observer: MutationObserver | undefined = surface === null || revealSession === undefined
+      ? undefined
+      : new MutationObserver(() => {
+        if (!ownsReveal() || !isSessionPresentationReady(surface, revealSession)) return
+        observer?.disconnect()
+        enqueueReveal()
+      })
+    if (surface !== null) {
+      observer?.observe(surface, {
+        subtree: true, childList: true, attributes: true,
+        attributeFilter: ['data-conversation-session', 'data-content-phase', 'hidden'],
+      })
+    }
+    return () => {
+      clearTimeout(timeout)
+      observer?.disconnect()
+    }
+  }, [viewStore, view, shellStates, mountedViews, liveServerIdsRef, revealTick])
+}

@@ -55,6 +55,17 @@ test('已 settle：立即揭示（≤1 帧，温壳互切与今天逐帧等价�
   )
 })
 
+test('a settled destination holds until the requested body is ready or the hold expires', () => {
+  assert.deepEqual(
+    shouldReveal(facts({ targetSettled: true, targetSessionPending: true, holdStartedAtMs: NOW })),
+    { reveal: false, reason: 'painted' },
+  )
+  assert.deepEqual(
+    shouldReveal(facts({ targetSettled: true, targetSessionPending: true, holdStartedAtMs: NOW - REVEAL_HOLD_MAX_MS })),
+    { reveal: true, reason: 'expired' },
+  )
+})
+
 test('未 settle：持有窗内保持旧视图', () => {
   assert.deepEqual(
     shouldReveal(facts({ holdStartedAtMs: NOW - 400 })),

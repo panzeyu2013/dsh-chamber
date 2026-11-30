@@ -8,7 +8,7 @@
  * flip the page chrome between languages (last-writer-wins).
  *
  * This module gives the page ONE owner: the language of the source ON SCREEN
- * (`activeView`), and only once that source's settings surface has SETTLED (left
+ * (`paintedView`), and only once that source's settings surface has SETTLED (left
  * the initial `loading`). No background shell may change it; switching to a source
  * whose settings have not answered keeps the current language until they do. The
  * rule is a pure projection; {@link installPageLanguageOwner} is the DOM binding.

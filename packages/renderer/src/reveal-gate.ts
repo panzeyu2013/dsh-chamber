@@ -8,7 +8,7 @@
  * 规则（顺序即优先级）：
  *  1. `selected === painted` ⇒ 稳态不做事；2. 目标不可挂载（已回收/退役）⇒ 立即收敛
  *     （绝不把死视图留在屏上等一个永远不来的揭示）；3. 目标 boot 失败 ⇒ 立即揭示（失败覆盖层
- *     模态且不透明）；4. 目标已 settle（booted 或 error）⇒ 立即揭示；5. 其余 ⇒ 持有到单调钟
+ *     模态且不透明）；4. 壳已 settle 且指定会话正文可呈现 ⇒ 立即揭示；5. 其余 ⇒ 持有到单调钟
  *     走过 `REVEAL_HOLD_MAX_MS` 才揭示（展示目标自己的主题化遮罩）。`holdStartedAtMs === null`
  *     = 窗口未锚定：保持持有，锚定由调用方在同一拍完成。
  *
@@ -29,6 +29,8 @@ export interface RevealFacts {
   targetMountable: boolean
   /** 目标已 settle（isSettledShellState：booted || error !== null）。 */
   targetSettled: boolean
+  /** A clicked session is still missing a ready main conversation body. */
+  targetSessionPending?: boolean
   /** 目标 boot 失败（error !== null）；缺省视为未知 = 未失败。 */
   targetFailed?: boolean
   /** 本次在途揭示的持有起点（单调钟 ms；null = 尚未锚定）。 */
@@ -50,7 +52,7 @@ export function shouldReveal(facts: RevealFacts): RevealVerdict {
   if (facts.selectedViewId === facts.paintedViewId) return { reveal: false, reason: 'steady' }
   if (!facts.targetMountable) return { reveal: true, reason: 'unmountable' }
   if (facts.targetFailed === true) return { reveal: true, reason: 'failed' }
-  if (facts.targetSettled) return { reveal: true, reason: 'settled' }
+  if (facts.targetSettled && facts.targetSessionPending !== true) return { reveal: true, reason: 'settled' }
   if (facts.holdStartedAtMs !== null && facts.nowMs - facts.holdStartedAtMs >= REVEAL_HOLD_MAX_MS) {
     return { reveal: true, reason: 'expired' }
   }

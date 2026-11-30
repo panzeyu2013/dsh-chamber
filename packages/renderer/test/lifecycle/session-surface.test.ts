@@ -13,6 +13,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  isSessionPresentationReady,
   readSessionSurfacePhase,
   SESSION_PHASE_ATTRIBUTE, SESSION_SCROLL_ANCHOR, SURFACE_SAMPLE_MIN_INTERVAL_MS,
 } from '../../src/session-surface.ts'
@@ -31,6 +32,25 @@ const root = (phase: string | null, options: { anchor?: boolean } = {}) => ({
       },
     }
   },
+})
+
+test('a warm cross-source reveal needs the requested active conversation and rendered content', () => {
+  const body = (current: string, phase: string, visibleRows: boolean) => ({
+    querySelector(selector: string) {
+      assert.equal(selector, '[data-conversation-content]')
+      return {
+        getAttribute: (name: string) => name === 'data-content-phase' ? phase : current,
+        querySelector: (rows: string) => {
+          assert.equal(rows, '[data-chat-flow-key]:not([hidden]):not([hidden] *)')
+          return visibleRows ? {} : null
+        },
+      }
+    },
+  })
+  assert.equal(isSessionPresentationReady(body('old', 'active', true), 'target'), false)
+  assert.equal(isSessionPresentationReady(body('target', 'settling', true), 'target'), false)
+  assert.equal(isSessionPresentationReady(body('target', 'active', false), 'target'), false)
+  assert.equal(isSessionPresentationReady(body('target', 'active', true), 'target'), true)
 })
 
 test('readSessionSurfacePhase：从滚动锚反查相位祖先，缺失/未知一律保守', () => {
