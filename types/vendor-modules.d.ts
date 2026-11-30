@@ -56,8 +56,12 @@ declare module '@deepseek-ai/cordis' {
 
 // dsh web shell (chamber fork) + the client-modules loader contract.
 declare module '@deepseek-ai/dsh-client-web' {
-  /** Module transport hook (boot.ts BootSeams). */
-  export interface BootSeams { loadBundle?: (url: string) => Promise<void> }
+  /** Module transport hooks (boot.ts BootSeams). */
+  export interface BootSeams {
+    loadBundle?: (url: string) => Promise<void>
+    /** Upstream `require.asset` hook; chamber re-roots extra-row package assets (design 09 §4). */
+    resolveAsset?: (reference: string) => string
+  }
   /**
    * chamber patch (design 05/09): per-instance extra host-graph rows; the
    * required initialUrl is the preloaded combo url, inject is empty and
