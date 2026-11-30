@@ -42,6 +42,7 @@ import {
 } from './live-graph.ts'
 import { readSafeModeFlag, SAFE_MODE_GLOBAL } from './safe-mode.ts'
 import { classifyClientPluginBundle } from './client-plugin-patches.ts'
+import { resolveChamberPackageAsset } from './package-assets.ts'
 import { classifyProfilePluginBundle } from './profile-plugin-adapters.ts'
 import { PROFILE_PLUGIN_ADAPTERS } from './profile-plugin-registry.ts'
 import {
@@ -718,7 +719,13 @@ export function bootInstanceShell(
   let moduleSystemError: string | null = null
   let modulesSystem: ReturnType<typeof ensureWebModuleSystem> | null = null
   try {
-    modulesSystem = ensureWebModuleSystem({ loadBundle: loadModuleBundle })
+    // Package assets of extra rows are document-relative upstream refs; the page document
+    // is the control-plane origin, so the module system needs the claiming instance base
+    // (design 09 §4, package-assets.ts).
+    modulesSystem = ensureWebModuleSystem({
+      loadBundle: loadModuleBundle,
+      resolveAsset: resolveChamberPackageAsset,
+    })
   } catch (reason) {
     moduleSystemError = describeThrown(reason)
   }
@@ -871,6 +878,7 @@ export function bootInstanceShell(
       }
       const entry = new AppWebEntry(el, {
         loadBundle: loadModuleBundle,
+        resolveAsset: resolveChamberPackageAsset,
         extraRows,
         nativeDragRegions: typeof window !== 'undefined' && window.dshChamber?.browser !== undefined,
         configureContext: configureContextWithSyncedConfig,
