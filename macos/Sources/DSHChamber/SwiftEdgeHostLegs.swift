@@ -239,6 +239,27 @@ public final class SwiftEdgeHostLegs {
     /// （生产恰一个实例 = 进程内幂等；测试每例新实例，互不串味），经锁串行。
     private let authorizationLock = NSLock()
     private var notificationAuthorizationRequested = false
+    private var notificationAuthorizationWaiters: [(EdgeNotificationAuthorization) -> Void] = []
+
+    /// Share the same XPC status consultation among concurrent deliveries.
+    private func notificationAuthorizationStatus(
+        center: EdgeNotificationCenter,
+        completion: @escaping (EdgeNotificationAuthorization) -> Void
+    ) {
+        authorizationLock.lock()
+        let start = notificationAuthorizationWaiters.isEmpty
+        notificationAuthorizationWaiters.append(completion)
+        authorizationLock.unlock()
+        guard start else { return }
+        center.authorizationStatus { [weak self] status in
+            guard let self else { return }
+            self.authorizationLock.lock()
+            let waiters = self.notificationAuthorizationWaiters
+            self.notificationAuthorizationWaiters.removeAll()
+            self.authorizationLock.unlock()
+            for waiter in waiters { waiter(status) }
+        }
+    }
 
     /// 首个调用者取得「发起授权请求」权；在途/已请求 → false（调用方仍尝试
     /// add——未授权时 add 会以错误回调收敛，绝不静默假成功）。
@@ -545,7 +566,7 @@ public final class SwiftEdgeHostLegs {
         // 一次（首次真正要投递时才请求，不是启动即弹系统框；申请在途时仍尝试
         // add，未授权会以错误回调收敛）；已授权/临时授权
         // 直接投递；unknown 按已获准前进（add 结果才是权威裁决）。
-        center.authorizationStatus { status in
+        notificationAuthorizationStatus(center: center) { status in
             switch status {
             case .denied:
                 shellLog("[shell] 通知未授权（denied）——拒绝投递（P-06）")

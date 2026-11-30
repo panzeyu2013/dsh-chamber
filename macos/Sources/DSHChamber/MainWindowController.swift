@@ -1144,9 +1144,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// sidecar ready 前**绝不**发起首载——打包态冷启动时控制面还没监听，抢跑只会
     /// 拿到「连接被拒」的 WebKit/ATS 文案并停在失败页。判定抽成纯函数
     /// （shouldStartFirstLoad，单测直测）。
-    /// ready 帧只是 sidecar 协议就绪；首载前还必须先确认控制面可达、且 managed local dsh
-    /// 已 ready。`/health` 的 HTTP 2xx 只证明控制面监听，不证明 `runStartupTail()` 已完成。
-    /// 在 dsh 启动期间只探测并退避，不加载会话 UI；终态 error/degraded 则放行 UI 供恢复。
+    /// ready 帧表示 sidecar 协议就绪。`/health` 可达且能解读 dsh 状态时加载页面。
+    /// dsh 启动期间显示页面骨架，由 renderer 等待来源可服务；终态显示恢复入口。
     private func startLoadingIfNeeded() {
         guard Self.shouldStartFirstLoad(sidecarReady: sidecarReady,
                                         didStartLoading: didStartLoading) else { return }
@@ -2649,8 +2648,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     /// 窗口几何变化（resize/全屏）：guest 层按容器重裁剪（native 兜底，不依赖 renderer 再推）。
     func windowDidResize(_ notification: Notification) {
-        guard let layer = browserLayer else { return }
-        layer.refreshClip(containerSize: layer.superview?.bounds.size ?? layer.bounds.size)
+        if !quitting { browserLayer?.requestClipRefresh() }
     }
 
     /// 退出清理已开始：A 桥 app_quitting 门置位（AppDelegate

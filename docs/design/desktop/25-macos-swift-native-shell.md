@@ -136,7 +136,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 - preload 职责：`contextBridge.exposeInMainWorld('dshChamber', {…})` = **info 标量与命名空间面**（`preload.cts` 的 `DshChamberBridge` 为单源，命名空间清单不在此手抄；`bridge-manifest.json` 的 `counts` 与 preload 共同给出通道/成员计数）。Swift 注入 `bridge-shim.js`（WKUserScript、page world、documentStart；资源名 = `MainWindowController.swift` 的 `shimResourceName`）定义同形 API：
   - **挂出时机**：documentStart 定义内部管路（resolve/emit/rehydrate，带窗口随机令牌），**`dsh-chamber:info` 成功后**才暴露 `dshChamber`；info 未就绪/失败期 invoke 回 `ipc_not_ready`（1 次 + 10 次 50ms 重试），渲染端走既有 surface 缺失链自愈；全败分支与 preload 同形（surface 在、标量 null）。
-  - 方法面：按 manifest 生成 `dshChamber.<ns>.<method>(args)` → postMessage({id, method, payload})，以 id 关联 Promise（info 的 10×50ms 重试照搬——仅 reject 时重试）。事件面：9 个 push → shim 订阅表，Swift `evaluateJavaScript("__dshChamberEmit(event,payload)")` 派发（通道名/载荷以 IPC_CHANNELS/05 §7.4 为权威）。防护：Object.defineProperty 非可配置挂载防页面覆盖。
+  - 方法面：按 manifest 生成 `dshChamber.<ns>.<method>(args)` → postMessage({id, method, payload})，以 id 关联 Promise（info 的 10×50ms 重试照搬——仅 reject 时重试）。事件面按 bridge manifest 映射到 shim 订阅表，Swift `evaluateJavaScript("__dshChamberEmit(event,payload)")` 派发（通道名/载荷以 IPC_CHANNELS/05 §7.4 为权威）。防护：Object.defineProperty 非可配置挂载防页面覆盖。
 - Swift `WKScriptMessageHandler` 护栏（只做传输层，语义校验在 sidecar）：① 主 frame；② **壳文档判定**（origin === 当前控制面 origin **且** pathname == "/" 且无 query——与 Electron `isTrustedRendererUrl` 对齐；port 只在 ready 帧后放开）；③ 信封结构/尺寸上限（≤4 MiB）、method ∈ manifest 白名单；④ 不响应「新窗口/导航」（WKUIDelegate 建窗返回 nil + decidePolicyFor 阻断离开 origin；外链交 NSWorkspace——含 mailto:/vscode:// 等非 http(s) scheme 导航策略）。语义校验（payload schema、来源指纹、generation、ACK 队列等）全部留在 sidecar 原处理器。
 
 #### 4.4.2 B 桥（Swift ↔ sidecar，本机受信通道）

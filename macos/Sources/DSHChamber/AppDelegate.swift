@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // t0 之后壳内第一个可见时间点（t0 在 main.swift 顶层记账）。
-        print(ShellPerf.bootLine("applicationDidFinishLaunching"))
+        shellLog(ShellPerf.bootLine("applicationDidFinishLaunching"))
         shellLog("[shell] applicationDidFinishLaunching：开始装配")
         // 二次启动转发的深链接收：注册必须**早**于取锁，
         // 晚注册会给极早的二次实例留一个丢失窗口；且与 argv / application(_:open:)
@@ -538,8 +538,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // catch 路径里，恢复重启腿读的是 self.supervisor（nil 会被误判成
                 // 「本进程未创建 supervisor、没取过目录锁」并带锁重启）。
                 self.supervisor = supervisor
-                shellLog(ShellPerf.bootLine("sidecarSpawned"))
                 try supervisor.start()
+                shellLog(ShellPerf.bootLine("sidecarSpawned"))
             } catch {
                 // 二次直接启动：Electron 的
                 // requestSingleInstanceLock 失败会**静默激活**已有窗口，不能只弹 flock

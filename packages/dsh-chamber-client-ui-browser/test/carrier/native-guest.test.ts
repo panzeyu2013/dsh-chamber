@@ -372,6 +372,34 @@ test('a refused keymap ack is silent (no failure bar flicker)', async () => {
   await frame.dispose()
 })
 
+test('a held frame ack keeps only the latest state and disposal drops queued geometry', async () => {
+  const { frame, bridge } = await makeFrame()
+  await frame.start()
+  const sent: unknown[] = []
+  let acknowledge: (() => void) | undefined
+  bridge.frame = async (input) => {
+    sent.push(input)
+    await new Promise<void>(resolve => { acknowledge = resolve })
+    return { ok: true }
+  }
+  for (let x = 1; x <= 120; x += 1) {
+    frame.reportFrame({ frame: { x, y: 0, width: 100, height: 80 }, visible: true, occluded: x === 120 })
+  }
+  assert.equal(sent.length, 1)
+  acknowledge?.()
+  await settle()
+  assert.equal(sent.length, 2)
+  assert.deepEqual(sent[1], {
+    tabId: 'tab-1', lease: 'lease-1', frame: { x: 120, y: 0, width: 100, height: 80 },
+    visible: true, occluded: true,
+  })
+  frame.reportFrame({ frame: { x: 121, y: 0, width: 100, height: 80 }, visible: false, occluded: true })
+  await frame.dispose()
+  acknowledge?.()
+  await settle()
+  assert.equal(sent.length, 2)
+})
+
 test('appending a navigation keeps the earlier entries kind/title (R3B-02)', async () => {
   const { frame } = await makeFrame()
   frame.loadUrl({ kind: 'http', url: 'http://127.0.0.1:5173/', title: 'local' })

@@ -73,8 +73,9 @@ final class BrowserGuestLayerView: NSView {
     /// 更新几何（points 已换算并裁剪；0 面积 = 隐藏）。
     func setFrame(_ points: CGRect, for lease: String) {
         guard let guest = guests[lease] else { return }
-        guest.frame = points
-        guest.isHidden = points.isEmpty || shouldHide(lease)
+        if guest.frame != points { guest.frame = points }
+        let hidden = points.isEmpty || shouldHide(lease)
+        if guest.isHidden != hidden { guest.isHidden = hidden }
     }
 
     /// tab 切换/清空活动 guest：只切可见性，不销毁（keepMounted）。
@@ -82,11 +83,12 @@ final class BrowserGuestLayerView: NSView {
     /// （M-A：隐藏后的 guest 不得继续持有键盘）。
     func setActive(lease: String?) {
         let previous = activeLease
+        guard previous != lease else { return }
         activeLease = lease
         for (key, guest) in guests {
             guest.isHidden = (key != lease) || !(guestVisible[key] ?? true)
         }
-        if let previous, previous != lease { handBackFocusIfGuestHoldsIt() }
+        if previous != nil { handBackFocusIfGuestHoldsIt() }
     }
 
     /// per-guest 可见性（browser-frame/acquire 的顶层 visible/occluded）。
@@ -99,7 +101,8 @@ final class BrowserGuestLayerView: NSView {
             handBackFocusIfGuestHoldsIt()
         }
         guard let guest = guests[lease] else { return }
-        guest.isHidden = !visible || lease != activeLease
+        let hidden = !visible || lease != activeLease
+        if guest.isHidden != hidden { guest.isHidden = hidden }
     }
 
     /// 当前活动且可见 guest 的 WKWebView（焦点门通过后的 zoom 路由用）。
@@ -109,11 +112,24 @@ final class BrowserGuestLayerView: NSView {
         return guest
     }
 
+    private var clipRefreshQueued = false
+
+    func requestClipRefresh() {
+        guard !clipRefreshQueued else { return }
+        clipRefreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.clipRefreshQueued = false
+            self.refreshClip(containerSize: self.superview?.bounds.size ?? self.bounds.size)
+        }
+    }
+
     /// 窗口 resize / 全屏 / 缩放变化：把现有 rect 重新裁剪（native 兜底，不依赖 renderer 再推）。
     func refreshClip(containerSize: CGSize) {
         for (_, guest) in guests {
             let clipped = guest.frame.intersection(CGRect(origin: .zero, size: containerSize))
-            guest.frame = (clipped.isNull || clipped.isEmpty) ? .zero : clipped
+            let frame = (clipped.isNull || clipped.isEmpty) ? .zero : clipped
+            if guest.frame != frame { guest.frame = frame }
         }
     }
 

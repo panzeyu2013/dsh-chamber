@@ -92,6 +92,8 @@ export class NativeGuestImpl implements BrowserFrame {
   private canGoBack = false
   private canGoForward = false
   private pendingFrame: BrowserFrameReport | undefined
+  private sentFrame: BrowserFrameReport | undefined
+  private frameInFlight = false
   private keymapScheduled = false
   private lastKeymap: string | undefined
   private readonly unsubscribe: (() => void)[] = []
@@ -169,7 +171,8 @@ export class NativeGuestImpl implements BrowserFrame {
       // D12: the input replay finds this occurrence's placeholder by its lease.
       this.presentation.setLease(this.lease)
       this.scheduleKeymap()
-      this.sendAcquiredPendingFrame(report)
+      this.sentFrame = report
+      this.flushFrame()
       return true
     }).catch(() => {
       if (!this.disposed) {
@@ -219,29 +222,25 @@ export class NativeGuestImpl implements BrowserFrame {
   reportFrame(report: BrowserFrameReport): void {
     if (this.disposed) return
     this.pendingFrame = report
-    const lease = this.lease
-    if (lease === undefined) { void this.start(); return }
-    void this.carrier.bridge.frame({
-      tabId: this.options.tabId, lease,
-      frame: report.frame, visible: report.visible, occluded: report.occluded,
-    }).catch(() => undefined)
+    if (this.lease === undefined) void this.start()
+    else this.flushFrame()
   }
 
-  /**
-   * D16: the acquire carried the report captured when it started. A placeholder
-   * report that changed while the acquire was in flight is sent immediately after
-   * the lease lands — otherwise the guest keeps a stale frame until the next
-   * geometry change.
-   */
-  private sendAcquiredPendingFrame(acquiredWith: BrowserFrameReport): void {
+  /** Keep one in-flight report and deliver the newest geometry and visibility on its ack. */
+  private flushFrame(): void {
     const latest = this.pendingFrame
     const lease = this.lease
-    if (latest === undefined || lease === undefined) return
-    if (!shouldReportGuestFrame(acquiredWith, latest)) return
+    if (this.disposed || this.frameInFlight || latest === undefined || lease === undefined
+      || !shouldReportGuestFrame(this.sentFrame, latest)) return
+    this.sentFrame = latest
+    this.frameInFlight = true
     void this.carrier.bridge.frame({
       tabId: this.options.tabId, lease,
       frame: latest.frame, visible: latest.visible, occluded: latest.occluded,
-    }).catch(() => undefined)
+    }).catch(() => undefined).finally(() => {
+      this.frameInFlight = false
+      if (this.lease === lease) this.flushFrame()
+    })
   }
 
   /** Release the current lease once (idempotent). */
