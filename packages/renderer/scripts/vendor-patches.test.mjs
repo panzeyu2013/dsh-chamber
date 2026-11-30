@@ -53,6 +53,9 @@ const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek
 
 /** Real pinned vendor files. */
 const FILES = {
+  trajectoryAssembler: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
+  followOpen: VENDOR + 'dsh-api-session-controller/src/client/sessions/session.ts',
+  foldHidden: VENDOR + 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
   markdown: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
   account: VENDOR + 'dsh-client-ui-settings-account/src/client/index.ts',
   attachmentDrop: VENDOR + 'dsh-client-ui-attachment/src/client/drop-events.ts',
@@ -86,6 +89,9 @@ const FILES = {
 
 /** Module ids in both forms: the symlinked vendor path and the realpath'd submodule path. */
 const IDS = {
+  trajectoryAssembler: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/conversation/assembler.ts',
+  followOpen: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/session.ts',
+  foldHidden: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/searchable-hidden.ts',
   markdown: '/x/node_modules/@deepseek-ai/dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
   // The renderer resolves vendor sources through realpathSync, so the id vite
   // reports is normally the SUBMODULE path (this is the form that matters).
@@ -1426,6 +1432,9 @@ test('each patch artifact marker matches its own bundled source, and no other (f
   // Every registered vendor file, so no marker escapes the bundle-mode recipe (the
   // route literal rides beside its own file, and the raw bundle must reject the marker).
   const sources = [
+    { vendorFile: 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts', key: 'foldHidden', real: IDS.foldHidden, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts', key: 'followOpen', real: IDS.followOpen, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembler.ts', key: 'trajectoryAssembler', real: IDS.trajectoryAssembler, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx', key: 'markdown', real: IDS.markdownReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts', key: 'account', real: IDS.accountReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx', key: 'nodeView', real: IDS.nodeView, loader: 'tsx', route: '' },
@@ -1945,7 +1954,7 @@ test('a detached shared sprite is re-attached by the next acquire (external all-
  * ------------------------------------------------------------------------- */
 
 /** Fake scrollport with geometry read counters; frames are drained manually. */
-function createViewportHarness(code, { animate = true } = {}) {
+function createViewportHarness(code, { animate = true, spacer = null } = {}) {
   const start = code.indexOf('const READING_INTENTS')
   const end = code.indexOf('/**\n * Bind viewport resource ownership')
   assert.notEqual(start, -1, 'chat viewport slice start marker not found')
@@ -1985,7 +1994,7 @@ function createViewportHarness(code, { animate = true } = {}) {
       },
     },
   })
-  const list = { closest: () => scroller, querySelector: () => null, contains: () => true, style: {} }
+  const list = { closest: () => scroller, querySelector: () => spacer, contains: () => true, style: {} }
   const column = { querySelector: () => null, children: [] }
   const frames = []
   const dispatches = []
@@ -2107,6 +2116,124 @@ test('the coalesced viewport keeps landing suppression, scrollend ordering and d
   synchronous.viewport.onScroll({ target: synchronous.scroller })
   assert.equal(synchronous.dispatches.length, 1, 'the fallback stays synchronous')
   assert.equal(synchronous.dispatches[0].scroll.metrics.top, 64)
+})
+
+/** A spacer element whose style.height writes are countable (bottom-landing harness). */
+function createSpacer() {
+  let height = ''
+  const writes = []
+  const style = {}
+  Object.defineProperty(style, 'height', {
+    get: () => height,
+    set: (value) => { height = value; writes.push(value) },
+  })
+  return { element: { style }, writes }
+}
+
+/** Attach the real patched viewport to a spacer and a fake follow controller. */
+function landingHarness(code, { spacer, top }) {
+  const harness = createViewportHarness(code, { spacer: spacer.element })
+  // attach() clears the spacer; a scenario starts from live reserved room.
+  spacer.element.style.height = '800px'
+  spacer.writes.length = 0
+  harness.geometry.top = top
+  const landings = []
+  const follow = {
+    animating: false,
+    toBottom: (scroller, metrics, behavior) => {
+      landings.push({ metrics, behavior })
+      return metrics
+    },
+  }
+  return { harness, follow, landings }
+}
+
+test('the bottom landing reuses its measured scroll metrics unless the spacer write invalidates them (executed patched body)', () => {
+  const source = readFileSync(FILES.chatViewport, 'utf8')
+  const patched = applyVendorPatches(IDS.chatViewportReal, source)
+  assert.notEqual(patched, undefined, 'the chat viewport patch applies')
+
+  // 1) No spacer write: scrollToBottom pays exactly the one geometry read it started with
+  // (the patched reclaimBelow(measured) builds its scroll sample from that read).
+  const noWriteSpacer = createSpacer()
+  const noWrite = landingHarness(patched.code, { spacer: noWriteSpacer, top: 1400 })
+  const noWriteLanding = noWrite.harness.viewport.scrollToBottom(noWrite.follow)
+  assert.deepEqual({ ...noWrite.harness.reads }, { top: 1, height: 1, content: 1 },
+    'an unchanged spacer keeps the single measured read: no readScroll and no second scrollMetrics')
+  assert.deepEqual(noWriteSpacer.writes, [], 'the spacer was not written')
+  assert.deepEqual(noWrite.landings[0].metrics, { top: 1400, height: 600, floor: 1400 },
+    'the landing uses the measured geometry')
+  assert.deepEqual(noWriteLanding.metrics, noWrite.landings[0].metrics)
+
+  // 2) A spacer write invalidates the measurement: the landing must re-read once.
+  const writeSpacer = createSpacer()
+  const written = landingHarness(patched.code, { spacer: writeSpacer, top: 100 })
+  written.harness.viewport.scrollToBottom(written.follow)
+  assert.deepEqual({ ...written.harness.reads }, { top: 2, height: 2, content: 2 },
+    'a spacer write costs exactly one fresh geometry read')
+  assert.deepEqual(writeSpacer.writes, [''], 'reclaiming the room below writes the spacer once')
+
+  // 3) The executed reclaimBelow(measured?) body: a supplied measurement costs no scrollport read;
+  // an absent one reads exactly once. The boolean result is exactly whether the spacer was written.
+  const directNoWriteSpacer = createSpacer()
+  const directNoWrite = landingHarness(patched.code, { spacer: directNoWriteSpacer, top: 1400 })
+  directNoWrite.harness.viewport.observation = { top: 1400, landing: null }
+  const returnsNoWrite = directNoWrite.harness.viewport.reclaimBelow({ top: 1400, height: 600, floor: 1400 })
+  assert.equal(returnsNoWrite, false)
+  assert.deepEqual(directNoWriteSpacer.writes, [])
+  assert.deepEqual({ ...directNoWrite.harness.reads }, { top: 0, height: 0, content: 0 },
+    'a supplied measurement must not trigger readScroll')
+  const returnsUnmeasured = directNoWrite.harness.viewport.reclaimBelow()
+  assert.equal(returnsUnmeasured, false)
+  assert.deepEqual({ ...directNoWrite.harness.reads }, { top: 1, height: 1, content: 1 },
+    'the unmeasured form reads the scrollport exactly once')
+  assert.equal(returnsNoWrite, directNoWriteSpacer.writes.length > 0,
+    'the return value is exactly whether setSpacer wrote')
+
+  const directWriteSpacer = createSpacer()
+  const directWrite = landingHarness(patched.code, { spacer: directWriteSpacer, top: 100 })
+  directWrite.harness.viewport.observation = { top: 100, landing: null }
+  const returnsWrite = directWrite.harness.viewport.reclaimBelow({ top: 100, height: 600, floor: 1400 })
+  assert.equal(returnsWrite, true)
+  assert.deepEqual(directWriteSpacer.writes, [''])
+  assert.equal(returnsWrite, directWriteSpacer.writes.length > 0,
+    'the return value is exactly whether setSpacer wrote')
+
+  // A reader movement is not reclaimed, and the supplied measurement still costs no read.
+  const movedSpacer = createSpacer()
+  const moved = landingHarness(patched.code, { spacer: movedSpacer, top: 100 })
+  moved.harness.viewport.observation = { top: 0, landing: null }
+  const returnsMoved = moved.harness.viewport.reclaimBelow({ top: 100, height: 600, floor: 1400 })
+  assert.equal(returnsMoved, false)
+  assert.deepEqual(movedSpacer.writes, [])
+
+  // 4) Negative control: upstream scrollToBottom always reads the geometry once more (three reads:
+  // the start measurement, reclaimBelow's readScroll, and the landing's scrollMetrics).
+  const upstream = landingHarness(source, { spacer: createSpacer(), top: 1400 })
+  upstream.harness.viewport.scrollToBottom(upstream.follow)
+  assert.deepEqual({ ...upstream.harness.reads }, { top: 3, height: 3, content: 3 },
+    'negative control: without the patch the bottom landing re-reads the scrollport unconditionally')
+
+  // 5) Synthetic regressions: unconditional reuse (no post-write read) and returning true without
+  // writing are both observable; the assertions above reject them.
+  const reuseMutant = patched.code.replace(
+    'const landingMetrics = this.reclaimBelow(metrics) ? scrollMetrics(this.elements.scroller) : metrics',
+    'const landingMetrics = metrics',
+  )
+  assert.notEqual(reuseMutant, patched.code, 'the unconditional-reuse mutation target exists')
+  const reuse = landingHarness(reuseMutant, { spacer: createSpacer(), top: 100 })
+  reuse.harness.viewport.scrollToBottom(reuse.follow)
+  assert.deepEqual({ ...reuse.harness.reads }, { top: 1, height: 1, content: 1 },
+    'the mutant stops re-reading after the spacer write: the two-read assertion above would be red')
+  const liarMutant = patched.code.replace('    this.setSpacer(next)\n    return true', '    return true')
+  assert.notEqual(liarMutant, patched.code, 'the no-write-return mutation target exists')
+  const liarSpacer = createSpacer()
+  const liar = landingHarness(liarMutant, { spacer: liarSpacer, top: 100 })
+  liar.harness.viewport.observation = { top: 100, landing: null }
+  const liarReturns = liar.harness.viewport.reclaimBelow({ top: 100, height: 600, floor: 1400 })
+  assert.equal(liarReturns, true)
+  assert.deepEqual(liarSpacer.writes, [],
+    'the mutant returns true without writing: the return/write equivalence assertion above would be red')
 })
 
 /* ------------------------------------------------------------------------- *
@@ -2423,6 +2550,178 @@ test('the settled markdown parse cache reuses identical text and evicts by bound
   assert.equal(parses, beforeReuse + 1, 'the oldest entry was evicted (the first text re-parses)')
 })
 
+/** Evaluate the patched deferred-text predicate from the real patched MarkdownText body. */
+function markdownDeferredPredicate(code, { deferred, streaming, text }) {
+  return evaluateSlice(code, {
+    from: '  const deferredText = useDeferredValue(',
+    to: '  const children = useMemo(() => {',
+    loader: 'tsx',
+    params: { useDeferredValue: () => deferred, streaming, text },
+    binding: '({ deferredText, displayedText })',
+  })
+}
+
+/** Run the patched component's streaming/settled render wiring against a fake streaming renderer. */
+function markdownDeferredConsumer(code, props) {
+  const rendered = []
+  const settled = []
+  class FakeStreamingRenderer {
+    constructor(labels, omitHtml) { this.labels = labels; this.omitHtml = omitHtml }
+    render(text) { rendered.push(text); return [] }
+  }
+  const children = evaluateSlice(code, {
+    from: '  const streamRef = useRef',
+    to: '  return <div',
+    loader: 'tsx',
+    params: {
+      useRef: (value) => ({ current: value }),
+      useMemo: (factory) => factory(),
+      StreamingRenderer: FakeStreamingRenderer,
+      renderSettled: (text) => { settled.push(text); return [] },
+      fileMentions: undefined,
+      pathImages: undefined,
+      omitHtml: false,
+      ...props,
+    },
+    binding: 'children',
+  })
+  return { children, rendered, settled }
+}
+
+test('a long streaming Markdown row renders the deferred prefix only while it is still a prefix (executed patched body)', () => {
+  const source = readFileSync(FILES.markdownText, 'utf8')
+  const patched = applyVendorPatches(IDS.markdownTextReal, source)
+  assert.notEqual(patched, undefined, 'the MarkdownText patch applies')
+  assert.notEqual(patched.code.indexOf('const deferredText = useDeferredValue('), -1)
+
+  const prefix = 'a'.repeat(5000)
+  const longText = prefix + ' tail'
+  const same = markdownDeferredPredicate(patched.code, { deferred: longText, streaming: true, text: longText })
+  assert.equal(same.displayedText, longText, 'a current deferred value renders the live text')
+  const lagging = markdownDeferredPredicate(patched.code, { deferred: prefix, streaming: true, text: longText })
+  assert.equal(lagging.displayedText, prefix, 'a deferred prefix of at least 4096 chars may render')
+  const replaced = markdownDeferredPredicate(patched.code, { deferred: 'b'.repeat(5000), streaming: true, text: longText })
+  assert.equal(replaced.displayedText, longText, 'a non-prefix deferred value falls back to the live text')
+  const shortened = markdownDeferredPredicate(patched.code, { deferred: prefix.slice(0, 100), streaming: true, text: longText })
+  assert.equal(shortened.displayedText, longText, 'a deferred value below the length gate falls back')
+  const nonStreaming = markdownDeferredPredicate(patched.code, { deferred: '', streaming: false, text: longText })
+  assert.equal(nonStreaming.displayedText, longText, 'a settled row never renders a deferred value')
+
+  // The consumer wiring feeds the streaming renderer the SAME displayedText and the settled pipeline the full text.
+  const consumer = markdownDeferredConsumer(patched.code, {
+    streaming: true, text: longText, labels: {}, useDeferredValue: () => prefix,
+  })
+  assert.deepEqual(consumer.rendered, [prefix], 'the streaming renderer receives the deferred prefix')
+  const consumerFallback = markdownDeferredConsumer(patched.code, {
+    streaming: true, text: longText, labels: {}, useDeferredValue: () => 'b'.repeat(5000),
+  })
+  assert.deepEqual(consumerFallback.rendered, [longText], 'the renderer receives the live text when the deferred value diverged')
+  const settledConsumer = markdownDeferredConsumer(patched.code, {
+    streaming: false, text: longText, labels: {}, useDeferredValue: () => '',
+  })
+  assert.deepEqual(settledConsumer.rendered, [], 'a settled row does not touch the streaming renderer')
+  assert.deepEqual(settledConsumer.settled, [longText], 'a settled row renders the complete text')
+
+  // Negative control: the pinned upstream component has no deferred display, so the same consumer
+  // harness hands the renderer the live text while the deferred value lags; the deferred-prefix
+  // assertion above would be red against it.
+  const upstreamConsumer = markdownDeferredConsumer(source, {
+    streaming: true, text: longText, labels: {}, useDeferredValue: () => prefix,
+  })
+  assert.deepEqual(upstreamConsumer.rendered, [longText],
+    'negative control: without the patch the streaming renderer always receives the live text')
+
+  // Synthetic regression: `startsWith` pinned true renders a stale/non-prefix value;
+  // the non-prefix assertion above would then compare against the deferred text and fail.
+  const startsWithMutant = patched.code.replace('text.startsWith(deferredText)', 'true')
+  assert.notEqual(startsWithMutant, patched.code, 'the startsWith mutation target exists')
+  const mutated = markdownDeferredPredicate(startsWithMutant, {
+    deferred: 'b'.repeat(5000), streaming: true, text: longText,
+  })
+  assert.notEqual(mutated.displayedText, longText,
+    'the mutant renders a non-prefix deferred value: the fallback assertion above would be red')
+  // Synthetic regression: rendering the live text instead of displayedText loses the deferred prefix.
+  const renderTextMutant = patched.code.replace('streamRef.current.render(displayedText)', 'streamRef.current.render(text)')
+  assert.notEqual(renderTextMutant, patched.code, 'the render-input mutation target exists')
+  const mutatedConsumer = markdownDeferredConsumer(renderTextMutant, {
+    streaming: true, text: longText, labels: {}, useDeferredValue: () => prefix,
+  })
+  assert.notDeepEqual(mutatedConsumer.rendered, [prefix],
+    'the mutant renders the live text: the deferred-prefix consumer assertion above would be red')
+})
+
+/** Load the patched searchable-hidden commit body; it closes over one element and hidden flag. */
+function loadHiddenCommit(code, element, hidden) {
+  return evaluateSlice(code, {
+    from: '    const commit = (): void => {',
+    to: '    if (transition === undefined) commit()',
+    loader: 'ts',
+    params: { element, hidden },
+    binding: 'commit',
+  })
+}
+
+/** DOM stub recording every hidden-attribute read/write. */
+function createHiddenElement(initialValue) {
+  const attributes = new Map()
+  if (initialValue !== undefined) attributes.set('hidden', initialValue)
+  const writes = []
+  return {
+    attributes,
+    writes,
+    setAttribute: (name, value) => { writes.push(['set', name, value]); attributes.set(name, String(value)) },
+    removeAttribute: (name) => { writes.push(['remove', name]); attributes.delete(name) },
+    getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
+    hasAttribute: (name) => attributes.has(name),
+  }
+}
+
+/** Execute one commit closure against a fresh stub element. */
+function applyHiddenCommit(code, initialValue, hidden) {
+  const element = createHiddenElement(initialValue)
+  loadHiddenCommit(code, element, hidden)()
+  return element
+}
+
+test('the searchable hidden fold writes only when the hidden attribute actually changes (executed patched body)', () => {
+  const source = readFileSync(FILES.foldHidden, 'utf8')
+  const patched = applyVendorPatches(IDS.foldHidden, source)
+  assert.notEqual(patched, undefined, 'the searchable-hidden patch applies')
+
+  const alreadyFolded = applyHiddenCommit(patched.code, 'until-found', true)
+  assert.deepEqual(alreadyFolded.writes, [], 'folding an already until-found subtree writes nothing')
+  const alreadyVisible = applyHiddenCommit(patched.code, undefined, false)
+  assert.deepEqual(alreadyVisible.writes, [], 'revealing an already visible subtree removes nothing')
+  const normalized = applyHiddenCommit(patched.code, '', true)
+  assert.deepEqual(normalized.writes, [['set', 'hidden', 'until-found']],
+    'an empty hidden attribute is normalized to until-found')
+  const revealed = applyHiddenCommit(patched.code, 'until-found', false)
+  assert.deepEqual(revealed.writes, [['remove', 'hidden']], 'revealing until-found removes the attribute exactly once')
+  assert.equal(revealed.attributes.has('hidden'), false)
+  const freshlyFolded = applyHiddenCommit(patched.code, undefined, true)
+  assert.deepEqual(freshlyFolded.writes, [['set', 'hidden', 'until-found']], 'an unfoled subtree is folded once')
+
+  // Negative control: upstream writes on every commit, including unchanged folds.
+  const upstreamFolded = applyHiddenCommit(source, 'until-found', true)
+  assert.deepEqual(upstreamFolded.writes, [['set', 'hidden', 'until-found']],
+    'negative control: upstream re-writes the unchanged fold')
+  const upstreamVisible = applyHiddenCommit(source, undefined, false)
+  assert.deepEqual(upstreamVisible.writes, [['remove', 'hidden']],
+    'negative control: upstream removes an absent hidden attribute')
+
+  // Synthetic regression: a constant-true guard restores the unconditional writes the patch removes.
+  const unconditional = patched.code
+    .replace("if (element.getAttribute('hidden') !== 'until-found')", 'if (true)')
+    .replace("} else if (element.hasAttribute('hidden'))", '} else if (true)')
+  assert.notEqual(unconditional, patched.code, 'the hidden guard mutation targets exist')
+  const mutantFolded = applyHiddenCommit(unconditional, 'until-found', true)
+  const mutantVisible = applyHiddenCommit(unconditional, undefined, false)
+  assert.equal(mutantFolded.writes.length, 1,
+    'the mutant writes the unchanged fold: the no-op assertion above would be red')
+  assert.equal(mutantVisible.writes.length, 1,
+    'the mutant removes the absent attribute: the no-op assertion above would be red')
+})
+
 test('the streaming reasoning summary scans at most once per gate window (executed patched gate)', () => {
   const source = readFileSync(FILES.reasoningRow, 'utf8')
   const patched = applyVendorPatches(IDS.reasoningRowReal, source)
@@ -2593,9 +2892,9 @@ function stagedEntries(steps, charsPerStep = 28000) {
   return entries
 }
 
-/** One window where a step carries SEVERAL text-bearing messages (uneven sizes), so a
+/** One window where a step carries several text-bearing messages, so a
  *  chunk cut that ignored the step boundary would land inside a step. */
-function stagedEntriesMultiBody(steps, bodiesPerStep = 2, charsPerBody = 15000) {
+function stagedEntriesMultiBody(steps, bodiesPerStep, charsPerBody) {
   const entries = []
   let seq = 0
   for (let index = 0; index < steps; index += 1) {
@@ -2635,10 +2934,9 @@ test('the staged window publishes every entry exactly once, in order, cutting on
 })
 
 test('chunks cut only on step boundaries when a step carries several messages (executed patched body)', () => {
-  // 夹具：每 step 两条正文、每条约 15k 字符——未按 step/start 对齐的“凑够 40k 就切”会落在
-  // step 中间（切点前一条是 assistant/message），分片边界锁因此不再被“每步只有一条”蒙住。
+  // Three 12k messages put a 20k cut inside a step if the boundary is ignored.
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
-  const entries = stagedEntriesMultiBody(12)
+  const entries = stagedEntriesMultiBody(12, 3, 12_000)
   const harness = stagedHarness(patched.code, { initialEntries: entries })
   harness.binding.start()
   harness.runAll()
@@ -2660,9 +2958,7 @@ function renderedChars(entry) {
   return content.reduce((sum, part) => sum + (typeof part?.text === 'string' ? part.text.length : 0), 0)
 }
 
-test('the tail keeps at least 16k rendered characters and chunks stay near the 40k budget (executed patched body)', () => {
-  // 变异覆盖：16000 → 0 会把尾部缩成「最近两步」（小步长窗口里远小于 16k，首帧仍要解析更多），
-  // 40000 → 0 会退化成「每一步一片」（任务数暴涨）。两条阈值此前没有执行锁。
+test('the tail keeps at least 16k rendered characters and backfill cuts at the 20k step-aligned target', () => {
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const small = stagedEntries(40, 1000)
   const smallHarness = stagedHarness(patched.code, { initialEntries: small })
@@ -2673,17 +2969,15 @@ test('the tail keeps at least 16k rendered characters and chunks stay near the 4
   const tailSmall = smallHarness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries
   const tailChars = tailSmall.reduce((sum, entry) => sum + renderedChars(entry), 0)
   assert.ok(tailChars >= 16000, 'the first paint folds at least 16k rendered characters (tail lower bound), got ' + tailChars)
-  const big = stagedEntries(12)
+  const stepChars = 12_000
+  const big = stagedEntries(12, stepChars)
   const bigHarness = stagedHarness(patched.code, { initialEntries: big })
   bigHarness.binding.start()
   bigHarness.runAll()
   const chunks = bigHarness.calls.filter((call) => call.kind === 'prepend')
-  const totalChars = big.reduce((sum, entry) => sum + renderedChars(entry), 0)
-  const tailRendered = bigHarness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries
-    .reduce((sum, entry) => sum + renderedChars(entry), 0)
-  const bound = Math.ceil((totalChars - tailRendered) / 40000) + 1
-  assert.ok(chunks.length <= bound,
-    'chunks stay near the 40k budget (a threshold of 0 would emit one chunk per step): ' + chunks.length + ' > ' + bound)
+  const chunkSizes = chunks.map((chunk) => chunk.entries.reduce((sum, entry) => sum + renderedChars(entry), 0))
+  assert.deepEqual(chunkSizes, Array(5).fill(2 * stepChars),
+    'each backfill task publishes the smallest whole-step slice that reaches 20k')
 })
 
 test('the staged tail never claims the window is complete (fold and cold-open replace) (executed patched body)', () => {
@@ -2884,4 +3178,314 @@ test('windows below four steps fold in one publication (executed patched body)',
   const rebuilds = harness.calls.filter((call) => call.kind === 'rebuild')
   assert.equal(rebuilds.length, 1)
   assert.equal(rebuilds[0].entries.length, entries.length)
+})
+
+/* ------------------------------------------------------------------------- *
+ * Session interaction bodies admitted 2026-11 (B1). Upstream keeps every
+ * activated Conversation target for the Session lifetime and opens the first
+ * follow with the full history-page constant. The five edits under test here
+ * (trajectory lifetime pair, first-follow window) are executed from the real
+ * patched source; the negative control is the pinned upstream body. The
+ * synthetic mutations prove the assertions reject a regressed replacement.
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Execute the patched BoundConversation target() subscribe closure plus the
+ * patched assembler's releaseTrajectoryView, over a recording assembler shell.
+ * @param {string} code - patched (or pinned upstream) assembly.ts source.
+ * @param {string} assemblerCode - patched assembler.ts source.
+ * @param {{ failActivate?: boolean }} [options]
+ */
+function trajectoryHarness(code, assemblerCode, { failActivate = false } = {}) {
+  const start = code.indexOf('class BoundConversation')
+  const end = code.indexOf('interface BindingRecord')
+  assert.notEqual(start, -1, 'assembly slice start marker not found')
+  assert.notEqual(end, -1, 'assembly slice end marker not found')
+  const js = esbuild.transformSync(unexport(code.slice(start, end)), { loader: 'ts' }).code
+  const methodStart = assemblerCode.indexOf('/** chamber patch: trajectory has no live owner')
+  const methodEnd = assemblerCode.indexOf('  /**' + NL + '   * Read the latest snapshot of a registered target.')
+  assert.notEqual(methodStart, -1, 'releaseTrajectoryView marker not found')
+  assert.notEqual(methodEnd, -1, 'releaseTrajectoryView end marker not found')
+  const probeJs = esbuild.transformSync(
+    'class AssemblerProbe {' + NL
+    + '  constructor(activeTargets) { this.activeTargets = activeTargets }' + NL
+    + unexport(assemblerCode.slice(methodStart, methodEnd)) + NL + '}',
+    { loader: 'ts' },
+  ).code
+  const AssemblerProbe = new Function(probeJs + NL + 'return AssemblerProbe')()
+  const activeTargets = new Set()
+  const events = []
+  const probe = new AssemblerProbe(activeTargets)
+  const state = { failActivate }
+  let listeners = 0
+  const createSnapshotStore = (initial) => {
+    let value = initial
+    return {
+      getSnapshot: () => value,
+      set: (next) => { value = next },
+      update: (mutate) => { const draft = { ...value }; mutate(draft); value = draft },
+      subscribe: () => {
+        listeners += 1
+        let active = true
+        return () => { if (!active) return; active = false; listeners -= 1 }
+      },
+    }
+  }
+  const assembler = {
+    get: () => undefined,
+    openTurn: () => undefined,
+    activityTargets: () => new Set(activeTargets),
+    activateTarget: (target) => {
+      events.push('activate:' + target)
+      if (state.failActivate && target === 'trajectory') throw new Error('activate failed: ' + target)
+      const fresh = !activeTargets.has(target)
+      if (fresh) activeTargets.add(target)
+      return fresh
+    },
+    releaseTrajectoryView: () => { events.push('release'); probe.releaseTrajectoryView() },
+    rebuildRegistry: () => 'none',
+    flush: () => true,
+  }
+  class ConversationUpdateError extends Error {}
+  const BoundConversation = new Function(
+    'createSnapshotStore', 'ConversationUpdateError', js + NL + 'return BoundConversation',
+  )(createSnapshotStore, ConversationUpdateError)
+  const feed = {
+    getSnapshot: () => ({ revision: 0, change: { kind: 'replace' }, entries: [], hasMore: false }),
+    subscribe: () => () => {},
+  }
+  const retained = { getSnapshot: () => true, subscribe: () => () => {} }
+  const binding = new BoundConversation(feed, assembler, retained)
+  return { binding, events, activeTargets, state, listeners: () => listeners }
+}
+
+test('the trajectory target releases its seat exactly on the last subscriber (executed patched body)', () => {
+  const source = readFileSync(FILES.assembly, 'utf8')
+  const patched = applyVendorPatches(IDS.assembly, source)
+  assert.notEqual(patched, undefined, 'the assembly patch applies')
+  const assemblerSource = readFileSync(FILES.trajectoryAssembler, 'utf8')
+  const assemblerPatched = applyVendorPatches(IDS.trajectoryAssembler, assemblerSource)
+  assert.notEqual(assemblerPatched, undefined, 'the assembler patch applies')
+
+  // 1) Two trajectory subscribers: the first unsubscribe keeps the seat, the last releases it once.
+  const shared = trajectoryHarness(patched.code, assemblerPatched.code)
+  const first = shared.binding.target('trajectory').subscribe(() => {})
+  const second = shared.binding.target('trajectory').subscribe(() => {})
+  assert.equal(shared.activeTargets.has('trajectory'), true)
+  first()
+  assert.equal(shared.events.filter((event) => event === 'release').length, 0,
+    'one live trajectory subscriber keeps the seat')
+  second()
+  assert.deepEqual(shared.events, ['activate:trajectory', 'activate:trajectory', 'release'])
+  assert.equal(shared.activeTargets.has('trajectory'), false,
+    'the executed releaseTrajectoryView deletes the trajectory seat')
+  assert.equal(shared.listeners(), 0, 'both snapshot subscriptions are released')
+
+  // 2) Only trajectory is counted: a non-trajectory target never takes or releases the seat,
+  // and a live non-trajectory subscriber does not keep the trajectory seat alive.
+  const other = trajectoryHarness(patched.code, assemblerPatched.code)
+  const otherOff = other.binding.target('messages').subscribe(() => {})
+  otherOff()
+  assert.deepEqual(other.events, ['activate:messages'], 'a non-trajectory subscription is not counted')
+  const mixed = trajectoryHarness(patched.code, assemblerPatched.code)
+  const keep = mixed.binding.target('messages').subscribe(() => {})
+  const seat = mixed.binding.target('trajectory').subscribe(() => {})
+  seat()
+  assert.equal(mixed.events.filter((event) => event === 'release').length, 1,
+    'only trajectory ownership decides the seat release')
+  assert.equal(mixed.activeTargets.has('messages'), true, 'the other target stays active')
+  assert.equal(mixed.listeners(), 1, 'the non-trajectory subscription is still live')
+  keep()
+
+  // 3) A failed activation unsubscribes before rethrowing and leaves no leaked counter behind.
+  const failed = trajectoryHarness(patched.code, assemblerPatched.code, { failActivate: true })
+  assert.throws(() => failed.binding.target('trajectory').subscribe(() => {}), /activate failed/)
+  assert.equal(failed.listeners(), 0, 'the failed subscribe already unsubscribed its snapshot listener')
+  assert.equal(failed.events.filter((event) => event === 'release').length, 0)
+  failed.state.failActivate = false
+  const retry = failed.binding.target('trajectory').subscribe(() => {})
+  retry()
+  assert.equal(failed.events.filter((event) => event === 'release').length, 1,
+    'the later successful cycle releases exactly once (no leaked count)')
+
+  // 4) Re-subscribing after the release rebuilds through activate, not through a cached view.
+  const rebuilt = trajectoryHarness(patched.code, assemblerPatched.code)
+  const rebuiltSeat = rebuilt.binding.target('trajectory')
+  const off = rebuiltSeat.subscribe(() => {})
+  off()
+  assert.equal(rebuilt.activeTargets.has('trajectory'), false)
+  const reactivated = rebuiltSeat.subscribe(() => {})
+  assert.deepEqual(rebuilt.events, ['activate:trajectory', 'release', 'activate:trajectory'],
+    'the re-subscribe re-activates the seat')
+  assert.equal(rebuilt.activeTargets.has('trajectory'), true)
+  reactivated()
+  assert.equal(rebuilt.events.filter((event) => event === 'release').length, 2)
+
+  // 5) Negative control: the pinned upstream subscribe body never releases the seat.
+  const upstream = trajectoryHarness(source, assemblerPatched.code)
+  const upstreamOff = upstream.binding.target('trajectory').subscribe(() => {})
+  upstreamOff()
+  assert.deepEqual(upstream.events, ['activate:trajectory'],
+    'negative control: without the patch releaseTrajectoryView is never called')
+
+  // 6) Synthetic regressions the assertions above contain: without the failure rollback the
+  // snapshot listener leaks; without the trajectory guard a non-trajectory unsubscribe releases.
+  const leakMutant = patched.code.replace(
+    '          try {' + NL + '            this.activate(target)' + NL + '          } catch (error) {' + NL
+    + '            unsubscribe()' + NL + '            throw error' + NL + '          }',
+    '          this.activate(target)',
+  )
+  assert.notEqual(leakMutant, patched.code, 'the rollback mutation target exists')
+  const leaking = trajectoryHarness(leakMutant, assemblerPatched.code, { failActivate: true })
+  assert.throws(() => leaking.binding.target('trajectory').subscribe(() => {}), /activate failed/)
+  assert.equal(leaking.listeners(), 1,
+    'the mutant leaks the snapshot listener: the rollback assertion above would be red')
+  const countAllMutant = patched.code.replace(
+    "          if (target !== 'trajectory') return unsubscribe",
+    '          if (false) return unsubscribe',
+  )
+  assert.notEqual(countAllMutant, patched.code, 'the trajectory guard mutation target exists')
+  const counted = trajectoryHarness(countAllMutant, assemblerPatched.code)
+  const countedOff = counted.binding.target('messages').subscribe(() => {})
+  countedOff()
+  assert.equal(counted.events.filter((event) => event === 'release').length, 1,
+    'the mutant releases on a non-trajectory target: the not-counted assertion above would be red')
+})
+
+/** Execute the patched module-level session constants (the shared history page policy). */
+function sessionOptionsSnapshot(code) {
+  return evaluateSlice(code, {
+    from: 'export const PAGE_MESSAGES = 50',
+    to: 'interface PendingHistory {',
+    loader: 'ts',
+    params: {},
+    binding: '({ PAGE_MESSAGES, HISTORY_PAGE_OPTIONS, JUMP_PAGE_MESSAGES, JUMP_PAGE_OPTIONS })',
+  })
+}
+
+/** Execute the patched Session.doOpen body and record the follow request it opens. */
+function sessionOpenHarness(code) {
+  const start = code.indexOf('  private async doOpen(generation: number): Promise<void> {')
+  const end = code.indexOf('  /** Apply one contiguous journal update')
+  assert.notEqual(start, -1, 'doOpen slice start marker not found')
+  assert.notEqual(end, -1, 'doOpen slice end marker not found')
+  const body = 'class SessionOpenProbe {' + NL
+    + '  constructor(remote, notifier, sessionAddress) {' + NL
+    + '    this.remote = remote' + NL
+    + '    this.notifier = notifier' + NL
+    + '    this.sessionAddress = sessionAddress' + NL
+    + '    this.openState = \'cold\'' + NL
+    + '    this.openError = null' + NL
+    + '    this.openGeneration = 0' + NL
+    + '    this.events = undefined' + NL
+    + '    this.acceptEventChange = () => {}' + NL
+    + '    this.failEventStream = () => {}' + NL
+    + '  }' + NL
+    + unexport(code.slice(start, end)) + NL + '}'
+  const js = esbuild.transformSync(body, { loader: 'ts' }).code
+  const streams = []
+  class FakeSessionEventStream {
+    constructor(remote, address, handlers) {
+      this.remote = remote
+      this.address = address
+      this.handlers = handlers
+      this.openOptions = null
+      streams.push(this)
+    }
+    async open(options) { this.openOptions = options }
+  }
+  const options = sessionOptionsSnapshot(code).HISTORY_PAGE_OPTIONS
+  const Probe = new Function(
+    'SessionEventStream', 'isRemoteFailure', 'HISTORY_PAGE_OPTIONS', js + NL + 'return SessionOpenProbe',
+  )(FakeSessionEventStream, () => true, options)
+  const probe = new Probe(null, { markDirty: () => {} }, () => 'session-address')
+  return { probe, streams }
+}
+
+/** Execute the patched Session.prepareOlder body and record the page request it prepends. */
+function sessionOlderHarness(code) {
+  const start = code.indexOf('  private prepareOlder(): OlderHistoryRequest | null {')
+  const end = code.indexOf('  private async doOpen(generation: number): Promise<void> {')
+  assert.notEqual(start, -1, 'prepareOlder slice start marker not found')
+  assert.notEqual(end, -1, 'prepareOlder slice end marker not found')
+  const body = 'class SessionOlderProbe {' + NL
+    + '  constructor(events, notifier) {' + NL
+    + '    this.events = events' + NL
+    + '    this.notifier = notifier' + NL
+    + '    this.olderRequest = null' + NL
+    + '    this.openState = \'open\'' + NL
+    + '    this.hasMore = true' + NL
+    + '    this.historyLoadStatus = \'idle\'' + NL
+    + '    this.baseSeq = 42' + NL
+    + '    this.openGeneration = 0' + NL
+    + '  }' + NL
+    + unexport(code.slice(start, end)) + NL + '}'
+  const js = esbuild.transformSync(body, { loader: 'ts' }).code
+  const prepends = []
+  const events = {
+    prepend: async (options) => { prepends.push(options) },
+    restart: () => {},
+  }
+  const options = sessionOptionsSnapshot(code).HISTORY_PAGE_OPTIONS
+  const Probe = new Function(
+    'isRemoteFailure', 'HISTORY_PAGE_OPTIONS', js + NL + 'return SessionOlderProbe',
+  )(() => true, options)
+  const probe = new Probe(events, { markDirty: () => {} })
+  return { probe, prepends }
+}
+
+test('the first session follow opens a 240-message window while history paging keeps 500 (executed patched body)', async () => {
+  const source = readFileSync(FILES.followOpen, 'utf8')
+  const patched = applyVendorPatches(IDS.followOpen, source)
+  assert.notEqual(patched, undefined, 'the session follow patch applies')
+  const expectedFollow = { maxMessages: 240, turnWindow: { minMessages: 50, minTurns: 2 } }
+
+  // 1) The first follow (events.open in doOpen) is bounded to 240 messages but keeps the
+  // 50-message / two-turn preference.
+  const open = sessionOpenHarness(patched.code)
+  await open.probe.doOpen(0)
+  assert.equal(open.probe.openState, 'open')
+  assert.deepEqual(open.streams[0].openOptions, expectedFollow,
+    'the first follow asks for 240 messages while keeping turnWindow:{minMessages:50,minTurns:2}')
+
+  // 2) The shared history constant keeps 500, so loadOlder prepends and turn jumps are unchanged.
+  const constants = sessionOptionsSnapshot(patched.code)
+  assert.deepEqual(constants.HISTORY_PAGE_OPTIONS,
+    { maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+    'the shared history page constant keeps 500 messages')
+  assert.deepEqual(constants.JUMP_PAGE_OPTIONS,
+    { maxMessages: 500, turnWindow: { minMessages: 200, minTurns: 2 } },
+    'a history seek keeps the 500-message transport window and its 200-message jump preference')
+  const older = sessionOlderHarness(patched.code)
+  const request = older.probe.prepareOlder()
+  assert.notEqual(request, null)
+  await request.promise
+  assert.deepEqual(older.prepends,
+    [{ beforeSeq: 42, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } }],
+    'a later-page prepend still requests the 500-message window')
+
+  // 3) Negative control: the pinned upstream open path passes the shared constant (500).
+  const upstreamOpen = sessionOpenHarness(source)
+  await upstreamOpen.probe.doOpen(0)
+  assert.deepEqual(upstreamOpen.streams[0].openOptions,
+    { maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+    'negative control: without the patch the first follow opens 500 messages')
+
+  // 4) Synthetic regression: moving 240 into the global constant would shrink every later page.
+  const mutated = patched.code.replace(
+    'const HISTORY_PAGE_OPTIONS = { maxMessages: 500,',
+    'const HISTORY_PAGE_OPTIONS = { maxMessages: 240,',
+  )
+  assert.notEqual(mutated, patched.code, 'the global-constant mutation target exists')
+  const mutatedConstants = sessionOptionsSnapshot(mutated)
+  assert.equal(mutatedConstants.HISTORY_PAGE_OPTIONS.maxMessages, 240,
+    'the mutant shrinks the shared page constant: the 500 assertion above would be red')
+  assert.equal(mutatedConstants.JUMP_PAGE_OPTIONS.maxMessages, 240,
+    'the mutant also shrinks history seeks: the jump 500 assertion above would be red')
+  const mutatedOlder = sessionOlderHarness(mutated)
+  const mutatedRequest = mutatedOlder.probe.prepareOlder()
+  assert.notEqual(mutatedRequest, null)
+  await mutatedRequest.promise
+  assert.equal(mutatedOlder.prepends[0].maxMessages, 240,
+    'the mutant shrinks loadOlder: the 500-message prepend assertion above would be red')
 })

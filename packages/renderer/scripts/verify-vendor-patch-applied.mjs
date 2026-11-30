@@ -39,6 +39,21 @@ const WEB = join(ROOT, 'desktop', 'dist', 'web')
  */
 export const VENDOR_PATCH_MARKERS = [
   {
+    vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
+    what: 'trajectory assembler release hook',
+    present: /releaseTrajectoryView\(\)\s*\{\s*this\.activeTargets\.delete\(["']trajectory["']\)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
+    what: 'searchable fold attribute write guard',
+    present: /\.getAttribute\(["']hidden["']\)\s*!==\s*["']until-found["']|["']until-found["']\s*!==\s*[^;]{0,32}\.getAttribute\(["']hidden["']\)/u,
+  },
+  {
+    vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts',
+    what: 'bounded initial session follow window',
+    present: /\.open\(\{\.\.\.[\w$]+,\s*maxMessages:\s*240\}\)/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts',
     what: 'the desktop onboarding overlay AND its onboarding-visible flag are gated off',
     // Patched: `if (desktop && (globalThis as {...}).__dshChamberAccountOverlay === true)`.
