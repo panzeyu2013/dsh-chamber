@@ -32,6 +32,7 @@ const REMOVAL = source('../../src/client/useCheckoutRemoval.tsx')
 const REMOVE_DIALOG = source('../../src/client/CheckoutRemoveDialog.tsx')
 const STOP_DIALOG = source('../../src/client/CheckoutArchiveStopDialog.tsx')
 const ARCHIVE_FACTS = source('../../src/client/checkout-archive-facts.ts')
+const REUSE = source('../../src/shared/checkout-new-session.ts')
 const CSS = source('../../src/client/SidebarGit.module.css')
 const LOCALES = source('../../src/locales.ts')
 
@@ -119,7 +120,10 @@ test('the removal flow is close-safe, re-plans the archive at confirm, and arms 
   // The archive roots are physical sessions, planned from the unary snapshot and
   // re-fetched at confirm; no polled workspace membership and no stale preview.
   assert.match(flat(ARCHIVE_FACTS), /planCheckoutArchive\(/)
-  assert.match(flat(ARCHIVE_FACTS), /archiveSetKnown === true/)
+  assert.match(flat(ARCHIVE_FACTS), /authoritativeArchivedSessionIds\(server\)/,
+    'the archive set comes from the ONE shared provenance gate')
+  assert.match(flat(REUSE), /if \(server\?\.archiveSetKnown !== true\) return undefined/,
+    'an unknown archive set is never read as nothing-archived')
   assert.match(flat(ARCHIVE_FACTS), /blank: session\.blank/,
     'the unary blank fact reaches the plan: a default "new session" placeholder is never archived')
   assert.match(flat(REMOVAL), /fetchCheckoutArchiveFacts\(sourceId, target\.path/,

@@ -8,9 +8,11 @@
 import {
   chamberBridge,
   createSessionForSource,
-  clearWorkspaceGitFlags, getWorkspaceGitFlag, markSourceGitFlagsLoaded, retainSourceWorkspaceFlags, setSourceRepoLayouts, setWorkspaceGitFlag,
+  clearWorkspaceGitFlags, fetchInstanceSnapshot, getInstanceClient, getWorkspaceGitFlag, markSourceGitFlagsLoaded,
+  retainSourceWorkspaceFlags, setSourceRepoLayouts, setWorkspaceGitFlag,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { GitActionError, gitActionErrorCode } from './action-error.ts'
+import { probeReusableCheckoutBlankSession } from './checkout-new-session.ts'
 import { NOT_DISPATCHED_CODE } from './not-dispatched.ts'
 import { GitActionLedger } from './action-ledger.ts'
 import { refreshedSince } from './freshness.ts'
@@ -419,15 +421,33 @@ export async function createFromPreview(
 }
 
 /**
- * Create a session in an EXISTING checkout (no Git mutation, no workspace
- * registration): commit a session in the repository's SOURCE workspace, then
- * move its working directory into `path` with the single chamber `enter` write.
- * The host's `agent-not-ready` refusal is retried once after the open intent;
- * every other refusal surfaces as-is (the session stays in the source root).
+ * The checkout's reusable provisional blank (design 05 §2.1, design 08 §4.2).
+ * The fail-closed probe (archive gate before the read; read failure degrades to
+ * create) plus the predicate and candidate order live in
+ * checkout-new-session.ts; this is only the bridge wiring. A FRESH unary
+ * `session.list` is read because the `enter` move is a persisted projection,
+ * not shell memory.
+ */
+async function reusableCheckoutBlankSession(sourceId: string, path: string): Promise<string | undefined> {
+  return probeReusableCheckoutBlankSession(sourceId, path, {
+    getServers: () => chamberBridge.getServers(),
+    readSessions: id => fetchInstanceSnapshot(getInstanceClient(id)).then(snapshot => snapshot.sessions),
+    warn: (message, error) => { console.warn(message, errorText(error)) },
+  })
+}
+
+/**
+ * Reuse-or-create a session for an EXISTING checkout (no Git mutation, no
+ * workspace registration). On a hit, ask the UI to open the checkout's existing
+ * provisional blank (same session id, so its unsent composer draft comes back)
+ * and return it; on a miss, commit a session in the repository's SOURCE
+ * workspace and move its working directory into `path` with the single chamber
+ * `enter` write. The host's `agent-not-ready` refusal is retried once after the
+ * open intent; every other refusal surfaces as-is (the session stays in the
+ * source root).
  */
 export async function createSessionHere(sourceId: string, path: string): Promise<string> {
   const operationId = nextId('session-enter')
-  const sessionId = nextId('session')
   return runBusy(sourceId, { kind: 'session-enter', operationId }, async () => {
     const refreshStartedAt = Date.now()
     const fresh = await refreshSource(sourceId, true)
@@ -453,6 +473,16 @@ export async function createSessionHere(sourceId: string, path: string): Promise
     if (mainWorkspaceId === null) {
       throw new GitActionError('source-workspace-missing', 'The repository main checkout is not a registered workspace')
     }
+    // Reuse-or-create (official New Session policy): reopen the checkout's
+    // provisional blank — and the unsent composer draft it holds — instead of
+    // minting a second blank that leaves the first one unlisted (design 08 §4.2).
+    // Legacy duplicate blanks resolve to the EARLIEST one (checkout-new-session.ts).
+    const reusable = await reusableCheckoutBlankSession(sourceId, path)
+    if (reusable !== undefined) {
+      requestOpenSession(sourceId, reusable)
+      return reusable
+    }
+    const sessionId = nextId('session')
     let created: string | undefined
     try {
       created = await createSessionForSource(sourceId, mainWorkspaceId, { sessionId, origin: 'user', workingDirectory: path })

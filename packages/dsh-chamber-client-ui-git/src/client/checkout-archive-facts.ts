@@ -11,6 +11,7 @@ import {
   chamberBridge, fetchInstanceSnapshot, getInstanceClient,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { planCheckoutArchive } from '../shared/checkout-archive.ts'
+import { authoritativeArchivedSessionIds } from '../shared/checkout-new-session.ts'
 
 /** What the archive checkbox knows at one point in time. */
 export interface CheckoutArchiveFacts {
@@ -45,9 +46,7 @@ export async function fetchCheckoutArchiveFacts(
 ): Promise<CheckoutArchivePlanFacts> {
   const instance = await fetchInstanceSnapshot(getInstanceClient(sourceId), signal)
   const server = chamberBridge.getServers().find(candidate => candidate.id === sourceId)
-  const archived = server?.archiveSetKnown === true
-    ? new Set((server.archivedSessions ?? []).map(row => row.sessionId))
-    : undefined
+  const archived = authoritativeArchivedSessionIds(server)
   const plan = planCheckoutArchive(
     instance.sessions.map(session => ({
       sessionId: session.sessionId,
