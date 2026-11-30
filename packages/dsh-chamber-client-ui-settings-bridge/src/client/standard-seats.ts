@@ -20,7 +20,10 @@
  * - `sidebar.settings` owner share: wide;
  * - renderer-created capability seats the bridge builds itself: renderSlot /
  *   renderSlotChain / renderFactorySlot / SessionProvider / useStore / actions /
- *   useFactorySlot.
+ *   useFactorySlot. `renderFactorySlot` in particular MUST be rebuilt, never forwarded:
+ *   the vendor seat is bound to the RENDERING tree's host (`FactoryOutlet` reads
+ *   `useHost()`), so the shell's own seat would resolve the HOSTING source's factories
+ *   when the panel shows a switched source.
  */
 export const SHELL_OWN_PROP_NAMES: readonly string[] = [
   't', 'connectionsT', 'chamberInstanceId', 'navigation',

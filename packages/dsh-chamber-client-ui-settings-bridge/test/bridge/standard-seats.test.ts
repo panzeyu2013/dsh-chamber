@@ -13,13 +13,15 @@
  * future root contribution rides through with no list edit.
  *
  * Pure truth table + source wiring lock + the vendor consumers that make the compartment
- * load-bearing. Negative control: adding a standard name (e.g. useDocumentPortal) to the
- * omit list, flattening the projection to a literal list, or dropping the wholesale spread
- * in the bridge turns this file red.
+ * load-bearing + the merge-site scan that keeps the omit list disjoint from every real root
+ * standard member. Negative control: adding a standard name (e.g. useDocumentPortal) to the
+ * omit list, flattening the projection to a literal list, dropping the wholesale spread in
+ * the bridge, or letting the merge-site scan surface shrink turns this file red.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { SHELL_OWN_PROP_NAMES, rootStandardSeats, sameStandardSeats } from '../../src/client/standard-seats.ts'
 
@@ -148,4 +150,103 @@ test('the vendor consumers that make the compartment load-bearing stay reachable
   assert.match(renderer, /useDocumentViewport/u, 'the vendor renderer provides the document viewport root prop')
   assert.match(scopedSlots, /const kit: InjectedProps = \{ \.\.\.standard, renderFactorySlot: boundRenderFactorySlot\(entry\) \}/u,
     'upstream spreads the standard compartment into every entry kit — the bridge mirrors that shape')
+})
+
+const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
+
+/** One root-standard merge site: the file that declares it and the members it adds. */
+interface StandardMerge {
+  path: string
+  members: readonly string[]
+}
+
+/**
+ * Read one interface body's member names: every `name:` / `name?:` field at the start of a line.
+ * @param body - the interface body between its braces.
+ * @returns the declared member names.
+ */
+function memberNames(body: string): string[] {
+  return [...body.matchAll(/^\s*(?:readonly\s+)?([A-Za-z_$][\w$]*)\??\s*:/gmu)].map(match => match[1] ?? '')
+}
+
+/**
+ * Collect every `interface GlobalStandardProps` merge block: the vendor client sources plus
+ * this repository's own packages. The scan is directory-driven, not a file list, so a plugin
+ * upstream adding a root seat of its own enters the surface with no edit here. A merge is a
+ * block opened at end of line: the declaration catalog's quoted mirror and the empty base
+ * declaration are not merges.
+ * @param roots - repository-relative directories to walk.
+ * @returns the merge blocks found, with their declared member names.
+ */
+function collectStandardMerges(roots: readonly string[]): StandardMerge[] {
+  const merges: StandardMerge[] = []
+  const visit = (directory: string): void => {
+    let entries
+    try {
+      entries = readdirSync(directory, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (['node_modules', '.git', 'lib', 'dist', 'test', 'tests'].includes(entry.name)) continue
+      const path = `${directory}/${entry.name}`
+      if (entry.isDirectory()) { visit(path); continue }
+      if (!/\.tsx?$/u.test(entry.name) || /\.(?:test|spec)\./u.test(entry.name)) continue
+      if (!path.includes('/src/client/')) continue
+      const source = stripComments(readFileSync(path, 'utf8'))
+      const opener = /interface GlobalStandardProps \{\s*$/gmu
+      let match: RegExpExecArray | null
+      while ((match = opener.exec(source)) !== null) {
+        const start = match.index + match[0].length
+        let depth = 1
+        let index = start
+        while (index < source.length && depth > 0) {
+          if (source[index] === '{') depth += 1
+          else if (source[index] === '}') depth -= 1
+          index += 1
+        }
+        merges.push({ path, members: memberNames(source.slice(start, index - 1)) })
+      }
+    }
+  }
+  for (const root of roots) visit(`${repoRoot}${root}`)
+  return merges
+}
+
+test('the omit list never collides with a real root standard member (merge-site scan)', () => {
+  // The projection subtracts the shell's own names from the entry props. If a future root
+  // seat is named like one of them, the projection silently drops it — the same class of
+  // defect this file guards, one pin later. Scan every merge site instead of trusting the
+  // list: vendor plugins (theme/media/portal/session/resource/remote-access …) and our own
+  // root contributions (chamberFileApiBase).
+  const merges = collectStandardMerges(['vendor/harness-checkout/packages', 'packages'])
+  assert.ok(merges.length >= 12,
+    `root standard merge sites dropped to ${merges.length}: the scan surface broke (api/extensions packages must be covered)`)
+  const members = new Set<string>()
+  for (const merge of merges) for (const member of merge.members) members.add(member)
+  assert.ok(members.size >= 16,
+    `root standard members dropped to ${members.size}: the member reader broke`)
+  for (const probe of ['useDocumentPortal', 'useTheme', 'useMediaQuery', 'useRemoteAccess', 'chamberFileApiBase']) {
+    assert.ok(members.has(probe), `the scan must cover the root standard member '${probe}'`)
+  }
+  const collisions = [...members].filter(member => SHELL_OWN_PROP_NAMES.includes(member))
+  assert.deepEqual(collisions, [],
+    'a root standard member shares a name with the shell omit list, so the projection would drop it: '
+    + 'rename the shell-owned key (or re-derive the projection) before adding the seat')
+})
+
+test('identity stability of the published compartment rests on the vendor cache axes', () => {
+  // The shell republishes only when the shallow comparison sees a moved value; that promise
+  // holds only while the renderer materializes the kit (and binds each hook) once per
+  // source/binding. Pin both cache axes, so a vendor change that starts minting fresh values
+  // turns this lock red instead of silently republishing on every render.
+  const bindings = codeOf('../../../../vendor/harness-checkout/packages/client/ui-renderer/src/client/bindings.tsx')
+  assert.match(bindings, /const hookCache = new WeakMap<object, unknown>\(\)/u,
+    'observableHook no longer caches per source: every render would mint a new seat identity')
+  assert.match(bindings, /hookCache\.get\(source\)/u,
+    'observableHook stopped reusing the cached hook for a source')
+  assert.match(scopedSlots, /const rootStandardCache = new WeakMap<StandardSourceBinding, InjectedProps>\(\)/u,
+    'standardProps no longer caches the root compartment per binding: kit identities would drift')
+  assert.match(scopedSlots, /rootStandardCache\.get\(rootBinding\)/u,
+    'standardProps stopped reading the per-binding root cache')
 })
