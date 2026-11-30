@@ -599,6 +599,9 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
     startupPluginCapabilities: {
       primaryRuntimeDir: path.join(sidecarResourceDir, 'primary-runtime'),
       officeSkillsDir: path.join(sidecarResourceDir, 'office-skills'),
+      // Local default: mount the upstream sandbox-policy-git grant row. Remote/gateway/CLI
+      // never pass capabilities, so they never receive this grant.
+      linkedWorktreeGitGrant: true,
     },
     getDshWorkspacePath: () => spawnGates.getDshWorkspacePath(),
     canStartLocal: () => spawnGates.canStartLocal(),

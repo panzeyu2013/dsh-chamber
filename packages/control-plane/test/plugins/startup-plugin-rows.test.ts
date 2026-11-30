@@ -28,10 +28,11 @@ import {
   renderStartupPluginInserts,
   type StartupPluginRow,
 } from '../../src/startup-plugin-rows.ts'
-import type { PlanStartupPluginRowsInput } from '../../src/startup-plugin-rows.ts'
+import type { PlanStartupPluginRowsInput, StartupPluginCapabilities } from '../../src/startup-plugin-rows.ts'
 
 const WORKSPACE_DEPS = STARTUP_PLUGIN_ROWS.workspaceDependencies
 const OFFICE_SKILLS = STARTUP_PLUGIN_ROWS.officeSkills
+const SANDBOX_POLICY_GIT = STARTUP_PLUGIN_ROWS.sandboxPolicyGit
 
 const OFFICE_SKILL_NAMES = [
   'office',
@@ -87,7 +88,7 @@ interface Fixture {
   dshHome: string
   primaryRuntimeDir: string
   officeSkillsDir: string
-  capabilities: { primaryRuntimeDir: string; officeSkillsDir: string }
+  capabilities: StartupPluginCapabilities
 }
 
 function buildFixture(t: TestContext, options: FixtureOptions = {}): Fixture {
@@ -145,6 +146,24 @@ function plan(fixture: Fixture, overrides: Partial<PlanStartupPluginRowsInput> =
 
 function identityOf(identity: { readonly id: string; readonly name: string }) {
   return { id: identity.id, name: identity.name }
+}
+
+/** Turn on the explicit local grant flag and, optionally, prove the runtime carries it. */
+function enableGrant(
+  fixture: Fixture,
+  options: { readonly packageInstalled?: boolean; readonly sourceManifest?: boolean } = {},
+): void {
+  fixture.capabilities = { ...fixture.capabilities, linkedWorktreeGitGrant: true }
+  if (options.packageInstalled === true) {
+    write(join(fixture.workspacePath, 'node_modules', '@deepseek-ai', 'dsh-sandbox-policy-git', 'package.json'),
+      JSON.stringify({ name: SANDBOX_POLICY_GIT.name }))
+  }
+  if (options.sourceManifest === true) {
+    write(join(fixture.workspacePath, 'apps', 'cli', 'package.json'), JSON.stringify({
+      name: '@deepseek-ai/dsh',
+      dependencies: { '@deepseek-ai/dsh-experimental-tool-worktree': 'workspace:*' },
+    }))
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -322,6 +341,90 @@ test('planner: a relative workspacePath is diagnosed and emits nothing (no cwd-r
   assert.deepEqual(rows, [])
   assert.equal(warns.length, 1)
   assert.ok(warns[0]!.includes('workspacePath is not an absolute path'), warns[0])
+})
+
+// ---------------------------------------------------------------------------
+// default local linked-worktree Git grant (P0)
+// ---------------------------------------------------------------------------
+
+test('planner: the grant row is third and requires the explicit local flag', t => {
+  const fixture = buildFixture(t)
+  assert.equal(plan(fixture).some(row => row.id === SANDBOX_POLICY_GIT.id), false,
+    'a capability object without the explicit flag must not mount the grant')
+  enableGrant(fixture, { packageInstalled: true })
+  const rows = plan(fixture)
+  assert.deepEqual(rows.map(row => row.id), [WORKSPACE_DEPS.id, OFFICE_SKILLS.id, SANDBOX_POLICY_GIT.id])
+  assert.deepEqual(rows[2]!.config, {}, 'the grant plugin takes no config')
+})
+
+test('planner: the source-layout dsh manifest declaration proves the worktree family without a physical package', t => {
+  const fixture = buildFixture(t, { layout: 'source' })
+  enableGrant(fixture, { sourceManifest: true })
+  const rows = plan(fixture)
+  assert.equal(rows.some(row => row.id === SANDBOX_POLICY_GIT.id), true,
+    'apps/cli/package.json declares the worktree family; the loader resolves the transitive grant')
+})
+
+test('planner: the profile patch owns the grant by id or name (a disabled override must not be duplicated)', t => {
+  const fixture = buildFixture(t)
+  enableGrant(fixture, { packageInstalled: true })
+  const byId = plan(fixture, { profilePatch: `- id: ${SANDBOX_POLICY_GIT.id}\n  disabled: true\n` })
+  assert.equal(byId.some(row => row.id === SANDBOX_POLICY_GIT.id), false)
+  const byName = plan(fixture, { profilePatch: `- insert:\n    - id: user-grant\n      name: '${SANDBOX_POLICY_GIT.name}'\n` })
+  assert.equal(byName.some(row => row.id === SANDBOX_POLICY_GIT.id), false)
+})
+
+test('planner: a top-level worktree id override is config, not a mount; a nested insert is a mount', t => {
+  const fixture = buildFixture(t)
+  enableGrant(fixture, { packageInstalled: true })
+  const override = plan(fixture, { profilePatch: '- id: worktree\n  directory: custom-pool\n' })
+  assert.equal(override.some(row => row.id === SANDBOX_POLICY_GIT.id), true,
+    'an id-only override of the bundle row must not suppress the grant')
+  const nested = plan(fixture, {
+    profilePatch: '- insert:\n    - id: cluster\n      name: \'@deepseek-ai/dsh-experimental-forge-bundle\'\n      config:\n        plugins:\n          - id: worktree\n            name: \'@deepseek-ai/dsh-experimental-worktree\'\n',
+  })
+  assert.equal(nested.some(row => row.id === SANDBOX_POLICY_GIT.id), false,
+    'a group-nested worktree service mount is still a mount')
+})
+
+test('planner: an enabled worktree bundle suppresses the row only when its patch proves the service', t => {
+  const fixture = buildFixture(t)
+  enableGrant(fixture, { packageInstalled: true })
+  const bundle = '@deepseek-ai/dsh-experimental-tool-worktree'
+  const proven = plan(fixture, {
+    enabledBundles: [bundle],
+    readBundlePatch: () => ({ ok: true, patches: ["- insert:\n    - id: worktree\n      name: '@deepseek-ai/dsh-experimental-worktree'\n"] }),
+  })
+  assert.equal(proven.some(row => row.id === SANDBOX_POLICY_GIT.id), false)
+  const unproven = plan(fixture, {
+    enabledBundles: [bundle],
+    readBundlePatch: () => ({ ok: false, reason: 'package not installed' }),
+  })
+  assert.equal(unproven.some(row => row.id === SANDBOX_POLICY_GIT.id), true,
+    'without a proof the local row stays; the upstream service may be absent')
+})
+
+test('planner: a runtime without the worktree family warns and skips the grant', t => {
+  const fixture = buildFixture(t)
+  fixture.capabilities = { ...fixture.capabilities, linkedWorktreeGitGrant: true }
+  const warns: string[] = []
+  const rows = plan(fixture, { warn: message => warns.push(message) })
+  assert.equal(rows.some(row => row.id === SANDBOX_POLICY_GIT.id), false)
+  assert.equal(warns.length, 1)
+  assert.ok(warns[0]!.includes('worktree family'), warns[0])
+})
+
+test('renderer: the grant row has no config block; the existing two-row golden stays unchanged', t => {
+  const fixture = buildFixture(t)
+  enableGrant(fixture, { packageInstalled: true })
+  const text = renderStartupPluginInserts(plan(fixture))
+  const grantRow = `    - id: ${SANDBOX_POLICY_GIT.id}\n      name: '${SANDBOX_POLICY_GIT.name}'\n`
+  assert.ok(text.includes(grantRow), text)
+  assert.equal(text.includes(grantRow + '      config:'), false, 'the grant row must not emit config:')
+  // The first two rows keep their exact config-block shape and order.
+  assert.ok(text.startsWith('- insert:\n'))
+  assert.ok(text.includes(`    - id: ${WORKSPACE_DEPS.id}\n      name: '${WORKSPACE_DEPS.name}'\n      config:\n`))
+  assert.ok(text.includes(`    - id: ${OFFICE_SKILLS.id}\n      name: '${OFFICE_SKILLS.name}'\n      config:\n`))
 })
 
 // ---------------------------------------------------------------------------

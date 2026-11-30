@@ -13,7 +13,23 @@
 6. **P5b opt-in**：forge bundle 默认不启用；用户在实例前端 Plugins → More 开启“Change requests & worktrees”，启用/关闭需重启。chamber 不预置该 bundle，也不以自定义 profile 冒充默认（§7.2）。两条 provider 行（`forge-github`/`forge-gitlab`）另由 overlay 的 id-targeted disable 关闭——有记录的差异，理由与退役触发见 `bundle-row-disables.ts` 与 §7 的 P5b 段。
 7. **node 已保证，不做回退形态**：Swift 用 sidecar 自带 node（Electron 归档参考由 control-plane 的 PATH shim / string-only 解析提供 `node`，绝不写 `process.execPath`）；远程用 bundle 默认的 `node` + 部署方 PATH。缺失 = fail-fast + 诊断，不设计 E1/E2 回退。
 8. **Swift 原生壳与 sidecar 是唯一出货形态**：P5b 在 Swift 壳内验收（§7.3；Electron 冻结归档，不再作为验收形态——见 `../progress/electron-frozen.md`）。
-9. **worktree 是目录，不是权限边界（上游语义）**：`workingDirectory.set` 只切换目录，不改变现有进程或权限；`sandboxPolicy.resolve({ session })` 的 `workspaceRoot` 取会话的 **effective working directory**（host working-directory 服务的值，缺省回落不可变的 `session.header.cwd`），随每次 host move 移动。链接 checkout 的 Git 目录（admin `<repo>/.git/worktrees/<name>` 与共享的 `<repo>/.git/{objects,refs}`）由上游 worktree 服务挂载的 `@deepseek-ai/dsh-sandbox-policy-git` 自动授权：服务初始化时无条件加载该插件，它用 `ctx.sandboxPolicy.registerWritableRoot(session, dir)` 把会话所在 checkout 的 Git 目录注册为可写根（win32 直接返回、不授予），因此 macOS/Linux 上、且**上游 worktree 服务在位时**（forge bundle 或独立 `tool-worktree` bundle 启用），`workspace-write` 会话可在 linked worktree 里 `git add/commit`；chamber seed rail 自建 checkout 不挂载该插件，其 Git 目录写面仍归部署/宿主策略（`additionalWritableRoots`、部署方 `registerWritableRoot`、逐命令审批），chamber 不代做也不撤销。chamber 不把 worktree 注册成 workspace；会话仍属于源 workspace（官方 UI / mobile / gateway 亦按源 workspace 分组）。fork、subagent、AGENTS.md 与 skills 的目录解析都走 effective `workingDirectory`（fork 另经事件回放继承），与上游一致。**旧日志**：`working-directory/change` 是退役事件、读取侧忽略；升级前的会话在源项目恢复，需显式 enter 才回到 checkout，不静默搬 cwd。
+9. **worktree 是目录，不是权限边界（上游语义）**：`workingDirectory.set` 只切换目录，不改变现有进程或权限；`sandboxPolicy.resolve({ session })` 的 `workspaceRoot` 取会话的 **effective working directory**（host working-directory 服务的值，缺省回落不可变的 `session.header.cwd`），随每次 host move 移动。链接 checkout 的 Git 目录（admin `<repo>/.git/worktrees/<name>` 与共享的 `<repo>/.git/{objects,refs}`）由 `@deepseek-ai/dsh-sandbox-policy-git` 授权（默认本地 profile 由 startup row 挂载；forge/tool-worktree bundle 启用时由 worktree 服务自己挂载，二者互斥；远程/gateway/CLI/Electron 不挂）：服务初始化时无条件加载该插件，它用 `ctx.sandboxPolicy.registerWritableRoot(session, dir)` 把会话所在 checkout 的 Git 目录注册为可写根（win32 直接返回、不授予），因此 macOS/Linux 上、且默认本地 profile（P0 行）或上游 worktree 服务在位时（forge/tool-worktree bundle），`workspace-write` 会话可在 linked worktree 里 `git add/commit`；远程/gateway/CLI/Electron 与 safe mode 不获得该 Grant，其 Git 目录写面仍归部署/宿主策略（`additionalWritableRoots`、部署方 `registerWritableRoot`、逐命令审批）。P0 行的 owner 裁决与被否方案见 [ADR-0005](../decisions/0005-linked-worktree-git-grant.md)。chamber 不把 worktree 注册成 workspace；会话仍属于源 workspace（官方 UI / mobile / gateway 亦按源 workspace 分组）。fork、subagent、AGENTS.md 与 skills 的目录解析都走 effective `workingDirectory`（fork 另经事件回放继承），与上游一致。**旧日志**：`working-directory/change` 是退役事件、读取侧忽略；升级前的会话在源项目恢复，需显式 enter 才回到 checkout，不静默搬 cwd。
+
+### 1.10 与上游 worktree 引擎的 owner 矩阵
+
+| 事实/动作 | 机制 owner | writer / trigger | readers / 非 owner |
+|---|---|---|---|
+| Session cwd | host `workingDirectory` 服务（`set/ensure`，提交 `workspace-root/change`） | seed `gitWorkTree/enter`；上游 create/enter；ensure recovery | chamber 不拥有 cwd；上游与 seed 都只是调用者 |
+| `plugin:worktree/entered` | session log | **发起本次 move 的 host operation**（seed 或上游，各自触发各写一条；不双写） | 上游 `exit_worktree`（读 entered+created）；projection 按 path 去重；archive cleanup 不读 entered |
+| `plugin:worktree/created` | **仅上游** | 上游 create（forge 工具/UI/composer） | 上游 archive cleanup（owned + 首个）与 forge 投影/restore；**chamber 永不写**（否则上游会回收 seed 池） |
+| inventory / checkout 行 | seed snapshot（池内 + 已注册；只报 main 池） | 30s unary 轮询；侧栏派生行 | 上游无 inventory；renderer 不持事实 |
+| create | 两实现两作用域：seed repo 级、会话前 / 上游 session 级、agent 调用 | 侧栏对话框 / forge composer·agent tool | 互不委派（上游 create 需 calling agent 且产生 created 记录） |
+| remove | seed path-based（显式 dirty/submodule/branch 授权；nested live 守卫） | 侧栏删除 | 不调 workspace.delete/archive；上游 remove 不适用 |
+| exit / restore | 仅上游 | agent tool / forge missing panel | chamber 不开 RPC、不写 restore 记录；enter-only 树无 restore |
+| archive cleanup | 上游 reclamation | `workspace/session-archived` | 只清 owned created 且每次归档首个；entered/seed 树/手工树永不回收 |
+| linked-checkout Git grant | P0 本地 startup row，或 bundle 在位时的上游 `sandbox-policy-git` | 本地 Swift sidecar / 上游 worktree service；二者互斥 | 远程/gateway/CLI/Electron/safe mode 无 P0；旧运行时回退无 Grant | |
+
+细则在 §2 / §4.2 / §4.3 / §7.2；本表只做 owner 结论，不复制契约正文。
 
 ```text
 ┌─ 侧栏（自建）──────────────────────────────────────────────┐
@@ -266,7 +282,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **上游归档清树（当前 pin 的 reclamation，与 design 24 的边界）**：当前 pin 的 `worktree` 服务在 `workspace/session-archived` 时后台清理**它自己 `create()` 且 owned 的** checkout（无未归档会话引用、Git 无 tracked/untracked 改动、无子模块/lock/detached；`git worktree remove` 非 force，分支与提交保留；失败只 warn 并保留分支），开关 `retainOnArchive` 默认 false（Plugins 页可改）。**它只认自己的创建记录**：seed 树、手工树与池外树永不被它清扫，所以 chamber 的池内行、删除确认与保护边界仍由 design 08 拥有；反之，归档任何**由 forge 服务创建**的会话会立刻移除其 checkout（用户可见的「归档」净后果因此变大），design 24 的归档管理器与提示必须按这个事实陈述，不得承诺「归档不动工作树」。
 - **node**：由 control-plane 统一保证。优先复用现有 PATH shim（`pnpm-shim.ts`）让默认 `nodeCommand:'node'` 解析到真实 node；若 shim 不在 host PATH，用 **string-only** 的 `resolvePlainNodeExecutable()`（跳过 Electron 分支；null → `node-unavailable`）。 **绝不写 `process.execPath`**（Electron 二进制不是 node）；两实例同一路径；失败 fail-fast
 + 诊断，不设计回退。node 实际创建必须含**打包态 + Finder 启动**。
-- **远程**：overlay 只服务本机 spawn；SSH 远程用 bundle 默认 `node` + 部署方 PATH，**不上传本地绝对路径**；远程只做诊断。
+- **远程**：overlay 只服务本机 spawn；SSH 远程用 bundle 默认 `node` + 部署方 PATH，**不上传本地绝对路径**；远程只做诊断。P0 的 git Grant 行同样只挂本地：远程/gateway 无默认 Grant（forge/tool-worktree bundle 启用时由上游服务自挂），缺口登记为远程 Grant 的独立后续裁决。
 - **单服务两入口**：当前 pin 起面板与 `enter_worktree`/`exit_worktree` 工具共用一个顶层 `worktree` 服务（无第二个实例）；P0 验收 = 面板与工具各实际建一次，且两次创建都由同一服务记录（session log 的 `plugin:worktree/created` + `worktree` projection）。
 - **filters**：forge 与 seed 使用同一两段 + 枚举 + required 语义（§2.3）；LFS/clean-smudge 降级登记，发布说明写明手动 `git lfs pull`。
 
@@ -284,13 +300,18 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 
 ### 7.5 验收矩阵（V1–V22）
 
-V1–V22 的判据与执行见 [release-checklist](../../checklists/release/release-checklist.md)；未跑项按发布清单开账，不以「代码已合」代替。
+worktree 的验收判据见 §7.3，执行入口见 [gui-acceptance §4.4](../../checklists/acceptance/gui-acceptance-checklist.md)；未跑项按验收清单开账，不以「代码已合」代替。
 
 ## 8. Rejected alternatives（统一模型与 P5b）
 - **worktree 作为 workspace（旧模型：`workspace.create` + `session.create` + 补偿 saga + 删除时 `workspace.delete`）**：否决。会话/工作区是两个持久化域，创建要补偿、删除要归档前置与 registered 删除；未挂载来源还要回声/位置意图才能看见空工作区；而 workspace-write 的写入边界与池位置无关——链接 checkout 的 Git 目录在任何会话根之外（授权由部署/host 插件给，见 §1.9），旧模型并不能靠把 checkout 放进源根获得可提交性。统一模型把 checkout 降为 Git 事实、会话留在源根，用一条 thin `enter` 完成放置，删掉了 workspace/session 生命周期、rollback、echo 与 registered remove。代价 = 旧池必须清空（§7.4）且池外树不可见；接受。
 - **自研 forge / 自建 restore**：否决。forge 已有 composer 开关、创建卡/hold、restore/ continue、右栏 tab 与 agent `enter_worktree`/`exit_worktree`；自研等于复制一套执行面与会话耦合，还要自己维护 restore 记录。保留 seed 只做仓库级 inventory/删除/enter，UI 交给 forge；代价 = restore 仅 forge record，seed 树无 restore（接受的不对称）。
 - **把 worktree 根继续放在 `$DSH_HOME/worktrees`**：否决。池位置不改变 Git 写入边界（链接 checkout 的 Git 目录都在会话根之外，提交需部署 grant，见 §1.9）；真实理由是旧池无法与 forge 共用、也不在本仓工作树可见范围内。改为 `<repo>/.agents/worktrees` + 自忽略；代价 = 池内目录会出现在仓库工作树中（必须自忽略，不可写就 fail-closed）。
-- **chamber 代注册 sandbox grant（seed 或独立插件）**：否决。沙箱授权归部署与宿主策略；上游 worktree 服务已随服务挂载 `@deepseek-ai/dsh-sandbox-policy-git` 自行授权（§1.9），chamber 再无代做理由。代做的代价是 chamber 拥有一个跨会话的授权面，且 resume/fork 后要重注。保留：部署 `additionalWritableRoots`、部署方自写的 host 插件授权、或逐命令审批 / 会话级 `danger-full-access`。
+- **chamber 代注册 sandbox grant（seed 或独立插件）**：否决。沙箱授权归部署与宿主策略；上游 worktree 服务已随服务挂载 `@deepseek-ai/dsh-sandbox-policy-git` 自行授权（§1.9），chamber 不再自己实现授权面。默认本地 profile 通过 startup row **挂载上游插件**（ADR-0005）不是代做——插件仍由上游实现，chamber 只做 composition；该默认化的安全边界见 ADR-0005 与 §1.9。保留：部署 `additionalWritableRoots`、部署方自写的 host 插件授权、或逐命令审批 / 会话级 `danger-full-access`。
+- **service 在场时把 `enter` 委派给上游 `ctx.worktrees.enter`**：否决。上游 enter 以 name 相对**当前 cwd** 的池推导，只校验当前池/已注册，不校验 chamber wire 的不可变 header 根；effective cwd 同时是 sandbox workspaceRoot，委派会把写边界守卫降级为可变 cwd。另有 repositoryRoot 口径、timeout/错误码/幂等与 experimental 版本耦合，收益仅十余行，且 fallback 无法删除。保留 seed 的 path-based enter 单 owner。
+- **把 create/remove 完全委托给上游 worktree 服务**：否决。上游 create 是 session 作用域（需要 calling agent 且写 created 记录），侧栏 create 发生在会话之前、按 repo/path 操作；remove 的守卫（dirty/submodule/嵌套/running）比上游更严。委托会丢失这些守卫并把 seed 池的删除/归档所有权交给上游 reclamation。
+- **默认挂载上游 worktree service**：否决。默认启用会同时打开 linked-checkout Git 写授权、archive cleanup、projection 与 agent 工具面，并需要默认 experimental 的版本/分发裁决；P0 只挂无 config 的 `sandbox-policy-git`，不挂服务本身。
+- **新增 exit/restore RPC**：否决。exit 由上游 agent 工具读写 entered+created；restore 只对 forge created 记录可用，chamber 树没有 restore；侧栏没有 exit UI。新增 RPC 只会复制上游语义并引入第三 owner。
+- **重命名/重塑 `gitWorkTree` wire**：否决。上游没有 repo 级 inventory Remote；该 namespace 是侧栏盘点的唯一来源，改名只增加 host-client 锁步、旧宿主兼容与文档成本。
 - **chamber 生成静态 `additionalWritableRoots`**：否决。chamber 不消费宿主帧、无法枚举动态 workspace；静态列表只覆盖安装时已知仓库，新仓库与远程实例需改配置并重启；把父目录加进去会授权整棵源码树。保留：部署自行配置或按会话切换权限模式。
 - **默认 `danger-full-access`**：否决。整机无沙箱。
 - **保留 registered remove / 先归档再删**：否决。checkout 不是 workspace，registered 删除只会把“删 Git 树”与“删注册/归档会话”两个域重新耦合；归档是用户对会话的选择，不应成为删除工作树的**默认前置**。改为 path-based remove + running/current 守卫；已注册路径先解注册。旧 registered 池由发布前提清空（§7.4）。**可选的**客户端归档勾选（默认关闭，§5.4）是显式用户授权，不改变默认语义，故保留。

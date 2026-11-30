@@ -1,11 +1,14 @@
 /**
  * Startup upstream plugin rows — the local spawn's `--patch` overlay extension that
- * mounts the two upstream host plugins the managed web profile does not bundle:
+ * mounts the upstream host plugins the managed web profile does not bundle:
  *
  *   - `@deepseek-ai/dsh-tool-workspace-dependencies` (the primary-runtime payload behind
- *     the `load_workspace_dependencies` tool), and
+ *     the `load_workspace_dependencies` tool),
  *   - `@deepseek-ai/dsh-skill-office` (the Office skill directory, mounted with
- *     an explicit `assetRoot` pointing at the prune-surviving sibling copy).
+ *     an explicit `assetRoot` pointing at the prune-surviving sibling copy), and
+ *   - `@deepseek-ai/dsh-sandbox-policy-git` (the default local linked-checkout Git grant;
+ *     no config, mounted only when `linkedWorktreeGitGrant` is set and the worktree
+ *     service is not already mounted by a profile/bundle).
  *
  * rc.2 moved Office into the web-app bundle: the bundle's own `skill-office` row mounts
  * in EVERY profile from the package's packaged assets, but the sidecar payload's runtime
@@ -22,9 +25,10 @@
  * "resource present + the ACTIVE workspace installs the plugin package".
  *
  * Unlike the chamber host packages (cordis-inserts.ts renders `--patch` insert rows
- * whose names are on the chamber scope whitelist and whose config is absent), these
- * rows carry a `config:` mapping with resource ABSOLUTE PATHS, so they get their own
- * renderer with their own allowlist. They are still ordinary loader `insert` patches:
+ * whose names are on the chamber scope whitelist and whose config is absent), the
+ * resource rows carry a `config:` mapping with resource ABSOLUTE PATHS, so they get their
+ * own renderer with their own allowlist; the grant row is the one no-config row. They are
+ * still ordinary loader `insert` patches:
  * one more top-level `- insert:` object appended to the same overlay file and applied
  * at host boot.
  *
@@ -41,7 +45,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { parseLoaderRows } from './cordis-inserts.ts'
+import { parseLoaderRows, parsePatchRows } from './cordis-inserts.ts'
 
 /**
  * Resource capability roots resolved by the owning shell (the Swift sidecar entry).
@@ -58,6 +62,11 @@ export interface StartupPluginCapabilities {
    *  `packages/desktop/resources/office-skills`. The dir survives runtime prune, which
    *  deletes the packaged markdown inside `node_modules`. */
   readonly officeSkillsDir?: string
+  /** Local Swift spawns set this to mount the default linked-checkout Git grant row
+   *  (`@deepseek-ai/dsh-sandbox-policy-git`, no config). This is the only signal that
+   *  requests that row: the plugin never registers anything unless a session's directory
+   *  is the top level of a linked worktree. */
+  readonly linkedWorktreeGitGrant?: boolean
 }
 
 /** The loader-patch row identity of one startup upstream plugin. */
@@ -87,6 +96,10 @@ export const STARTUP_PLUGIN_ROWS = {
     id: 'chamber-office-skills',
     name: '@deepseek-ai/dsh-skill-office',
   },
+  sandboxPolicyGit: {
+    id: 'chamber-sandbox-policy-git',
+    name: '@deepseek-ai/dsh-sandbox-policy-git',
+  },
 } as const
 
 /** Per-row config key allowlist, in the fixed render order (design contract). */
@@ -114,6 +127,13 @@ const OFFICE_SKILL_NAMES = [
 /** The upstream packages the active workspace must install. */
 const WORKSPACE_DEPENDENCIES_NAME = STARTUP_PLUGIN_ROWS.workspaceDependencies.name
 const SKILL_OFFICE_NAME = STARTUP_PLUGIN_ROWS.officeSkills.name
+const SANDBOX_POLICY_GIT_NAME = STARTUP_PLUGIN_ROWS.sandboxPolicyGit.name
+const WORKTREE_SERVICE_NAME = '@deepseek-ai/dsh-experimental-worktree'
+const TOOL_WORKTREE_NAME = '@deepseek-ai/dsh-experimental-tool-worktree'
+/** The only bundles that mount the upstream worktree service (and therefore the grant). */
+const WORKTREE_SERVICE_BUNDLES = [TOOL_WORKTREE_NAME, '@deepseek-ai/dsh-experimental-forge-bundle'] as const
+/** Runtime dependency names that prove the installation carries the worktree family. */
+const WORKTREE_FAMILY_NAMES = [SANDBOX_POLICY_GIT_NAME, WORKTREE_SERVICE_NAME, TOOL_WORKTREE_NAME] as const
 
 /** Inputs of one per-spawn startup-row plan (see {@link planStartupPluginRows}). */
 export interface PlanStartupPluginRowsInput {
@@ -129,6 +149,19 @@ export interface PlanStartupPluginRowsInput {
   readonly log?: (message: string) => void
   /** Warning sink (a supplied capability root exists but its resource set is incomplete). */
   readonly warn?: (message: string) => void
+  /** Enabled profile bundles; used only to avoid double-mounting the worktree service's
+   *  own `@deepseek-ai/dsh-sandbox-policy-git` grant. Optional default: empty. */
+  readonly enabledBundles?: readonly string[]
+  /** Reads one enabled bundle's declared patch files (the production reader is
+   *  `profileBundlePatchReader`); a missing reader leaves the P0 row mounted. */
+  readonly readBundlePatch?: (bundleName: string) => StartupBundlePatchRead
+}
+
+/** Structural result of reading a bundle's patch files (production `BundlePatchRead`). */
+export interface StartupBundlePatchRead {
+  readonly ok: boolean
+  readonly patches?: readonly string[]
+  readonly reason?: string
 }
 
 function isFile(path: string): boolean {
@@ -198,6 +231,65 @@ function workspacePackageAnchors(workspacePath: string): [string, string] {
 export function profileOwnsStartupRow(profilePatch: string | null, identity: StartupPluginIdentity): boolean {
   if (profilePatch === null) return false
   return parseLoaderRows(profilePatch).some(row => row.ids.includes(identity.id) || row.names.includes(identity.name))
+}
+
+/** True when any loader row (including a group's config children) binds this id or name.
+ *  The P0 row needs BOTH: a user can disable it with `- id: chamber-sandbox-policy-git`
+ *  (no name), which `parseLoaderRows` cannot see. */
+function profilePatchHasIdOrName(profilePatch: string | null, identity: StartupPluginIdentity): boolean {
+  if (profilePatch === null) return false
+  return parsePatchRows(profilePatch).some(row => row.id === identity.id || row.names.includes(identity.name))
+}
+
+/** True when any loader row binds this package NAME. Deliberately name-only: a top-level
+ *  `- id: worktree` override configures the bundle row, it does not mount the service. */
+function profilePatchMentionsPackage(profilePatch: string | null, packageName: string): boolean {
+  if (profilePatch === null) return false
+  return parsePatchRows(profilePatch).some(row => row.names.includes(packageName))
+}
+
+/** The dependency names an app manifest declares (deps/peer/optional), or null when the
+ *  manifest is absent/unreadable/malformed. The installed-runtime and source-layout dsh
+ *  manifests both declare the worktree family, including the transitive grant package. */
+function declaredDependencyNames(manifestPath: string): readonly string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    const record = parsed as Record<string, unknown>
+    const names = new Set<string>()
+    for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+      const value = record[key]
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
+      for (const name of Object.keys(value)) names.add(name)
+    }
+    return [...names]
+  } catch {
+    return null
+  }
+}
+
+/** True when the ACTIVE workspace physically installs the grant, or its dsh app manifest
+ *  declares the worktree family. The latter is the source-layout case: the transitive
+ *  grant package is not linked into `apps/cli/node_modules`, but the loader resolves it
+ *  through the installation dependency graph. */
+function runtimeCarriesWorktreeFamily(workspacePath: string): boolean {
+  if (workspacePackageManifest(workspacePath, SANDBOX_POLICY_GIT_NAME) !== null) return true
+  for (const manifest of [
+    join(workspacePath, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'),
+    join(workspacePath, 'apps', 'cli', 'package.json'),
+  ]) {
+    const names = declaredDependencyNames(manifest)
+    if (names !== null && names.some(name => (WORKTREE_FAMILY_NAMES as readonly string[]).includes(name))) return true
+  }
+  return false
+}
+
+/** The bundle patch proves it mounts the upstream worktree service (which mounts the
+ *  grant itself). An unreadable/unconstrained bundle never suppresses the local row. */
+function bundleProvesWorktreeService(input: PlanStartupPluginRowsInput, bundleName: string): boolean {
+  const read = input.readBundlePatch?.(bundleName)
+  if (read === undefined || read.ok !== true || read.patches === undefined) return false
+  return read.patches.some(text => parsePatchRows(text).some(row => row.names.includes(WORKTREE_SERVICE_NAME)))
 }
 
 /** One diagnostic for a gate that failed on an EXISTING capability root (a partial or
@@ -357,6 +449,45 @@ function planOfficeSkillsRow(
 }
 
 /**
+ * Plan the default local linked-checkout Git grant row. It has NO config: the upstream
+ * plugin grants a session's Git common dir only while that session's directory is the
+ * top level of a linked worktree. Skip when the user profile already owns the row, when
+ * the worktree service is mounted (it mounts the same plugin itself), or when the active
+ * runtime does not carry the worktree family. Enabled bundles suppress the row only when
+ * their own patch proves the worktree service row; an unreadable/missing proof keeps the
+ * local row (a duplicate apply is bounded and the plugin's own forgeable check dedupes).
+ */
+function planSandboxPolicyGitRow(
+  input: PlanStartupPluginRowsInput,
+  log: (message: string) => void,
+  warn: (message: string) => void,
+): StartupPluginRow | null {
+  const identity = STARTUP_PLUGIN_ROWS.sandboxPolicyGit
+  if (input.capabilities?.linkedWorktreeGitGrant !== true) return null
+  if (profilePatchHasIdOrName(input.profilePatch, identity)) {
+    log(`startup plugin row '${identity.id}' (${identity.name}): already mounted by the user profile patch; skipped`)
+    return null
+  }
+  if (profilePatchMentionsPackage(input.profilePatch, WORKTREE_SERVICE_NAME)) {
+    log(`startup plugin row '${identity.id}' (${identity.name}): the user profile mounts the worktree service; skipped`)
+    return null
+  }
+  for (const bundle of input.enabledBundles ?? []) {
+    if (!(WORKTREE_SERVICE_BUNDLES as readonly string[]).includes(bundle)) continue
+    if (bundleProvesWorktreeService(input, bundle)) {
+      log(`startup plugin row '${identity.id}' (${identity.name}): enabled bundle '${bundle}' mounts the worktree service; skipped`)
+      return null
+    }
+    log(`startup plugin row '${identity.id}' (${identity.name}): enabled bundle '${bundle}' does not prove the worktree service row; keeping the local grant row`)
+  }
+  if (!runtimeCarriesWorktreeFamily(input.workspacePath)) {
+    warn(`startup plugin row '${identity.id}' (${identity.name}): the active workspace ${input.workspacePath} does not carry the worktree family; skipped`)
+    return null
+  }
+  return { id: identity.id, name: identity.name, config: {} }
+}
+
+/**
  * Plan this spawn's startup upstream rows. Returns the rows in the fixed allowlist
  * order; an absent `capabilities` input yields no row and no diagnostic, while a
  * relative capability root throws (programming error). Every resource gate is
@@ -380,6 +511,8 @@ export function planStartupPluginRows(input: PlanStartupPluginRowsInput): Startu
   if (workspaceDependencies !== null) rows.push(workspaceDependencies)
   const officeSkills = planOfficeSkillsRow(input, log, warn)
   if (officeSkills !== null) rows.push(officeSkills)
+  const sandboxPolicyGit = planSandboxPolicyGitRow(input, log, warn)
+  if (sandboxPolicyGit !== null) rows.push(sandboxPolicyGit)
   return rows
 }
 
@@ -452,10 +585,13 @@ export function renderStartupPluginInserts(rows: readonly StartupPluginRow[]): s
         throw new Error(`startup plugin insert render: row '${row.id}' config is missing required key '${key}'`)
       }
     }
-    text += `    - id: ${row.id}\n      name: ${yamlSingleQuote(row.name)}\n      config:\n`
-    for (const key of allowedKeys) {
-      if (!Object.hasOwn(row.config, key)) continue
-      text += `        ${key}: ${renderStartupConfigValue(row.id, key, row.config[key] as string)}\n`
+    text += `    - id: ${row.id}\n      name: ${yamlSingleQuote(row.name)}\n`
+    if (Object.keys(row.config).length > 0) {
+      text += '      config:\n'
+      for (const key of allowedKeys) {
+        if (!Object.hasOwn(row.config, key)) continue
+        text += `        ${key}: ${renderStartupConfigValue(row.id, key, row.config[key] as string)}\n`
+      }
     }
   }
   return text

@@ -7,6 +7,7 @@
 - 只在源仓库内 `.agents/worktrees` 池操作；不推送/拉取、不改远端。
 - 动作 fail-closed：路径/参数校验失败即拒绝。
 - 不成为控制面/桌面的执行面：只分发与挂行。
+- 与上游 worktree/forge 的 owner 边界见 [design 08](../../docs/design/plugins/08-git-worktree-plugin.md) §1.10；本 README 不复述。
 
 ## 主要模块
 

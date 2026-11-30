@@ -1628,6 +1628,29 @@ test('resolveLocalHostGraphOverlay: startup capabilities alone yield a startup-o
     'startup-only: no chamber seed rows are invented')
 })
 
+test('resolveLocalHostGraphOverlay: the explicit local grant flag appends a no-config third row', t => {
+  const dir = tempDir(t)
+  const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
+  const fixture = writeStartupPluginFixture(dir)
+  const grantDir = join(fixture.workspace, 'node_modules', '@deepseek-ai', 'dsh-sandbox-policy-git')
+  mkdirSync(grantDir, { recursive: true })
+  writeFileSync(join(grantDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-sandbox-policy-git' }))
+  const overlay = resolveLocalHostGraphOverlay({
+    stateDir: dir,
+    dshHome,
+    dshWorkspacePath: fixture.workspace,
+    entries: [],
+    startupPluginCapabilities: { ...fixture.capabilities, linkedWorktreeGitGrant: true },
+    bundleRowDisables: [],
+    log() {},
+    warn() {},
+  })
+  const text = readFileSync(overlay as string, 'utf8')
+  const grantRow = "    - id: chamber-sandbox-policy-git\n      name: '@deepseek-ai/dsh-sandbox-policy-git'\n"
+  assert.equal(text, expectedStartupBlock(fixture, dshHome) + grantRow,
+    'the grant row is the third and only no-config row')
+})
+
 test('resolveLocalHostGraphOverlay: startup rows append after the chamber insert bundle', t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')

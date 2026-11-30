@@ -173,6 +173,21 @@
         "packages/dsh-chamber-client-ui-settings-plugin-manager/src/client/index.ts",
         "packages/dsh-chamber-client-ui-settings-bridge/src/client/index.ts"
       ]
+    },
+    {
+      "id": "experimental/sandbox-policy-git",
+      "note": "默认本地 linked-checkout Git 授权依赖上游无配置 Cordis 插件 @deepseek-ai/dsh-sandbox-policy-git；chamber 的本地 startup row 以无 config insert 挂载它。探针钉住 chamber 消费的插件契约：三个 inject 服务、registerWritableRoot 注册、working-directory/access 瀑布。",
+      "probe": {
+        "anchors": [
+          "packages/experimental/sandbox-policy-git/src/index.ts#=literal:export const inject = ['fs', 'sandboxPolicy', 'workingDirectory']",
+          "packages/experimental/sandbox-policy-git/src/index.ts#=literal:ctx.sandboxPolicy.registerWritableRoot(session, directory)",
+          "packages/experimental/sandbox-policy-git/src/index.ts#=literal:ctx.on('working-directory/access'"
+        ],
+        "expect": "present"
+      },
+      "requires": [
+        "packages/control-plane/src/startup-plugin-rows.ts"
+      ]
     }
   ]
 }

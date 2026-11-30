@@ -259,6 +259,10 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   // chamber rows' identity reconciliation below must see the same layer.
   const profilePatchPath = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
   const profilePatch = existsSync(profilePatchPath) ? readFileSync(profilePatchPath, 'utf8') : null
+  // The bundle layer is read ONCE: the grant row's double-mount guard and the bundle-row
+  // disables below must see the same layer (manifest unreadable = fail closed either way).
+  const enabledBundles = profileBundleLayer(dshHome)
+  const readBundlePatches = profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath })
   // Startup upstream rows (Swift local-only): pure planning (no writes), gated per
   // capability root and appended to this same overlay. Planner failures are limited to
   // relative capability roots (programming errors); a missing payload/assets tree or a
@@ -273,6 +277,8 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
         workspacePath: input.dshWorkspacePath,
         dshHome,
         profilePatch,
+        enabledBundles,
+        readBundlePatch: readBundlePatches,
         log,
         warn,
       })
@@ -292,8 +298,8 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   // GitHub provider enabled. An enabled bundle whose row identity cannot be proven
   // is fail-closed here, so a misspelled id never leaves a half-refreshed profile.
   const bundleDisables = resolveBundleRowDisables({
-    enabledBundles: profileBundleLayer(dshHome),
-    readBundlePatches: profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath }),
+    enabledBundles,
+    readBundlePatches,
     // Tests pin their own list; the production default adds the web-app office-row
     // disable exactly when this spawn mounts a local office row (rc.2 double mount would
     // throw in the skill registry — see bundle-row-disables.ts).
