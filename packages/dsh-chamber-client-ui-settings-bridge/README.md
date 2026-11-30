@@ -16,8 +16,9 @@ The panel renders the **selected source's own settings surface** — the
 standard seats that context's own renderer bound (`settings-source-face.ts`).
 Nothing is mounted twice and no service is stubbed, so a third-party plugin that
 is active in that instance's own frontend is active here too, with its real
-`remote` (WS event stream), live settings invalidation, and real
-`useSessions` / `useWorkspaces` / `usePanelInfo` / `useResource` seats.
+`remote` (WS event stream), live settings invalidation, and that ctx's complete
+root standard kit (`useSessions` / `useWorkspaces` / `useTheme` /
+`useDocumentPortal` … whatever it provides) — never a curated subset.
 
 Two halves make a source renderable, published per instance:
 

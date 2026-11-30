@@ -14,8 +14,8 @@ chamber 自研**设置壳**插件：以
 `settings.section` 台账，配该上下文自己渲染器绑定的标准座
 （`settings-source-face.ts`）。不再有第二次挂载、不再有服务桩：在实例自身前端里
 active 的第三方插件在这里同样 active，用的是真 `remote`（WS 事件流）、实时的
-settings 失效通知，以及真的 `useSessions` / `useWorkspaces` / `usePanelInfo` /
-`useResource` 座。
+settings 失效通知，以及该 ctx 的**完整**根标准座（`useSessions` / `useWorkspaces` /
+`useTheme` / `useDocumentPortal` …… 该来源给什么就转发什么）——不是手挑子集。
 
 一个来源可渲染需要两半，均按实例发布：桥接插件的 `apply`（每个实例 boot ctx 一次）
 发布该 ctx 的 `slots` 台账、`locale` 面与权威 `chamberSourceFingerprint`；该实例的
