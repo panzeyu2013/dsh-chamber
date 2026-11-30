@@ -10,6 +10,24 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.4] - 2026-11-30
+
+### Changed
+- **Session open and switching wake on demand** — open intent becomes an owner token; a Swift warm click whose target shell is booted and already presents the session publishes selection and reveal in one view snapshot after a paint opportunity, while a cold or different-session target keeps the intent gates and superseded requests settle quietly. Background session opens stagger at 80ms/<=480ms with painted, selected and local sources dispatching immediately, and the serving gate wakes on the ready phase with the terminal grace and deadline intact (design 05/09/14).
+- **The HTTP budget prioritizes interaction and bounds background work** — an interaction priority and a two-slot background cap join the pool, a queued background request restores FIFO order after 1s, facts probes / mux baselines / gateway polls / graph rechecks move to the background lane, the mux allows one baseline per connection generation and row digests are cached on the published objects (design 26).
+- **Notification delivery batches, indexes and throttles** — journal writes coalesce per task, completions are indexed by session, the journal is flushed before the first dispatch and on hidden, at most two native dispatches are in flight, and concurrent deliveries share one authorization-status query so a notification burst no longer serialises on the main thread (design 19).
+- **Resume, pressure and layout grace** — a resume gives the UI a paint opportunity before the watchdog, facts, connections/registry, probes and prewarm run in order; a pressure release records source ownership and returns the candidate to the speculative queue after two normal memory samples; a recently hidden idle Swift shell keeps its layout for 3s and drops it on hide, occlusion, a running session or memory pressure (design 05/14).
+- **Browser guest geometry single-flight and Swift no-op skips** — each lease carries at most one frame invoke in flight and commits the latest complete geometry on ack, stopping resends on release; Swift skips equal frame/hidden writes and coalesces window-resize clip refreshes (design 28).
+- **The Swift sidecar keeps audit and settings writes off the event loop** — async atomic-write and directory-fsync variants, a Swift-only ordered audit queue (256-event bound, flushed on dispose), and a serialized settings write tail; the frozen Electron path keeps its synchronous behaviour and non-Swift shapes are unaffected (design 17/25 surfaces).
+- **Sidebar search body-entry probe** — when the host lacks `sessionQuery` or answers `openAt: never`, the capsule states that only name matching is available and reuses that observation for 30s; a collapse/reopen, disconnect or source generation change clears it and a superseded generation drops late queries.
+
+### Fixed
+- **Superseded open requests no longer reject loudly** — when a cold-start click X is followed by Y, or an open is replaced before its first dispatch, the old request settles quietly and row-local errors belong to the newest request; repeated clicks on one session share the in-flight dispatch and A->B->A dispatches only the latest (design 05).
+- **The notification completion index stays consistent across reload and eviction** — the index is maintained through enqueue, association, settle, prune and the bounded eviction, and a lost dispatch receipt frees its slot and re-pumps instead of wedging the queue (design 19).
+- **Long-session vendor edit groups get behavior locks and an admission record** — five executed-body tests cover the trajectory seat lifetime, the 240-message first-follow window, scroll-bottom metric reuse, the searchable fold write guard and the long-stream deferred publication, each with an unpatched negative control and a synthetic mutation; the 2026-11-30 maintainer ruling admits the six groups without a real-machine-test prerequisite and clears the earlier ruling debts in the same batch (design 09 section 3.6).
+
+### Docs
+- design 05/06/09/14/19/25/26/28, the release/acceptance checklists, the probe README, file budgets and TODO update in the same batch, including rejected-alternative sections for the Swift warm switch, layout grace, resume stagger, readiness wake and background scheduling.
 ## [0.4.6-beta.3] - 2026-11-29
 
 ### Changed
