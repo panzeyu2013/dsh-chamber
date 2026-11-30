@@ -10,6 +10,19 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.5] - 2026-11-30
+
+### Changed
+- **The painted view becomes the page-wide state authority** — the page-wide bridge's active source, the page language and the sidebar snapshot publish the painted source rather than the committed selection: a pending switch keeps the outgoing palette, language and first-run gate, a cancelled or failed switch no longer lands the target values first, and a warm-shell reveal is released only after the target conversation body row has rendered (design 05 section 4, 06 section 2).
+- **Sidebar hot paths get lighter** — the source projection cache splits out a workspace projection reused across runtime/chrome updates (a blank session on the active source, ghost grace, host member order, archive filter and Git grouping still invalidate their own inputs); the FLIP port drives the hover gate so a selection- or facts-only commit no longer walks row keys; an incoming sidebar scroll is parked once and refined once, yielding to real user input; the blank-ghost ledger moves into its own module (design 05/06).
+- **Cross-source scroll anchors yield to user takeover** — switching sources captures the top visible row and offset from the painted sidebar, hit-testing the viewport top edge, positioning gaps in DOM order and skipping ghost placeholders; an incoming sidebar copies the original scroll value on mount and re-applies a hidden-phase clamped position once the first visible layout allows; wheel, scrollbar, keyboard, pointer, touch or the next cross-source selection cancels an in-flight precise alignment (design 06 section 2.2).
+
+### Fixed
+- **Extra-row package assets re-root at the claiming source** — upstream compiles `import ... from './assets/x.svg'` into document-relative `plugins/<pkg>/assets/...`, but the N-ctx page document is the control-plane origin, so asset requests hit the root and 404 (the connectors tab's brand icons were the first visible case). The renderer shell injects an `/api/i/<id>` prefix derived from `clientPluginRowClaim(pkg)`'s bundle url at the page module system's `resolveAsset` seam, falling back to identity for unclaimed packages, non-asset references or a claim url without a combo segment; same-id first-load-wins keeps the prefix source and the render factory on one instance. The seam is mirrored into the boot seam types and the repo-level ambient declarations in the same batch (design 09 section 4).
+
+### Docs
+- design 05/06/09 update the painted authority, the body-ready reveal, the anchor takeover and their rejected alternatives, and the file budgets ratchet down.
+
 ## [0.4.6-beta.4] - 2026-11-30
 
 ### Changed
