@@ -86,7 +86,7 @@ function settingsMethodStub(prefix: string): (..._args: never[]) => never {
 function installSettingsHarness(
   leaves: SettingsSetLeaves,
   opts: {
-    persist?: (next: ChamberSettings) => void
+    persist?: (next: ChamberSettings) => void | Promise<void>
     initial?: ChamberSettings
     /** 设置页能力门事实：betaUpdates 门 = Swift flavor + beta 通道开关（构建期 beta feed）。 */
     flavor?: 'electron' | 'swift'
@@ -172,6 +172,40 @@ function installSettingsHarness(
 function settingsOf(result: unknown): ChamberSettings {
   return (result as { settings: ChamberSettings }).settings;
 }
+
+test('concurrent Swift patches merge after the earlier persistence succeeds', async () => {
+  const writes: ChamberSettings[] = [];
+  let firstWriteStarted!: () => void;
+  let releaseFirstWrite!: () => void;
+  const started = new Promise<void>(resolve => { firstWriteStarted = resolve; });
+  const finish = new Promise<void>(resolve => { releaseFirstWrite = resolve; });
+  const harness = installSettingsHarness({
+    setKeepAwake: () => {},
+    setLoginItem: () => ({ ok: true }),
+  }, {
+    flavor: 'swift',
+    persist: async next => {
+      writes.push(next);
+      if (writes.length === 1) {
+        firstWriteStarted();
+        await finish;
+      }
+    },
+  });
+  const first = harness.invoke(IPC_CHANNELS.SETTINGS_SET, { patch: { windowCloseBehavior: 'quit' } });
+  const second = harness.invoke(IPC_CHANNELS.SETTINGS_SET, { patch: { quitConfirmation: false } });
+  await started;
+  try {
+    assert.equal(writes.length, 1);
+    assert.notEqual(harness.holder().windowCloseBehavior, 'quit');
+  } finally {
+    releaseFirstWrite();
+  }
+  await Promise.all([first, second]);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1]?.windowCloseBehavior, 'quit');
+  assert.equal(harness.holder().quitConfirmation, false);
+});
 test('S-E settings-set: keep-awake 叶 reject（Swift 异步 leg 失败）→ 回滚 + 绝不持久化 + settings-get 回旧值 + {error}', async () => {
   const harness = installSettingsHarness({
     // Swift flavor 形态：async 叶 reject（与 Electron 同步 throw 同一 catch 路径）。

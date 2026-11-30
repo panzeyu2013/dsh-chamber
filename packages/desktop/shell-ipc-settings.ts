@@ -173,7 +173,7 @@ export function registerSettingsHandlers(ctx: ShellIpcCtx): void {
   });
 
   // Chamber settings 应用并持久化 + 变更推送。失败 loud {error}，绝不静默假成功。
-  deps.ipc.handle(IPC_CHANNELS.SETTINGS_SET, async (payload: unknown) => {
+  async function commitSettings(payload: unknown) {
     const { patch } = payload as { patch?: unknown };
     const validated = validatePatch(patch);
     if (!validated.ok) return { error: validated.error };
@@ -203,6 +203,13 @@ export function registerSettingsHandlers(ctx: ShellIpcCtx): void {
     }
     pushSettingsChanged();
     return chamberSettingsStatus();
+  }
+  // Merge and confirm against the last committed settings, including during an async fsync.
+  let settingsWriteTail = Promise.resolve();
+  deps.ipc.handle(IPC_CHANNELS.SETTINGS_SET, (payload: unknown) => {
+    const result = settingsWriteTail.then(() => commitSettings(payload));
+    settingsWriteTail = result.then(() => undefined, () => undefined);
+    return result;
   });
 
   // 桌面通知：渲染端检测会话边沿并组装 payload → notify（invoke，返回是否实际显示）→

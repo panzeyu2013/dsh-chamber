@@ -21,6 +21,8 @@ import {
   removePrivateFileNoFollow,
   samePrivateIdentity,
   syncPrivateDirectoryNoFollow,
+  syncPrivateDirectoryNoFollowAsync,
+  writeAndSyncPrivateFd,
   writePrivateFdAll,
   type PrivateFileIdentity,
 } from './private-file.ts'
@@ -113,7 +115,7 @@ function rotateIfNeeded(file: string, maxBytes: number): PrivateFileIdentity | n
 /** Append one pre-serialized audit line (complete JSONL including its trailing
  * newline) under the full no-follow/identity/rotation discipline. Throws on
  * failure; surfaces keep their own loud-but-non-fatal wrapper contracts. */
-export function appendAuditTrailLine(file: string, line: string, maxBytes: number): void {
+function openAuditTrailLine(file: string, line: string, maxBytes: number) {
   if (!line.endsWith('\n')) {
     // Contract: the line arrives COMPLETE with exactly one trailing newline;
     // assert it so no future wrapper appends a second one.
@@ -132,22 +134,39 @@ export function appendAuditTrailLine(file: string, line: string, maxBytes: numbe
     tightenMode: 0o600,
     strictTighten: true,
   })
-  let committed = false
+  return { parent, opened }
+}
+
+function verifyAuditAppend(file: string, opened: ReturnType<typeof openPrivateAppendNoFollow>): void {
+  const after = assertPrivateLeafStatNoFollow(file, fstatSync(opened.fd))
+  if (!samePrivateIdentity(after.identity, opened.identity)) {
+    throw new Error('audit descriptor identity changed after append: ' + file)
+  }
+  if (inspectPrivateLeafNoFollow(file, { expected: opened.identity }) === null) {
+    throw new Error('audit leaf identity changed: ' + file)
+  }
+}
+
+export function appendAuditTrailLine(file: string, line: string, maxBytes: number): void {
+  const { parent, opened } = openAuditTrailLine(file, line, maxBytes)
   try {
     writePrivateFdAll(opened.fd, line)
     fsyncSync(opened.fd)
-    const after = assertPrivateLeafStatNoFollow(file, fstatSync(opened.fd))
-    if (!samePrivateIdentity(after.identity, opened.identity)) {
-      throw new Error('audit descriptor identity changed after append: ' + file)
-    }
-    if (inspectPrivateLeafNoFollow(file, { expected: opened.identity }) === null) {
-      throw new Error('audit leaf identity changed: ' + file)
-    }
-    committed = true
+    verifyAuditAppend(file, opened)
   } finally {
     closeSync(opened.fd)
   }
-  // Creating the active file changes the directory namespace; make that
-  // publication durable only after the exact file data is fsynced.
-  if (committed && opened.created) syncPrivateDirectoryNoFollow(parent)
+  if (opened.created) syncPrivateDirectoryNoFollow(parent)
+}
+
+/** Serial callers get the same rotation and append checks with asynchronous data and directory writes. */
+export async function appendAuditTrailLineAsync(file: string, line: string, maxBytes: number): Promise<void> {
+  const { parent, opened } = openAuditTrailLine(file, line, maxBytes)
+  try {
+    await writeAndSyncPrivateFd(opened.fd, line)
+    verifyAuditAppend(file, opened)
+  } finally {
+    closeSync(opened.fd)
+  }
+  if (opened.created) await syncPrivateDirectoryNoFollowAsync(parent)
 }

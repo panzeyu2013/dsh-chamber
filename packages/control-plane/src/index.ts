@@ -1394,7 +1394,7 @@ export * from './error-text.ts'
 export { createJsonStore, JsonStorePersistError, JsonStoreRevisionConflictError } from './json-store.ts'
 export type { JsonStore, JsonStoreMutator } from './json-store.ts'
 export {
-  atomicWritePrivateFileNoFollow,
+  atomicWritePrivateFileNoFollow, atomicWritePrivateFileNoFollowAsync,
   createPrivateFileExclusiveNoFollow,
   ensurePrivateDirectoryNoFollow,
   readPrivateFileNoFollow,
@@ -1408,7 +1408,7 @@ export type {
 } from './private-file.ts'
 // The shared owner-only audit-trail core: one serializer + append/rotate
 // implementation for the gateway audit and the desktop audit log.
-export { AUDIT_TRAIL_MAX_BYTES, appendAuditTrailLine, serializeAuditEvent } from './audit-trail.ts'
+export { AUDIT_TRAIL_MAX_BYTES, appendAuditTrailLine, appendAuditTrailLineAsync, serializeAuditEvent } from './audit-trail.ts'
 export type { AuditTrailEvent } from './audit-trail.ts'
 // The plugin spec/name whitelist family (the reserved-name DENY predicate lives in
 // protected-plugins.ts) — single source for the desktop main and the gateway.

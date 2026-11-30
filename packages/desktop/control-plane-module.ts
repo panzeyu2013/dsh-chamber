@@ -146,11 +146,13 @@ export const resolveRuntimeFamily = controlPlaneModule.resolveRuntimeFamily
 // no-follow read mechanism for credential mirrors, settings store, undo journal and ledger.
 export const ensurePrivateDirectoryNoFollow = controlPlaneModule.ensurePrivateDirectoryNoFollow
 export const atomicWritePrivateFileNoFollow = controlPlaneModule.atomicWritePrivateFileNoFollow
+export const atomicWritePrivateFileNoFollowAsync = controlPlaneModule.atomicWritePrivateFileNoFollowAsync
 export const readPrivateFileNoFollow = controlPlaneModule.readPrivateFileNoFollow
 
 // Owner-only audit-trail core (audit-trail.ts): the shared serializer + hardened
 // append/rotate behind the desktop audit log and the gateway audit.
 export const appendAuditTrailLine = controlPlaneModule.appendAuditTrailLine
+export const appendAuditTrailLineAsync = controlPlaneModule.appendAuditTrailLineAsync
 export const serializeAuditEvent = controlPlaneModule.serializeAuditEvent
 export const AUDIT_TRAIL_MAX_BYTES = controlPlaneModule.AUDIT_TRAIL_MAX_BYTES
 

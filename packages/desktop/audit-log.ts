@@ -13,6 +13,7 @@
 
 import {
   appendAuditTrailLine,
+  appendAuditTrailLineAsync,
   serializeAuditEvent,
   AUDIT_TRAIL_MAX_BYTES,
   type AuditTrailEvent,
@@ -23,6 +24,54 @@ export const AUDIT_LOG_MAX_BYTES = AUDIT_TRAIL_MAX_BYTES
 
 /** One non-secret audit event: every field is public metadata only; no field may ever carry a credential, cookie or session body. */
 export type AuditEvent = AuditTrailEvent
+
+/** Swift's sidecar writes one ordered audit stream while its proxy stays runnable. */
+export function createDesktopAuditLog(file: string, asynchronous: boolean, maxBytes = AUDIT_LOG_MAX_BYTES) {
+  if (!asynchronous) return {
+    append: (event: AuditEvent): void => appendAuditEvent({ file, maxBytes }, event),
+    flush: async (): Promise<void> => {},
+  }
+  let tail = Promise.resolve()
+  let pending = 0
+  let dropped = 0
+  return {
+    append(event: AuditEvent): void {
+      if (pending >= 256) {
+        dropped += 1
+        return
+      }
+      let line: string
+      try {
+        line = JSON.stringify(serializeAuditEvent(event)) + '\n'
+      } catch (error) {
+        console.error(`[audit-log] ${file}: invalid audit event dropped: ${String(error)}`)
+        return
+      }
+      pending += 1
+      tail = tail.then(async () => {
+        try {
+          await appendAuditTrailLineAsync(file, line, maxBytes)
+        } catch (error) {
+          console.error(`[audit-log] ${file}: append failed: ${String(error)}`)
+        } finally {
+          pending -= 1
+          if (dropped !== 0) {
+            console.warn(`[audit-log] ${file}: dropped ${dropped} events while the queue was full`)
+            dropped = 0
+          }
+        }
+      })
+    },
+    async flush(): Promise<void> {
+      let current = tail
+      await current
+      while (current !== tail) {
+        current = tail
+        await current
+      }
+    },
+  }
+}
 
 /** Append one non-secret audit event (JSONL). Never throws into the caller; failures are loud (console.error) but non-fatal. */
 export function appendAuditEvent(deps: { file: string; maxBytes?: number }, event: AuditEvent): void {

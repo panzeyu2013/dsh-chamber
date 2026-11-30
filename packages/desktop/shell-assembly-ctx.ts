@@ -90,7 +90,7 @@ export interface ShellAssemblyCtx {
     commit(next: ChamberSettings): void
     /** 持久化到 <userData>/chamber-settings.json（atomic 0600）；失败 throw，
      *  由 applySettingsPatch 触发已应用副作用的回滚。 */
-    persist(next: ChamberSettings): void
+    persist(next: ChamberSettings): void | Promise<void>
   }
   /** quit 在途门（design 14 D2）：通知/深链
    *  入队的 ignore 语义与通知投递循环的退出检查经它求值（装配侧注入

@@ -1004,7 +1004,7 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
       return { ok: false, error: 'settings apply failed' };
     }
     try {
-      settingsIO.persist(next);
+      await settingsIO.persist(next);
     } catch (error) {
       console.error('[dsh-chamber] 写入 chamber 设置失败：', error);
       // 持久化失败：回滚已应用副作用，holder 保持旧值。

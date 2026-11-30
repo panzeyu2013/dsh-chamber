@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   appendAuditEvent,
+  createDesktopAuditLog,
   AUDIT_LOG_MAX_BYTES,
   type AuditEvent,
 } from '../../audit-log.ts'
@@ -24,6 +25,20 @@ function lines(file: string): string[] {
 function readEvents(file: string): Array<Record<string, string>> {
   return lines(file).map(line => JSON.parse(line) as Record<string, string>)
 }
+
+test('the Swift audit queue drains in order with owner-only file mode', async (t) => {
+  const dir = tmpDir('audit-async-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'audit.log')
+  const audit = createDesktopAuditLog(file, true)
+  const first = { ts: '2026-01-01T00:00:00.000Z', event: 'transport_phase', detail: 'connecting' }
+  const second = { ...first, ts: '2026-01-01T00:00:01.000Z', detail: 'ready' }
+  audit.append(first)
+  audit.append(second)
+  await audit.flush()
+  assert.deepEqual(readEvents(file), [first, second])
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+})
 test('appendAuditEvent appends JSONL events in order with the given fields', () => {
   const dir = tmpDir('audit-append-')
   const file = join(dir, 'audit.log')

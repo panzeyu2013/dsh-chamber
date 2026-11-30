@@ -10,7 +10,7 @@
  */
 import { lstatSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { atomicWritePrivateFileNoFollow, ensurePrivateDirectoryNoFollow, readPrivateFileNoFollow } from './control-plane-module.ts';
+import { atomicWritePrivateFileNoFollow, atomicWritePrivateFileNoFollowAsync, ensurePrivateDirectoryNoFollow, readPrivateFileNoFollow } from './control-plane-module.ts';
 import { isPlainRecord, preserveFileAside, removeLegacyTmpResidue } from './store-file-hygiene.ts';
 
 /** Close-window behavior (design 14 D1): hide to tray (dsh keeps running) or quit. */
@@ -641,6 +641,11 @@ export function readSettingsFile(
 export function writeSettingsFile(filePath: string, settings: ChamberSettings): void {
   ensurePrivateDirectoryNoFollow(dirname(filePath), 0o700);
   atomicWritePrivateFileNoFollow(filePath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+}
+
+export async function writeSettingsFileAsync(filePath: string, settings: ChamberSettings): Promise<void> {
+  ensurePrivateDirectoryNoFollow(dirname(filePath), 0o700);
+  await atomicWritePrivateFileNoFollowAsync(filePath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
 }
 
 /** Does the preserved `*.corrupt` evidence sibling exist?

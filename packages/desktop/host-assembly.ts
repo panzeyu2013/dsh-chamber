@@ -18,7 +18,7 @@ import { linkBusyAdapter, linkFailureAdapter } from './transport-identity.ts'
 import path from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { ChamberSettings } from './chamber-settings.ts'
-import { writeSettingsFile } from './chamber-settings.ts'
+import { writeSettingsFile, writeSettingsFileAsync } from './chamber-settings.ts'
 import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, ownsNotificationSource, proxyTransport, readDshVersion, resolveActiveRuntime, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
 import { initializeNotificationSourceRegistry } from './notification-source-proof-store.ts'
 import {createTransportManager, type TransportManager} from './transport-manager.ts'
@@ -37,7 +37,7 @@ import { configureGatewaySecretStore, configureGatewaySessionProvider, gatewayPr
 import { createGatewaySyncLeg } from './gateway-plugin-sync.ts'
 import { createGatewaySessionManager, gatewaySessionScopeForConnection } from './gateway-session.ts'
 import { createGatewaySessionRefresh, gatewayTunnelAuthority, type GatewaySessionRefresh } from './gateway-session-refresh.ts'
-import { appendAuditEvent, type AuditEvent } from './audit-log.ts'
+import { createDesktopAuditLog } from './audit-log.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { describeError } from './describe-error.ts'
 import { preserveFileAside } from './store-file-hygiene.ts'
@@ -345,9 +345,9 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     invalidate: origin => gatewaySessions.invalidate(origin),
   })
 
-  // 非秘密审计叶（JSONL append + 5 MiB 轮换, 0600）：序列化白名单/凭据值绝不入日志的
-  // 纪律在 serializeAuditEvent（control-plane 审计单源）——本叶只做文件绑定。
-  const audit = (event: AuditEvent): void => appendAuditEvent({ file: auditLogFilePath(runtimeBaseDir) }, event)
+  const swift = deps.hostFacts.flavor === 'swift'
+  const { append: audit, flush: flushAudit } = createDesktopAuditLog(auditLogFilePath(runtimeBaseDir), swift)
+  const persistSettings = swift ? writeSettingsFileAsync : writeSettingsFile
 
   // Transport manager：provider 缺省 = sshProvider（条目按 transport 解析）；providers
   // 按 TRANSPORT 注册 {ssh, http}；instancesFile = <userData>/ssh-instances.json。
@@ -768,7 +768,6 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     selectedJournalIntent,
   } = runtimeHost
 
-  // —— ctx 完成形态（ShellAssemblyCtx 全字段真实；两 flavor 同形状）。——
   const ctx: ShellAssemblyCtx = {
     hostFacts: {
       flavor: deps.hostFacts.flavor,
@@ -782,7 +781,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     settingsIO: {
       current: () => deps.settings.current(),
       commit: next => deps.settings.commit(next),
-      persist: next => writeSettingsFile(chamberSettingsFilePath(runtimeBaseDir), next),
+      persist: next => persistSettings(chamberSettingsFilePath(runtimeBaseDir), next),
     },
     setKeepAwake: enabled => deps.setKeepAwake(enabled),
     setLoginItem: enabled => deps.setLoginItem(enabled),
@@ -988,11 +987,12 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     localDshHome,
     bindPlane,
     runStartupTail,
-    // 退出先撤未触发的错峰定时器（触发中的票据仍自证 isQuitting）。
-    dispose: async () => { cancelHostAttemptTimers(); await dispose() },
+    dispose: async () => {
+      cancelHostAttemptTimers()
+      try { await dispose() } finally { await flushAudit() }
+    },
     quitFacts,
-    // 闭包绑定本装配的传输管理器单例 + 退出在途门（判据在 transport-reconnect 单源：历史唤醒入口
-    // 经同一规划器 + 票据三查，签名/告警面保持不变）。
+    // 唤醒使用本装配的传输管理器与退出门。
     reconnectStaleTransports: () => reconnectStaleTransports(
       transportManager,
       deps.isQuitting,

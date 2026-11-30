@@ -11,6 +11,7 @@ import {
   constants,
   fchmodSync,
   fstatSync,
+  fsync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -19,11 +20,13 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  writeFile,
   writeSync,
   type Stats,
 } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 
 export interface PrivateFileIdentity { dev: number; ino: number }
 
@@ -481,56 +484,23 @@ export function writePrivateFdAll(fd: number, value: string | Buffer): void {
   }
 }
 
-/** Atomically replace one regular leaf through a random, exclusive temp file;
- * never opens the destination or a predictable temp path for writing. */
-export function atomicWritePrivateFileNoFollow(path: string, value: string | Buffer, options: PrivateFileModeOptions = {}): void {
+const writeFd = promisify(writeFile)
+const syncFd = promisify(fsync)
+
+/** Complete the descriptor write and durability wait off the event loop. */
+export async function writeAndSyncPrivateFd(fd: number, value: string | Buffer): Promise<void> {
+  await writeFd(fd, value)
+  await syncFd(fd)
+}
+
+function beginPrivateReplacement(path: string, options: PrivateFileModeOptions) {
   const parent = pinParent(dirname(path))
-  // An omitted mode follows ordinary open(2) semantics (0666 filtered by umask); only an
-  // explicit owner policy may fchmod over that. Forcing 0666 would undo the caller's umask and
-  // make generic JSON stores world-writable.
-  const createMode = options.mode ?? 0o666
+  // An omitted mode follows ordinary open(2) semantics (0666 filtered by umask).
   const temp = join(dirname(path), `.${basename(path)}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`)
   let tempIdentity: PrivateFileIdentity | null = null
   let fd: number | null = null
   let published = false
-  try {
-    verifyParent(parent)
-    assertReplaceableLeaf(path)
-    const noFollow = noFollowOpenFlag()
-    fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, createMode)
-    const opened = fstatSync(fd)
-    if (!opened.isFile() || opened.nlink !== 1) throw new Error(`private temp leaf is unsafe: ${temp}`)
-    tempIdentity = privateIdentityOf(opened)
-    if (options.mode !== undefined && (opened.mode & 0o777) !== options.mode) {
-      fchmodSync(fd, options.mode)
-    }
-    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value)
-    let offset = 0
-    while (offset < bytes.length) {
-      const written = writeSync(fd, bytes, offset, bytes.length - offset)
-      if (written === 0) throw new Error(`private temp write made no progress: ${temp}`)
-      offset += written
-    }
-    fsyncSync(fd)
-    closeSync(fd)
-    fd = null
-    verifyParent(parent)
-    const tempAtPath = lstatSync(temp)
-    if (tempAtPath.isSymbolicLink() || !tempAtPath.isFile() || tempAtPath.nlink !== 1
-      || !samePrivateIdentity(tempIdentity, privateIdentityOf(tempAtPath))) {
-      throw new Error(`private temp leaf changed before publish: ${temp}`)
-    }
-    assertReplaceableLeaf(path)
-    renameSync(temp, path)
-    published = true
-    verifyParent(parent)
-    const publishedStat = lstatSync(path)
-    if (publishedStat.isSymbolicLink() || !publishedStat.isFile() || publishedStat.nlink !== 1
-      || !samePrivateIdentity(tempIdentity, privateIdentityOf(publishedStat))) {
-      throw new Error(`private state publish identity verification failed: ${path}`)
-    }
-    syncParent(parent)
-  } finally {
+  const dispose = (): void => {
     if (fd !== null) {
       try { closeSync(fd) } catch { /* best effort */ }
     }
@@ -543,6 +513,86 @@ export function atomicWritePrivateFileNoFollow(path: string, value: string | Buf
       } catch { /* fail-closed residue; never traverse a replaced parent */ }
     }
     closeParent(parent)
+  }
+  try {
+    verifyParent(parent)
+    assertReplaceableLeaf(path)
+    fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollowOpenFlag(), options.mode ?? 0o666)
+    const opened = fstatSync(fd)
+    if (!opened.isFile() || opened.nlink !== 1) throw new Error(`private temp leaf is unsafe: ${temp}`)
+    const identity = privateIdentityOf(opened)
+    tempIdentity = identity
+    if (options.mode !== undefined && (opened.mode & 0o777) !== options.mode) fchmodSync(fd, options.mode)
+    const descriptor = fd
+    const publish = (): void => {
+      closeSync(descriptor)
+      fd = null
+      verifyParent(parent)
+      const tempAtPath = lstatSync(temp)
+      if (tempAtPath.isSymbolicLink() || !tempAtPath.isFile() || tempAtPath.nlink !== 1
+        || !samePrivateIdentity(identity, privateIdentityOf(tempAtPath))) {
+        throw new Error(`private temp leaf changed before publish: ${temp}`)
+      }
+      assertReplaceableLeaf(path)
+      renameSync(temp, path)
+      published = true
+      verifyParent(parent)
+      const publishedStat = lstatSync(path)
+      if (publishedStat.isSymbolicLink() || !publishedStat.isFile() || publishedStat.nlink !== 1
+        || !samePrivateIdentity(identity, privateIdentityOf(publishedStat))) {
+        throw new Error(`private state publish identity verification failed: ${path}`)
+      }
+    }
+    return { fd: descriptor, parent, publish, dispose }
+  } catch (error) {
+    dispose()
+    throw error
+  }
+}
+
+/** Atomically replace one regular leaf through an exclusive temporary descriptor. */
+export function atomicWritePrivateFileNoFollow(path: string, value: string | Buffer, options: PrivateFileModeOptions = {}): void {
+  const replacement = beginPrivateReplacement(path, options)
+  try {
+    writePrivateFdAll(replacement.fd, value)
+    fsyncSync(replacement.fd)
+    replacement.publish()
+    syncParent(replacement.parent)
+  } finally {
+    replacement.dispose()
+  }
+}
+
+async function syncParentAsync(parent: PinnedParent): Promise<void> {
+  verifyParent(parent)
+  if (parent.fd !== null) {
+    try {
+      await syncFd(parent.fd)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'EINVAL' && code !== 'ENOTSUP') throw error
+    }
+  }
+  verifyParent(parent)
+}
+
+/** Fsync the exact no-follow directory descriptor without blocking the event loop. */
+export async function syncPrivateDirectoryNoFollowAsync(path: string): Promise<void> {
+  const parent = pinParent(path)
+  try { await syncParentAsync(parent) } finally { closeParent(parent) }
+}
+
+/** Async data and directory fsync with the same identity checks as the sync variant. */
+export async function atomicWritePrivateFileNoFollowAsync(
+  path: string, value: string | Buffer, options: PrivateFileModeOptions = {},
+): Promise<void> {
+  const replacement = beginPrivateReplacement(path, options)
+  try {
+    await writeAndSyncPrivateFd(replacement.fd, value)
+    replacement.publish()
+    await syncParentAsync(replacement.parent)
+  } finally {
+    replacement.dispose()
   }
 }
 
