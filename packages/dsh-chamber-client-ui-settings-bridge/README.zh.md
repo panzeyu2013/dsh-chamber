@@ -20,7 +20,11 @@ settings 失效通知，以及真的 `useSessions` / `useWorkspaces` / `usePanel
 一个来源可渲染需要两半，均按实例发布：桥接插件的 `apply`（每个实例 boot ctx 一次）
 发布该 ctx 的 `slots` 台账、`locale` 面与权威 `chamberSourceFingerprint`；该实例的
 设置壳组件（`sidebar.settings` 的 occupant，因而是渲染器唯一交付完整标准座的 chamber
-条目）发布那些标准座。面板只渲染 `sourceFingerprint` 与权威 roster 同一来源化身相等
+条目）发布那些标准座。发布的是**完整**标准座 compartment（该 ctx 全部 root
+`provideRoot` 贡献：props 逐字转发、hooks 已绑定为 `use<Name>`），仅剔除壳自身
+registration/owner/能力名——手挑子集会漏掉官方座（如 `useDocumentPortal`）并让那些
+消费者抛错（`standard-seats.ts`）。唯一的手工清单是壳侧框架能力名；上游 entry-kit
+能力名的新增/改名须同批更新（升级时核对，见 design 05 §5 已知限制）。面板只渲染 `sourceFingerprint` 与权威 roster 同一来源化身相等
 的 face。面板打开期间经 `chamberBridge.setSettingsTarget` 让 App 保证该来源的壳
 **保持挂载**（未挂载则后台挂载、**不切 active view**，且不被保留策略回收）；关闭
 面板即撤除两条保证。
@@ -49,10 +53,28 @@ settings 失效通知，以及真的 `useSessions` / `useWorkspaces` / `usePanel
   不会清掉用户已走完或已显式推迟的步骤）。登记残留：完成集是组件局部的，壳被**重新
   挂载**仍会从头再跑一遍；收口需要能跨挂载存活的每实例状态。
 - 每个桥接出口都渲染在官方 `[data-slot="<key>"]` 锚点里（`display: contents`；
-  包装随**出口**而非分发结果），因此按槽子元素寻址的官方样式表——General 的
-  末行去分隔线规则（`ui-settings-general/GeneralSection.module.css`）——在
-  本面板内与该实例自身前端一样生效。整格注册全部 abdicate 时保留可寻址的
-  crash face（`<div data-slot-error="<key>">`），而不是塌进 owner 的 fallback。
+  包装随**出口**而非分发结果），每个胜出的列表行都在官方 `[data-slot-item=""]`
+  行锚点里、以注册模块作 `data-plugin`（干格保留可寻址的 crash face，不带 item
+  锚）；出口/行/崩溃面的标签按官方 span/div 选择随 inline 走（`spec.inline`，或父
+  声明里的 inline）——因此按槽子元素寻址的官方样式表
+  （General 的末行去分隔线规则**与空分组隐藏规则**，两者都以 item 锚为选择器，
+  `ui-settings-general/GeneralSection.module.css`）在本面板内与该实例自身前端
+  一样生效。整格注册全部 abdicate 时保留可寻址的 crash face
+  （`<div data-plugin="" data-slot-error="<key>">`），而不是塌进 owner 的 fallback。
+出口派发 root-scope LIST / KEYED / SINGLE；chain / hoc 子座使用时 fail-loud，slot 级
+`inject` / `hookContext` 面不镜像（登记限制见
+`docs/design/control-plane/05-connection-manager.md` §5）。
+- 条目 kit 携带官方 `renderFactorySlot` 能力。本桥唯一渲染的设置页 Factory——
+  `settings.section.view`（官方插件管理页用它在其行/包详情里渲染插件自己的设置页）
+  ——按 Factory 自己的契约（owner props `{ close }`、`only` = 请求的分节 id）经同一
+  出口渲染，并带官方 `[data-slot-factory]` occurrence 锚与其 `[data-factory-error]`
+  崩溃面。其它 Factory 名——包括**已注册但本桥无法解析**、因而不会渲染其真实组件的
+  名字——按上游 missing-definition 语义回落（调用方 `options.fallback ?? null`，每名
+  warn 一次）：任意 Factory 定义只在渲染器私有 host face 上、不在 slot registry 的已
+  发布读 API 里，跨来源桥无法解析（登记限制见
+  `docs/design/control-plane/05-connection-manager.md` §5）。chain / session 作用域
+  子座只在子声明要求时供给，使用时 fail-loud，绝不退化成不透明的 undefined
+  TypeError。
 - 控件与共享符号一律来自上游：开关是 `ui-primitives` 的 `Switch`（36×20，
   label 必填；披露行的 `aria-expanded`/`aria-controls` 由本包写到**原语自己的**
   `role="switch"` 节点上——`src/client/disclosure-attrs.ts`，因为原语没有属性透传、

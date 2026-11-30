@@ -1,7 +1,7 @@
 /**
  * Bridge outlet: a minimal re-implementation of the official slot render pipeline
- * (scoped-slots.tsx) covering exactly the root-scope LIST and KEYED slots the settings
- * surface declares. The ledger is the SELECTED source's own boot-ctx registry, so the
+ * (scoped-slots.tsx) covering exactly the root-scope LIST, KEYED and SINGLE slots the
+ * settings surface declares. The ledger is the SELECTED source's own boot-ctx registry, so the
  * bridge renders entries itself with that source's own renderer-bound seats: same kit
  * synthesis, inject normalization, ledger-version subscription and cell dispatch. Other
  * scope kinds render nothing; a child slot an entry never declared throws
@@ -19,7 +19,11 @@ import type {
   HostObservable, LocaleFace, RenderOpts, StoredEntry, StoreInstanceLike, Translate,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { dispatchKeyedCell, dispatchListCells } from './cell-dispatch.ts'
-import type { SettingsSourceSlots } from './settings-source-face.ts'
+import { ANCHOR_STYLE, BridgeAssemblyError, type SlotAnchorTag } from './bridge-primitives.ts'
+import { createFactorySeat, type BridgeRenderFactorySlot } from './bridge-factory.tsx'
+import { SETTINGS_SECTION_SLOT } from './factory-seat.ts'
+import type { SettingsSlotSpec, SettingsSourceSeats, SettingsSourceSlots } from './settings-source-face.ts'
+
 
 /**
  * The ledger read face the outlet drives. Structural on purpose: the public read API of
@@ -32,35 +36,17 @@ export type BridgeLedger = SettingsSourceSlots
 type InjectedProps = Record<string, unknown>
 
 /**
- * Standard seats one source's entries are rendered with: the seats the INSTANCE'S
- * OWN renderer bound for its ctx's root scope, published by the settings shell
- * (settings-source-face.ts), so a section sees exactly the seats it would see in
- * that instance's own frontend (`useSessions` / `useWorkspaces` / `usePanelInfo` /
- * `useResource` / `useSessionPendingInteraction` plus root `props`). Absent members
- * stay absent — the panel never invents a substitute observable.
+ * The COMPLETE root standard kit one source's entries are rendered with — the same
+ * compartment the instance's own renderer spreads into every entry of that ctx
+ * (settings-source-face.ts). Absent members stay absent: the panel never invents a
+ * substitute observable, and nothing here is a hand-picked name list (a subset would
+ * silently drop official seats such as `useDocumentPortal` / `useTheme`).
  */
-export interface BridgeStandardSeats {
-  useSessions?: unknown
-  useWorkspaces?: unknown
-  usePanelInfo?: unknown
-  useResource?: unknown
-  useSessionPendingInteraction?: unknown
-  props?: Record<string, unknown>
-}
+export type BridgeStandardSeats = SettingsSourceSeats
 
-/** Materialize the seat subset into the props share a section component reads. */
+/** Materialize the standard compartment into the props share a section component reads. */
 function seatProps(standard: BridgeStandardSeats | undefined): InjectedProps {
-  if (standard === undefined) return {}
-  return {
-    ...(standard.props ?? {}),
-    ...(standard.useSessions === undefined ? {} : { useSessions: standard.useSessions }),
-    ...(standard.useWorkspaces === undefined ? {} : { useWorkspaces: standard.useWorkspaces }),
-    ...(standard.usePanelInfo === undefined ? {} : { usePanelInfo: standard.usePanelInfo }),
-    ...(standard.useResource === undefined ? {} : { useResource: standard.useResource }),
-    ...(standard.useSessionPendingInteraction === undefined
-      ? {}
-      : { useSessionPendingInteraction: standard.useSessionPendingInteraction }),
-  }
+  return { ...(standard?.standard ?? {}) }
 }
 
 const noopSubscribe = (): (() => void) => () => {}
@@ -168,8 +154,8 @@ function boundRenderSlot(
     if (declared === undefined) {
       throw new BridgeAssemblyError(`bridge: slot '${key}' is not declared by this entry's children`)
     }
-    if (declared.kind !== 'list' && declared.kind !== 'keyed') {
-      throw new BridgeAssemblyError(`bridge: slot '${key}' is declared '${declared.kind}', not 'list' or 'keyed' — unsupported by the bridge outlet`)
+    if (declared.kind !== 'list' && declared.kind !== 'keyed' && declared.kind !== 'single') {
+      throw new BridgeAssemblyError(`bridge: slot '${key}' is declared '${declared.kind}', not 'list', 'keyed' or 'single' — unsupported by the bridge outlet`)
     }
     if (declared.scope !== 'root') {
       throw new BridgeAssemblyError(`bridge: slot '${key}' is declared scope '${declared.scope}', not 'root' — the bridge outlet renders root-scope settings slots only`)
@@ -182,9 +168,76 @@ function boundRenderSlot(
         slotKey={key}
         ownerProps={owner}
         opts={opts}
+        moduleName={entry.module ?? ''}
+        declaredInline={declared.inline === true}
       />
     )
   }
+}
+
+/**
+ * The entry-kit factory seat (mirror of the official `renderFactorySlot` capability):
+ * the bridge renders the one settings-page Factory itself — see `factory-seat.ts` for why
+ * arbitrary Factory definitions are not resolvable from the published ledger face.
+ *
+ * Cached per (entry, ledger, locale, standard): a panel re-render with the same inputs
+ * keeps one seat identity (memoized foreign children do not see a new prop) while a
+ * source/face switch mints a fresh seat.
+ */
+interface EntryFactorySeat {
+  slots: BridgeLedger
+  locale: LocaleFace | undefined
+  standard: BridgeStandardSeats | undefined
+  seat: BridgeRenderFactorySlot
+}
+const factorySeats = new WeakMap<StoredEntry, EntryFactorySeat>()
+
+function factorySeatOf(
+  slots: BridgeLedger,
+  locale: LocaleFace | undefined,
+  standard: BridgeStandardSeats | undefined,
+  entry: StoredEntry,
+): BridgeRenderFactorySlot {
+  const cached = factorySeats.get(entry)
+  if (
+    cached !== undefined
+    && cached.slots === slots && cached.locale === locale && cached.standard === standard
+  ) return cached.seat
+  // The settings-page Factory body is exactly one `settings.section` list dispatch:
+  // owner props `{ close }`, `only` = the Factory input id. The factory definition's own
+  // module attribution is unreadable here, so the nested section outlet carries none —
+  // the rendered section row's own `data-plugin` remains the isolation/portal anchor.
+  const seat = createFactorySeat(input => (
+    <BridgeOutlet
+      slots={slots}
+      locale={locale}
+      standard={standard}
+      slotKey={SETTINGS_SECTION_SLOT}
+      ownerProps={{ close: input.close }}
+      opts={{ only: input.id }}
+    />
+  ))
+  factorySeats.set(entry, { slots, locale, standard, seat })
+  return seat
+}
+
+/**
+ * Render ONE entry body inside the per-entry boundary.
+ *
+ * React boundaries only catch errors thrown while rendering DESCENDANTS, so the body MUST be
+ * a component: an eager `renderEntry(...)` child expression would throw in the outlet's own
+ * render, escape the per-entry boundary and hit the top-level `containAll` — one bad entry
+ * would replace the whole settings panel with its crash face. The official renderer renders
+ * `RootEntry` inside `SlotErrorBoundary` for the same reason; this component is that shape.
+ */
+function BridgeEntryBody({ slots, locale, standard, entry, ownerProps }: {
+  slots: BridgeLedger
+  locale: LocaleFace | undefined
+  standard: BridgeStandardSeats | undefined
+  entry: StoredEntry
+  ownerProps: object
+}): ReactNode {
+  return <>{renderEntry(slots, locale, standard, entry, ownerProps)}</>
 }
 
 /** Render one root-scope entry: standard kit + t seat + store pair + renderSlot + inject + owner. */
@@ -214,13 +267,27 @@ function renderEntry(
   }
   if (entry.children !== undefined) {
     kit['renderSlot'] = boundRenderSlot(slots, locale, standard, entry)
+    const declarations = Object.values(entry.children)
+    // Upstream's kit carries these seats only when the declaration asks for the capability.
+    // The bridge cannot dispatch chain layers or bind session scopes, so the seats exist and
+    // fail LOUD when used instead of surfacing as an opaque `undefined` TypeError.
+    if (declarations.some(declaration => declaration.kind === 'chain')) {
+      kit['renderSlotChain'] = (): ReactNode => {
+        throw new BridgeAssemblyError('bridge: chain child slots are not dispatchable by the bridge outlet')
+      }
+    }
+    if (declarations.some(declaration => declaration.scope !== 'root')) {
+      kit['SessionProvider'] = function BridgeSessionScopeUnsupported(): ReactNode {
+        throw new BridgeAssemblyError('bridge: session-scoped child slots need the source renderer session adapter, which the bridge cannot publish')
+      }
+    }
   }
+  // Every renderer-created Component carries this capability upstream (standardKit); the
+  // settings surface's only reachable Factory is the page Factory rendered by the seat.
+  kit['renderFactorySlot'] = factorySeatOf(slots, locale, standard, entry)
   const injected = cachedRootInject(entry, actions)
   return <Comp {...kit} {...injected} {...ownerProps} />
 }
-
-/** Bridge assembly failure (mirror of the official SlotAssemblyError): miswired surfaces must fail loud, not degrade. */
-export class BridgeAssemblyError extends Error {}
 
 /**
  * One entry crash must not take down its siblings (mirror of the official boundary).
@@ -237,7 +304,13 @@ export class BridgeAssemblyError extends Error {}
  * for EVERY error; default → a BridgeAssemblyError rethrows to the next boundary up.
  */
 export class BridgeEntryBoundary extends Component<
-  { slotKey: string; containAll?: boolean; children: ReactNode },
+  {
+    slotKey: string
+    containAll?: boolean
+    /** Anchor tag of the crash face: the official boundary uses the slot's span/div anchor. */
+    anchor?: SlotAnchorTag
+    children: ReactNode
+  },
   { failed: boolean; error: unknown }
 > {
   override state: { failed: boolean; error: unknown } = { failed: false, error: null }
@@ -256,7 +329,8 @@ export class BridgeEntryBoundary extends Component<
       if (this.props.containAll !== true && this.state.error instanceof BridgeAssemblyError) {
         throw this.state.error
       }
-      return <div data-slot-error={this.props.slotKey} />
+      const Anchor = this.props.anchor ?? 'div'
+      return <Anchor data-plugin="" data-slot-error={this.props.slotKey} />
     }
     return this.props.children
   }
@@ -276,27 +350,41 @@ function entryKeyOf(entry: StoredEntry): number {
 }
 
 /**
- * Anchor style shared by every outlet wrapper: `display:contents` keeps the wrapper out
- * of layout (grid/flex parents see the slot's own children), so the anchor is purely
- * addressable surface. Module constant so the wrapper never diffs its style prop.
- */
-const ANCHOR_STYLE = { display: 'contents' } as const
-
-/**
- * Render one root-scope LIST or KEYED slot from a settings ledger: ledger version
+ * Render one root-scope LIST, KEYED or SINGLE slot from a settings ledger: ledger version
  * subscription + locale revision + entries (shadowing winners) in order, with an
  * `only` id filter for the nav→section dispatch. KEYED slots dispatch the single entry
  * whose `options.key` matches `opts.entryKey`, else the fallback. Subscribe/getVersion
  * closures are memoized per (slots, slotKey) — no resubscribe churn. The ledger is the
  * SELECTED SOURCE's own boot-ctx registry; `standard` carries its renderer-bound seats.
  *
- * The official anchor contract: every slot render site exposes a stable
- * `[data-slot="<key>"]` wrapper — the seam official stylesheets target. The wrapper
- * rides the OUTLET, not the dispatch outcome: winner, fallback, dead cell and undeclared
- * slot all render inside it, so the anchor never flickers with registration churn.
+ * The official anchor contract (mirror of the vendor outlet in `scoped-slots.tsx`):
+ * - every slot render site exposes a stable `[data-slot="<key>"]` wrapper — the seam
+ *   official stylesheets target. The wrapper rides the OUTLET, not the dispatch outcome:
+ *   winner, fallback, dead cell and undeclared slot all render inside it, so the anchor
+ *   never flickers with registration churn;
+ * - the outlet carries `data-plugin` exactly where upstream's `outlet()` receives a root
+ *   module: the keyed winner's entry module, or the declaring module on every fallback
+ *   path. Upstream's list-with-rows, dead-cell and undeclared anchors OMIT it, and so do
+ *   ours; '' means the render site has no Loader module in the rendered ledger (the chamber
+ *   shell draws the top-level outlets), not that the chamber itself is module-less;
+ * - every WINNING list row is wrapped in `[data-slot-item=""]` carrying the registering
+ *   module; dry cells and crash faces render `[data-plugin=""][data-slot-error="<key>"]`;
+ * - the anchor TAG follows the official span/div choice: an inline slot declaration
+ *   (`spec.inline`, or the parent's declared inline mode for an undeclared child) renders
+ *   the span anchor for the wrapper, the winning row and the crash face alike.
+ * These are the current pin's CSS seams, not decorations: `ui-settings-general/GeneralSection.module.css`
+ * hides a group whose item slot renders empty through its two `:has(... [data-slot-item] ...)`
+ * rules (:43-46; this page's shape fires :44) and draws its row dividers off the item
+ * anchor; `data-plugin` is the isolation/portal attribution anchor. The bridge dispatches
+ * root-scope LIST/KEYED/SINGLE only, so hoc/chain/`data-slot-children` anchors never apply here,
+ * and generic Factory occurrences are not resolvable from the published ledger face — the
+ * one settings-page Factory is rendered by the entry-kit factory seat
+ * (`bridge-factory.tsx`: `[data-slot-factory]` occurrence anchor + factory crash face). A
+ * newly dispatched kind must extend this set together with
+ * `test/bridge/anchor-contract.test.ts`.
  */
 export function BridgeOutlet({
-  slots, locale, standard, slotKey, ownerProps, opts,
+  slots, locale, standard, slotKey, ownerProps, opts, moduleName = '', declaredInline,
 }: {
   slots: BridgeLedger
   locale: LocaleFace | undefined
@@ -304,6 +392,10 @@ export function BridgeOutlet({
   slotKey: string
   ownerProps: object
   opts?: RenderOpts
+  /** Module that declared this slot in the rendered ledger ('' = no Loader module there — the chamber shell draws the top-level outlets); rides fallback outlets as `data-plugin`. */
+  moduleName?: string
+  /** Declared inline mode of an UNDECLARED child slot (upstream `declaredInline`); a live spec wins. */
+  declaredInline?: boolean
 }) {
   const version = useSyncExternalStore(
     useMemo(() => (fn: () => void) => slots.subscribe(slotKey, fn), [slots, slotKey]),
@@ -311,11 +403,23 @@ export function BridgeOutlet({
   )
   void version
   useLocaleRevision(locale)
-  return (
-    <div data-slot={slotKey} style={ANCHOR_STYLE}>
-      {renderOutletContent(slots, locale, standard, slotKey, ownerProps, opts)}
-    </div>
+  const spec = slots.spec(slotKey)
+  const Anchor: SlotAnchorTag = (spec === undefined ? declaredInline === true : spec.inline === true) ? 'span' : 'div'
+  const { content, rootModule } = renderOutletContent(
+    slots, locale, standard, slotKey, ownerProps, opts, moduleName, spec, Anchor,
   )
+  return (
+    <Anchor data-plugin={rootModule} data-slot={slotKey} style={ANCHOR_STYLE}>
+      {content}
+    </Anchor>
+  )
+}
+
+/** One dispatch outcome plus the module that owns this slot render site (outlet `data-plugin`). */
+interface OutletContent {
+  content: ReactNode
+  /** Declaring module; undefined = upstream draws no root module here (undeclared slot, dead cell, list-with-rows) ⇒ attribute omitted. */
+  rootModule: string | undefined
 }
 
 function renderOutletContent(
@@ -325,11 +429,37 @@ function renderOutletContent(
   slotKey: string,
   ownerProps: object,
   opts: RenderOpts | undefined,
-): ReactNode {
-  const spec = slots.spec(slotKey)
+  moduleName: string,
+  spec: SettingsSlotSpec | undefined,
+  anchor: SlotAnchorTag,
+): OutletContent {
+  const Anchor = anchor
   // Undeclared (or no-longer-declared) keys and undispatched scope/kind combos
-  // render empty: natural empty, not an ownership failure.
-  if (spec === undefined || (spec.kind !== 'list' && spec.kind !== 'keyed') || spec.scope !== 'root') return null
+  // render empty: natural empty, not an ownership failure. Upstream's undeclared
+  // anchor has no declaring entry either, so `data-plugin` is omitted there too.
+  if (spec === undefined || (spec.kind !== 'list' && spec.kind !== 'keyed' && spec.kind !== 'single') || spec.scope !== 'root') {
+    return { content: null, rootModule: undefined }
+  }
+  if (spec.kind === 'single') {
+    // Upstream's single branch: the cell's winning entry, else the crash face when the cell
+    // is OCCUPIED but has no winner, else the owner's fallback. Root-scope settings declare
+    // single child slots (e.g. an onboarding step's sign-in dialog) — dispatching them here
+    // keeps a legitimate child from failing loud as an unsupported kind.
+    const entry = slots.entriesOfSlot(slotKey)[0]
+    if (entry === undefined) {
+      return slots.entries(slotKey).length > 0
+        ? { content: <Anchor data-plugin="" data-slot-error={slotKey} />, rootModule: undefined }
+        : { content: <>{opts?.fallback ?? null}</>, rootModule: moduleName }
+    }
+    return {
+      content: (
+        <BridgeEntryBoundary key={entryKeyOf(entry)} slotKey={slotKey} anchor={anchor}>
+          <BridgeEntryBody slots={slots} locale={locale} standard={standard} entry={entry} ownerProps={ownerProps} />
+        </BridgeEntryBoundary>
+      ),
+      rootModule: entry.module ?? '',
+    }
+  }
   if (spec.kind === 'keyed') {
     // One card per key. A cell whose registrations all abdicated is OCCUPIED but
     // has no winner: it renders the addressable crash face instead of the fallback,
@@ -339,13 +469,19 @@ function renderOutletContent(
       [...slots.entriesOfSlot(slotKey)],
       opts?.entryKey,
     )
-    if (cell.kind === 'fallback') return <>{opts?.fallback ?? null}</>
-    if (cell.kind === 'dead') return <div data-slot-error={slotKey} />
-    return (
-      <BridgeEntryBoundary key={entryKeyOf(cell.entry)} slotKey={slotKey}>
-        {renderEntry(slots, locale, standard, cell.entry, ownerProps)}
-      </BridgeEntryBoundary>
-    )
+    if (cell.kind === 'fallback') return { content: <>{opts?.fallback ?? null}</>, rootModule: moduleName }
+    if (cell.kind === 'dead') {
+      // Upstream's deadCell() calls outlet() WITHOUT a root module ⇒ outlet attribute omitted.
+      return { content: <Anchor data-plugin="" data-slot-error={slotKey} />, rootModule: undefined }
+    }
+    return {
+      content: (
+        <BridgeEntryBoundary key={entryKeyOf(cell.entry)} slotKey={slotKey} anchor={anchor}>
+          <BridgeEntryBody slots={slots} locale={locale} standard={standard} entry={cell.entry} ownerProps={ownerProps} />
+        </BridgeEntryBoundary>
+      ),
+      rootModule: cell.entry.module ?? '',
+    }
   }
   // One row per id cell — the winner, or the crash face once every entry of the cell abdicated.
   const rows = dispatchListCells(
@@ -353,17 +489,33 @@ function renderOutletContent(
     [...slots.entriesOfSlot(slotKey)],
     opts?.only,
   )
-  if (rows.length === 0) return <>{opts?.fallback ?? null}</>
+  if (rows.length === 0) return { content: <>{opts?.fallback ?? null}</>, rootModule: moduleName }
   // Winner rows key by entry identity, dry-cell rows by id — disjoint prefixes keep the two namespaces apart.
-  return (
-    <>
-      {rows.map((row, index) => row.entry !== undefined
-        ? (
-          <BridgeEntryBoundary key={`e${entryKeyOf(row.entry)}`} slotKey={slotKey}>
-            {renderEntry(slots, locale, standard, row.entry, ownerProps)}
-          </BridgeEntryBoundary>
-        )
-        : <div data-slot-error={slotKey} key={`x${row.id ?? index}`} />)}
-    </>
-  )
+  return {
+    content: (
+      <>
+        {/* Official list-row anchor: the upstream CSS seams (`settings.general.group`
+            empty-group hiding at GeneralSection.module.css:43-46, row dividers, item
+            scoping) address `[data-slot-item]`, so the wrapper must exist around every
+            WINNING row — a missing anchor silently un-hides empty groups. */}
+        {rows.map((row, index) => row.entry !== undefined
+          ? (
+            <Anchor
+              key={`e${entryKeyOf(row.entry)}`}
+              data-plugin={row.entry.module ?? ''}
+              data-slot-item=""
+              style={ANCHOR_STYLE}
+            >
+              <BridgeEntryBoundary slotKey={slotKey} anchor={anchor}>
+                <BridgeEntryBody slots={slots} locale={locale} standard={standard} entry={row.entry} ownerProps={ownerProps} />
+              </BridgeEntryBoundary>
+            </Anchor>
+          )
+          : <Anchor data-plugin="" data-slot-error={slotKey} key={`x${row.id ?? index}`} />)}
+      </>
+    ),
+    // Upstream's list-with-rows `outlet(<>{rows}</>)` passes NO root module, so the outlet
+    // omits data-plugin — only the fallback path carries the declaring module.
+    rootModule: undefined,
+  }
 }

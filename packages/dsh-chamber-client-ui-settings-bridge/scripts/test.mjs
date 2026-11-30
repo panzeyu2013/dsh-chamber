@@ -62,6 +62,15 @@ const GROUPS = {
     'test/bridge/cell-dispatch.test.ts',
     'test/bridge/onboarding.test.ts',
     'test/bridge/settings-source-face.test.ts',
+    // 锚点契约锁（本代 pin）：桥出口必须镜像 vendor outlet 的 data-slot /
+    // data-slot-item / data-slot-error / data-plugin 与 inline span/div 选择。
+    'test/bridge/anchor-contract.test.ts',
+    // render-kit 座席锁：renderFactorySlot 恒在、settings 页 Factory 走桥出口、
+    // chain/session 子座 fail-loud —— 插件管理页设置页渲染与座席完整性的唯一缝合面。
+    'test/bridge/render-kit.test.ts',
+    // 标准座完整性锁：壳把来源 ctx 的完整 root standard compartment 原样发布（含
+    // useDocumentPortal 等）；手挑子集会让官方消费者首渲染抛错。
+    'test/bridge/standard-seats.test.ts',
   ],
   // navigation: 固定导航 id 与服务器下拉选择/清理
   navigation: [

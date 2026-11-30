@@ -45,6 +45,7 @@ import {
 } from './settings-navigation.ts'
 import { BridgeEntryBoundary, BridgeOutlet, useLocaleRevision } from './bridge-outlet.tsx'
 import type { BridgeStandardSeats } from './bridge-outlet.tsx'
+import { rootStandardSeats, sameStandardSeats } from './standard-seats.ts'
 import { getUpdateState, subscribeUpdateState } from './update-store.ts'
 import { updateIndicatorView } from './update-gate.ts'
 import { UpdateIndicator } from './UpdateIndicator.tsx'
@@ -668,8 +669,8 @@ function SettingsPanel({
 export function SettingsShell(props: SettingsShellProps) {
   // The ambient slot face is erased (Record<string, unknown>); the real
   // sidebar.settings owner share is `{ wide: boolean }` and the standard seats
-  // (useSessions / useWorkspaces / usePanelInfo / useResource /
-  // useSessionPendingInteraction / root props) arrive beside it.
+  // (the COMPLETE root standard compartment: provideRoot props spread verbatim and
+  // hooks bound as `use<Name>`) arrive beside it.
   const wide = props.wide === true
   const { t, connectionsT, chamberInstanceId, navigation } = props
   // 设置触发行更新指示器（P02 / design 05 §5）：复用「更新」组同一个 update-store 模块
@@ -695,30 +696,23 @@ export function SettingsShell(props: SettingsShellProps) {
     wasOpen.current = open
   }, [open])
 
-  // Seat publication: seats are stable per (binding, source), so the effect
-  // re-publishes only when the renderer swaps one (locale/root binding change) —
-  // not every render. The same object feeds this ctx's own onboarding outlet
-  // below (one materialization, two readers).
-  const useSessions = props.useSessions
-  const useWorkspaces = props.useWorkspaces
-  const usePanelInfo = props.usePanelInfo
-  const useResource = props.useResource
-  const useSessionPendingInteraction = props.useSessionPendingInteraction
-  const rootProps = useMemo(() => {
-    const base = props.chamberFileApiBase
-    return base === undefined ? undefined : { chamberFileApiBase: base }
-  }, [props.chamberFileApiBase])
-  const ownSeats = useMemo<BridgeStandardSeats>(() => ({
-    ...(useSessions === undefined ? {} : { useSessions }),
-    ...(useWorkspaces === undefined ? {} : { useWorkspaces }),
-    ...(usePanelInfo === undefined ? {} : { usePanelInfo }),
-    ...(useResource === undefined ? {} : { useResource }),
-    ...(useSessionPendingInteraction === undefined ? {} : { useSessionPendingInteraction }),
-    ...(rootProps === undefined ? {} : { props: rootProps }),
-  }), [
-    useSessions, useWorkspaces, usePanelInfo, useResource,
-    useSessionPendingInteraction, rootProps,
-  ])
+  // Seat publication: the shell's OWN entry props already carry the source ctx's
+  // COMPLETE materialized root standard kit — the vendor renderer spreads every
+  // `provideRoot` contribution into each entry of that ctx (hooks bound as `use<Name>`).
+  // Forward that compartment wholesale, minus this shell's own registration/owner/
+  // capability names; a hand-picked subset silently dropped official seats (e.g.
+  // `useDocumentPortal` in the bridged plugins page) and made those consumers throw.
+  // Identity stays stable across ordinary re-renders, so a render never republishes.
+  const shellProps = props as unknown as Record<string, unknown>
+  const standardCache = useRef<{ seats: Record<string, unknown> }>({ seats: {} })
+  const projectedStandard = rootStandardSeats(shellProps)
+  if (!sameStandardSeats(standardCache.current.seats, projectedStandard)) {
+    standardCache.current = { seats: projectedStandard }
+  }
+  const ownSeats = useMemo<BridgeStandardSeats>(
+    () => ({ standard: standardCache.current.seats }),
+    [standardCache.current],
+  )
   useEffect(() => {
     if (chamberInstanceId === undefined) return () => {}
     return publishSettingsSourceSeats(chamberInstanceId, ownSeats)

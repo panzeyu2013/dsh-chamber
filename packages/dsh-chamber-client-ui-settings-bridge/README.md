@@ -25,7 +25,13 @@ Two halves make a source renderable, published per instance:
   `slots` registry, `locale` face and authoritative `chamberSourceFingerprint`;
 - that instance's settings shell component — the `sidebar.settings` occupant,
   hence the one chamber entry the renderer hands the complete standard kit to —
-  publishes those seats.
+  publishes those seats. The published compartment IS the complete kit (every root
+  `provideRoot` contribution of that ctx: props forwarded verbatim, hooks bound as
+  `use<Name>`), minus the shell's own registration/owner/capability names — a
+  hand-picked subset would drop official seats (e.g. `useDocumentPortal`) and make
+  those consumers throw (`standard-seats.ts`). The one hand-maintained list is the
+  shell's own framework capability names; an upstream entry-kit capability rename or
+  addition must update it (upgrade-time check, design §5 known limits).
 
 The panel only renders a face whose `sourceFingerprint` matches the roster's
 current incarnation for that source id. While the panel is open it asks the App
@@ -71,12 +77,35 @@ from retention reclaim); closing the panel releases both guarantees.
   needs per-instance state that survives the mount.
 - Every bridged outlet renders inside the official `[data-slot="<key>"]` anchor
   (`display: contents`; the wrapper rides the outlet, not the dispatch outcome),
-  so official stylesheets that address a slot's children — General's
-  trailing-separator rule in `ui-settings-general/GeneralSection.module.css` —
-  match inside this panel exactly as they do in the instance's own frontend. A
-  cell whose registrations all abdicated keeps its addressable crash face
-  (`<div data-slot-error="<key>">`) instead of collapsing into the owner's
-  fallback.
+  and every WINNING list row inside the official `[data-slot-item=""]` row
+  anchor, carrying the registering module as `data-plugin` (a dry cell keeps the
+  addressable crash face instead of an item anchor); the outlet / row / crash TAG
+  follows the official span-vs-div choice for inline slots (`spec.inline`, or a
+  parent's declared inline mode) — so official
+  stylesheets that address a slot's children (General's trailing-separator rule
+  AND its empty-group hide rule, both keyed on the item anchor, in
+  `ui-settings-general/GeneralSection.module.css`) match inside this panel
+  exactly as they do in the instance's own frontend. A cell whose registrations
+  all abdicated keeps its addressable crash face
+  (`<div data-plugin="" data-slot-error="<key>">`) instead of collapsing into the
+  owner's fallback. The outlet dispatches root-scope LIST / KEYED / SINGLE slots;
+  chain / hoc child slots fail loud when used, and slot-level `inject` / `hookContext`
+  faces are not mirrored (registered limitations in
+  `docs/design/control-plane/05-connection-manager.md` §5).
+- Entry kits carry the official `renderFactorySlot` capability. The one settings-page
+  Factory this bridge renders — `settings.section.view`, which the official
+  plugins page uses to show a plugin's settings page inside its row/bundle detail — is
+  rendered through the same outlet with the Factory's own contract (owner props
+  `{ close }`, `only` = the requested section id) inside the official
+  `[data-slot-factory]` occurrence anchor and its `[data-factory-error]` crash face.
+  Every other Factory name — including a registered Factory this bridge cannot resolve,
+  whose real component is therefore not rendered — follows upstream's missing-definition
+  behavior (caller `options.fallback ?? null`, one warning per name): arbitrary Factory
+  definitions live only on the renderer-private host face, not on the slot registry's
+  published read API, so a cross-source bridge cannot resolve them (registered limitation —
+  see `docs/design/control-plane/05-connection-manager.md` §5). Chain / session-scoped child
+  capabilities are supplied only when the child declaration asks for them and fail loud
+  when used, never as an opaque `undefined` TypeError.
 - Controls and shared symbols come from upstream: the toggle is `ui-primitives`'
   `Switch` (36×20, required accessible name; a disclosure row's
   `aria-expanded`/`aria-controls` are written by this package onto the primitive's

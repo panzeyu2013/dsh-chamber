@@ -30,7 +30,7 @@ const locale: SettingsSourceLocale = {
   bind: () => (key: string) => key,
 }
 
-const seats: SettingsSourceSeats = { useSessions: () => undefined, props: { chamberFileApiBase: '/api/i/local' } }
+const seats: SettingsSourceSeats = { standard: { useSessions: () => undefined, chamberFileApiBase: '/api/i/local' } }
 
 test('a source is renderable only once BOTH halves are published', () => {
   const ctxSlots = slots()

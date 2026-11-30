@@ -27,15 +27,25 @@ export interface SettingsSourceEntry {
     priority?: number
   }
   inject?: ((...args: never[]) => Record<string, unknown>) | undefined
-  children?: Readonly<Record<string, { kind: SettingsSlotKind; scope: SettingsSlotScope }>> | undefined
+  children?: Readonly<Record<string, SettingsSlotSpec>> | undefined
   store?: { create(): SettingsSourceStore } | undefined
   locale?: string | undefined
   registrant?: string | undefined
+  /** Package name of the Loader entry that registered (absent outside a Loader entry) — anchor attribution. */
+  module?: string | undefined
 }
 
 /** Slot kinds/scopes a ledger declares (the upstream unions, spelled out). */
 export type SettingsSlotKind = 'single' | 'list' | 'keyed' | 'chain'
 export type SettingsSlotScope = 'root' | 'session-maybe' | 'session'
+
+/** One slot declaration face: kind, scope and the optional inline anchor mode (upstream `SlotSpec`). */
+export interface SettingsSlotSpec {
+  kind: SettingsSlotKind
+  scope: SettingsSlotScope
+  /** Inline slots render the span anchor (upstream `SlotSpec.inline`); omitted = div. */
+  inline?: boolean
+}
 
 /** Store instance contract of a registered entry. */
 export interface SettingsSourceStore {
@@ -50,7 +60,7 @@ export interface SettingsSourceSlots {
   entriesOfSlot(key: string): readonly SettingsSourceEntry[]
   getVersion(key: string): number
   subscribe(key: string, fn: () => void): () => void
-  spec(key: string): { kind: SettingsSlotKind; scope: SettingsSlotScope } | undefined
+  spec(key: string): SettingsSlotSpec | undefined
   onEntryError(fn: (key: string, entry: SettingsSourceEntry, error: unknown, info: { abdicated: boolean }) => void): () => void
 }
 
@@ -62,23 +72,15 @@ export interface SettingsSourceLocale {
 }
 
 /**
- * Standard seats the renderer bound for one ctx's root scope. Every member is
- * optional: the face publishes whatever the renderer handed over, and a missing
- * member is a fact the panel must not invent a substitute for.
+ * The COMPLETE materialized root standard kit of one source ctx — exactly what the vendor
+ * renderer spreads into every entry of that ctx (root `provideRoot` props verbatim; hooks
+ * pre-bound as `use<Name>`). The shell projects its own entry props onto this compartment
+ * (`standard-seats.ts`) so re-rendered entries see the same seats as the instance's own
+ * frontend; a missing member is a fact of that source, never an invented substitute.
  */
 export interface SettingsSourceSeats {
-  /** Selector hook over that ctx's session list (`sessions.list`). */
-  useSessions?: unknown
-  /** Selector hook over that ctx's workspace list (`workspaces.list`). */
-  useWorkspaces?: unknown
-  /** Selector hook over that ctx's panel selection (`layout`). */
-  usePanelInfo?: unknown
-  /** Keyed hook over that ctx's resource registry (`keyedHooks.resource`). */
-  useResource?: unknown
-  /** Selector hook over that ctx's pending interactions (ui-session). */
-  useSessionPendingInteraction?: unknown
-  /** Root `props` compartment members (e.g. `chamberFileApiBase`). */
-  props?: Record<string, unknown>
+  /** Every root standard seat of that ctx (props keys + `use<Name>` hooks), values untouched. */
+  standard: Record<string, unknown>
 }
 
 /** The live face of one source's own settings surface. */

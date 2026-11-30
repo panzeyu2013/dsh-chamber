@@ -217,14 +217,18 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   export interface SlotSpec<E = { kind: SlotKind; scope: SlotScope }> {
     kind: E extends { kind: infer K } ? K : SlotKind
     scope: E extends { scope: infer S } ? S : SlotScope
+    /** Inline slots use the span anchor (vendor SlotSpec.inline). */
+    inline?: boolean
   }
   export interface StoredEntry {
     component: unknown
     options: { key?: string; id?: string; order?: number; label?: SlotLabel; priority?: number }
     inject?: ((...args: never[]) => Record<string, unknown>) | undefined
-    children?: Readonly<Record<string, { kind: SlotKind; scope: SlotScope }>> | undefined
+    children?: Readonly<Record<string, { kind: SlotKind; scope: SlotScope; inline?: boolean }>> | undefined
     store?: { create(): StoreInstanceLike } | undefined; locale?: string | undefined
     registrant?: string | undefined
+    /** Package name of the Loader entry that registered (absent outside a Loader entry; vendor ui-slots). */
+    module?: string | undefined
   }
   export interface StoreInstanceLike {
     getSnapshot(): unknown; subscribe(fn: () => void): () => void
