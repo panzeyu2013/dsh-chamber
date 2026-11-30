@@ -99,6 +99,14 @@ test('entry kit: chain / session-scope child capabilities fail LOUD instead of u
     'a declared session-scope child gets an explicit seat, not an opaque undefined')
   assert.match(bridge, /bridge: session-scoped child slots need the source renderer session adapter/u,
     'using the session seat names the bridge limitation')
+  // Blast radius: upstream classifies child-slot misuse as an OWNERSHIP failure
+  // (SlotOwnershipError) and its boundary contains those per entry; only assembly failures
+  // rethrow. An assembly class here would escalate one foreign entry's slip to the panel-wide
+  // crash face (every top-level outlet is wrapped in `containAll`).
+  assert.equal((bridge.match(/throw new BridgeOwnershipError\(/gu) ?? []).length, 5,
+    'undeclared / undispatchable-kind / non-root / chain / session misuse are ownership failures')
+  assert.equal((bridge.match(/throw new BridgeAssemblyError\(/gu) ?? []).length, 1,
+    'only a genuinely miswired surface (no locale face) is an assembly failure that escapes the entry boundary')
 })
 
 test('the settings surface renders exactly one Factory: the pinned consumers agree', () => {

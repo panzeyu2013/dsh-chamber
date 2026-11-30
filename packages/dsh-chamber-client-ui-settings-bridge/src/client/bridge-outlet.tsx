@@ -4,10 +4,12 @@
  * settings surface declares. The ledger is the SELECTED source's own boot-ctx registry, so the
  * bridge renders entries itself with that source's own renderer-bound seats: same kit
  * synthesis, inject normalization, ledger-version subscription and cell dispatch. Other
- * scope kinds render nothing; a child slot an entry never declared throws
- * BridgeAssemblyError — a miswired delegation must fail loud. That policy is scoped to
- * the chamber's OWN wiring: every bridged outlet is wrapped in
- * `<BridgeEntryBoundary containAll>`, so a foreign assembly error stays at the host seam.
+ * scope kinds render nothing. A child slot an entry never declared, or a child capability
+ * the bridge cannot dispatch (chain / session scope), throws BridgeOwnershipError — the
+ * official SlotOwnershipError class, contained by the per-entry crash face like upstream.
+ * Only a miswired shell surface (an entry's locale namespace with no installed face) throws
+ * BridgeAssemblyError, which rethrows; the top-level `containAll` boundary keeps even that
+ * inside the chamber-owned shell.
  */
 import { Component, useMemo, useSyncExternalStore, type FC, type ReactNode } from 'react'
 // The official observableHook, not a second copy: bindings.tsx creates three React
@@ -19,7 +21,7 @@ import type {
   HostObservable, LocaleFace, RenderOpts, StoredEntry, StoreInstanceLike, Translate,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { dispatchKeyedCell, dispatchListCells } from './cell-dispatch.ts'
-import { ANCHOR_STYLE, BridgeAssemblyError, type SlotAnchorTag } from './bridge-primitives.ts'
+import { ANCHOR_STYLE, BridgeAssemblyError, BridgeOwnershipError, type SlotAnchorTag } from './bridge-primitives.ts'
 import { createFactorySeat, type BridgeRenderFactorySlot } from './bridge-factory.tsx'
 import { SETTINGS_SECTION_SLOT } from './factory-seat.ts'
 import type { SettingsSlotSpec, SettingsSourceSeats, SettingsSourceSlots } from './settings-source-face.ts'
@@ -151,14 +153,17 @@ function boundRenderSlot(
 ): (key: string, owner: object, opts?: RenderOpts) => ReactNode {
   return (key, owner, opts) => {
     const declared = entry.children?.[key]
+    // Ownership, not assembly (mirror of the official SlotOwnershipError): misuse of the
+    // declared child surface is contained by the per-entry crash face, so a foreign entry's
+    // slip never blanks the settings panel.
     if (declared === undefined) {
-      throw new BridgeAssemblyError(`bridge: slot '${key}' is not declared by this entry's children`)
+      throw new BridgeOwnershipError(`bridge: slot '${key}' is not declared by this entry's children`)
     }
     if (declared.kind !== 'list' && declared.kind !== 'keyed' && declared.kind !== 'single') {
-      throw new BridgeAssemblyError(`bridge: slot '${key}' is declared '${declared.kind}', not 'list', 'keyed' or 'single' — unsupported by the bridge outlet`)
+      throw new BridgeOwnershipError(`bridge: slot '${key}' is declared '${declared.kind}', not 'list', 'keyed' or 'single' — unsupported by the bridge outlet`)
     }
     if (declared.scope !== 'root') {
-      throw new BridgeAssemblyError(`bridge: slot '${key}' is declared scope '${declared.scope}', not 'root' — the bridge outlet renders root-scope settings slots only`)
+      throw new BridgeOwnershipError(`bridge: slot '${key}' is declared scope '${declared.scope}', not 'root' — the bridge outlet renders root-scope settings slots only`)
     }
     return (
       <BridgeOutlet
@@ -270,15 +275,17 @@ function renderEntry(
     const declarations = Object.values(entry.children)
     // Upstream's kit carries these seats only when the declaration asks for the capability.
     // The bridge cannot dispatch chain layers or bind session scopes, so the seats exist and
-    // fail LOUD when used instead of surfacing as an opaque `undefined` TypeError.
+    // fail LOUD when used instead of surfacing as an opaque `undefined` TypeError. Ownership
+    // class (not assembly) keeps the blast radius at the rendering entry: a plugin that uses an
+    // undispatchable child capability gets its own crash face, never the whole panel's.
     if (declarations.some(declaration => declaration.kind === 'chain')) {
       kit['renderSlotChain'] = (): ReactNode => {
-        throw new BridgeAssemblyError('bridge: chain child slots are not dispatchable by the bridge outlet')
+        throw new BridgeOwnershipError('bridge: chain child slots are not dispatchable by the bridge outlet')
       }
     }
     if (declarations.some(declaration => declaration.scope !== 'root')) {
       kit['SessionProvider'] = function BridgeSessionScopeUnsupported(): ReactNode {
-        throw new BridgeAssemblyError('bridge: session-scoped child slots need the source renderer session adapter, which the bridge cannot publish')
+        throw new BridgeOwnershipError('bridge: session-scoped child slots need the source renderer session adapter, which the bridge cannot publish')
       }
     }
   }
@@ -291,9 +298,11 @@ function renderEntry(
 
 /**
  * One entry crash must not take down its siblings (mirror of the official boundary).
- * Assembly failures (missing locale face, undeclared children) rethrow by default — a
- * miswired shell must fail loud — while ordinary render/inject crashes are contained as an
- * addressable crash face, so a silent blank never passes for an empty section.
+ * Assembly failures (a missing locale face) rethrow by default — a miswired shell must fail
+ * loud — while ordinary render/inject crashes and OWNERSHIP failures (a child slot outside
+ * the declaration, an undispatchable chain/session capability: the official
+ * SlotOwnershipError class) are contained as an addressable crash face, so a silent blank
+ * never passes for an empty section and a foreign entry's misuse never blanks the panel.
  *
  * `containAll` flips the policy for the foreign-entry → host seam: every top-level
  * `BridgeOutlet` is wrapped in `<BridgeEntryBoundary containAll>` so NO foreign entry
