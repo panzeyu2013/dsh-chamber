@@ -8,9 +8,11 @@
 import {
   chamberBridge,
   createSessionForSource,
-  clearWorkspaceGitFlags, getWorkspaceGitFlag, markSourceGitFlagsLoaded, retainSourceWorkspaceFlags, setSourceRepoLayouts, setWorkspaceGitFlag,
+  clearWorkspaceGitFlags, fetchInstanceSnapshot, getInstanceClient, getWorkspaceGitFlag, markSourceGitFlagsLoaded,
+  readSessionWorkingDirectory, retainSourceWorkspaceFlags, setSourceRepoLayouts, setWorkspaceGitFlag,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { GitActionError, gitActionErrorCode } from './action-error.ts'
+import { probeReusableCheckoutBlankSession, resolveCheckoutSession } from './checkout-new-session.ts'
 import { NOT_DISPATCHED_CODE } from './not-dispatched.ts'
 import { GitActionLedger } from './action-ledger.ts'
 import { refreshedSince } from './freshness.ts'
@@ -419,15 +421,29 @@ export async function createFromPreview(
 }
 
 /**
- * Create a session in an EXISTING checkout (no Git mutation, no workspace
- * registration): commit a session in the repository's SOURCE workspace, then
- * move its working directory into `path` with the single chamber `enter` write.
- * The host's `agent-not-ready` refusal is retried once after the open intent;
- * every other refusal surfaces as-is (the session stays in the source root).
+ * The checkout's reusable provisional blank (design 05 §2.1, design 08 §4.2).
+ * The fail-closed probe (archive gate before the read; read failure degrades to
+ * create) plus the predicate and candidate order live in
+ * checkout-new-session.ts; this is only the bridge wiring. A FRESH unary
+ * `session.list` is read because the `enter` move is a persisted projection,
+ * not shell memory.
+ */
+async function reusableCheckoutBlankSession(sourceId: string, path: string, sourcePath: string): Promise<string | undefined> {
+  return probeReusableCheckoutBlankSession(sourceId, path, sourcePath, {
+    getServers: () => chamberBridge.getServers(),
+    readSessions: id => fetchInstanceSnapshot(getInstanceClient(id)).then(snapshot => snapshot.sessions),
+    warn: (message, error) => { console.warn(message, errorText(error)) },
+  })
+}
+
+/**
+ * Reuse-or-create a session for an EXISTING checkout (no Git mutation, no
+ * workspace registration). The source host confirms named blank reuse through
+ * session.create. A reused ID must still be in the checkout; only a newly
+ * allocated identity can be moved there.
  */
 export async function createSessionHere(sourceId: string, path: string): Promise<string> {
   const operationId = nextId('session-enter')
-  const sessionId = nextId('session')
   return runBusy(sourceId, { kind: 'session-enter', operationId }, async () => {
     const refreshStartedAt = Date.now()
     const fresh = await refreshSource(sourceId, true)
@@ -449,16 +465,26 @@ export async function createSessionHere(sourceId: string, path: string): Promise
     if (!canTargetSession(known)) throw new GitActionError('unhealthy-target', 'The target worktree is unhealthy and cannot host a session')
     // The session root is the SOURCE workspace (I1): an unregistered main checkout
     // has no source workspace, so this repo offers no session entry (I9).
-    const mainWorkspaceId = repo.worktrees.find(worktree => worktree.isMain)?.workspaceId ?? null
-    if (mainWorkspaceId === null) {
+    const main = repo.worktrees.find(worktree => worktree.isMain)
+    if (main === undefined || main.workspaceId === null) {
       throw new GitActionError('source-workspace-missing', 'The repository main checkout is not a registered workspace')
     }
+    const candidate = await reusableCheckoutBlankSession(sourceId, path, main.path)
     let created: string | undefined
     try {
-      created = await createSessionForSource(sourceId, mainWorkspaceId, { sessionId, origin: 'user', workingDirectory: path })
-      if (created !== sessionId) throw new Error('session.create returned a different preallocated session id')
-      // Opening is a one-way UI intent: request it BEFORE enter so the agent starts
-      // loading while the working directory moves (design 08 order).
+      const { workspaceId } = main
+      const session = await resolveCheckoutSession({
+        candidate, path,
+        allocate: () => nextId('session'),
+        claim: identity => createSessionForSource(sourceId, workspaceId, { ...identity, origin: 'user', workingDirectory: path }),
+        readDirectory: sessionId => readSessionWorkingDirectory(getInstanceClient(sourceId), sessionId),
+      })
+      if (!session.needsEnter) {
+        requestOpenSession(sourceId, session.sessionId)
+        finishMutation(sourceId)
+        return session.sessionId
+      }
+      created = session.sessionId
       requestOpenSession(sourceId, created)
       await enterCheckout(sourceId, created, path)
       // enter 的 workingDirectory 变化是 projection-only：宿主只在 session/agent 生命周期

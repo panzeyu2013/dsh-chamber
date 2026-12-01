@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import {
   GitSagaError, recoveryAfterSagaFailure, recoveryForFailure, runCreateSaga, runRemoveSaga,
 } from '../../src/shared/saga.ts'
@@ -11,6 +12,16 @@ import type {
   CreateWorktreeResult, GitRecovery, PreviewCreateResult, RemoveWorktreeResult,
 } from '../../src/shared/types.ts'
 import { HEAD, PREVIEW_BASE, REPO_ID, WORKTREE_ID } from '../support/fixtures.ts'
+
+/** Comment-stripped coordinator source: a lock must never be satisfied by prose. */
+const coordinatorSource = (): string =>
+  stripComments(readFileSync(new URL('../../src/shared/coordinator.ts', import.meta.url), 'utf8'))
+    .replace(/\s+/gu, ' ')
+
+/** Comment-stripped reuse/probe module source (same lock discipline). */
+const probeSource = (): string =>
+  stripComments(readFileSync(new URL('../../src/shared/checkout-new-session.ts', import.meta.url), 'utf8'))
+    .replace(/\s+/gu, ' ')
 
 const PREVIEW: PreviewCreateResult = { ...PREVIEW_BASE, previewToken: 'preview-1' }
 /** The path-based removal correlation every remove case shares (operationId varies). */
@@ -202,15 +213,15 @@ test('force removal echoes discardChanges into the git-remove recovery for byte-
 })
 
 test('PR1 wiring lock: create is host-only and a new session is source workspace + enter', () => {
-  const coordinator = readFileSync(new URL('../../src/shared/coordinator.ts', import.meta.url), 'utf8')
-    .replace(/\s+/gu, ' ')
+  const coordinator = coordinatorSource()
   // No workspace/session/rollback/placement machinery may survive in the client.
   assert.doesNotMatch(coordinator, /createWorkspaceForSource|insertWorkspaceBefore|renameWorkspaceForSource/)
   assert.doesNotMatch(coordinator, /rollbackCreate|runAdoptSessionSaga|reportWorkspacePlacementFailed/)
   // The create saga sends only the correlated host create.
   assert.match(coordinator, /hostCreate: input => gitWorktreeApi\.create\(sourceId, input, preview\), isAmbiguousHostFailure: isAmbiguousGitRpcFailure,/)
   // The checkout session is rooted in the SOURCE (main) workspace, then entered.
-  assert.match(coordinator, /createSessionForSource\(sourceId, mainWorkspaceId, \{ sessionId, origin: 'user', workingDirectory: path \}\)/)
+  assert.match(coordinator, /const \{ workspaceId \} = main;? const session = await resolveCheckoutSession/)
+  assert.match(coordinator, /createSessionForSource\(sourceId, workspaceId, \{ \.\.\.identity, origin: 'user', workingDirectory: path \}\)/)
   assert.match(coordinator, /gitWorktreeApi\.enter\(sourceId, \{ sessionId, path \}\)/)
   // Exactly one labelled session-creation site remains (the sidebar ledger lock).
   assert.equal((coordinator.match(/origin: 'user'/gu) ?? []).length, 1,
@@ -227,10 +238,40 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
   assert.match(coordinator, /chamberBridge\.requestSessionListRefresh\(sourceId, 'enter'\)/)
   assert.doesNotMatch(coordinator, /requestSessionListRefresh\(sourceId\)/,
     'the enter arm always carries its reason; the reason-less tick path lives in the App')
+  assert.match(coordinator, /readDirectory: sessionId => readSessionWorkingDirectory\(getInstanceClient\(sourceId\), sessionId\)/)
+  assert.match(coordinator, /if \(!session\.needsEnter\) \{ requestOpenSession\(sourceId, session\.sessionId\) finishMutation\(sourceId\) return session\.sessionId \}/)
+  assert.match(coordinator, /created = session\.sessionId requestOpenSession\(sourceId, created\) await enterCheckout\(sourceId, created, path\)/)
+  assert.doesNotMatch(coordinator, /requestOpenSession\(sourceId, candidate\)/)
+  // The fail-closed decision lives in one probe (checkout-new-session.ts): the
+  // archive gate is read BEFORE the unary read (unknown => NO read at all) and a
+  // failed read degrades to undefined so the "+" can still create. The behavior
+  // tests cover gate/read/degrade; this pins the one implementation's ordering.
+  const probe = probeSource()
+  assert.match(probe, /const archived = authoritativeArchivedSessionIds\(server\) if \(archived === undefined\) return undefined try \{ const sessions = await deps\.readSessions\(sourceId\) return findReusableCheckoutBlankSession\(sessions, checkoutPath, sourcePath, archived\) \}/)
+  assert.match(probe, /const server = deps\.getServers\(\)\.find\(candidate => candidate\.id === sourceId\)/)
+  assert.match(probe, /catch \(error\) \{ deps\.warn\([^)]*\) return undefined \}/)
+  // Coordinator wiring: the probe reads THIS source's session list, and the
+  // reuse lookup stays AFTER the forced fresh git refresh (a pre-refresh probe
+  // would accept stale worktree facts).
+  assert.match(coordinator, /getServers: \(\) => chamberBridge\.getServers\(\), readSessions: id => fetchInstanceSnapshot\(getInstanceClient\(id\)\)\.then\(snapshot => snapshot\.sessions\)/)
+  const createBody = coordinator.slice(
+    coordinator.indexOf('export async function createSessionHere('),
+    coordinator.indexOf('type RemoveRecoveryInput'),
+  )
+  const refreshAt = createBody.indexOf('refreshSource(sourceId, true)')
+  const probeAt = createBody.indexOf('reusableCheckoutBlankSession(sourceId, path, main.path)')
+  assert.ok(refreshAt >= 0 && probeAt >= 0 && refreshAt < probeAt,
+    'the reuse lookup must stay after the forced fresh git refresh')
+  assert.ok(probeAt > createBody.indexOf('canTargetSession(known)'),
+    'the reuse lookup must stay after the target-health gate')
+  assert.ok(probeAt > createBody.indexOf('source-workspace-missing'),
+    'the reuse lookup must stay after the source-workspace gate')
+  assert.ok(probeAt < createBody.indexOf('createSessionForSource(sourceId, workspaceId'),
+    'the blank candidate must be selected before the host claim')
 })
 
 test('wiring lock: removal is the path-based host leg with the bounded refusal rule', () => {
-  const coordinator = readFileSync(new URL('../../src/shared/coordinator.ts', import.meta.url), 'utf8')
+  const coordinator = coordinatorSource()
   // The path-based recovery keeps the bounded pre-mutation refusal rule.
   assert.match(coordinator, /recoveryAfterSagaFailure\(error, previousRecovery\)/)
   assert.match(coordinator, /runRemoveSaga\(\{/)

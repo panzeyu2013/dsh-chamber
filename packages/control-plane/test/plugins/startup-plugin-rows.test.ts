@@ -151,6 +151,13 @@ function identityOf(identity: { readonly id: string; readonly name: string }) {
 // planner
 // ---------------------------------------------------------------------------
 
+test('planner: an installed Git sandbox plugin stays opt-in', t => {
+  const fixture = buildFixture(t)
+  writeWorkspacePackage(packageAnchor(fixture.workspacePath, 'installed'), '@deepseek-ai/dsh-sandbox-policy-git')
+  const rows = plan(fixture)
+  assert.deepEqual(rows.map(row => row.id), [WORKSPACE_DEPS.id, OFFICE_SKILLS.id])
+})
+
 test('planner: a complete Swift payload + assets emits both rows (installed workspace layout)', t => {
   const fixture = buildFixture(t)
   const rows = plan(fixture)

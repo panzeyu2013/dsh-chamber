@@ -8,6 +8,10 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   GitWorktreeCore,
   GitWorktreeError,
@@ -1112,4 +1116,115 @@ test('remove with deleteBranch deletes at most once and reports a failed delete 
   // The failure carries the bounded reason so the client can show WHY it failed.
   assert.equal(typeof failed.branchDeleteError, 'string')
   assert.ok((failed.branchDeleteError ?? '').length > 0)
+})
+
+/** A nested refusal must serialize `retryable: false`: the client uses that flag, not just the code, for its deterministic classification. */
+function refusesNested(error: unknown): boolean {
+  return error instanceof GitWorktreeError && error.code === 'nested-worktree' && error.retryable === false
+}
+
+test('removing a live worktree that contains another live worktree is refused before mutation', async () => {
+  const registered = setup({ linked: true })
+  registered.repo.addLinked({ path: `${LINKED}/.agents/worktrees/nested`, branch: 'nested', head: FEATURE_HEAD })
+  const { expected } = await targetOf(registered.core)
+  await assert.rejects(
+    registered.core.remove({ operationId: 'op-nested-registered', workspaceId: 'ws-feature', expected, discardChanges: true }),
+    refusesNested,
+  )
+  assert.equal(mutationCalls(registered.repo, 'remove').length, 0)
+
+  const unregistered = setup({ linked: true })
+  const outer = unregistered.repo.addLinked({ path: `${WORKTREES_ROOT}/outer`, branch: 'outer', head: FEATURE_HEAD })
+  unregistered.repo.addLinked({ path: `${outer.path}/.agents/worktrees/inner`, branch: 'inner', head: FEATURE_HEAD })
+  const unregisteredTarget = await targetOf(unregistered.core, outer.path)
+  await assert.rejects(
+    unregistered.core.remove({ operationId: 'op-nested-unregistered', expected: unregisteredTarget.expected, path: outer.path }),
+    refusesNested,
+  )
+  assert.equal(mutationCalls(unregistered.repo, 'remove').length, 0)
+})
+
+test('a vanished nested admin record does not block removing the live parent', async () => {
+  const { core, repo } = setup({ linked: true })
+  const vanished = repo.addLinked({ path: `${LINKED}/.agents/worktrees/vanished`, branch: 'vanished', head: FEATURE_HEAD })
+  repo.existing.delete(vanished.path)
+  const { expected } = await targetOf(core)
+  const removed = await core.remove({ operationId: 'op-nested-missing', workspaceId: 'ws-feature', expected })
+  assert.equal(removed.removed, true)
+})
+
+test('a nested worktree appearing after the first preflight is refused at the final commit read', async () => {
+  const { core, repo } = setup({ linked: true })
+  const { expected } = await targetOf(core)
+  let lists = 0
+  repo.onWorktreeList = () => {
+    lists += 1
+    if (lists === 2) {
+      repo.addLinked({ path: `${LINKED}/.agents/worktrees/late`, branch: 'late', head: FEATURE_HEAD })
+    }
+  }
+  await assert.rejects(
+    core.remove({ operationId: 'op-nested-late', workspaceId: 'ws-feature', expected }),
+    refuses('nested-worktree'),
+  )
+  assert.equal(mutationCalls(repo, 'remove').length, 0)
+})
+
+test('plain and forced removal preserve an ignored nested checkout of an unregistered repository', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nested-worktree-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const outerRepo = join(root, 'outer')
+  const otherRepo = join(root, 'other')
+  const parent = join(outerRepo, '.agents', 'worktrees', 'parent')
+  const child = join(parent, '.agents', 'worktrees', 'other-checkout')
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
+  const env = { ...environment, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  const git = (cwd: string, ...args: string[]): string => execFileSync('git', [
+    '-C', cwd, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args,
+  ], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  for (const repo of [outerRepo, otherRepo]) {
+    mkdirSync(repo)
+    git(repo, 'init', '-q')
+    writeFileSync(join(repo, '.gitignore'), '.agents/\n')
+    git(repo, 'add', '.gitignore')
+    git(repo, 'commit', '-qm', 'fixture')
+  }
+  git(outerRepo, 'worktree', 'add', '-b', 'parent', parent)
+  git(otherRepo, 'worktree', 'add', '-b', 'child', child)
+  const uncommitted = join(child, 'uncommitted.txt')
+  writeFileSync(uncommitted, 'unique work in nested checkout')
+  assert.equal(git(parent, 'status', '--porcelain'), '', 'the parent looks clean to Git')
+  assert.doesNotMatch(git(outerRepo, 'worktree', 'list', '--porcelain'), /other-checkout/)
+  const core = new GitWorktreeCore({ source: {
+    listWorkspaces: () => [{ workspaceId: 'outer', path: outerRepo, sessionIds: [] }],
+    listAgents: () => [],
+    listArchivedSessionIds: () => [],
+  } })
+  const { expected } = await targetOf(core, parent)
+  for (const discardChanges of [false, true]) {
+    await assert.rejects(core.remove({
+      operationId: `cross-repo-${discardChanges}`, path: parent, expected, ...(discardChanges ? { discardChanges } : {}),
+    }), refusesNested)
+    assert.equal(existsSync(uncommitted), true)
+  }
+})
+
+test('an unreadable removal tree refuses before Git mutation', async () => {
+  const { repo, core, workspaces } = setup({ linked: true })
+  const { expected } = await targetOf(core)
+  const unreadable = coreOver({
+    workspaces,
+    git: repo.runner,
+    fs: {
+      ...repo.fs,
+      async *readDirectory() { throw Object.assign(new Error('permission denied'), { code: 'EACCES' }) },
+    },
+  })
+  const result = await domainResult(() => unreadable.remove({
+    operationId: 'unreadable-nested-check', workspaceId: 'ws-feature', expected, discardChanges: true,
+  }))
+  assert.ok(!result.ok)
+  assert.equal(result.error.code, 'path-check-failed')
+  assert.equal(result.error.retryable, false)
+  assert.equal(mutationCalls(repo, 'remove').length, 0)
 })

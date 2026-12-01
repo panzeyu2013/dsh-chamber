@@ -68,6 +68,7 @@ export const DETERMINISTIC_GIT_REJECTION_CODES: ReadonlySet<string> = new Set([
   'worktree-locked',
   'worktree-dirty',
   'worktree-submodules',
+  'nested-worktree',
   'nested-workspace',
   'workspace-registered',
   'workspace-path-unavailable',

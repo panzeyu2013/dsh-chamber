@@ -130,6 +130,7 @@ class FakeHost {
   readonly calls: GitCommandRequest[] = []
 
   readonly fs: WorktreeFileSystem = {
+    async *readDirectory() {},
     realpath: async path => {
       if (!this.existing.has(path)) throw new MissingPathError(path)
       return path
@@ -415,10 +416,11 @@ test('host flag-only pre-mutation proofs stay outside the static deterministic s
 })
 
 /** Host codes emitted with an explicit `retryable: false` (core.ts: the typed
- *  submodule gate, plus the commitBoundRemove reclassification). The client must
- *  classify each one deterministically; the reclassification path reuses the
- *  inner error's code and is covered by the flag, not by this list. */
-const HOST_EXPLICIT_PRE_MUTATION_CODES = ['worktree-submodules']
+ *  submodule gate and the live nested-worktree guard, plus the commitBoundRemove
+ *  reclassification). The client must classify each one deterministically; the
+ *  reclassification path reuses the inner error's code and is covered by the flag,
+ *  not by this list. */
+const HOST_EXPLICIT_PRE_MUTATION_CODES = ['worktree-submodules', 'nested-worktree']
 
 /** Host codes the removal proof may serialize with an explicit `retryable: false`
  *  (core.ts `PROVEN_PRE_MUTATION_CODES`). Parsed from the host source because the

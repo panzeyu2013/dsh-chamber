@@ -114,14 +114,17 @@ export async function worktreeGitDir(path: string, fs: WorktreeFileSystem): Prom
     // fall through to the pointer-file read
   }
   try {
-    const pointer = (await fs.readFile(dotGit)).slice(0, GIT_DIR_POINTER_MAX_BYTES)
-    const match = /^gitdir:\s*(.+)$/u.exec(pointer.trim())
-    if (match === null) return null
-    const target = match[1]!.trim()
-    return isAbsolute(target) ? target : resolve(path, target)
+    return parseWorktreeGitDirPointer(await fs.readFile(dotGit), path)
   } catch {
     return null
   }
+}
+
+export function parseWorktreeGitDirPointer(pointer: string, path: string): string | null {
+  const match = /^gitdir:\s*(.+)$/u.exec(pointer.slice(0, GIT_DIR_POINTER_MAX_BYTES).trim())
+  if (match === null) return null
+  const target = match[1]!.trim()
+  return isAbsolute(target) ? target : resolve(path, target)
 }
 
 /** Best-effort in-progress operation detection; failures yield no attention. */

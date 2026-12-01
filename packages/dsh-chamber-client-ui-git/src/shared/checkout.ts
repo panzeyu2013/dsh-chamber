@@ -7,7 +7,7 @@
  * the checkout identity rides `checkout: { path, branch, title }`. Facts are
  * therefore resolved by PATH, never by workspace id.
  */
-import { basenameOf, canonicalPathKey } from '@dsh-chamber/dsh-chamber-client-core'
+import { basenameOf, canonicalPathKey, pathIsWithin } from '@dsh-chamber/dsh-chamber-client-core'
 import type { GitRepoTopology, GitWorktreeInfo, GitWorktreeSnapshot } from './types.ts'
 
 /** The snapshot facts a derived checkout row stands for. */
@@ -73,6 +73,7 @@ export type CheckoutRemoveBlockReason =
   | 'running'
   | 'locked'
   | 'unhealthy'
+  | 'nested'
   | 'dirty'
   | 'status-unknown'
   | undefined
@@ -100,11 +101,14 @@ export type CheckoutRemoveBlockReason =
  * @param worktree - the checkout's fresh snapshot row.
  * @param currentSessionId - the source's current (on-screen) session id; absent
  *   when the runtime channel is unavailable.
+ * @param worktrees - all worktree rows in the source's fresh snapshot; a live worktree
+ *   nested inside this one hard-blocks removal (Git would delete it with the parent).
  * @returns the block reason, or undefined when the removal may proceed.
  */
 export function checkoutRemoveBlockReason(
   worktree: GitWorktreeInfo,
   currentSessionId?: string,
+  worktrees?: readonly GitWorktreeInfo[],
 ): CheckoutRemoveBlockReason {
   // Defensive only: the layout never derives a row for the main checkout, but a
   // stale layout must never turn the main checkout into a removable row.
@@ -119,6 +123,12 @@ export function checkoutRemoveBlockReason(
   // its dirty bit is null by construction and must not degrade to status-unknown.
   if (worktree.status === 'missing') return undefined
   if (worktree.status !== 'ready') return 'unhealthy'
+  // Git's plain remove deletes a nested live checkout with the parent (the pool's
+  // self-ignore hides it from the parent's status), so this is a hard block before
+  // the dirty-discard dialog can authorize it.
+  if (worktrees?.some(candidate => candidate.path !== worktree.path
+    && candidate.status !== 'missing'
+    && pathIsWithin(candidate.path, worktree.path)) === true) return 'nested'
   if (worktree.dirty === true) return 'dirty'
   if (worktree.dirty === null) return 'status-unknown'
   return undefined

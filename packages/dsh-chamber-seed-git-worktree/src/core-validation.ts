@@ -5,12 +5,13 @@ import { GitWorktreeError } from './core-errors.ts'
 import { GIT_DIR_POINTER_MAX_BYTES } from './core-constants.ts'
 import type { BranchesInput, CreateInput, PreviewCreateInput, RemoveInput, WorktreeFileSystem } from './core-types.ts'
 import { createHash } from 'node:crypto'
-import { access, lstat, mkdir, open, realpath, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, open, opendir, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 
 export const nodeFileSystem: WorktreeFileSystem = {
   realpath,
   lstat,
+  async *readDirectory(path) { yield* await opendir(path) },
   mkdir: async path => { await mkdir(path, { recursive: true }) },
   exists: async path => {
     try {

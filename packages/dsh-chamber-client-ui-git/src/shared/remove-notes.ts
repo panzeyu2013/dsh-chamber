@@ -53,6 +53,10 @@ export function removeFailureCopyKey(code: string | undefined): GitSidebarKey | 
     // Submodule checkouts make Git refuse a plain remove; the retry needs the
     // explicit discard authorization (force).
     case 'worktree-submodules': return 'submoduleDiscardWarning'
+    // Git would delete a nested checkout with the parent (the pool self-ignore hides
+    // it from the parent's status); a nested registered workspace is the same shape.
+    case 'nested-worktree': return 'nestedWorktreeBlocked'
+    case 'nested-workspace': return 'nestedWorkspaceBlocked'
     case 'worktree-invalid': return 'unhealthyInvalidBlocked'
     // 404 on the gitWorktree namespace: the host package is absent/inactive.
     case 'git-host-not-loaded': return 'gitHostNotLoaded'

@@ -113,6 +113,7 @@ function blockLabel(
   if (reason === 'unhealthy') return t('unhealthyInvalidBlocked')
   if (reason === 'dirty') return t('dirtyBlocked')
   if (reason === 'status-unknown') return t('dirtyUnknownBlocked')
+  if (reason === 'nested') return t('nestedWorktreeBlocked')
   return undefined
 }
 
@@ -191,7 +192,7 @@ export function SidebarWorkspaceGitLine({
     const actionLocked = source.busy !== undefined || source.recovery !== undefined
     const blocked = worktree === undefined
       ? undefined
-      : checkoutRemoveBlockReason(worktree, currentSessionId)
+      : checkoutRemoveBlockReason(worktree, currentSessionId, snapshot?.repos.flatMap(repo => repo.worktrees))
     // A DIRTY checkout stays actionable: its confirmation collects the discard
     // acknowledgement (`discardChanges`). A RUNNING checkout is actionable too:
     // the dialog offers the optional archive step (which stops the work under the

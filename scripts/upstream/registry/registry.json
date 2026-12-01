@@ -615,6 +615,24 @@
       "rationale": "goal wire 无自动化 vendor 源锁步：语义漂移只会保持 unknown（不误报），但白名单字段必须重锚；接受人工复验而非新增 C 编号门。边界事实（判据在 vendor 的 session-controller types.ts 的 one-update-per-event 注释，随 pin 移动而非随本句漂移）：session/control 与 session/observeProjections 的帧由每键一帧改为每事件一帧 changes[]；chamber 只读 unary session/list 与 $events、不解析这两条 $stream，将来接 adapter 必须按「引入该帧形态的那一代」upgrade-guide/projection-event-frames 迁移（本 pin 已含该代：`SessionProjectionUpdate` 即 changes[] 形态；chamber 不解析该流）（版本值不写进本文件）"
     },
     {
+      "id": "mirror.dsh-api-session-controller-working-directory",
+      "type": "mirror",
+      "ours": "packages/dsh-chamber-client-core/src/instance-api.ts",
+      "upstream": "packages/api/session-controller",
+      "authority": "upstream",
+      "criteria": [],
+      "deviations": [],
+      "relatedGates": [
+        "packages/dsh-chamber-client-ui-git/test/shared/checkout-new-session.test.ts"
+      ],
+      "symbols": [
+        "packages/dsh-chamber-client-core/src/instance-api.ts#readSessionWorkingDirectory"
+      ],
+      "evidence": "Git client tests cover the session/projections request and sequenced workingDirectory decoding",
+      "status": "accepted",
+      "rationale": "工作树草稿复用读取 session/projections 的 sequenced values.workingDirectory。迁移缓存不提供目录确认，宿主会话状态保持唯一权威（design 08 §4.2）。"
+    },
+    {
       "id": "mirror.dsh-session-status-write-face",
       "type": "mirror",
       "ours": "packages/dsh-chamber-client-ui-sidebar/src/client/status-write-face.ts",

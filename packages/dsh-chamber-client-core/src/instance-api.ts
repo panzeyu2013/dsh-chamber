@@ -10,17 +10,13 @@
  * api-workspace-controller `@Remote` faces.
  */
 import { DirectoryBrowseError } from './directory-browse-error.ts'
-// Display primitives live in the zero-import session-display leaf: this
-// module builds unary rows, derive.ts resolves mounted-store titles, and the
-// two must share one rule without value-importing each other (every remaining
-// edge between instance-api/derive/aggregate-store is type-only).
 import { basenameOf, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
 import {
   decodeSessionCreateValue, decodeWorkspaceCreateValue, decodeWorkspaceDeleteValue,
 } from './instance-mutation-values.ts'
 import { InstanceRpcError } from './instance-rpc-error.ts'
 import { pollUntil, sleepMs } from './poll.ts'
-import { mintRpcId } from './wire-common.ts'
+import { isRecord, mintRpcId } from './wire-common.ts'
 import { InstanceUnavailableError } from './wire-error.ts'
 import {
   acquireHttpBudget,
@@ -725,9 +721,13 @@ export async function fetchInstanceSnapshot(client: InstanceApiClient, signal?: 
   return { workspaces, sessions, archivedSessionIds: [], archiveSetKnown: false, pinnedSessionIds: [], pinSetKnown: false }
 }
 
-// `basenameOf` lives in derive.ts (the display-title resolver needs it, and a
-// value import in this direction would be a cycle); re-exported below so the
-// workspace-echo row builder keeps its import site.
+/** Read the host's exact directory projection after a named Session claim. */
+export async function readSessionWorkingDirectory(client: InstanceApiClient, sessionId: string): Promise<string | undefined> {
+  const result = await callAndThrow(() => client.callUnary('session/projections', { request: { sessionId } }))
+  const value: unknown = result.ok ? result.value : undefined
+  if (!isRecord(value) || value.kind !== 'sequenced' || !isRecord(value.values)) return undefined
+  return workingDirectoryOf(value.values)
+}
 
 /** Run one unary call and throw the decoded refusal (also the funnel used by session-mutations). */
 export async function callAndThrow(call: () => Promise<UnaryResult<any>>): Promise<UnaryResult<any>> {
