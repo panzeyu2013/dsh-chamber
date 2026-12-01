@@ -199,7 +199,7 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-notifications.ts",
-      "lines": 694,
+      "lines": 691,
       "target": 663,
       "note": "Notification projection cluster (completion observation/ledger/native outbox). Frozen at its ratified size: single-closure hooks; a split needs input-surface reduction first."
     },

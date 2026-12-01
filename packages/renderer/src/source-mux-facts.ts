@@ -786,6 +786,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
    */
   let publishedDigest: string | null = null
   let baselineRequest = 0
+  let baselineInFlight: { readonly generation: number; readonly controller: AbortController } | null = null
   let runVersion = 0
   let edges = 0
   let reconnects = 0
@@ -1127,8 +1128,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
    * unary 带 deadline：半死隧道下 fetch 可能永不落定，到点 abort + reject，调用方照
    * 既有降级路径计数，绝不永久挂起。
    */
-  async function rpc(method: string, payload: unknown, timeoutMs: number): Promise<unknown> {
+  async function rpc(method: string, payload: unknown, timeoutMs: number, controller: AbortController): Promise<unknown> {
     const rpcId = 'mux-' + Math.random().toString(36).slice(2, 12)
+    const { signal } = controller
     // Budget gate: only a GRANTED slot may call fetch. A request whose deadline
     // expires while it is still queued in chamber's own dispatcher was never
     // given a chance — it must surface as HttpBudgetUnscheduledError, never as a
@@ -1138,6 +1140,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       kind: 'unary',
       lane: httpBudgetLaneFor(deps.sourceId, 'background'),
       queueDeadlineAt: Date.now() + timeoutMs,
+      signal,
       leaseMs: httpBudgetLeaseFor(timeoutMs),
       label: 'mux:' + method,
     })
@@ -1150,11 +1153,17 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     // would be booked as a SOURCE deadline — the exact reverse attribution this
     // layer exists to prevent. Queueing is bounded separately (queueDeadlineAt)
     // and reported in detail.queuedMs.
-    const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | null = null
-    const expired = new Promise<never>((_resolve, reject) => {
+    let onAbort: (() => void) | undefined
+    try {
+      // The generation may have been cancelled after the queue granted its
+      // slot and before this continuation resumed.
+      signal.throwIfAborted()
+      const interrupted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(signal.reason)
+        signal.addEventListener('abort', onAbort, { once: true })
+      })
       timer = setTimeout(() => {
-        controller.abort()
         // 'TimeoutError' is the evidence layer's machine word for "this observation
         // outlived its own budget": it separates a real deadline from cancellation
         // (superseded) and from a transport fault (channel). Never parse the text.
@@ -1163,28 +1172,28 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
         // Provenance for the ledger: the queue wait is a page-local fact, not part
         // of the carrier window that just expired.
         deadline.queuedMs = budget.queuedMs
-        reject(deadline)
+        controller.abort(deadline)
       }, timeoutMs)
-    })
-    try {
       const body = await Promise.race([
         (async () => {
           const response = await fetchImpl(base + '/api/' + method, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ type: 'client-request', rpcId, method, payload }),
-          signal: controller.signal,
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ type: 'client-request', rpcId, method, payload }),
+            signal,
           })
+          signal.throwIfAborted()
           if (!response.ok) throw new Error(method + ' http ' + response.status)
           return response.json() as Promise<{ type?: unknown; rpcId?: unknown; result?: { ok?: unknown; value?: unknown } }>
         })(),
-        expired,
+        interrupted,
       ])
       if (body.type !== 'server-response' || body.rpcId !== rpcId) throw new Error(method + ': envelope mismatch')
       if (body.result?.ok !== true) throw new Error(method + ': rpc failed')
       return body.result.value
     } finally {
       if (timer !== null) clearTimeout(timer)
+      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
       budgetSlot.release()
     }
   }
@@ -1334,15 +1343,16 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
    * （$events 开场不重放 status）⇒ 与 status 边沿同一条 readTail 路径；基线也播种
    * runningBefore（缺口边沿的另一半证据）。
    */
-  async function baseline(): Promise<void> {
+  async function baseline(controller: AbortController): Promise<void> {
     const atGeneration = generation
     const request = ++baselineRequest
     const atRevision = eventRevision
     let value: unknown
     const startedAt = now()
     try {
-      value = await rpc('session/list', { args: { _request: {} } }, baselineTimeoutMs)
+      value = await rpc('session/list', { args: { _request: {} } }, baselineTimeoutMs, controller)
     } catch (error) {
+      if (stopped || atGeneration !== generation || request !== baselineRequest) return
       // 失败 = 本次连接事实不可信（不能静默：必须能区分「没完成」与「观察者坏了」）。
       // 但**只有有效观测**才算来源事实：页面被节流/挂起时墙钟 deadline 会先到期，
       // 那不是来源没答，是页面没被调度（design 14 §D4 证据有效性层）。
@@ -1855,6 +1865,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       // 换代。先 +1 再 close——close 可能同步触发旧 socket 的 onclose。
       generation += 1
       const previous = socket
+      cancelBaseline()
       cancelFollows()
       socket = null
       clearReconcile()
@@ -1888,6 +1899,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       if (stopped || connectGeneration !== generation) return
       clearConnectDeadline()
       generation += 1
+      cancelBaseline()
       cancelFollows()
       socket = null
       socketReady = false
@@ -1973,25 +1985,31 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     }
   }
 
+  function cancelBaseline(): void {
+    const previous = baselineInFlight
+    baselineInFlight = null
+    previous?.controller.abort()
+  }
+
   /**
    * 基线失败必须留证：baseline() 只覆盖预期失败，意外抛错若被 `void` 掉就是静默的
    * unhandled rejection（本缺陷的原始形状）。所有调用点都经这里：按失败记账并按
    * 「有旧基线则进宽限、没有则立刻降级」的同一策略重新判定可判性。
    */
-  let baselineInFlight: number | undefined
   function runBaseline(): void {
     const owner = generation
-    if (stopped || baselineInFlight === owner) return
-    baselineInFlight = owner
+    if (stopped || baselineInFlight?.generation === owner) return
+    const flight = { generation: owner, controller: new AbortController() }
+    baselineInFlight = flight
     clearBaselineFailureRetry()
     // 只保证「不静默」+ 重新判定可判性：不做失败记账——内部失败路径已经记过，消费者抛错再记
     // 一次会把一次失败计成两次、并用消费者错误覆盖真正的原因（探针实测 baselineFailures=2）。
-    void baseline().catch(() => {
+    void baseline(flight.controller).catch(() => {
       if (stopped || generation !== owner) return
       carrierOrBaselineLost()
       scheduleBaselineFailureRetry()
     }).finally(() => {
-      if (baselineInFlight === owner) baselineInFlight = undefined
+      if (baselineInFlight === flight) baselineInFlight = null
     })
   }
 
@@ -2060,6 +2078,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       pendingWaterfalls.clear()
       // 代际 +1 作废在途回调；在途 baseline/readTail 的 emit 被 stopped 守卫拦下。
       generation += 1
+      cancelBaseline()
       if (reconnectTimer !== null) clearTimeout(reconnectTimer)
       clearConnectDeadline()
       clearReconcile()

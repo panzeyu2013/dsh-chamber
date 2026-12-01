@@ -11,7 +11,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { createCompletedStore } from '../../src/host/completed-store.ts'
+import { clearAttendedSessionArm, createCompletedStore } from '../../src/host/completed-store.ts'
+import type { SessionFactsSnapshot } from '../../src/session-facts-source.ts'
 
 test('setSource publishes one snapshot and an equal table costs no render', () => {
   const store = createCompletedStore()
@@ -42,6 +43,40 @@ test('prune / retire remove exactly their ids', () => {
   assert.deepEqual(Object.keys(store.getSnapshot()), ['b'])
   store.retire(['b'])
   assert.deepEqual(store.getSnapshot(), {})
+})
+
+test('regaining attention clears only the visible current session and reads no session rows', () => {
+  const store = createCompletedStore()
+  store.setSource('a', { current: true, intended: true, sibling: true })
+  store.setSource('b', { current: true })
+  const sessions = new Proxy({}, {
+    ownKeys() { throw new Error('an attention edge must not enumerate session rows') },
+  })
+  clearAttendedSessionArm(store, 'a', { runtime: { a: { current: 'current', sessions } }, session: {} }, 'intended')
+  assert.deepEqual(store.getSnapshot(), { a: { intended: true, sibling: true }, b: { current: true } })
+  const afterRead = store.getSnapshot()
+  clearAttendedSessionArm(store, 'a', { runtime: { a: { sessions } }, session: {} }, 'intended')
+  assert.equal(store.getSnapshot(), afterRead, 'a mounted shell without a current row has no facts-only intent fallback')
+})
+
+test('the attended facts-only open intent clears without projecting rows when its snapshot is usable', () => {
+  const store = createCompletedStore()
+  store.setSource('a', { intended: true, sibling: true })
+  const snapshot: SessionFactsSnapshot = {
+    verdict: 'ok',
+    degradation: null,
+    mode: null,
+    hostState: 'ready',
+    serviceable: true,
+    stale: true,
+    cursor: 1,
+    rows: new Proxy({}, { ownKeys() { throw new Error('no virtual projection on attention') } }),
+    lastEventAt: null,
+  }
+  clearAttendedSessionArm(store, 'a', { runtime: {}, session: { a: { ...snapshot, serviceable: false } } }, 'intended')
+  assert.deepEqual(store.getSnapshot(), { a: { intended: true, sibling: true } })
+  clearAttendedSessionArm(store, 'a', { runtime: {}, session: { a: snapshot } }, 'intended')
+  assert.deepEqual(store.getSnapshot(), { a: { sibling: true } })
 })
 
 test('the App and the notifications hook keep ONE completed store, and it has no seed', () => {

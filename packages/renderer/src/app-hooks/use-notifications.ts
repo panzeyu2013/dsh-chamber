@@ -14,7 +14,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { chamberBridge, stepCompletionArm, type InstanceAggregate } from '@dsh-chamber/dsh-chamber-client-core'
-import { clearSessionArm, type CompletedStore } from '../host/completed-store.ts'
+import { clearAttendedSessionArm, clearSessionArm, type CompletedStore } from '../host/completed-store.ts'
 import type { ViewStore } from '../host/view-store.ts'
 import type { FactsStore } from '../host/facts-store.ts'
 import { completionAlreadySettled, type CompleteLedger } from '../complete-ledger.ts'
@@ -671,21 +671,18 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     for (const sourceId of touched) stepCompletionArmFor(sourceId)
   }, [openIntents, stepCompletionArmFor, viewStore])
 
-  /**
-   * 页面注意力边沿 = 完成点重步（「返回前台即清」的读取边沿，design 06 §4.2）：
-   * 只在派生注意力 false→true（返回前台）时经补臂重入闸步进屏上来源——attended 命中
-   * current ⇒ 读清；true→false（离开前台）不步进，不把「离开」当读取事件。
-   * 初始不通知（订阅基准 = 派生值）；不建 React state / ref 镜像（步进内同步读
-   * viewStore 快照）；退订由 effect 返回的 unsubscribe 完成。node 无 window 时
-   * subscribePageForeground 为 no-op；web/dev 无壳事件时走 focus/blur 回退边沿。
-   */
+  // Returning to the foreground acknowledges the one session being read (design 06 §4.2).
+  // Facts reports still own running memory and list retirement.
   useEffect(() => {
     return subscribePageForeground((foreground) => {
       if (!foreground) return
       const painted = viewStore.getSnapshot().painted
-      if (painted !== undefined) stepCompletionArmFor(painted)
+      if (painted === undefined || (painted !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(painted))) return
+      factsStepGuard.guard(painted, 'completion-arm', () => {
+        clearAttendedSessionArm(completedStore, painted, factsStore.getSnapshot(), openIntentsRef.current[painted])
+      })
     })
-  }, [stepCompletionArmFor, viewStore])
+  }, [completedStore, factsStore, factsStepGuard, viewStore])
 
   return {
     schedulePersistNotifications, stepCompletionArmFor, emitSessionNotification, applySessionFacts,

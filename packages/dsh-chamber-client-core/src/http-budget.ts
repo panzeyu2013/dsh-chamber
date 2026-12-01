@@ -15,7 +15,8 @@
  *
  * 契约：
  * - 调度：只有 `local` 车道有严格保留（lane 级，不承诺多个 local 请求下的基线优先）；
- *   交互优先于新排队的后台请求，等待过一秒的后台请求恢复 FIFO 顺位。后台与 bundle 各有子帽。
+ *   交互优先于新排队的后台请求，等待过一秒的后台请求恢复 FIFO 顺位。后台与 bundle 各有子帽，
+ *   远端来源的后台 unary 另有每源在飞上限。
  * - 队列：只有显式带 `queueDeadlineAt` 的调用方受 `queueMax`/`perSourceQueueMax` 约束；
  *   无 deadline 的调用方由各自生产者的单飞/波控收敛，永不因队列深度被拒，local 永不被拒。
  * - 租约：已派发槽带 lease；watchdog 只回收不重派——回收后真实连接可能短暂超帽
@@ -28,8 +29,7 @@
  *   **无预算语义**（派发超时会重新按 `deadline` 归类），仅供现场排障。
  * - 零运行时依赖、零 Node 内建；单例模块（页面级资源只能有一个所有者）。
  *
- * 停止/退役的来源不会主动取消已排队请求（只有权威退役与页面拆除会驱逐）：停止后的
- * 排队项最多空跑一次 fetch，由调用方的 stopped 门丢弃，不落账。
+ * 排队取消由调用方传入的 signal 持有，权威退役与页面拆除另外显式驱逐整源排队项。
  */
 
 import { assertSingletonModule } from './singleton.ts'
@@ -51,6 +51,8 @@ export interface HttpBudgetLimits {
   readonly bundleMax: number
   /** Non-local background work leaves a slot for an arriving interaction. */
   readonly backgroundMax: number
+  /** A remote's background unary work leaves room for reads from another source. */
+  readonly perSourceBackgroundUnaryMax: number
   /** 全局排队上限（仅约束带 queueDeadlineAt 的调用方）。 */
   readonly queueMax: number
   /** 每来源排队上限（同上；local 车道不受此限）。 */
@@ -68,6 +70,7 @@ export const HTTP_BUDGET_LIMITS: HttpBudgetLimits = Object.freeze({
   localReserve: 1,
   bundleMax: 2,
   backgroundMax: 2,
+  perSourceBackgroundUnaryMax: 1,
   queueMax: 64,
   perSourceQueueMax: 8,
   watchdogMs: 1_000,
@@ -175,6 +178,7 @@ interface ActiveSlot {
 }
 
 const MODE_OFF_FLAG = '__DSH_CHAMBER_HTTP_BUDGET_OFF__'
+const CONTROL_PLANE_SOURCE_ID = 'control-plane'
 
 let limits: HttpBudgetLimits = HTTP_BUDGET_LIMITS
 let nextSlotId = 1
@@ -229,7 +233,7 @@ function nonLocalInflightCount(backgroundOnly = false): number {
   return count
 }
 
-function canStart(lane: HttpBudgetLane, kind: HttpBudgetKind): boolean {
+function canStart({ lane, kind, sourceId }: HttpBudgetRequest): boolean {
   // bundle 子帽：boot 脚本装载不得吃满全池，unary（尤其本地基线）始终有余量。
   if (kind === 'bundle' && inflightByKindCount('bundle') >= limits.bundleMax) return false
   // Global cap always applies; the strict local reserve is counted on the
@@ -237,7 +241,18 @@ function canStart(lane: HttpBudgetLane, kind: HttpBudgetKind): boolean {
   // non-local quota a second time (review M2).
   if (inflightCount() >= limits.totalMax) return false
   if (lane === 'local') return true
-  if (lane === 'background' && nonLocalInflightCount(true) >= limits.backgroundMax) return false
+  if (lane === 'background') {
+    if (nonLocalInflightCount(true) >= limits.backgroundMax) return false
+    // Count the slow background reads of this remote. Bundle boot keeps its
+    // own wave limit and control-plane REST groups independent local endpoints.
+    if (kind === 'unary' && sourceId !== CONTROL_PLANE_SOURCE_ID) {
+      let sourceReads = 0
+      for (const { record } of active.values()) {
+        if (record.sourceId === sourceId && record.lane === lane && record.kind === kind) sourceReads += 1
+      }
+      if (sourceReads >= limits.perSourceBackgroundUnaryMax) return false
+    }
+  }
   return nonLocalInflightCount() < limits.totalMax - limits.localReserve
 }
 
@@ -399,7 +414,7 @@ function pump(): void {
     const at = now()
     let firstBackground: QueueEntry | undefined
     const preferred = queue.find(entry => {
-      if (!canStart(entry.request.lane, entry.request.kind)) return false
+      if (!canStart(entry.request)) return false
       if (entry.request.lane !== 'background' || at - entry.enqueuedAt >= 1_000) return true
       firstBackground ??= entry
       return false
@@ -493,7 +508,7 @@ export function acquireHttpBudget(request: HttpBudgetRequest): Promise<HttpBudge
     // caller while capacity sits idle — review M1).
     if (!local && request.queueDeadlineAt !== undefined
       && (queue.length >= limits.queueMax || sourceBoundedQueuedCount(request.sourceId) >= limits.perSourceQueueMax)
-      && !canStart(request.lane, request.kind)) {
+      && !canStart(request)) {
       counters.unscheduled['queue-full'] += 1
       recordRefusalEvidence(request, 'queue-full', 0, {
         cap: queue.length >= limits.queueMax ? 'queue' : 'per-source',
@@ -649,7 +664,7 @@ export function resetHttpBudgetForTests(): void {
 
 /** Resolve the proxy source id a `/api/i/<id>/...` path or URL addresses. */
 export function httpBudgetSourceIdFromProxyPath(pathOrUrl: string): string {
-  return /\/api\/i\/([^/?#]+)/.exec(pathOrUrl)?.[1] ?? 'control-plane'
+  return /\/api\/i\/([^/?#]+)/.exec(pathOrUrl)?.[1] ?? CONTROL_PLANE_SOURCE_ID
 }
 
 /** Budget left for the carrier after the dispatcher spent `queuedMs` of a caller's

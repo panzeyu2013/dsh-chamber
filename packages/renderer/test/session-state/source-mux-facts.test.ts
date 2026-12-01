@@ -36,6 +36,7 @@ import { readEvidenceLog, resetEvidenceLogForTests } from '../../../dsh-chamber-
 import {
   acquireHttpBudget,
   configureHttpBudgetForTests,
+  readHttpBudgetStats,
   resetHttpBudgetForTests,
 } from '../../../dsh-chamber-client-core/src/http-budget.ts'
 
@@ -1851,6 +1852,120 @@ test('P0: a baseline queued past its deadline is not a source fact', async () =>
     assert.ok(fetchCalls >= 1, 'a granted retry reaches fetch')
     assert.ok(facts.status().baselines >= 1, 'the retry establishes a trusted baseline')
   } finally {
+    facts.stop()
+    resetHttpBudgetForTests()
+    restore()
+  }
+})
+
+test('stopping a source removes its queued baseline without dispatching or booking a failure', async () => {
+  const restore = configureHttpBudgetForTests({ totalMax: 1, localReserve: 0 })
+  resetEvidenceLogForTests()
+  const socket = new FakeSocket()
+  let fetchCalls = 0
+  const facts = createSourceMuxFacts({
+    sourceId: 'weak', origin: 'http://cp', onSnapshot: () => {},
+    openSocket: () => socket,
+    fetchImpl: rpcFetch({ 'session/list': () => { fetchCalls += 1; return { items: [] } } }) as never,
+  })
+  try {
+    const holder = await acquireHttpBudget({ sourceId: 'holder', kind: 'unary', lane: 'foreground' })
+    assert.equal(holder.kind, 'granted')
+    facts.start()
+    socket.open()
+    assert.equal(readHttpBudgetStats().queued, 1)
+    facts.stop()
+    assert.equal(readHttpBudgetStats().queued, 0)
+    assert.equal(readHttpBudgetStats().unscheduled.aborted, 1)
+    holder.slot.release()
+    await settleMicrotasks()
+    assert.equal(fetchCalls, 0)
+    assert.equal(facts.status().baselineFailures, 0)
+    assert.equal(readEvidenceLog().some(entry => entry.owner === 'mux-facts' && entry.booked), false)
+  } finally {
+    facts.stop()
+    resetHttpBudgetForTests()
+    restore()
+  }
+})
+
+test('stopping after a budget grant but before dispatch releases the slot without fetching', async () => {
+  resetHttpBudgetForTests()
+  const socket = new FakeSocket()
+  let fetchCalls = 0
+  const facts = createSourceMuxFacts({
+    sourceId: 'weak', origin: 'http://cp', onSnapshot: () => {},
+    openSocket: () => socket,
+    fetchImpl: rpcFetch({ 'session/list': () => { fetchCalls += 1; return { items: [] } } }) as never,
+  })
+  try {
+    facts.start()
+    socket.open()
+    assert.equal(readHttpBudgetStats().inflight, 1)
+    facts.stop()
+    await settleMicrotasks()
+    assert.equal(fetchCalls, 0)
+    assert.equal(readHttpBudgetStats().inflight, 0)
+  } finally {
+    facts.stop()
+    resetHttpBudgetForTests()
+  }
+})
+
+test('carrier turnover aborts a dispatched baseline, frees the slot, and fences a late reply', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 })
+  const restore = configureHttpBudgetForTests({ totalMax: 1, localReserve: 0 })
+  resetEvidenceLogForTests()
+  const sockets: FakeSocket[] = []
+  const signals: Array<AbortSignal | null | undefined> = []
+  const snapshots: unknown[] = []
+  let releaseOldReply!: () => void
+  const oldReply = new Promise<void>(resolve => { releaseOldReply = resolve })
+  const response = rpcFetch({ 'session/list': () => ({ items: [] }) })
+  const facts = createSourceMuxFacts({
+    sourceId: 'weak', origin: 'http://cp', onSnapshot: snapshot => snapshots.push(snapshot),
+    openSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket },
+    fetchImpl: (async (url: string, init?: RequestInit) => {
+      signals.push(init?.signal)
+      // Intentionally ignore abort in this fetch double to exercise the late reply fence.
+      if (signals.length === 1) await oldReply
+      return response(url, init)
+    }) as never,
+  })
+  try {
+    facts.start()
+    sockets[0]!.open()
+    sockets[0]!.item({ type: 'ready', clientId: 'c' })
+    await settleMicrotasks()
+    assert.equal(signals.length, 1)
+    const healthy = acquireHttpBudget({ sourceId: 'healthy', kind: 'unary', lane: 'background' })
+    assert.equal(readHttpBudgetStats().queued, 1)
+
+    sockets[0]!.onclose?.({})
+    assert.equal(signals[0]?.aborted, true)
+    await settleMicrotasks()
+    assert.equal(readHttpBudgetStats().queued, 0)
+    const next = await healthy
+    assert.equal(next.kind, 'granted')
+    assert.equal(next.queuedMs, 0, 'the cancelled request releases capacity before any clock advance')
+    next.slot.release()
+    t.mock.timers.tick(1_000)
+    assert.equal(sockets.length, 2)
+    sockets[1]!.open()
+    sockets[1]!.item({ type: 'ready', clientId: 'c' })
+    await settleMicrotasks()
+    assert.equal(facts.status().baselines, 1)
+    assert.equal(facts.status().ready, true)
+
+    const published = snapshots.length
+    releaseOldReply()
+    await settleMicrotasks()
+    assert.equal(snapshots.length, published)
+    assert.equal(facts.status().baselines, 1)
+    assert.equal(facts.status().baselineFailures, 0)
+    assert.equal(readEvidenceLog().some(entry => entry.owner === 'mux-facts' && entry.booked), false)
+  } finally {
+    releaseOldReply()
     facts.stop()
     resetHttpBudgetForTests()
     restore()

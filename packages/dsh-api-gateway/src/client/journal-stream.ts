@@ -5,6 +5,8 @@ import { RemoteStreamCarrierError, UNREF_SCHEDULER, type RemoteStreamCarrierFail
 import {
   decideStreamStallAction,
   DEFAULT_STREAM_STALL_TIMING,
+  streamStallProbeDelayMs,
+  type StreamStallClock,
   type StreamStallTiming,
 } from './stream-stall-policy.ts'
 import type {
@@ -146,7 +148,8 @@ export abstract class RemoteJournalStream<
   // chamber patch: silence-watchdog state; `lastProgressAt` advances on every
   // published item, so a producing stream never reaches the probe window.
   private readonly stallTiming: StreamStallTiming
-  private stallTimer: ReturnType<typeof setInterval> | undefined
+  private stallTimer: ReturnType<typeof setTimeout> | undefined
+  private stallWakeAt: number | undefined
   private lastProgressAt: number
   private lastProbeAt: number | undefined
   private lastRestartAt: number | undefined
@@ -324,27 +327,53 @@ export abstract class RemoteJournalStream<
    *  on every published value, not replace/append only). */
   private publish(change: RemoteJournalChange<Page, Entry, Notification>): void {
     if (this.disposed) return
+    const wasQuiet = this.quietProbes > 0
     this.lastProgressAt = elapsedClock()
     this.quietProbes = 0
     this.options.publish(change)
     // AFTER the pinned progress/delivery body: every published page advances the
     // applied assistant revision (replace/prepend carry a page; append does not).
     if (change.type === 'replace' || change.type === 'prepend') this.noteAssistantRevision(change.page, this.generation)
+    // Progress normally moves the deadline later. Only leaving quiet backoff
+    // can move it earlier, so streaming chunks do not churn the timer.
+    if (wasQuiet && this.opened) this.startStallWatchdog()
   }
 
-  /** chamber patch: arm the silence watchdog once the opening window is published. */
+  private stallClock(): StreamStallClock {
+    return {
+      now: elapsedClock(),
+      lastProgressAt: this.lastProgressAt,
+      lastProbeAt: this.lastProbeAt,
+      lastRestartAt: this.lastRestartAt,
+      probing: this.probing,
+      quietProbes: this.quietProbes,
+    }
+  }
+
+  /** Arm one wake at the next eligible probe time once the opening is published. */
   private startStallWatchdog(): void {
-    if (this.stallTimer !== undefined || this.disposed) return
-    const timer = setInterval(() => { void this.checkStall() }, this.stallTiming.tickMs)
-    // Never keep a Host/Electron process alive just for this watchdog.
+    if (this.disposed || this.stream.signal.aborted) return
+    const clock = this.stallClock()
+    const delay = streamStallProbeDelayMs(clock, this.stallTiming)
+    if (delay === undefined) return
+    const wakeAt = clock.now + delay
+    if (this.stallWakeAt !== undefined && this.stallWakeAt <= wakeAt) return
+    this.stopStallWatchdog()
+    this.stallWakeAt = wakeAt
+    const timer = setTimeout(() => {
+      this.stallTimer = undefined
+      this.stallWakeAt = undefined
+      void this.checkStall().finally(() => this.startStallWatchdog())
+    }, Math.max(1, Math.ceil(delay)))
+    // Do not hold a host process open for the watchdog.
     ;(timer as unknown as { unref?: () => void }).unref?.()
     this.stallTimer = timer
   }
 
   private stopStallWatchdog(): void {
-    if (this.stallTimer === undefined) return
-    clearInterval(this.stallTimer)
+    clearTimeout(this.stallTimer)
     this.stallTimer = undefined
+    this.stallWakeAt = undefined
   }
 
   /**
@@ -354,18 +383,12 @@ export abstract class RemoteJournalStream<
    * (no blind restart). A failed probe is "no evidence", never a teardown reason.
    */
   private async checkStall(): Promise<void> {
-    if (this.disposed || this.probing) return
-    const action = decideStreamStallAction({
-      now: elapsedClock(),
-      lastProgressAt: this.lastProgressAt,
-      lastProbeAt: this.lastProbeAt,
-      lastRestartAt: this.lastRestartAt,
-      probing: this.probing,
-      quietProbes: this.quietProbes,
-    }, this.stallTiming)
+    if (this.disposed || this.stream.signal.aborted) return
+    const clock = this.stallClock()
+    const action = decideStreamStallAction(clock, this.stallTiming)
     if (action !== 'probe') return
     this.probing = true
-    this.lastProbeAt = elapsedClock()
+    this.lastProbeAt = clock.now
     let advanced = false
     try {
       advanced = await this.probeHostAdvance()
@@ -375,7 +398,7 @@ export abstract class RemoteJournalStream<
     } finally {
       this.probing = false
     }
-    if (this.disposed) return
+    if (this.disposed || this.stream.signal.aborted) return
     if (advanced) {
       this.lastRestartAt = elapsedClock()
       this.lastProgressAt = elapsedClock()
@@ -383,7 +406,7 @@ export abstract class RemoteJournalStream<
       this.stream.restart()
       return
     }
-    this.quietProbes += 1
+    if (this.lastProgressAt === clock.lastProgressAt) this.quietProbes += 1
   }
 
   /** Open one sibling follow and report whether its opening cursor is ahead of the applied one. */

@@ -13,7 +13,6 @@
 
 /** Timing of the silence watchdog for one journal stream. */
 export interface StreamStallTiming {
-  readonly tickMs: number
   /** Silence (no published item) before the first Host probe. */
   readonly probeAfterMs: number
   readonly probeIntervalMs: number
@@ -28,13 +27,12 @@ export interface StreamStallTiming {
 /**
  * Why these numbers: `probeAfterMs` 45 s sits below the 75 s TTFT ceiling, so an
  * actively-producing Host is noticed before a user calls the view stuck (a probe is
- * a read-only sibling follow); `probeIntervalMs` 45 s at `tickMs` 15 s bounds the
- * snapshot cost per silent stream; `probeTimeoutMs` 20 s is generous against a
+ * a read-only sibling follow); `probeIntervalMs` 45 s bounds the snapshot
+ * cost per silent stream; `probeTimeoutMs` 20 s is generous against a
  * ~25–75 ms proxied answer; `restartCooldownMs` 60 s gives a replacement time to
  * deliver before the next probe may act.
  */
 export const DEFAULT_STREAM_STALL_TIMING: StreamStallTiming = {
-  tickMs: 15_000,
   probeAfterMs: 45_000,
   probeIntervalMs: 45_000,
   probeTimeoutMs: 20_000,
@@ -58,7 +56,7 @@ export function streamStallProbeIntervalMs(quietProbes: number, timing: StreamSt
 /** One watchdog decision. */
 export type StreamStallAction = 'wait' | 'probe'
 
-/** Observable watchdog inputs at one tick. */
+/** Observable watchdog inputs at scheduling or at the due time. */
 export interface StreamStallClock {
   readonly now: number
   /** When the journal last published an item (opening included). */
@@ -71,15 +69,23 @@ export interface StreamStallClock {
   readonly quietProbes: number
 }
 
-/** Decide whether this tick should probe the Host. `'probe'` means "start exactly
+/**
+ * Time until all silence, probe spacing and restart gates allow a probe.
+ * An in-flight probe rearms on settlement, without a timer.
+ */
+export function streamStallProbeDelayMs(clock: StreamStallClock, timing: StreamStallTiming): number | undefined {
+  if (clock.probing || !Number.isFinite(clock.now) || !Number.isFinite(clock.lastProgressAt)) return undefined
+  const deadline = Math.max(
+    clock.lastProgressAt + timing.probeAfterMs,
+    (clock.lastRestartAt ?? -Infinity) + timing.restartCooldownMs,
+    (clock.lastProbeAt ?? -Infinity) + streamStallProbeIntervalMs(clock.quietProbes, timing),
+  )
+  return Number.isFinite(deadline) ? Math.max(0, deadline - clock.now) : undefined
+}
+
+/** Decide whether the watchdog should probe the Host. `'probe'` means "start exactly
  *  one sibling follow", never "restart": the restart decision belongs to the caller
  *  and requires the probe to prove an advanced cursor. */
 export function decideStreamStallAction(clock: StreamStallClock, timing: StreamStallTiming): StreamStallAction {
-  if (clock.probing) return 'wait'
-  const silenceMs = clock.now - clock.lastProgressAt
-  if (!Number.isFinite(silenceMs) || silenceMs < timing.probeAfterMs) return 'wait'
-  if (clock.lastRestartAt !== undefined && clock.now - clock.lastRestartAt < timing.restartCooldownMs) return 'wait'
-  const intervalMs = streamStallProbeIntervalMs(clock.quietProbes, timing)
-  if (clock.lastProbeAt !== undefined && clock.now - clock.lastProbeAt < intervalMs) return 'wait'
-  return 'probe'
+  return streamStallProbeDelayMs(clock, timing) === 0 ? 'probe' : 'wait'
 }

@@ -682,19 +682,20 @@ test('completion-arm wiring: the arm step is the one gate-protected, never-throw
     'the painted source keeps its step')
   assert.ok(hook.includes('for (const sourceId of touched) stepCompletionArmFor(sourceId)'),
     'the open-intent edge steps every intent source, not only the painted one')
-  // 注意力边沿（v2 §2.6 / design 06 §4.2）：「返回前台即清」的唯一读取边沿 = 页面注意力
-  // false→true 时**只步进屏上来源**（经补臂重入闸）——不建 React state/ref 镜像、不扫全来源、
-  // 不直调实体；attended 命中 current 的清除仍由 client-core 规则完成。
+  // 注意力恢复只清屏上会话的修正臂，运行边沿仍由事实步进负责。
   assert.ok(hook.includes("import { currentPageForeground, subscribePageForeground } from '../page-attention.ts'"),
     'the page attention fact and its edge have one owner module')
   const attentionEdge = bracedBlockFrom(hook, 'subscribePageForeground((foreground) => {')
   assert.ok(attentionEdge.includes('if (!foreground) return'),
-    'the return edge steps on false→true only; leaving the foreground is not a read')
+    'the return edge clears on false→true only; leaving the foreground is not a read')
   assert.ok(attentionEdge.includes('const painted = viewStore.getSnapshot().painted'),
     'the return edge reads the painted fact synchronously from the one view store')
-  assert.ok(attentionEdge.includes('if (painted !== undefined) stepCompletionArmFor(painted)'),
-    'the return edge steps exactly the painted source through the re-entrancy gate')
-  assert.ok(!attentionEdge.includes('stepArmNow('), 'the return edge never calls the raw entity (gate bypass)')
+  assert.ok(attentionEdge.includes("factsStepGuard.guard(painted, 'completion-arm'"),
+    'a bad source report cannot break the attention listener')
+  assert.ok(attentionEdge.includes('clearAttendedSessionArm(completedStore, painted, factsStore.getSnapshot()'),
+    'the return edge acknowledges the painted session using live facts')
+  assert.doesNotMatch(attentionEdge, /step(?:CompletionArmFor|ArmNow)\(/u,
+    'attention alone does not re-run the source facts step')
   assert.ok(!attentionEdge.includes('Object.keys'),
     'the return edge steps the painted view only, never a source sweep')
   // reconcile 侧：只有 virtual 批是新壳报（shellReport: true），有壳路径复用当前壳行。

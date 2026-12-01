@@ -64,7 +64,7 @@
 
 I-1 之后页面池内长连接 = 0，但**有界、可数的 unary 请求仍然共享同一条 6 槽池**。`packages/dsh-chamber-client-core/src/http-budget.ts` 是这些请求派发的唯一所有者：全局在飞 ≤ `totalMax`（4，留头寸给官方客户端与 script/import 等不可调度消费者）、`local` 车道严格保留 1 槽且**永不被队列上界拒绝**（lane 级保留，不承诺多个 local 请求下的基线优先）、bundle 子帽 2、lease watchdog 只回收不重派、fail-open 与 kill switch。队列上界（`queueMax`/`perSourceQueueMax`）只对显式带 `queueDeadlineAt` 的调用方生效（**per-source 计数也只统计这些条目**：bundle 行与无 deadline 的用户动作不计入，否则一个来源自己的 boot 波会把同源的 bounded 读取即时拒掉；无 deadline 条目本身永不被拒，但其深度计入全局 `queueMax`（饱和时有界调用方吃的最后一道拒绝面））：无 deadline 的调用方（bundle 行装载、gateway-runtime request）由各自生产者的单飞/波控收敛，不因队列深度被拒；
 
-交互请求优先于刚排队的后台工作。一个后台请求等待满 1 s 后恢复 FIFO 顺位。非本地后台最多占两槽，留下非本地交互头寸，local 和 bundle 的原约束同时生效。远程观察者 baseline、facts probe、周期运行时查询和图复检走后台车道。
+交互请求优先于刚排队的后台工作。一个后台请求等待满 1 s 后恢复 FIFO 顺位。非本地后台最多占两槽，留下非本地交互头寸。远程观察者 baseline、facts probe、周期运行时查询和图复检走后台车道，每个远端来源最多一个在飞后台 unary，给其他来源留出第二个后台槽。启动 bundle 与管理 REST 继续受各自上限与全局预算约束。远程观察者的 `session/list` 与网关的快照 probe/refetch 随各自连接代际取消排队和在飞请求，后继代际独立对账。
 
 bundle 行装载的**排队等待**另有上限而不改 admission：`client-plugin-loader` 以 `AbortSignal.timeout(BUNDLE_QUEUE_WAIT_MS = 15s)` 作 wait cap（不是 `queueDeadlineAt`，不参与 queue-full/每源计数），到期以 `HttpBudgetUnscheduledError`（从未派发）结算，host-graph 按页面预算 defer——本 boot 丢该行、不写 `bundle-load-failed` 来源诊断、交 graph-return 重试。
 
@@ -100,6 +100,7 @@ kill switch 开启即回到无预算语义（派发超时会重新按 `deadline`
 8. **给 unary 单开第二条 origin / 本地专用端口**：dsh 前端硬编码同源 `/api`，拆域要重建整套代理与信任面，且不解决“同一池内没有优先级”的问题；保留同源、在客户端队列里做严格保留槽是更小且可测的边界。
 9. **只把观测期限调长**：见 §D7；能证明“未派发”的只有自有队列，期限不是归因。
 10. **channel 级 keepalive**：与 socket 级 ping/pong（30s/1miss）重叠；`PAGE_CHANNEL_KEEPALIVE_EVENT` 是把上游 SSE 注释行投影成 item 的活性语义，不是通道帧。新增通道帧要 `protocolVersion`/新帧型；同节奏只是重复，更快则等于把 socket ping 调快，成本与误杀面另算。
+11. **给所有后台工作共用每源上限**会串行化同源启动脚本，也会把管理面不同端点的请求相互阻塞。后台 unary 的每源上限针对具体远端来源的同链路读取。
 11. **订阅硬上限**：容量 = O(活跃订阅)，硬上限会把第 N+1 条流变成永久重试或静默剥夺（D5）；正确表述是不变量 + 静态/运行期断言，不是配额。
 12. **新增 `frame_too_large` 永久码**：帧上限是内存安全线，不是能力判定；超帧是单条订阅的瞬态失败（下一次快照/事件可能合规），永久码会教客户端放弃。冻结词表只允许收窄或新增永久码，不能为它开瞬态例外。
 13. **分片/压缩当前不做**：4MiB 单帧与 256KiB 信用窗下大 session list 仍可能触顶；分片要改 wire 契约、序号/重组/超时与两端测试，压缩（`perMessageDeflate`）要先测 loopback 的 CPU/延迟/内存且默认关，解决不了单帧不可达；两者都另案，涉及协议须新 `protocolVersion` 与通道级帧型。

@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RemoteJournalStream } from '../../src/client/journal-stream.ts'
+import { DEFAULT_STREAM_STALL_TIMING } from '../../src/client/stream-stall-policy.ts'
 
 interface OpenedFrame { readonly type: 'opened'; readonly cursor: number; readonly page: unknown }
 
@@ -122,7 +123,6 @@ class StubbornJournal extends ScriptedJournal {
 }
 
 const TIMING = {
-  tickMs: 2,
   probeAfterMs: 2,
   probeIntervalMs: 2,
   probeTimeoutMs: 100,
@@ -240,6 +240,51 @@ test('opening publishes the window and arms the watchdog', async () => {
   await journalStream.dispose()
 })
 
+test('the watchdog wakes only when a probe is due, and live progress can shorten quiet backoff', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_000 })
+  const clock = t.mock.method(performance, 'now', () => Date.now())
+  const stream = fakeLogicalStream([{ type: 'opened', cursor: 5, page: { entries: [{ seq: 5 }] } }])
+  class PagingJournal extends ScriptedJournal {
+    override async readPage(): Promise<unknown> { return { entries: [{ seq: 4 }] } }
+  }
+  const journalStream = new PagingJournal(
+    { $stream: () => stream },
+    { ...journalOptions([]), stall: DEFAULT_STREAM_STALL_TIMING },
+    [5, 5, 5],
+  )
+  const settle = () => new Promise<void>(resolve => { setImmediate(resolve) })
+  try {
+    await journalStream.open({ maxMessages: 10 })
+    const opened = clock.mock.callCount()
+    t.mock.timers.tick(44_999)
+    assert.equal(clock.mock.callCount(), opened, 'idle between opening and the first probe has no polling wakes')
+    t.mock.timers.tick(1)
+    await settle()
+    assert.equal(journalStream.probeCount, 1)
+
+    const quiet = clock.mock.callCount()
+    t.mock.timers.tick(89_999)
+    assert.equal(clock.mock.callCount(), quiet, 'quiet backoff has no intermediate wakes')
+    t.mock.timers.tick(1)
+    await settle()
+    assert.equal(journalStream.probeCount, 2)
+
+    t.mock.timers.tick(10_000)
+    await journalStream.prepend({ maxMessages: 1 })
+    t.mock.timers.tick(44_999)
+    assert.equal(journalStream.probeCount, 2, 'the new silence window must elapse')
+    t.mock.timers.tick(1)
+    await settle()
+    assert.equal(journalStream.probeCount, 3, 'fresh progress re-arms earlier than the quiet deadline')
+    assert.equal(stream.calls.restarts, 0)
+  } finally {
+    await journalStream.dispose()
+  }
+  const disposed = clock.mock.callCount()
+  t.mock.timers.tick(180_000)
+  assert.equal(clock.mock.callCount(), disposed, 'disposal cancels the pending wake')
+})
+
 test('the watchdog uses the domain probe request after a compact opening', async () => {
   class CompactProbeJournal extends ScriptedJournal {
     protected override stallProbeRequest(): unknown { return { maxMessages: 1 } }
@@ -262,7 +307,7 @@ test('a physical reopen uses the normal request after the compact page has publi
       transport.follow = options.open
       return stream
     },
-  }, { ...journalOptions([]), stall: { ...TIMING, tickMs: 1_000 } }, [5, 5])
+  }, { ...journalOptions([]), stall: { ...TIMING, probeAfterMs: 1_000 } }, [5, 5])
   const { follow } = transport
   assert.ok(follow)
   const opening = journalStream.open({ maxMessages: 240 }, { maxMessages: 18 })
@@ -321,7 +366,6 @@ test('a notification-only flow is never probed as silent (progress, not replace/
   // the window (30 ms) and drives REAL notification frames: the watchdog must not
   // probe while the train is still arriving.
   const timing = {
-    tickMs: 5,
     probeAfterMs: 30,
     probeIntervalMs: 30,
     probeTimeoutMs: 100,

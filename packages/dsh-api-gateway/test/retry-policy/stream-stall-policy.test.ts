@@ -111,7 +111,6 @@ test('degenerate clocks fail safe to waiting', () => {
 test('the defaults keep probes cheap, bounded and slower than legal TTFT', () => {
   assert.ok(timing.probeAfterMs <= 75_000, 'a probe must land below the measured 75 s TTFT ceiling')
   assert.ok(timing.probeIntervalMs >= timing.probeAfterMs, 'the silent-stream probe cadence must not be faster than the first probe')
-  assert.ok(timing.tickMs <= timing.probeAfterMs, 'the tick must resolve the probe window')
   assert.ok(timing.probeTimeoutMs >= 5_000 && timing.probeTimeoutMs <= 60_000, 'probe deadline stays a generous but real bound')
   assert.ok(timing.restartCooldownMs >= 30_000, 'a replaced generation gets real time before the next probe')
   assert.ok(timing.readDeadlineMs >= 10_000 && timing.readDeadlineMs <= 120_000, 'a user page read gets a real but bounded deadline')

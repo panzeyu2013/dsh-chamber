@@ -71,6 +71,6 @@ test('wiring: the notification hook turns the fact into the row-keyed arm clear'
   // new generation's arm.
   assert.match(hook, /chamberBridge\.getServers\(\)\.find\(server => server\.id === sourceId\)/u)
   assert.match(hook, /current\.sourceFingerprint !== sourceFingerprint/u)
-  assert.match(hook, /import \{ clearSessionArm, type CompletedStore \}[\s\S]*?completed-store\.ts/u,
+  assert.match(hook, /import \{[^}]*\bclearSessionArm\b[^}]*\} from '\.\.\/host\/completed-store\.ts'/u,
     'the clear goes through the CompletedStore helper module, not a raw snapshot write')
 })

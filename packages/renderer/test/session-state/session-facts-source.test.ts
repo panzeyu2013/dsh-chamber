@@ -31,6 +31,7 @@ import {
   acquireHttpBudget,
   configureHttpBudgetForTests,
   evictHttpBudgetSource,
+  readHttpBudgetStats,
   resetHttpBudgetForTests,
 } from '../../../dsh-chamber-client-core/src/http-budget.ts'
 import { sourceSessionFactsMode } from '../../src/session-facts-mode.ts'
@@ -131,18 +132,21 @@ function jsonResponse(status: number, body: unknown): Response {
 
 /**
  * 延迟探测假件：每次 fetch 调用入队一个未决 Promise，由用例按序放行——世代竞态用例需要
- * 「旧代探测仍在途时新代探测已发出，再让旧代迟到」的精确时序（真实 fetch 无法钉住）。
+ * 新代派发后再交付旧代的迟到结果，验证忽略取消的传输也无法污染新代。
  */
 function deferredProbe() {
   const pending: Array<(response: Response) => void> = []
+  const signals: Array<AbortSignal | null | undefined> = []
   let calls = 0
-  const fetchImpl = (() => {
+  const fetchImpl = ((_input: unknown, init?: RequestInit) => {
     calls += 1
+    signals.push(init?.signal)
     return new Promise<Response>(resolve => { pending.push(resolve) })
   }) as unknown as typeof fetch
   return {
     fetchImpl,
     calls: () => calls,
+    signals,
     resolve: (index: number, body: unknown) => {
       pending[index](new Response(JSON.stringify(body), {
         status: 200,
@@ -259,6 +263,27 @@ test('P0: a probe that never left the dispatch queue is not a gateway degradatio
     assert.equal(harness.calls(), 1, 'once a slot frees the retried probe dispatches')
   } finally {
     source.stop()
+    resetHttpBudgetForTests()
+    restore()
+  }
+})
+
+test('a stopped gateway source gives back its queue position without dispatching a probe', async () => {
+  const restore = configureHttpBudgetForTests({ totalMax: 1, localReserve: 0 })
+  const holder = await acquireHttpBudget({ sourceId: 'holder', kind: 'unary', lane: 'foreground' })
+  assert.equal(holder.kind, 'granted')
+  const { harness, source } = sourceOver([jsonResponse(200, SNAPSHOT)])
+  try {
+    assert.equal(readHttpBudgetStats().queued, 1)
+    source.stop()
+    assert.equal(readHttpBudgetStats().queued, 0)
+    assert.equal(readHttpBudgetStats().unscheduled.aborted, 1)
+    holder.slot.release()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(harness.calls(), 0)
+  } finally {
+    source.stop()
+    holder.slot.release()
     resetHttpBudgetForTests()
     restore()
   }
@@ -1096,6 +1121,7 @@ test('G4: stop() bumps the generation — a late probe from the previous incarna
     source.update({ fingerprint: 'f1', connected: true })
     await waitFor(() => probe.calls() === 1)
     source.stop()
+    assert.equal(probe.signals[0]?.aborted, true)
     assert.equal(source.getSnapshot(), undefined)
     // 同一指纹复活（生命周期钩子今日不这么做，但接口允许）：stop() 后的 stopped/connected 会被
     // update() 翻回，只有代际比较能拦住旧代在途探测的迟到结果，绝不作为新化身的事实发布。
@@ -1106,6 +1132,47 @@ test('G4: stop() bumps the generation — a late probe from the previous incarna
     assert.equal(source.getSnapshot(), undefined, 'stop() 之前的旧代探测必须按代作废')
     probe.resolve(1, SSE_PROBE_BODY)
     await waitFor(() => source.getSnapshot()?.cursor === SSE_PROBE_BODY.cursor, 2_000)
+  } finally {
+    source.stop()
+  }
+})
+
+test('disconnect releases a refetch slot and fences the old subscription while the source reconnects', async () => {
+  const probe = deferredProbe()
+  const channel = channelHarness()
+  const source = createSessionFactsSource({
+    sourceId: 'gw-disconnect', fetchImpl: probe.fetchImpl, pollIntervalMs: 0, silenceMs: 0,
+    subscribeSessionFacts: channel.option,
+  })
+  try {
+    source.update({ fingerprint: 'f1', connected: true })
+    await waitFor(() => probe.calls() === 1)
+    probe.resolve(0, SSE_PROBE_BODY)
+    await waitFor(() => channel.liveCount() === 1)
+    const old = channel.subscriptions[0]!
+    channel.item('resync', {})
+    await waitFor(() => probe.calls() === 2)
+
+    source.update({ fingerprint: 'f1', connected: false })
+    assert.equal(old.closed, true)
+    assert.equal(probe.signals[1]?.aborted, true)
+    await waitFor(() => readHttpBudgetStats().inflight === 0)
+    assert.equal(source.getSnapshot()?.stale, true)
+    source.update({ fingerprint: 'f1', connected: true })
+    await waitFor(() => probe.calls() === 3)
+
+    old.handlers.onItem('snapshot', JSON.stringify({ ...SSE_PROBE_BODY, cursor: 99 }))
+    probe.resolve(1, { ...SSE_PROBE_BODY, cursor: 98 })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(source.getSnapshot()?.cursor, SSE_PROBE_BODY.cursor)
+    assert.equal(source.getSnapshot()?.stale, true)
+
+    probe.resolve(2, { ...SSE_PROBE_BODY, cursor: 4 })
+    await waitFor(() => channel.liveCount() === 1 && source.getSnapshot()?.stale === false)
+    old.handlers.onError?.('channel_closed', 'old stream')
+    assert.equal(source.getSnapshot()?.stale, false)
+    channel.item('snapshot', { ...SSE_PROBE_BODY, cursor: 5 })
+    assert.equal(source.getSnapshot()?.cursor, 5)
   } finally {
     source.stop()
   }
@@ -1566,8 +1633,9 @@ test('G1: a stale generation probe must not free the new generation single-fligh
   try {
     source.update({ fingerprint: 'f1', connected: true })
     await waitFor(() => probe.calls() === 1)
-    // 指纹翻转：旧代 probe 仍在途，新代 probe 立即发出（这两条并发是换代的正当窗口）。
+    // 指纹翻转释放旧代的槽，新代能直接派发。
     source.update({ fingerprint: 'f2', connected: true })
+    assert.equal(probe.signals[0]?.aborted, true)
     await waitFor(() => probe.calls() === 2)
     // 旧代迟到：结果作废（resetForFingerprint 已清快照），其 finally 也不得清掉新代的 probing。
     probe.resolve(0, { ...SSE_PROBE_BODY, cursor: 99 })
@@ -1607,6 +1675,7 @@ test('G1: a stale generation refetch must not free the new generation refetch si
     await waitFor(() => probe.calls() === 2)
     // 换代：resetForFingerprint 清门并关掉旧订阅，新代 probe 发出。
     source.update({ fingerprint: 'f2', connected: true })
+    assert.equal(probe.signals[1]?.aborted, true)
     await waitFor(() => probe.calls() === 3)
     probe.resolve(2, SSE_PROBE_BODY)
     await waitFor(() => channel.liveCount() === 1 && probe.calls() === 3)

@@ -34,8 +34,10 @@ const dispose = bodyOf(journal, '  dispose(): Promise<void> {', '  private publi
 test('the watchdog is armed only after the opening window is published and disarmed on dispose', () => {
   assert.match(open, /this\.opened = true\s*\n\s*this\.startStallWatchdog\(\)\s*\n\s*this\.done = this\.consume\(iterator\)/u)
   assert.match(dispose, /this\.disposed = true\s*\n\s*this\.stopStallWatchdog\(\)/u)
-  assert.match(journal, /const timer = setInterval\(\(\) => \{ void this\.checkStall\(\) \}, this\.stallTiming\.tickMs\)/u)
-  assert.match(journal, /clearInterval\(this\.stallTimer\)/u)
+  assert.match(journal, /const delay = streamStallProbeDelayMs\(clock, this\.stallTiming\)/u)
+  assert.match(journal, /void this\.checkStall\(\)\.finally\(\(\) => this\.startStallWatchdog\(\)\)/u)
+  assert.match(journal, /clearTimeout\(this\.stallTimer\)/u)
+  assert.doesNotMatch(journal, /setInterval\(/u)
 })
 
 test('the logical open carries a total deadline across physical reopens', () => {
@@ -120,7 +122,7 @@ test('the probe compares the Host opening cursor against the applied one', () =>
 })
 
 test('a dormancy backoff keeps a quiet stream from probing forever', () => {
-  assert.match(checkStall, /quietProbes: this\.quietProbes/u)
+  assert.match(journal, /quietProbes: this\.quietProbes/u)
   assert.match(checkStall, /this\.quietProbes \+= 1/u, 'a probe without advance must widen the cadence')
   assert.match(checkStall, /this\.quietProbes = 0/u, 'an advanced probe resets the cadence')
   assert.match(journal, /this\.lastProgressAt = elapsedClock\(\)\s*\n\s*this\.quietProbes = 0\s*\n\s*this\.options\.publish\(change\)/u)
@@ -136,7 +138,7 @@ test('EVERY publication advances the silence window (notification/prepend includ
   // evidence too; the fork patch's lock pins the unconditional mark.
   assert.match(
     journal,
-    /private publish\(change: RemoteJournalChange<Page, Entry, Notification>\): void \{\s*\n\s*if \(this\.disposed\) return\s*\n\s*this\.lastProgressAt = elapsedClock\(\)\s*\n\s*this\.quietProbes = 0\s*\n\s*this\.options\.publish\(change\)/u,
+    /private publish\(change: RemoteJournalChange<Page, Entry, Notification>\): void \{\s*\n\s*if \(this\.disposed\) return\s*\n\s*const wasQuiet = this\.quietProbes > 0\s*\n\s*this\.lastProgressAt = elapsedClock\(\)\s*\n\s*this\.quietProbes = 0\s*\n\s*this\.options\.publish\(change\)/u,
   )
   assert.doesNotMatch(
     journal,
@@ -150,5 +152,5 @@ test('the watchdog timing stays a pure, import-free policy decision', () => {
   assert.doesNotMatch(policy, /^import /mu, 'the policy module must not import anything')
   assert.doesNotMatch(policy, /@deepseek-ai\//u, 'the policy module must not reach a vendor specifier')
   assert.match(policy, /export function decideStreamStallAction\(clock: StreamStallClock, timing: StreamStallTiming\): StreamStallAction/u)
-  assert.match(journal, /import \{\s*\n\s*decideStreamStallAction,\s*\n\s*DEFAULT_STREAM_STALL_TIMING,\s*\n\s*type StreamStallTiming,\s*\n\} from '\.\/stream-stall-policy\.ts'/u)
+  assert.match(journal, /from '\.\/stream-stall-policy\.ts'/u)
 })

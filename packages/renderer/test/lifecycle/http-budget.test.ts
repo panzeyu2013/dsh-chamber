@@ -128,6 +128,54 @@ test('the default background cap leaves a non-local slot for interaction', async
   }
 })
 
+test('a weak source cannot fill the background unary capacity, and refused items leave no slot behind', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 })
+  resetHttpBudgetForTests()
+  try {
+    const weak = granted(await acquireHttpBudget(request('weak')))
+    const deadline = acquireHttpBudget(request('weak', 'background', { queueDeadlineAt: Date.now() + 25 }))
+    const controller = new AbortController()
+    const aborted = acquireHttpBudget(request('weak', 'background', { signal: controller.signal }))
+    const pending = acquireHttpBudget(request('weak'))
+    assert.equal(readHttpBudgetStats().queued, 3, 'every additional weak-source read waits')
+
+    const healthy = granted(await acquireHttpBudget(request('healthy')))
+    const interaction = granted(await acquireHttpBudget(request('healthy', 'foreground')))
+    const local = granted(await acquireHttpBudget(request('local', 'local')))
+    assert.deepEqual(readHttpBudgetStats().inflightByLane, { local: 1, foreground: 1, background: 2 })
+    assert.equal(healthy.queuedMs, 0)
+    assert.equal(interaction.queuedMs, 0)
+    assert.equal(local.queuedMs, 0)
+
+    t.mock.timers.tick(25)
+    controller.abort()
+    assert.deepEqual(await deadline, { kind: 'unscheduled', reason: 'queue-deadline', queuedMs: 25 })
+    assert.deepEqual(await aborted, { kind: 'unscheduled', reason: 'aborted', queuedMs: 25 })
+    assert.equal(readHttpBudgetStats().queued, 1)
+    weak.slot.release()
+    granted(await pending).slot.release()
+    healthy.slot.release()
+    interaction.slot.release()
+    local.slot.release()
+    assert.equal(readHttpBudgetStats().inflight, 0)
+  } finally {
+    resetHttpBudgetForTests()
+  }
+})
+
+test('the remote background unary cap preserves concurrent management REST reads', async () => {
+  resetHttpBudgetForTests()
+  try {
+    const first = granted(await acquireHttpBudget(request('control-plane')))
+    const second = acquireHttpBudget(request('control-plane'))
+    assert.equal(readHttpBudgetStats().inflightByLane.background, 2)
+    granted(await second).slot.release()
+    first.slot.release()
+  } finally {
+    resetHttpBudgetForTests()
+  }
+})
+
 test('an interaction can pass fresh background work but aged work retains its FIFO slot', async () => {
   const restoreLimits = configureHttpBudgetForTests({ totalMax: 1, localReserve: 0 })
   let clock = 10_000
@@ -294,14 +342,14 @@ test('a running local request does not shrink the non-local quota twice', async 
   }
 })
 
-test('queue-full only refuses callers that opted into a bounded wait; local is never refused', async () => {
+test('queue-full only refuses callers that opted into a bounded wait; local is never refused', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 })
   const restore = configureHttpBudgetForTests({ totalMax: 1, localReserve: 0, queueMax: 0, perSourceQueueMax: 0 })
   try {
     const holder = granted(await acquireHttpBudget(request('remote')))
     // Undeadlined callers always wait: their producers bound themselves, and a
     // refusal here would become a new failure surface (review M1–M4).
     const queued = acquireHttpBudget(request('r2'))
-    await sleep(5)
     const refused = await acquireHttpBudget(request('r2', 'background', { queueDeadlineAt: Date.now() + 60_000 }))
     assert.equal(refused.kind, 'unscheduled')
     if (refused.kind === 'unscheduled') assert.equal(refused.reason, 'queue-full')
@@ -309,13 +357,14 @@ test('queue-full only refuses callers that opted into a bounded wait; local is n
     const local = acquireHttpBudget(request('local', 'local', { queueDeadlineAt: Date.now() + 60_000 }))
     let localSettled = false
     void local.then(() => { localSettled = true })
-    await sleep(5)
-    assert.equal(localSettled, false, 'local waits for the reserved slot instead of being refused')
+    await Promise.resolve()
+    assert.equal(localSettled, false, 'local waits for capacity instead of being refused')
     holder.slot.release()
-    const admitted = granted(await queued)
-    admitted.slot.release()
+    // The fresh background entry yields to local when the only slot opens.
     const localAdmitted = granted(await local)
+    assert.equal(readHttpBudgetStats().queued, 1)
     localAdmitted.slot.release()
+    granted(await queued).slot.release()
   } finally {
     resetHttpBudgetForTests()
     restore()
@@ -636,6 +685,7 @@ test('the shipped budget table is pinned (the per-source queue share included)',
     localReserve: 1,
     bundleMax: 2,
     backgroundMax: 2,
+    perSourceBackgroundUnaryMax: 1,
     queueMax: 64,
     perSourceQueueMax: 8,
     watchdogMs: 1_000,

@@ -19,6 +19,8 @@
  */
 
 import { createListenerSet, sameTrueTable } from '@dsh-chamber/dsh-chamber-client-core'
+import { isFactsUsable } from '../session-facts-source.ts'
+import type { FactsSnapshot } from './facts-store.ts'
 
 export type CompletedTable = Record<string, Record<string, boolean>>
 
@@ -47,6 +49,24 @@ export function clearSessionArm(store: CompletedStore, sourceId: string, session
   delete next[sessionId]
   store.setSource(sourceId, next)
   return true
+}
+
+/** Attention changes who is reading. Facts publications own the completion and retirement steps. */
+export function clearAttendedSessionArm(
+  store: CompletedStore,
+  sourceId: string,
+  facts: FactsSnapshot,
+  readIntent: string | undefined,
+): void {
+  const runtime = facts.runtime[sourceId]
+  if (runtime !== undefined) {
+    if (runtime.current !== undefined) clearSessionArm(store, sourceId, runtime.current)
+    return
+  }
+  const session = facts.session[sourceId]
+  if (readIntent !== undefined && session !== undefined && isFactsUsable(session)) {
+    clearSessionArm(store, sourceId, readIntent)
+  }
 }
 
 export function createCompletedStore(): CompletedStore {

@@ -498,10 +498,7 @@ export function parseSessionFactsSnapshotValue(value: unknown): {
   }
 }
 
-/**
- * 本模块唯一的 abort 来源是 probe 的 deadline 定时器 ⇒ AbortError 即 timeout，
- * 其余 fetch 拒绝都是 network；只喂 classifier 的 outcome.reason（诊断用）。
- */
+/** Lifecycle cancellation is checked first. The remaining aborts are carrier timeouts. */
 function isAbortError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError'
 }
@@ -714,8 +711,8 @@ export function applySessionFactsDelta(current: SessionFactsSnapshot, value: unk
 
 interface SourceState {
   fingerprint: string
-  /** 化身代际：指纹变化即 +1；在途 probe/refetch 的迟到结果按代作废。 */
-  generation: number
+  /** 指纹变化、断连与停止都会结束当前 probe/refetch 和订阅的代际。 */
+  generationController: AbortController
   connected: boolean
   running: boolean
   snapshot: SessionFactsSnapshot | undefined
@@ -763,7 +760,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
   const hintListeners = new Set<(hint: SessionFactsRowHint) => void>()
   const state: SourceState = {
     fingerprint: '',
-    generation: 0,
+    generationController: new AbortController(),
     connected: false,
     running: false,
     snapshot: undefined,
@@ -907,19 +904,13 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
 
   const urlFor = (suffix: string): string => basePath + suffix
 
-  const withTimeout = (): { signal: AbortSignal; done: () => void } => {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), SESSION_FACTS_PROBE_TIMEOUT_MS)
-    return { signal: controller.signal, done: () => clearTimeout(timer) }
-  }
-
   /**
    * 原始快照响应（**不把 !ok 折成异常**）：HTTP 状态是判定的输入，逐条交给
    * classifySessionFactsProbe；只有传输失败（timeout/network）才走 catch。判定 owner
    * 唯一——本函数只拥有 carrier。非 2xx 与坏 JSON 体以 status/body 交回、**永不 throw**；
-   * 超时经 abort 归入 failure('timeout')。
+   * 超时经 abort 归入 failure('timeout')，已经作废的代际返回 null。
    */
-  const observeProbe = async (): Promise<SessionFactsProbeAttempt> => {
+  const observeProbe = async (generationSignal: AbortSignal): Promise<SessionFactsProbeAttempt | null> => {
     // Budget gate (design 26 §D7): wait in chamber's own dispatcher and start the
     // 5s deadline only at dispatch, so a same-origin pool backlog cannot be
     // recorded as the gateway source being degraded.
@@ -932,6 +923,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       // park the ladder's single flight forever. A refusal re-arms the ladder
       // (the unscheduled arm below), it never touches the source's facts.
       queueDeadlineAt: Date.now() + SESSION_FACTS_PROBE_TIMEOUT_MS,
+      signal: generationSignal,
       label: 'gateway-facts-probe',
     })
     if (budget.kind === 'unscheduled') {
@@ -944,20 +936,36 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     // expired after dispatch (the reverse of this layer's purpose).
     const dispatchedAt = now()
     const queuedMs = budget.slot.queuedMs
-    const timeout = withTimeout()
+    const deadline = new AbortController()
+    const signal = AbortSignal.any([generationSignal, deadline.signal])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
     try {
-      const response = await fetchImpl(urlFor(SESSION_FACTS_ROUTE), {
-        method: 'GET',
-        headers: { accept: 'application/json' },
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: timeout.signal,
+      signal.throwIfAborted()
+      const interrupted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(signal.reason)
+        signal.addEventListener('abort', onAbort, { once: true })
       })
-      const body: unknown = await response.json().catch(() => undefined)
-      return { kind: 'response', status: response.status, ...(body === undefined ? {} : { body }) }
+      timer = setTimeout(() => deadline.abort(), SESSION_FACTS_PROBE_TIMEOUT_MS)
+      return await Promise.race([
+        (async (): Promise<SessionFactsProbeOutcome> => {
+          const response = await fetchImpl(urlFor(SESSION_FACTS_ROUTE), {
+            method: 'GET',
+            headers: { accept: 'application/json' },
+            credentials: 'same-origin',
+            cache: 'no-store',
+            signal,
+          })
+          signal.throwIfAborted()
+          const body: unknown = await response.json().catch(() => undefined)
+          return { kind: 'response', status: response.status, ...(body === undefined ? {} : { body }) }
+        })(),
+        interrupted,
+      ])
     } catch (error) {
-      // 唯一 abort 来源是 withTimeout 的 deadline ⇒ AbortError 即 timeout，其余是 network。
-      if (isAbortError(error)) {
+      if (generationSignal.aborted) return null
+      const timedOut = isAbortError(error)
+      if (timedOut) {
         // Page throttling is not a source answer: leave the facts untouched and retry.
         if (hadSchedulingGap(dispatchedAt, now())) {
           recordEvidence('gateway-facts', 'unscheduled', {
@@ -969,9 +977,10 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
           source: options.sourceId, windowMs: now() - dispatchedAt, queuedMs,
         }, true)
       }
-      return { kind: 'failure', reason: isAbortError(error) ? 'timeout' : 'network' }
+      return { kind: 'failure', reason: timedOut ? 'timeout' : 'network' }
     } finally {
-      timeout.done()
+      if (timer !== undefined) clearTimeout(timer)
+      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
       budget.slot.release()
     }
   }
@@ -1074,10 +1083,10 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
   const probeOnce = async (): Promise<void> => {
     if (state.probing || state.stopped || !state.connected) return
     state.probing = true
-    const generation = state.generation
+    const { signal } = state.generationController
     try {
-      const outcome = await observeProbe()
-      if (state.stopped || !state.connected || generation !== state.generation) return
+      const outcome = await observeProbe(signal)
+      if (outcome === null || signal.aborted) return
       // Never dispatched: not an observation. Leave the current facts untouched
       // and re-arm the bounded probe ladder (the producer's own backoff owns it).
       if (outcome.kind === 'unscheduled') {
@@ -1085,6 +1094,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
         return
       }
       const { probe, parsed } = publishProbe(outcome)
+      if (signal.aborted) return
       if (probe.verdict === 'ok' && parsed !== null) {
         startDelivery(parsed.mode, parsed.features)
         return
@@ -1100,7 +1110,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     } finally {
       // 只有仍属当前代的 finally 才能释放单飞门：指纹翻转会重置门并由新代另起 probe，
       // 旧代迟到时若照样清零，reconcile 会在新代在途时叠发第三条并发 unary GET。
-      if (generation === state.generation) state.probing = false
+      if (!signal.aborted) state.probing = false
     }
   }
 
@@ -1205,12 +1215,18 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     state.lastFrameAt = state.subscriptionStartedAt
     state.lastLivenessAt = state.subscriptionStartedAt
     armSilenceWatchdog()
+    const { signal } = state.generationController
     try {
-      state.subscription = factory({
-        onItem: (event, data) => { applyItem(event, data) },
-        onOpen: () => { handleSubscriptionOpen() },
-        onError: (code, message) => { handleSubscriptionError(code, message) },
+      const subscription = factory({
+        onItem: (event, data) => { if (!signal.aborted) applyItem(event, data) },
+        onOpen: () => { if (!signal.aborted) handleSubscriptionOpen() },
+        onError: (code, message) => { if (!signal.aborted) handleSubscriptionError(code, message) },
       })
+      if (signal.aborted) {
+        subscription.close()
+        return false
+      }
+      state.subscription = subscription
       return true
     } catch (error) {
       state.subscriptionStartedAt = 0
@@ -1220,12 +1236,13 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
   }
 
   const startDelivery = (mode: SessionFactsMode | null, features: readonly string[]): void => {
+    const { signal } = state.generationController
     if (mode === 'sse' && features.includes('session-state.stream') && ensureSubscription()) {
       // 订阅已接管增量面：两档互斥，停掉旧轮询（ensureSubscription 失败则仍回退轮询档）。
       stopPollTimer()
       return
     }
-    if (pollIntervalMs <= 0 || state.pollTimer !== null) return
+    if (signal.aborted || pollIntervalMs <= 0 || state.pollTimer !== null) return
     state.pollTimer = setInterval(() => { void probeOnce() }, pollIntervalMs)
   }
 
@@ -1310,16 +1327,17 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     // 单飞：坏帧/静默恢复与诊断补快照共用这一个在途门，不并发叠发整量 GET。
     if (state.stopped || !state.connected || state.refetchInFlight) return
     state.refetchInFlight = true
-    const generation = state.generation
+    const { signal } = state.generationController
     try {
-      const outcome = await observeProbe()
-      if (state.stopped || generation !== state.generation) return
+      const outcome = await observeProbe(signal)
+      if (outcome === null || signal.aborted) return
       // Never dispatched: not an observation (see probeOnce); re-arm the ladder.
       if (outcome.kind === 'unscheduled') {
         scheduleProbe(reconnectMs)
         return
       }
       const { probe, parsed } = publishProbe(outcome)
+      if (signal.aborted) return
       if (probe.verdict === 'ok' && parsed !== null) {
         startDelivery(parsed.mode, parsed.features)
         return
@@ -1336,12 +1354,20 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       }
     } finally {
       // 与 probeOnce 同一纪律：旧代迟到不得释放新代的整量对账单飞门。
-      if (generation === state.generation) state.refetchInFlight = false
+      if (!signal.aborted) state.refetchInFlight = false
     }
   }
 
+  const endGeneration = (): void => {
+    const previous = state.generationController
+    state.generationController = new AbortController()
+    state.probing = false
+    state.refetchInFlight = false
+    previous.abort()
+  }
+
   const resetForFingerprint = (): void => {
-    state.generation += 1
+    endGeneration()
     state.running = false
     closeSubscription()
     clearTimers()
@@ -1349,10 +1375,8 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     state.protocolFactsSeen = false
     state.lastFrameAt = 0
     state.lastLivenessAt = 0
-    state.probing = false
     state.diagnosticsRefetchAttempts = 0
     state.lastDiagnosticsRefetchAt = 0
-    state.refetchInFlight = false
     emit()
   }
 
@@ -1371,6 +1395,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     }
     state.connected = input.connected
     if (!input.connected) {
+      endGeneration()
       state.running = false
       closeSubscription()
       clearTimers()
@@ -1383,16 +1408,13 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
 
   const stop = (): void => {
     state.stopped = true
-    // stop() 也是代际边界：同一指纹复活时 stopped/connected 会被 update() 翻回，只有代际
-    // 比较能拦住旧代在途探测的迟到结果（绝不作为新化身的事实发布）。
-    state.generation += 1
+    // Guard late callbacks even when update() revives the same fingerprint.
+    endGeneration()
     state.connected = false
     state.running = false
     closeSubscription()
     clearTimers()
     state.snapshot = undefined
-    state.probing = false
-    state.refetchInFlight = false
   }
 
   return {
