@@ -49,6 +49,8 @@ import { parseLoaderRows } from './cordis-inserts.ts'
  * resource (no row is mounted); a supplied root must be absolute.
  */
 export interface StartupPluginCapabilities {
+  /** Workspace for the immutable built-in dsh shipped with the Swift app. */
+  readonly packagedDshWorkspace?: string
   /** Primary-runtime payload dir (`runtime.json` + `dependencies/`), a sibling of the
    *  sidecar entry: packaged `<sidecar>/primary-runtime`, dev
    *  `packages/desktop/resources/primary-runtime`. */

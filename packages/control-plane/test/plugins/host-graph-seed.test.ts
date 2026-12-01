@@ -1566,6 +1566,35 @@ function enableWebAppBundle(
   writeFileSync(join(packageDir, 'cordis.patch.yml'), patch)
 }
 
+test('packaged HMR defaults to a slower stat interval and honors a profile-owned rule', t => {
+  const dir = tempDir(t)
+  const dshHome = writeLocalProfileFixture(dir, '[]\n')
+  const workspace = join(dir, 'builtin')
+  enableWebAppBundle(dshHome, "- insert:\n    - id: client-hmr\n      name: '@deepseek-ai/dsh-client-hmr'\n")
+  const input = {
+    dshHome, stateDir: join(dir, 'state'), entries: [], dshWorkspacePath: workspace,
+    startupPluginCapabilities: { packagedDshWorkspace: workspace },
+    bundleRowDisables: [],
+  }
+  const overlay = resolveLocalHostGraphOverlay(input)
+  assert.ok(overlay)
+  assert.equal(readFileSync(overlay, 'utf8'), '- id: client-hmr\n  config:\n    pollIntervalMs: 15000\n')
+  assert.equal(resolveLocalHostGraphOverlay({ ...input, dshWorkspacePath: join(dir, 'downloaded') }), null)
+  const profile = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
+  const developerConfig = '- id: client-hmr\n  config:\n    pollIntervalMs: 250\n'
+  writeFileSync(profile, developerConfig)
+  assert.equal(resolveLocalHostGraphOverlay(input), null)
+  assert.equal(readFileSync(profile, 'utf8'), developerConfig)
+  writeFileSync(profile, '[]\n')
+  enableWebAppBundle(dshHome, "- insert:\n    - id: client-hmr\n      name: '@fixture/custom-hmr'\n")
+  assert.equal(resolveLocalHostGraphOverlay(input), null, 'the row name as well as its id identifies the packaged HMR')
+  enableWebAppBundle(dshHome, "- insert:\n    - id: client-hmr\n      name: '@deepseek-ai/dsh-client-hmr'\n")
+  writeFileSync(join(dshHome, 'profiles', 'web', 'package.json'), JSON.stringify({
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+  }))
+  assert.equal(resolveLocalHostGraphOverlay(input), null, 'an installed but disabled web-app bundle has no HMR override')
+})
+
 /** The exact startup block the Swift planner produces for the fixture above. */
 function expectedStartupBlock(fixture: StartupPluginFixture, dshHome: string): string {
   return '- insert:\n'

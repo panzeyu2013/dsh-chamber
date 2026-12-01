@@ -19,11 +19,13 @@ import {
   type SeedEntry,
 } from './host-graph-seed.ts'
 import {
+  WEB_APP_BUNDLE_PACKAGE_NAME,
   bundleRowDisableTargetsForSpawn,
   profileBundlePatchReader,
   resolveBundleRowDisables,
   type BundleRowDisableTarget,
 } from './bundle-row-disables.ts'
+import { parsePatchRows } from './cordis-inserts.ts'
 import { planHostLogBridge } from './host-log-bridge.ts'
 import { isSafeModeEnabled } from './safe-mode.ts'
 import {
@@ -128,15 +130,16 @@ export interface LocalHostGraphOverlayInput {
 
 /**
  * The managed web profile's `dsh.profile.bundles` layer — the enabled bundle list the local
- * overlay resolves bundle-mounted rows against ([] when no manifest exists yet).
+ * overlay resolves bundle-mounted rows against (null until the profile exists).
  *
  * A present-but-unreadable or unparseable manifest is fail-closed: treating it as "no
  * bundles known" would silently leave a forge-enabled row (notably the GitHub provider)
- * enabled. An absent manifest means no profile yet and is legitimately empty.
+ * enabled. An absent manifest has not selected a bundle layer yet. Return null
+ * so the first start can resolve the packaged defaults.
  */
-function profileBundleLayer(dshHome: string): string[] {
+function profileBundleLayer(dshHome: string): string[] | null {
   const manifestPath = join(dshHome, 'profiles', 'web', 'package.json')
-  if (!existsSync(manifestPath)) return []
+  if (!existsSync(manifestPath)) return null
   let text: string
   try {
     text = readFileSync(manifestPath, 'utf8')
@@ -148,6 +151,27 @@ function profileBundleLayer(dshHome: string): string[] {
     throw new Error(`bundle enablement: the local web profile manifest is unusable (${parsed.fault}); refusing to start with an unknown bundle layer`)
   }
   return parsed.bundles
+}
+
+const clientHmrId = 'client-hmr'
+const clientHmrName = '@deepseek-ai/dsh-client-hmr'
+const packagedHmrPollIntervalMs = 15_000
+
+function packagedHmrOverlay(
+  input: LocalHostGraphOverlayInput,
+  profilePatch: string | null,
+  bundles: readonly string[] | null,
+  readBundle: ReturnType<typeof profileBundlePatchReader>,
+): string {
+  const packaged = input.startupPluginCapabilities?.packagedDshWorkspace
+  if (packaged === undefined || input.dshWorkspacePath !== packaged) return ''
+  if (bundles !== null && !bundles.includes(WEB_APP_BUNDLE_PACKAGE_NAME)) return ''
+  if (profilePatch !== null && parsePatchRows(profilePatch).some(row => row.id === clientHmrId)) return ''
+  const bundle = readBundle(WEB_APP_BUNDLE_PACKAGE_NAME)
+  if (!bundle.ok) return ''
+  const rows = bundle.patches.flatMap(parsePatchRows).filter(row => row.id === clientHmrId)
+  if (rows.length !== 1 || rows[0]?.names.length !== 1 || rows[0].names[0] !== clientHmrName) return ''
+  return `- id: ${clientHmrId}\n  config:\n    pollIntervalMs: ${packagedHmrPollIntervalMs}\n`
 }
 
 /**
@@ -291,16 +315,19 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   // resolution when every chamber seed row is absent would leave a forge-enabled
   // GitHub provider enabled. An enabled bundle whose row identity cannot be proven
   // is fail-closed here, so a misspelled id never leaves a half-refreshed profile.
+  const enabledBundles = profileBundleLayer(dshHome)
+  const readBundlePatches = profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath })
+  const hmrOverlay = packagedHmrOverlay(input, profilePatch, enabledBundles, readBundlePatches)
   const bundleDisables = resolveBundleRowDisables({
-    enabledBundles: profileBundleLayer(dshHome),
-    readBundlePatches: profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath }),
+    enabledBundles: enabledBundles ?? [],
+    readBundlePatches,
     // Tests pin their own list; the production default adds the web-app office-row
     // disable exactly when this spawn mounts a local office row (rc.2 double mount would
     // throw in the skill registry — see bundle-row-disables.ts).
     targets: input.bundleRowDisables ?? bundleRowDisableTargetsForSpawn({ mountsLocalOfficeSkills }),
     log,
   })
-  if (available.length === 0 && bundleDisables.length === 0 && startupRows.length === 0) {
+  if (available.length === 0 && bundleDisables.length === 0 && startupRows.length === 0 && hmrOverlay === '') {
     clearHostGraphPatchOverlay(stateDir)
     return null
   }
@@ -335,11 +362,11 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
     ...(available.some(entry => entry.insert.id === HOST_OPEN_IN_INSERT_ID) ? [OFFICIAL_OPEN_IN_DISABLE] : []),
     ...bundleDisables,
   ]
-  if (overlayInserts.length === 0 && disables.length === 0 && startupRows.length === 0) {
+  if (overlayInserts.length === 0 && disables.length === 0 && startupRows.length === 0 && hmrOverlay === '') {
     clearHostGraphPatchOverlay(stateDir)
     return null
   }
   // The startup block is the overlay's second top-level `- insert:` object, appended after
   // the chamber rows and their id-targeted disables; zero rows render as '' (legacy bytes).
-  return buildPatchOverlay(stateDir, overlayInserts, disables, renderStartupPluginInserts(startupRows))
+  return buildPatchOverlay(stateDir, overlayInserts, disables, renderStartupPluginInserts(startupRows) + hmrOverlay)
 }

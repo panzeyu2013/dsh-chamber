@@ -599,6 +599,8 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
     startupPluginCapabilities: {
       primaryRuntimeDir: path.join(sidecarResourceDir, 'primary-runtime'),
       officeSkillsDir: path.join(sidecarResourceDir, 'office-skills'),
+      ...(isPackagedSidecarRuntime() && dshPath === path.join(moduleDir, 'vendor', 'dsh')
+        ? { packagedDshWorkspace: dshPath } : {}),
     },
     getDshWorkspacePath: () => spawnGates.getDshWorkspacePath(),
     canStartLocal: () => spawnGates.canStartLocal(),
