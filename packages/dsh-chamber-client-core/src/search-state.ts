@@ -13,10 +13,10 @@
 import type { SearchRow } from './instance-api.ts'
 import { chamberBridge } from './aggregate-store.ts'
 import { sanitizeSearchQuery } from './derive.ts'
+import { clearSearchReveal } from './search-reveal.ts'
 import { assertSingletonModule } from './singleton.ts'
 import { recordEvidence } from './evidence-log.ts'
 import { InstanceRpcError } from './instance-rpc-error.ts'
-
 assertSingletonModule('search-state')
 
 export interface SourceSearchState {
@@ -25,6 +25,10 @@ export interface SourceSearchState {
   status: 'idle' | 'loading' | 'ready' | 'disabled' | 'error'
   items: SearchRow[]
   hasMore: boolean
+  /** Monotonic request counter for focusing an already-mounted capsule (page shortcut). */
+  focusRequest?: number
+  /** Highest focus request already consumed; makes focus one-shot across remount/reveal. */
+  focusRequestAcknowledged?: number
 }
 
 /** The injected wire search call (sidebar wires instance-api's searchSessions). */
@@ -106,11 +110,31 @@ function setState(sourceId: string, next: SourceSearchState): void {
   notify()
 }
 
-export function expandSearch(sourceId: string): void {
-  if (states.has(sourceId)) return
+export function expandSearch(sourceId: string, options?: { readonly focus?: boolean }): void {
+  if (states.has(sourceId)) {
+    if (options?.focus === true) {
+      const prev = states.get(sourceId)
+      if (prev !== undefined) {
+        setState(sourceId, { ...prev, focusRequest: (prev.focusRequest ?? 0) + 1 })
+      }
+    }
+    return
+  }
   const server = chamberBridge.getServers().find(server => server.id === sourceId && server.connected)
   if (server !== undefined) openFingerprints.set(sourceId, server.sourceFingerprint)
-  setState(sourceId, { expanded: true, query: '', status: 'idle', items: [], hasMore: false })
+  setState(sourceId, {
+    expanded: true, query: '', status: 'idle', items: [], hasMore: false,
+    ...(options?.focus === true ? { focusRequest: 1 } : {}),
+  })
+}
+
+/** Mark one focus request consumed; a stale/unknown request is a no-op. */
+export function acknowledgeSearchFocus(sourceId: string, focusRequest: number): void {
+  const prev = states.get(sourceId)
+  if (prev === undefined) return
+  if ((prev.focusRequest ?? 0) !== focusRequest) return
+  if ((prev.focusRequestAcknowledged ?? 0) >= focusRequest) return
+  setState(sourceId, { ...prev, focusRequestAcknowledged: focusRequest })
 }
 
 /** Close the capsule for a source (idempotent; drops its query/results). */
@@ -132,6 +156,7 @@ export function setSearchQuery(sourceId: string, query: string): void {
   const sanitized = sanitizeSearchQuery(query)
   const prev = states.get(sourceId)
   if (prev === undefined || prev.query === sanitized) return
+  if (sanitized.trim() !== '') clearSearchReveal(sourceId)
   const previousJob = jobs.get(sourceId)
   if (previousJob !== undefined) stopJob(sourceId, previousJob)
   const status = sanitized === '' ? 'idle' : (disabledUntil.get(sourceId) ?? 0) > Date.now() ? 'disabled' : 'loading'

@@ -16,9 +16,9 @@
 ### 1.2 UI 设计
 
 - **位置**：每来源分组头内搜索图标按钮（`sourceHeader` 内、状态徽标旁），点击在头下展开新行（胶囊 input + 清除按钮），wide 态专属（rail 不做）。
-- **状态（共享控制器）**：每来源搜索状态与防抖 job 整体移入 `packages/dsh-chamber-client-core/src/search-state.ts` 共享单例（vite shared chunk，所有 ctx 同一实例）——`expandSearch`/`collapseSearch`/`setSearchQuery`/`clearSearch`/`getSearchStates`/`subscribeSearch`；组件只镜像渲染 + 持 DOM ref（outside-click 包含判定与 focus）。视图切换后搜索仍存活（可见侧边栏换 shell，共享状态不换）；job 单一所有者，杜绝 N shell 对同一查询重复发起/互相中止（单来源击键不打扰其他来源在途搜索，30s 超时与「被替换」区分）。
+- **状态（共享控制器）**：每来源搜索状态与防抖 job 整体移入 `packages/dsh-chamber-client-core/src/search-state.ts` 共享单例（vite shared chunk，所有 ctx 同一实例）——`expandSearch`/`collapseSearch`/`setSearchQuery`/`clearSearch`/`getSearchStates`/`subscribeSearch`；页面快捷键的焦点请求用 `focusRequest` + `focusRequestAcknowledged` 一次性消费（`acknowledgeSearchFocus`），hidden 快照或胶囊重挂不会重放；组件只镜像渲染 + 持 DOM ref（outside-click 包含判定与 focus）。视图切换后搜索仍存活（可见侧边栏换 shell，共享状态不换）；job 单一所有者，杜绝 N shell 对同一查询重复发起/互相中止（单来源击键不打扰其他来源在途搜索，30s 超时与「被替换」区分）。
 - **流程**：输入 → sanitize（去 `\0`、500 UTF-16 截断、trim）→ 空则回 idle；非空建 `AbortController` → 250ms 防抖 → `searchSessions(client, query, signal)` → 未中止则提交 ready/error。Escape 清空并收起；outside-click 仅在 query 为空时收起（官方语义）。断连来源的搜索状态被裁剪（重连从干净收起态开始）。
-- **结果渲染**：query 非空时该来源的 `workspaceList` 整体替换为结果列表（来源头与状态保留；折叠入口隐藏）。行 = 标题（聚合解析：官方链 `durable title → cwd 目录名 → 会话 id`，**永不为空**，见 05 §2.1）+ 所属 workspace 标签（本地命中行）+ snippet 行（远程内容命中携带，同会话双命中时补入）；点击 → `chamberBridge.requestOpenSession`。状态行：loading → `search.pending`；error → `search.unavailable` 横幅（**本地命中仍显示**——内容搜索失败不吞本地元数据命中；文案为「仅显示名称匹配」）；空 → `search.noMatches`；`hasMore` → `search.hasMore`（n=20 取常量）。**结果树可访问名**：`role="tree"` + `search.results.aria`（浏览树同批补名，§7 a11y）；命中行不渲染 chamber 自有 schedule 标记（活动 schedule 标记只在 owning 行首座席由上游 occupant 渲染，§4.3）。
+- **结果渲染**：query 非空时该来源的 `workspaceList` 整体替换为结果列表（来源头与状态保留；折叠入口隐藏）。行 = 标题（聚合解析：官方链 `durable title → cwd 目录名 → 会话 id`，**永不为空**，见 05 §2.1）+ 所属 workspace 标签（本地命中行）+ snippet 行（远程内容命中携带，同会话双命中时补入）。**点击顺序 = `requestSearchReveal` → `clearSearch` → `chamberBridge.requestOpenSession`**：reveal 是独立于 `SourceSearchState` 的页面级 map（`search-reveal.ts`，collapse 不删它），只由 painted 且 `server.id === chamberInstanceId` 的目标壳消费；目标壳展开 source/workspace/worktree 或 checkout family main/tree 祖先，把目标下标并入单调窗口水位（不受 200 行窗口/50 自动上限约束），目标行 `scrollIntoView({ block: 'nearest' })`，仅键盘/AT 激活（`event.detail === 0`）再把焦点交给行（`tabIndex=-1`，会话行 Tab 可达另项），最后 ack。目标在投影中缺失时不立即 ack（`aggregateReady` 可能是 unary 兜底；120s 定时器兜底），点击侧在目标已从投影消失时只 open、不 request reveal，保留搜索与 inline 错误；打开失败清 reveal、不恢复 query；归档命中只提示。状态行：loading → `search.pending`；error → `search.unavailable` 横幅（**本地命中仍显示**——内容搜索失败不吞本地元数据命中；文案为「仅显示名称匹配」）；空 → `search.noMatches`；`hasMore` → `search.hasMore`（n=20 取常量）。**结果树可访问名**：`role="tree"` + `search.results.aria`（浏览树同批补名，§7 a11y）；命中行不渲染 chamber 自有 schedule 标记（活动 schedule 标记只在 owning 行首座席由上游 occupant 渲染，§4.3）。
 - **取舍**：聚合拉取失败（`aggregateError`）的来源隐藏搜索入口（标题无法解析，与"错误行替换列表"一致）；已挂载来源标题随 store 事件即时更新；仅未挂载或 reconnect baseline 不完整的来源可能在 30s 兜底窗口内暂显兜底名。
 - **正文入口**：宿主缺少 `sessionQuery` 或明确返回索引 `openAt: never` 时，胶囊显示当前来源仅支持名称匹配。该来源后续输入在 30 秒内复用这一观察，期限届满后由该来源的下一次新输入触发正文查询。收起重开、断连和来源换代清除观察。宿主的其余失败显示暂不可用，下一条查询照常派发。来源换代撤销旧查询，迟到的结果或错误随该请求丢弃。
 
@@ -37,9 +37,10 @@
 
 - **可拖**：真实 workspace 组内会话行、未分组桶内会话行、真实 workspace 分组头。**不可拖**：未分组桶（无 wire 身份）、blank 占位行与归档行（上游 `Rows.tsx` 的 `!row.blank && !row.archived` 门）、跨来源（代码层阻断：`active = drag.sourceId === group.sourceId && drag.accountKey === group.key`）。
 - **机制**：`draggable` 属性 + HTML5 DnD 事件；拖起时 document 级 dragover/drop preventDefault（官方 `useNativeDragAcceptance` 移植）——拖出列表外不表现为拒绝；行半区（上/下半）即 marker 词汇（`rowHalf`：clientY 与行中线比较）。
+- **拖拽边缘自动滚动**：document capture 解析 `event.target.closest('[data-chamber-sidebar-scroll]')`，指针进入列表上下 48px 带时按 rAF 连续写 `scrollTop`（线性 0–1px/ms、单帧步长 ≤50ms、600ms 无 dragover 自停；drop/dragend/dragleave/列表卸载即停）。不使用 ref，列表重挂不丢监听；短列表/非滚动列表零开销。滚动器只管理滚动。会话和工作区拖拽沿用上游最后有效落点的收尾规则，已由复制目标消费的会话拖拽跳过重排。
 - **拖柄排除按钮**：workspace/source header 的 pointerdown 落在 header 内任意 button（折叠 / 排序 / 加工作区 / 搜索 / `+` / kebab / git 行内动作）上时，dragstart 即 preventDefault 取消拖拽（dragstart 的 target 是拖柄本身，故按压目标在 pointerdown 记录）——按钮保持纯点击语义，>4px 微拖不吞点击。会话行拖拽不受影响（行内动作沿用尾随 click 抑制）。
 - **状态机**（SidebarRoot 本地）：`SessionDragState { sourceId, accountKey, sessionId, over: { id, half } | null }`、`WorkspaceDragState { sourceId, workspaceId, over }`。同一账号组内 hover 行渲染 marker（`dropBefore`/`dropAfter` 2px 指示线）；drop/end 提交最后 marker。
-- **提交算法**：目标行 `anchor = half==='before' ? over.id : nextId`（undefined = 末尾）；no-op 守卫（anchor===自身、位置未变）；乐观重排 + wire 调用 + 成功 `requestRefresh(sourceId)`；失败 inline `rowErrors`（下次拉取自愈，无需回滚机制——pull 模型天然收敛）。
+- **提交算法**。会话拖拽先按上游行为退出拖拽状态，再校验末次落点。目标行消失、变更分组或被置顶时，仍会释放页面级拖拽监听。有效落点用 `anchor = half==='before' ? over.id : nextId`（undefined = 末尾），位置未变时跳过写入。提交走乐观排序和 wire，成功后 `requestRefresh(sourceId)`，失败走行内 `rowErrors`。**Rejected alternatives**。先校验落点会在拒绝时留下活跃拖拽状态。
 - **未分组桶**：仅本地序（wire 无对应方法），提交后写入视图持久化模块（§3）的 `ungroupedOrder[sourceId]`。
 - **workspace 拖拽**：`insertBefore` + `requestRefresh`，同样 no-op 守卫与 inline 失败；列表首界渲染 drop 指示线。
 - **边界**：拖到折叠组无目标行（自然无 marker）；轮询刷新中途拖拽（状态引用 id 不引用下标，行仍存在则有效）；touch/键盘排序不支持（官方亦然，注明已知限制）。
@@ -282,6 +283,8 @@
 - 结果标题滞后 / 聚合错误源隐藏搜索 / rail 无搜索：接受（§1.2）。拖拽无 touch/键盘：已知限制（官方亦然）；拖拽乐观重排不设回滚：pull 模型自愈 + inline 错误，接受。
 - **blank 行 ghost 槽的跨 shell 残余**：ghost 的到期渲染门是**每个 SidebarRoot 一份的本地映射**（`useSidebarGhost` 的 `ghostExpiry` ref；页面级 arm 记录在 `blank-ghost.ts`），故只有「点击发生的 shell」渲染该非交互占位，其它 N-ctx shell 对同一投影行直接隐藏。同 shell 双击的位移保护完整；**跨来源双击**（click1 把可见 shell 切到另一 shell，`pending-click.ts` 的跨源双击契约）时新 shell 的列表可能已位移，350ms 窗口保护只对 arming shell 成立。修法方向 = 渲染门改读页面级单一源（client-core 的页面级 store + 订阅，一并覆盖所有 shell）；当前登记为已知残余，判据 = 页级 gate 落地后跨 shell 的 ghost 行集合一致。
 
+- **拖拽边缘滚动/搜索 reveal/快捷键桥已知边界**：拖拽边缘滚动不接 `prefers-reduced-motion`（与上游原生 DnD 一致，touch/键盘排序仍不支持）；搜索定位可把窗口放大到目标行，且不计入 `sessionRowWindowMotionKey`。定位完成后保留扩大的窗口，用户收起时清除该组的历史水位，按当前会话和实时注意力重算。输入新非空查询会取消该来源尚未完成的定位。目标行在 `scrollIntoView` 后立刻 ack；reveal 未消费时 `use-view-selection` 跳过 outgoing anchor 并取消在途 restore（该跳过只有源码锁，无行为测）；会话行统一设 `tabIndex=-1` 供程序化聚焦，Tab 序与焦点归还留给会话行 Tab 可达；page shortcut 的 focusRequest 以 `focusRequestAcknowledged` 一次性消费，hidden/remount 不重放；shortcut bridge 只覆盖 `session.search`/`workspace.add`，`session.new`/archive 等的 page-level 输入门与 `openLocal` 消费无反馈仍归 TODO U3，vendor inject face 缺失、读失败或快照字段类型不符时隐藏键帽；closeAdd 失败后 add 永久降级（直到 vendor store 换代或壳重挂），且不会重放卡住的 addRequested。
+
 ## 6. 验证门
 
 - 判据与执行见 [gui-acceptance-checklist.md](../../checklists/acceptance/gui-acceptance-checklist.md) 与 `scripts/gates/runners/run-checks.mjs`（门清单单源 = `scripts/gates/registry/gate-surfaces.json`）。
@@ -324,12 +327,13 @@
   - **同形状但不搁浅的先例（勿误记为竞态）**：vendor `Menu` 的 pointerleave 同形（`closeOnPointerLeave ? () => { if (open) armClose() } : undefined`），本包两处 kebab 菜单也显式 opt-in；但菜单是**点击即同步提交**的受控 `open`（无 dwell 定时器），且另有外部 pointerdown / Escape / 窗口 blur 三条关闭路径，同一个 `if (open)` 不会搁浅。
 - **a11y**：来源分组 `role="group"`、列表 `role="tree"`（可访问名 `section.sessions`，与搜索结果树 `search.results.aria` 成对）、workspace 头 `role="treeitem"` + `aria-expanded`、会话行 `role="treeitem"` + `aria-selected`、搜索结果行 `button` + `role="treeitem"`；来源头（非当前）`role="button"` 可键盘激活。**行级动作可访问名带行名**（`action.newSession.aria`/`action.menu.workspace`/`action.menu.session` 以 `{name}` 带行标题）——一排同读作「新建会话/更多操作」对 AT 毫无信息。**折叠 rail 每来源一个具名可操作按钮**：`aria-label` = 来源名 + 激活提示（复用 `sourceHeaderTitle`/`sourceHeaderActivatable` 单一判定）、当前来源 `aria-current`、**非当前且不可激活**（托管停机等）来源 `aria-disabled` 且点击不动作；
 
-  点/环仍是内层 span 既有几何（点 8px、间距 12px），`aria-hidden`。**快捷键提示**：带命令的按钮/菜单项读目录行的生效绑定——toggle、New Session、workspace 新建会话钮、搜索、添加工作区在 Tooltip 上传 `shortcutKeys` 并在按钮上传 `aria-keyshortcuts`；session 菜单的重命名/分叉/归档作为 `MenuItem.shortcut` 画键帽。键帽是官方目录行的**只读镜像**，不代表该命令在本仓控件上可达。四条命令的**回调接线**：`session.search`/`workspace.add` 写被覆盖的官方浏览器 store（无可见消费者 ⇒ 键帽只是只读镜像）；`session.rename`/`session.archive` 打开官方 `SessionRenameDialog`/`SessionArchiveConfirmDialog`——两者是 `shell.overlay` 的座席，本仓 layout fork 声明该座席并用官方 AppFrame 渲染，故模态真的出现（详见 `TODO.md` A§15.1 U3）。
+  点/环仍是内层 span 既有几何（点 8px、间距 12px），`aria-hidden`。**快捷键提示**：带命令的按钮/菜单项读目录行的生效绑定——toggle、New Session、workspace 新建会话钮、搜索、添加工作区在 Tooltip 上传 `shortcutKeys` 并在按钮上传 `aria-keyshortcuts`；session 菜单的重命名/分叉/归档作为 `MenuItem.shortcut` 画键帽。`session.search`/`workspace.add` 由每个实例的 shortcut bridge 观察官方浏览器 store 的边沿，经页面级请求总线交给 painted 壳执行；bridge ready=false（vendor face 缺失/引脚漂移/读失败）或来源头不是 owning 来源（`server.id !== chamberInstanceId`）时这两个键帽与 aria 不展示（按钮本身仍可用），其余命令键帽只读镜像。`session.rename`/`session.archive` 打开官方 `SessionRenameDialog`/`SessionArchiveConfirmDialog`——两者是 `shell.overlay` 的座席，本仓 layout fork 声明该座席并用官方 AppFrame 渲染，故模态真的出现（详见 `TODO.md` A§15.1 U3）。N-ctx 下隐藏壳仍可能先消费 native 命令，本项只把 search/add 的 UI 落到 painted 壳；`session.new`/archive 等的 page-level 门是独立后续项（`TODO.md` U3）。
 
   **Rejected alternatives**（键帽面）：①不给回调不通的命令画键帽——否决：官方目录四键同面展示，本仓按官方席位重实现控件，只在本仓侧隐藏会让同一条命令的来源可见性不一致；②自建 `chamber.*` 复用同一默认键——否决：注册表对默认键重叠抛 `Conflicting shortcut defaults`；③覆盖注册同名官方 id——否决：`ShortcutRegistry.register` 对重复 id 抛 `Duplicate shortcut command`。
 - **blank 行**：当前空白"新会话"行隐藏操作簇（对齐官方 `!row.blank &&` 门控）；双击同样被 `blank` 门控（不进入内联重命名）；离开 current 后的 450ms 宽限 ghost 占位（`visibility:hidden` 非交互、保留布局位，`blank-ghost.ts armBlankGhost` + `.sessionGhost`）——双击窗口内列表绝不位移。
 - **会话状态指示**：固定 10px 行尾状态槽——常态空、运行中 = 官方 `StateDot` ongoing 蓝圆环、运行结束未读 = **chamber 品牌蓝点** `.stateCompleted`（6px 实心；官方 `done` 绿点因与来源头连接绿点同 token 被否，理由见 §4.3）；**待交互 = 14px 图标徽标**（问号/清单/警示三角；几何与配色契约见 §4.3）。token：运行/completed = `--dsw-static-deepseek-450`（同一品牌蓝，形状区分），pending 徽标用 `--dsw-alias-state-{business,warn}-primary`。状态槽非身份标记（身份由来源头折叠字形 accent + 激活左内边线 + rail 按钮/色点承担；连接状态点/转圈保留在头部右端）。
 - **嵌套缩进（收紧）**：workspace 列表距来源头 10+1+6 = 17px；session 行左 padding 26px——session 标题相对 workspace 标题（24px）深 18px，server→session 标题级联 ~59px；会话级重命名表单与错误行同缩进。
+- **添加工作区**。来源头和上游快捷键使用同一个目录选择器。目录确认与工作区行共享 [New Session 的宿主复用和导航规则](../control-plane/05-connection-manager.md#22-交互)。原会话草稿保留。
 - **拖拽鲁棒性**：行内控件（kebab/`+`/折叠/搜索/添加工作区/来源头激活/rail 按钮/**行内动作钮（归档、置顶）**）复用 `suppressClickRef` 抑制拖拽结束后的尾随 click；`rowHalf` 对零高行防御；列表区域包一层 `ChamberListBoundary`——意外渲染错误只让列表区显示错误文本，绝不带走整个 shell。
 
 ---
@@ -465,3 +469,15 @@
 被否方案：1. **保留 300ms eased track**——逐帧重排是右栏交互卡顿主因，长会话下更明显；2. **vendor patch 缩短过渡/改用 overlay 呈现**——需要第二类准入（macOS 同机 A/B + 每 pin 维护），overlay 还改 presentation 语义；3. **只改 CSS 覆盖 vendor 过渡**——vendor CSS module 选择器不归 chamber 所有，覆盖会随 pin 漂移；4. **同时去掉面板 transform 滑动**——多损失一层动效且不解决 track 重排；5. **条件化瞬时（只在内容重时）**——同一开关的视觉跳变会随会话大小变化，反而不一致；6. **先做 F2（ChatView ResizeObserver/`scrollHeight` 链）让 eased track 变便宜**——成本在 vendor 且需第二类准入；本项只消除「逐帧」部分，残余单次重排仍归 F2/行级渲染。
 
 残余：轨道一帧落位时中心列内容仍有一次重排（抑制后 worst 69–90ms，baseline worst 137ms；重会话样本 worst ~100–140ms）；跨来源切换另付隐藏壳 reveal/catch-up；左栏 collapse/expand 仍走同一 eased track（未在本项范围）。后两者与 chamber 侧放大器一起登记在 TODO §3.9（跨源隐藏壳 reveal/catch-up 证据）。左栏 track 窗口内另有 vendor 3 条 per-shell RO 链（已定位 `ui-conversation` 座位 RO、`ui-conversation/src/client/skeleton/ConversationWidthControls.tsx` 的 WidthControls RO 两条，第三条待上游核对；后者每回调 localStorage 读 + 改写 `--dsh-chat-user-width`），不在本仓可修面（上游/class② 准入），与左栏触发一起登记 TODO §3.8/§3.9；右栏 docked 窗口已由本项消除。
+
+## 14. Rejected alternatives（拖拽边缘滚动、搜索 reveal、页面快捷键桥）
+
+1. **拖拽边缘滚动绑在 `.chamberList` ref 上**（列一个 ref、在列表内监听）：列表在 N-ctx 折叠/重挂或来源切换时卸载，ref 监听会随节点丢失；document capture 从事件 target 解析当前列表，重挂后自然继续。
+2. **由滚动器取消空白落点上的拖拽**。上游行状态持有最后有效落点，也负责判断复制目标是否已消费。把提交条件放进滚动器会改变已有排序手势。
+3. **搜索 reveal 塞进 `SourceSearchState`**：点击流程先 `clearSearch` 删状态，reveal 会一并丢失；页面级独立 map 才能在清 query 后等目标行消费，也避免 `chamberBridge.subscribe` 的 `states.size===0` 早退绕过清理。
+4. **目标不在当前投影时立即 ack**：`aggregateReady` 可能是 unary 兜底，权威基线稍后才到；立即 ack 会让目标永远不展开。改为不立即 ack + 120s 定时兜底；打开失败/其他显式导航才提前取消。
+5. **定位时临时挂载全列表**。目标下标只抬高当前窗口到能容纳目标的位置。历史水位留在渲染窗口，收起按钮按实时基线计算。
+6. **每个侧栏壳直接包一份 shortcut store/自己重注册 `session.search`/`workspace.add`**：重复 id 会被 `ShortcutRegistry.register` 拒绝；改为观察每个实例 winner registration 的 store 边沿，页面总线交给 painted 壳执行。
+7. **修页面级 shortcut 输入门（`TODO.md` U3）作为本项的前置**：会扩大本项到 N-ctx 输入路由；本项只把 search/add 的可见 UI 落到 painted 壳，`session.new`/archive 等的 page-level 门保留为独立后续项。
+8. **总线排队重放**：队列会在首个 painted 壳出现时重放 boot 前的按键；改为无队列、无订阅即丢弃，120ms 合并压 N 个实例重复边沿，也压 120ms 内真实双按。
+9. **把目标行改成 `tabIndex=0` 一并做会话行 Tab 可达**：会改变整个会话树的 Tab 序与焦点归还模型，超出本次 reveal 的键盘落点；本项给会话行统一 `tabIndex=-1` 供程序化聚焦，目标行由 reveal 额外聚焦；会话行 Tab 可达单独评审。

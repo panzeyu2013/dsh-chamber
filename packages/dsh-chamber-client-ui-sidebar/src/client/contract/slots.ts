@@ -20,6 +20,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
+import type { ShortcutBridgeReady } from '../shortcut-bridge.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
@@ -183,6 +184,8 @@ export type SidebarRootInjected = {
    *  and open it; without one, inherit the current Session Workspace, then the
    *  recent Workspace, else clear into the pure New Session view. */
   startSession: (workspaceId?: WorkspaceId) => void
+  /** Superseded by a new page navigation or navigation in this shell's layout. */
+  beginSessionNavigation: () => AbortSignal
   /** Toggle the sidebar column through the layout service. */
   toggleSidebar: () => void
   /** Select the main panel addressed by a sidebar row (the keyed `main` entry
@@ -200,6 +203,9 @@ export type SidebarRootInjected = {
   /** chamber: the directory-browser dialog's copy (`directory-browser` namespace,
    *  mounted by every boot); the wire calls come from each source's own ctx. */
   directoryBrowserT: Translate
+  /** Page shortcut bridge readiness (P1-4): false hides the matching keycap/aria
+   *  while the button itself stays usable. */
+  shortcutBridge?: HostObservable<ShortcutBridgeReady>
 }
 
 /** Full component props: layout owner state/actions, the declared holes' render

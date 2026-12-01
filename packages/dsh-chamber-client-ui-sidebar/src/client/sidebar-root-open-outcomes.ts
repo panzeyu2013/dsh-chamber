@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { openErrorKey, withoutOpenError } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
+import { clearSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 
 /** How long a failed session open stays visible as the row's inline error: the
  *  App-layer dispatch owns the failure, so the sidebar presents it bounded, and a
@@ -48,6 +49,8 @@ export function useSidebarOpenOutcomes({ setRowErrors }: {
         clearOpenRowError(sourceId, sessionId)
         return
       }
+      // The open failed; a pending search reveal for this target can never land.
+      clearSearchReveal(sourceId, sessionId)
       setRowErrors(prev => (prev[key] === message ? prev : { ...prev, [key]: message }))
       armExpiry(key)
     })

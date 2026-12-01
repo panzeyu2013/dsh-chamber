@@ -9,7 +9,7 @@
  * being passed down as a render-time clock: a `now` prop changes every render
  * and would defeat the memo.
  */
-import { Fragment, memo, useMemo, useRef } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef } from 'react'
 import clsx from 'clsx'
 import {
   IconArchiveOutlineRegular, IconBranchOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
@@ -25,6 +25,7 @@ import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chambe
 import { relativeTimeBucket } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { clearPendingClick, noteSessionRowClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
+import { acknowledgeSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
 import { RowHoverCard } from './RowHoverCard.tsx'
 import { ServerSectionRenameForm } from './server-section-controls.tsx'
@@ -44,6 +45,10 @@ export interface ServerSectionSessionRowsProps {
   sessionMarker: (sessionId: string) => 'before' | 'after' | null
   activeSessionDrag: boolean
   isGhostSession: (session: ChamberServerWorkspace['sessions'][number]) => boolean
+  /** P1-3: the own/painted shell's pending search reveal target. */
+  revealSessionId?: string
+  /** True only for keyboard/AT activation of the search result. */
+  revealFocus?: boolean
   /** 本组是否 flat 伪账号（显式传入，见 SessionRowProps.flat）。 */
   flat: boolean
   /** 提交账号：会话所属的**源 workspace** id（checkout 行内即 familyMainId）。 */
@@ -88,12 +93,14 @@ interface SessionRowProps {
   /** 单列表伪账号标记：由调用侧显式传入（不得从 accountKey 反推——真实工作区 id
    *  恰好等于 FLAT_ACCOUNT_KEY 时会被误判为 flat）。 */
   flat: boolean
+  reveal: boolean
+  revealFocus: boolean
 }
 
 const SessionRow = memo(function SessionRow({
   server, session, current, ghost, marker, activeSessionDrag, menuOpenRow, renamingRow,
   sessionDragError, sessionActionError, accountKey, placementId, checkoutPath, synthetic, ungrouped,
-  flat,
+  flat, reveal, revealFocus,
 }: SessionRowProps) {
   const {
     t,
@@ -119,6 +126,22 @@ const SessionRow = memo(function SessionRow({
     chamberInstanceId,
     onMarkSessionRead,
   } = useSidebarSection()
+  const rowRef = useRef<HTMLDivElement | null>(null)
+  // Search reveal: scroll the target row, focus it only for keyboard/AT
+  // activation, then acknowledge. Ghost rows cannot be a search target; ack
+  // defensively so a stale reveal never pins the window.
+  useEffect(() => {
+    if (!reveal) return
+    const row = rowRef.current
+    if (row === null) return
+    if (ghost) {
+      acknowledgeSearchReveal(server.id, session.id)
+      return
+    }
+    row.scrollIntoView({ block: 'nearest' })
+    if (revealFocus) row.focus({ preventScroll: true })
+    acknowledgeSearchReveal(server.id, session.id)
+  }, [reveal, revealFocus, ghost, server.id, session.id])
   // alpha.1 reading marks: the row menu offers "mark read/unread" only through the row's OWN
   // source seat (a mounted shell whose status service received the Host reading baseline).
   // No seat (source not mounted) reads as not ready, so the item stays visible-but-disabled —
@@ -215,6 +238,7 @@ const SessionRow = memo(function SessionRow({
   const marquee = useTitleMarquee(titleRef)
   const sessionRow = (
     <div
+      ref={rowRef}
       className={clsx(
         cc.sessionRow,
         ghost && cc.sessionGhost,
@@ -226,6 +250,7 @@ const SessionRow = memo(function SessionRow({
       )}
       role="treeitem"
       aria-selected={current}
+      tabIndex={-1}
       // 归档行不可打开（上游 aria-description 同键）：点击就地提示，不进入打开流程。
       aria-description={session.archived === true ? t('toast.archivedNotOpenable') : undefined}
       data-session-id={session.id}
@@ -264,8 +289,8 @@ const SessionRow = memo(function SessionRow({
             over: null,
           })
         }}
-      onDragEnd={() => {
-        if (sessionDrag !== null && sessionDrag.over !== null) {
+      onDragEnd={event => {
+        if (event.dataTransfer.dropEffect !== 'copy' && sessionDrag !== null && sessionDrag.over !== null) {
           commitSessionDrag(server, sessionDrag, sessionDrag.over)
         } else {
           setSessionDrag(null)
@@ -556,7 +581,7 @@ const SessionRow = memo(function SessionRow({
 
 export function ServerSectionSessionRows({
   server, workspace, sessions, currentId, sessionMarker, activeSessionDrag, isGhostSession, flat,
-  dragAccountKey, dragPlacementId, dragCheckoutPath,
+  dragAccountKey, dragPlacementId, dragCheckoutPath, revealSessionId, revealFocus,
 }: ServerSectionSessionRowsProps) {
   const { rowErrors, menuOpen, renaming, ghostExpiry } = useSidebarSection()
   // 订阅 ghost 到期版本（独立 context）：到期只重算本行表，不会换主 ctxValue、不会重渲行组件。
@@ -605,6 +630,8 @@ export function ServerSectionSessionRows({
             synthetic={workspace.synthetic === true}
             ungrouped={workspace.ungrouped === true}
             flat={flat}
+            reveal={revealSessionId === session.id}
+            revealFocus={revealSessionId === session.id && revealFocus === true}
           />
         )
       })}

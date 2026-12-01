@@ -27,6 +27,7 @@ import { SidebarLeadingControls } from './SidebarLeadingControls.tsx'
 import { currentAfterRetentionUpdate, resolveInstanceListFace } from './instance-list-face.ts'
 import {
   getOpenIntent,
+  beginSessionNavigation,
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { startEarlyOpenArm } from './early-open.ts'
 import { en, zh, type SidebarKey } from './locales.ts'
@@ -48,6 +49,8 @@ import {
 import { createGoalActivationTracker } from './goal-activation.ts'
 import { createPanelSelectPending } from './panel-select-pending.ts'
 import { createPanelSource, type SlotsReader } from './panel-source.ts'
+import { createShortcutBridge, readShortcutFace, type ShortcutSlots } from './shortcut-bridge.ts'
+import { publishShortcutRequest } from '@dsh-chamber/dsh-chamber-client-core/shortcut-requests'
 import { createPurgeTracker } from '@dsh-chamber/dsh-chamber-client-core/purged-tracker'
 import {
   createPurgedSessionStore, legacySessionRecheckDelay, legacyStaleSessionCandidates,
@@ -156,9 +159,17 @@ export function apply(ctx: ClientContext): void {
   const localeFace = ctx.locale as unknown as { subscribe(listener: () => void): () => void }
   ctx.effect(() => localeFace.subscribe(syncPanels), 'dsh-chamber: sidebar panel labels')
 
+  const shortcutBridge = createShortcutBridge({
+    readFace: () => readShortcutFace(ctx.slots as unknown as ShortcutSlots),
+    subscribeSlots: attach => ctx.slots.subscribe('sidebar.workspaces', attach),
+    publish: publishShortcutRequest,
+    warn: (message) => { console.warn(`${message} (${String((ctx as any).chamberInstanceId)})`) },
+  })
+
   const injectProps = (): SidebarRootInjected => ({
     // New Session 走本 ctx 的 Workspace UI 共享动作（当前会话工作区 → 最近工作区），始终作用于当前来源。
     startSession: (workspaceId) => { workspaceNavigation.startSession(workspaceId) },
+    beginSessionNavigation: () => AbortSignal.any([beginSessionNavigation(), ctx.layout.beginNavigation()]),
     toggleSidebar: () => { ctx.layout.toggleSidebar() },
     // 直调：没有 `selectPanel` 的布局属配置错误（本壳只与声明了该方法的布局同载），
     // 必须响亮失败而不是静默丢点击。
@@ -175,6 +186,9 @@ export function apply(ctx: ClientContext): void {
     chamberInstanceId: (ctx as any).chamberInstanceId as string | undefined,
     // 应用内目录浏览器对话框文案：由 directory-picker 包（每次 boot 都挂载）拥有该命名空间。
     directoryBrowserT: ctx.locale.bind('directory-browser'),
+    // P1-4: bridge readiness gates each keycap; the bridge itself republishes any
+    // instance's official command-store edge onto the page request bus.
+    shortcutBridge: shortcutBridge.ready,
   })
   // `'sidebar'` 由 layout 的 'root' 条目声明，其 apply 顺序相对本插件不确定：直接
   // `ctx.slots.register` 会在声明尚未注册时抛错，侧边栏壳就此缺失。因此等待声明
@@ -230,6 +244,12 @@ export function apply(ctx: ClientContext): void {
   )
   // 顺序：在注册存在后发布（可能已填充的）面板列表，首帧即可见。
   syncPanels()
+  // The bridge waits for ui-workspace's `sidebar.workspaces` registration; the slot
+  // is declared by the register effect above, and `slots.subscribe` may run before it.
+  ctx.effect(() => {
+    const stop = shortcutBridge.start()
+    return () => { stop() }
+  }, 'dsh-chamber: shortcut bridge')
 
   // 页面级面板轴发布（N-ctx）：本壳 ctx 的注册快照按 chamberInstanceId 发布到页面单例，
   // 任意挂载壳的侧栏都能在「非活动来源」的 server 头渲染该来源自己的入口。空数组是合法

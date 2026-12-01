@@ -10,7 +10,7 @@
  * (cross-ctx live sync); drag commits go through the wire with an optimistic override that
  * self-heals on the next pull; search is a debounced per-source unary content search (one
  * 30s-aborted job per query); the pinned 待办区 is a pure projection over the SAME merged facts. */
-import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   BrandWordmark, FishLogo, IconNewChatOutlineMedium, IconNewChatOutlineRegular, IconPanelLeftOutlineRegular,
@@ -37,6 +37,8 @@ import { useSidebarOpenOutcomes } from './sidebar-root-open-outcomes.ts'
 import { useSidebarMenus } from './sidebar-root-menus.ts'
 import { useSidebarSessionActions } from './sidebar-root-sessions.ts'
 import { SidebarRootDialogs, useSidebarDialogs } from './sidebar-root-dialogs.tsx'
+import type { ShortcutBridgeReady } from './shortcut-bridge.ts'
+import { useSidebarShortcutRequests } from './use-sidebar-shortcut-requests.ts'
 import css from './SidebarRoot.module.css'
 import cc from './sidebar-chamber.module.css'
 
@@ -67,21 +69,43 @@ function useStableHandlers<T extends object>(handlers: T): T {
   }, [])
 }
 
+/** Stable fallback snapshots for `useSyncExternalStore`: a fresh object here would
+ *  make React re-render forever while the bridge is absent. */
+const NO_SHORTCUT_READY: ShortcutBridgeReady = { search: false, add: false }
+const NO_SHORTCUT_SUBSCRIBE = (): (() => void) => () => {}
+
 export function SidebarRoot({
   collapsed,
   width,
   drawer = false,
   startSession,
+  beginSessionNavigation,
   toggleSidebar,
   selectPanel,
   usePanels,
   usePanelInfo,
   useShortcuts,
+  shortcutBridge,
   chamberInstanceId,
   directoryBrowserT,
   t,
   renderSlot,
 }: SidebarRootComponentProps) {
+  const subscribeShortcutReady = useCallback(
+    (listener: () => void) => shortcutBridge?.subscribe(listener) ?? (() => {}),
+    [shortcutBridge],
+  )
+  const readShortcutReady = useCallback(
+    () => shortcutBridge?.getSnapshot() ?? NO_SHORTCUT_READY,
+    [shortcutBridge],
+  )
+  const shortcutReady = useSyncExternalStore(
+    shortcutBridge === undefined ? NO_SHORTCUT_SUBSCRIBE : subscribeShortcutReady,
+    readShortcutReady,
+    readShortcutReady,
+  )
+  const shortcutSearchWired = shortcutReady.search
+  const shortcutAddWired = shortcutReady.add
   // 面板投影：本 ctx 的注册（默认空），宽态供 owning source 的 server 头动作簇
   // （ServerSectionHeader 的 PanelHeaderEntry）、rail 态供下方的全局面板轴；
   // selector hook 把行重渲染限制在自身选中态。
@@ -147,9 +171,22 @@ export function SidebarRoot({
   } = useSidebarMenus({ servers, runAction, painted })
   // 对话框状态先于会话动作：归档的两段式确认层归 dialogs 所有（单层规则在
   // 那里执行一次），行级归档入口只在宿主拒绝后代 dialogs.openArchiveConfirm 武装它。
-  const dialogs = useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors })
+  const dialogs = useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors, beginSessionNavigation })
   const { onOpenArchiveManager, openWorkspaceBrowser, onDeleteWorkspace, openArchiveConfirm } = dialogs
-  const { onForkSession, onNewSession, onArchiveSession, onUnarchiveSession, onPinSession, onMarkSessionRead } = useSidebarSessionActions({ runAction, openArchiveConfirm })
+  const { onForkSession, onNewSession, onArchiveSession, onUnarchiveSession, onPinSession, onMarkSessionRead } =
+    useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation })
+
+  // Page-level shortcut requests: only this shell when it is the painted source. The
+  // bridge publishes from ANY instance's command store (a hidden shell may consume the
+  // key); `ready` gates each keycap without disabling the buttons.
+  useSidebarShortcutRequests({
+    chamberInstanceId,
+    searchWired: shortcutSearchWired,
+    addWired: shortcutAddWired,
+    collapsed,
+    toggleSidebar,
+    openWorkspaceBrowser,
+  })
 
   const openSession = useCallback((serverId: string, sessionId: string): void => {
     // 新点击立即清掉该行陈旧失败文案（若再次失败，dispatch 结果会重报）。
@@ -204,6 +241,8 @@ export function SidebarRoot({
     t,
     chamberInstanceId,
     useShortcuts,
+    shortcutSearchWired,
+    shortcutAddWired,
     renderWorkspaceGit,
     renderSessionSeat,
     panels,
@@ -240,7 +279,8 @@ export function SidebarRoot({
     notices,
     showNotice,
   }), [
-    wide, t, chamberInstanceId, useShortcuts, renderWorkspaceGit, renderSessionSeat, panels, selectPanel,
+    wide, t, chamberInstanceId, useShortcuts, shortcutSearchWired, shortcutAddWired,
+    renderWorkspaceGit, renderSessionSeat, panels, selectPanel,
     usePanelInfo, renderSlot, viewPrefs, actions,
     sessionOrderOverride, workspaceOrderOverride,
     sessionDrag, setSessionDrag, workspaceDrag, setWorkspaceDrag,
@@ -494,6 +534,7 @@ export function SidebarRoot({
         servers={servers}
         t={t}
         directoryBrowserT={directoryBrowserT}
+        onNewSession={onNewSession}
       />
 
     </div>

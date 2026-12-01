@@ -14,6 +14,7 @@ import {
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const SECTION = read('../../src/client/ServerSection.tsx')
+const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const HEADER = read('../../src/client/ServerSectionHeader.tsx')
 const CSS = read('../../src/client/sidebar-chamber.module.css')
 
@@ -72,14 +73,14 @@ test('workspaceTreeParents/Depths stay cycle-safe on a degenerate registration',
 })
 
 test('the section renders tree mode from the pure projection (source lock)', () => {
-  assert.ok(SECTION.includes('const treeDepths = useMemo(') && SECTION.includes("groupByMode !== 'workspace-tree'"),
+  assert.ok(REVEAL.includes('const treeDepths = useMemo(') && REVEAL.includes("groupByMode !== 'workspace-tree'"),
     'tree mode is a per-source groupBy state, computed in one memoized projection')
-  assert.ok(SECTION.includes('workspaceTreeDepths(workspaceTreeParents('),
+  assert.ok(REVEAL.includes('workspaceTreeParents(') && REVEAL.includes('workspaceTreeDepths(treeParents)'),
     'the render consumes the pure parents/depths projection')
   // PR2: a DERIVED checkout row carries its own family anchor (the flags store
   // publishes real workspaces only), so the anchor lookup reads the row first and
   // the flag store second — the same family-priority rule, one extra source.
-  assert.ok(SECTION.includes('checkoutFamilyMainOf(row) ?? workspaceFlagOf(server.id, row)?.mainWorkspaceId'),
+  assert.ok(REVEAL.includes('checkoutFamilyMainOf(row) ?? workspaceFlagOf(server.id, row)?.mainWorkspaceId'),
     'family priority is fed from the row (derived checkout) then the git plugin flags (absent = pure prefix)')
   assert.ok(SECTION.includes('treeDepth > 0 && cc.workspaceTreeNested'))
   assert.ok(SECTION.includes("'--chamber-tree-depth': String(treeDepth)"))

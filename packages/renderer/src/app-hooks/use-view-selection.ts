@@ -11,6 +11,9 @@ import { useCallback, useRef } from 'react'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { rawInstanceIdFromSourceId } from '../transport-source.ts'
 import { PERF_MARKS, perfMark } from '../perf-marks.ts'
+import { cancelSessionNavigation } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
+import { getSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
+import { shouldSkipSidebarScrollRestore } from '../sidebar-scroll-sync.ts'
 import type { recordPrewarm } from '../prewarm-ledger.ts'
 import type { harvestSatisfied } from '../baseline-harvest.ts'
 import type { captureSidebarScrollAnchor } from '../sidebar-scroll-sync.ts'
@@ -98,6 +101,7 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
    * 仍由 view-transition.ts 直通模式接管（揭示即时落地，持有窗不变——持有是内容决策，不是动效）。
    * 注册表守卫：来源已被删除时不挂载/不切换（点击时与提交时各查一次）。local 常驻。 */
   const selectView = useCallback((viewId: string, onApply?: (applied: boolean) => void, paintReady = false, revealSession?: string): boolean => {
+    cancelSessionNavigation()
     // 用户又选中这个视图 = 撤回"放弃"意图（否则它下一次离开会被遮罩切换的放弃臂立即释放）；切换来源的动作写在**另一个** id 上，不会被误删。
     abandonedViewsRef.current.delete(viewId)
     // 用户点击 = 意图使用该来源：ready 但会话/远端已死的来源立即探测一次（heartbeat 即时加速）。
@@ -127,7 +131,11 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     // restoreSidebarScroll parks the raw scroll once the incoming container mounts, then refines the
     // anchored row once it is visible; a missing row keeps the parked position and real pointer /
     // wheel / keyboard input cancels the refinement.
-    const scrollAnchor = viewId === view.painted ? null : captureSidebarScrollAnchor(view.painted)
+    // A search-result reveal owns the incoming scroll position; restoring the outgoing
+    // anchor after its scrollIntoView would overwrite the target row.
+    const scrollAnchor = shouldSkipSidebarScrollRestore(viewId, view.painted, getSearchReveal(viewId) !== undefined)
+      ? null
+      : captureSidebarScrollAnchor(view.painted)
     pendingViewRef.current = viewId
     // perf 仪器：switchFrameMs = view-request → view-reveal 两条 mark 之差（纯观测，无业务语义）。
     perfMark(PERF_MARKS.appViewRequest, viewId)

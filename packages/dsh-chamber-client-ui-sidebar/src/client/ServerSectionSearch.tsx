@@ -3,7 +3,7 @@
  * row and the search-results tree (projection-label / running-bit / archived
  * lookups); the section owns the shared controller mirror.
  */
-import { Fragment } from 'react'
+import { Fragment, useEffect } from 'react'
 import type { RefObject } from 'react'
 import clsx from 'clsx'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -11,9 +11,13 @@ import { IconCloseFillRegular } from '@deepseek-ai/dsh-client-ui-primitives/clie
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import type { SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
-import { clearSearch, setSearchQuery, type SourceSearchState } from '@dsh-chamber/dsh-chamber-client-core/search-state'
+import {
+  acknowledgeSearchFocus, clearSearch, setSearchQuery, type SourceSearchState,
+} from '@dsh-chamber/dsh-chamber-client-core/search-state'
+import { requestSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { SEARCH_QUERY_MAX_CODE_UNITS } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { findProjectedRow } from './server-section-model.ts'
+import { useSidebarPainted } from './sidebar-painted.ts'
 import { useServerSectionSessionState } from './server-section-session-state.tsx'
 import { useSidebarSection } from './sidebar-context.ts'
 import cc from './sidebar-chamber.module.css'
@@ -27,7 +31,21 @@ export interface ServerSectionSearchCapsuleProps {
 }
 
 export function ServerSectionSearchCapsule({ server, search, searchRoot, searchInput, capsuleHeldFocus }: ServerSectionSearchCapsuleProps) {
-  const { t, suppressClickRef } = useSidebarSection()
+  const { t, suppressClickRef, chamberInstanceId } = useSidebarSection()
+  // Page shortcut focus is one-shot: the shared state carries the highest request the
+  // capsule already consumed, so a remount or a hidden-shell reveal cannot replay an
+  // old focus request. Only the painted shell's live snapshot advances the ack.
+  const focusRequest = search?.focusRequest ?? 0
+  const focusAcknowledged = search?.focusRequestAcknowledged ?? 0
+  const painted = useSidebarPainted()
+  const ownsSource = server.id === chamberInstanceId
+  useEffect(() => {
+    if (!painted || !ownsSource || search === undefined || focusRequest <= focusAcknowledged) return
+    const input = searchInput.current
+    if (input === null) return
+    input.focus()
+    acknowledgeSearchFocus(server.id, focusRequest)
+  }, [painted, ownsSource, search, focusRequest, focusAcknowledged, searchInput, server.id])
   return (
                   <div
                     ref={searchRoot}
@@ -117,11 +135,28 @@ export function ServerSectionSearchResults({ server, merged, currentRemote, curr
                                   aria-selected={item.sessionId === currentId}
                                   // 归档命中不可打开（上游同键）：点击就地提示。
                                   aria-description={archived ? t('toast.archivedNotOpenable') : undefined}
-                                  onClick={() => {
+                                  onClick={(event) => {
                                     if (archived) {
                                       showNotice(server.id)
                                       return
                                     }
+                                    const target = findProjectedRow(server, item.sessionId)
+                                    if (target?.session.archived === true) {
+                                      showNotice(server.id)
+                                      return
+                                    }
+                                    if (target === undefined) {
+                                      // The hit vanished between render and click: keep
+                                      // the query/results (and any inline open error)
+                                      // rather than clearing the only retry surface.
+                                      openSession(server.id, item.sessionId)
+                                      return
+                                    }
+                                    // request -> clear -> open, upstream WorkspaceBrowser
+                                    // order. clearSearch deletes SourceSearchState, so the
+                                    // reveal lives in its own page-level map.
+                                    requestSearchReveal(server.id, item.sessionId, event.detail === 0)
+                                    clearSearch(server.id)
                                     openSession(server.id, item.sessionId)
                                   }}
                                 >

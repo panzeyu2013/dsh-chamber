@@ -18,6 +18,7 @@ const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(n
 const ROOT = read('../../src/client/SidebarRoot.tsx')
 const CTX = read('../../src/client/sidebar-context.ts')
 const SECTION = read('../../src/client/ServerSection.tsx')
+const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
 const DRAG = read('../../src/client/sidebar-root-drag.ts')
@@ -37,7 +38,7 @@ test('flat pseudo-account view state is namespaced apart from a real __flat__ wo
   assert.ok(SECTION.includes('const accountStateKey = flatAccount ? flatAccountKey(server.id) : workspaceKey'))
   assert.ok(SECTION.includes('viewPrefs.folded[accountStateKey] === true'))
   assert.ok(SECTION.includes('sessionRowsExpanded[accountStateKey] === true'))
-  assert.ok(SECTION.includes('[accountStateKey]: !rowsExpanded'))
+  assert.ok(SECTION.includes('[accountStateKey]: !allRowsVisible'))
 })
 
 test('git flags reach the tree memo reactively (subscription + exact dep, painted-gated)', () => {
@@ -47,10 +48,10 @@ test('git flags reach the tree memo reactively (subscription + exact dep, painte
   assert.ok(PAINTED.includes('subscribeWorkspaceGitFlags,'), 'the git-flags channel stays subscribed inside the shared gate')
   // 快照：可见壳读实时版本，隐藏壳读冻结版本 -1；闸的单源是 sidebar-painted.ts 的
   // usePaintedGitFlagsVersion（design 06 §2.5；闸的行为与扩面锁在 row-render-cost.test.ts）。
-  assert.ok(SECTION.includes('const gitFlagsVersion = usePaintedGitFlagsVersion()'),
+  assert.ok(REVEAL.includes('const gitFlagsVersion = usePaintedGitFlagsVersion()'),
     'the section reads the version through the shared painted gate')
   // 树 memo 的依赖仍必须含 git flags 版本，否则 flags 变化不重算家族锚点。
-  assert.ok(SECTION.includes('[server.workspaces, server.id, groupByMode, gitFlagsVersion]'),
+  assert.ok(REVEAL.includes('[server.workspaces, server.id, groupByMode, gitFlagsVersion]'),
     'the tree memo must still depend on the git-flags version')
 })
 
@@ -62,6 +63,13 @@ test('pinned rows never take part in a drag commit, and blank targets normalize 
   assert.ok(DRAG.includes('if (activeDrag.pinned || sourceSession?.pinned === true || targetSession?.pinned === true) return'),
     'the source row is re-read too (a mid-drag pin flip no-ops)')
   assert.ok(DRAG.includes("const half: 'before' | 'after' = targetSession?.blank === true ? 'after' : over.half"))
+})
+
+test('a rejected session drop also clears drag state before checking the final target', () => {
+  const commit = DRAG.slice(DRAG.indexOf('const commitSessionDrag ='), DRAG.indexOf('const commitWorkspaceDrag ='))
+  assert.match(commit, /if \(sessionDropCommitted\.current\) return\s+sessionDropCommitted\.current = true\s+setSessionDrag\(null\)/)
+  assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (activeDrag.pinned'))
+  assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (rowOfSession(over.id)'))
 })
 
 test('a lost dragend cannot leave the click-suppress flag stuck', () => {

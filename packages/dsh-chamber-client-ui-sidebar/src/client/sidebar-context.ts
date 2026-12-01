@@ -188,6 +188,12 @@ export interface SidebarSectionContextValue {
    *  row-level affordance selects its own command row for the tooltip keycap and
    *  `aria-keyshortcuts`, exactly as upstream threads `useShortcuts` down. */
   useShortcuts: ShortcutsHook
+  /** Whether the official `session.search` command is actually routed to this shell's
+   *  chamber search (bridge ready). False hides the keycap/aria only; the button works. */
+  shortcutSearchWired: boolean
+  /** Whether the official `workspace.add` command is routed to this shell's directory
+   *  dialog (bridge ready + addRequested ack available). */
+  shortcutAddWired: boolean
   /** The chamber Git plugin's per-workspace seat (slot inject). */
   renderWorkspaceGit: (
     key: 'sidebar.workspace.git',
@@ -274,7 +280,7 @@ export interface SidebarSectionContextValue {
   openWorkspaceBrowser: (sourceId: string) => void
 
   openSession: (serverId: string, sessionId: string) => void
-  onNewSession: (server: ChamberServerAggregate, workspaceId: string) => void
+  onNewSession: (sourceId: string, workspaceId: string) => void
   onArchiveSession: (server: ChamberServerAggregate, sessionId: string, displayTitle: string) => void
   /** `currentlyPinned` 是点击那一刻行的置顶事实（true = 该退出 unpin），不是目标方向。 */
   onPinSession: (server: ChamberServerAggregate, sessionId: string, currentlyPinned: boolean) => void

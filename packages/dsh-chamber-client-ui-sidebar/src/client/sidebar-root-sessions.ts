@@ -10,18 +10,45 @@ import { classifyArchiveFailure, type SessionArchiveConfirmRequest } from './ses
 import { markSessionForSource } from './session-status-marks.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
 
-export function useSidebarSessionActions({ runAction, openArchiveConfirm }: {
+/** A pending claim can be adopted by a newer click, including from another source shell. */
+const pendingSessions = new Map<string, { navigation: AbortSignal }>()
+
+export function startSidebarWorkspaceSession(
+  sourceId: string,
+  workspaceId: string,
+  navigation: AbortSignal,
+  runAction: RunAction,
+): Promise<void> | undefined {
+  if (navigation.aborted) return
+  const key = `${sourceId}/workspace/${workspaceId}/new`
+  const existing = pendingSessions.get(key)
+  if (existing !== undefined) {
+    existing.navigation = navigation
+    return
+  }
+  const pending = { navigation }
+  pendingSessions.set(key, pending)
+  return runAction(key, async () => {
+    const server = chamberBridge.getServers().find(candidate => candidate.id === sourceId)
+    const reusable = server?.workspaces
+      .find(workspace => workspace.id === workspaceId)?.reusableBlankSessionId
+    const sessionId = await createSessionForSource(sourceId, workspaceId, {
+      origin: 'user',
+      ...(reusable === undefined ? {} : { reuseSessionId: reusable }),
+    })
+    chamberBridge.requestRefresh(sourceId)
+    if (!pending.navigation.aborted) chamberBridge.requestOpenSession(sourceId, sessionId)
+  }).finally(() => { pendingSessions.delete(key) })
+}
+
+export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation }: {
   runAction: RunAction
+  beginSessionNavigation: () => AbortSignal
   /** Arms the archive-active confirmation (owner: useSidebarDialogs). Returns
    *  false when the single-dialog-layer rule refused the arm. */
   openArchiveConfirm: (request: SessionArchiveConfirmRequest) => boolean
 }) {
-  /** Per-workspace in-flight "+" resolution (upstream `connectWorkspace`'s
-   *  `connecting` map): a second click joins the first. Keyed like the
-   *  row-error key `<source>/workspace/<id>/new`. */
-  const newSessionRef = useRef(new Map<string, Promise<void>>())
-
-  /** 归档的每会话 in-flight 守卫（同 `newSessionRef`）：行菜单选中即关天然防连点，
+  /** 归档的每会话 in-flight 守卫：行菜单选中即关天然防连点，
    *  常驻图标钮没有——快速双击会发两次 workspace/archiveSession（活跃会话时第二次
    *  重复武装同一确认层），键与行错误槽同源 `<source>/session/<id>/archive`。 */
   const archiveActionRef = useRef(new Map<string, Promise<void>>())
@@ -42,34 +69,8 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm }: {
     })
   }
 
-  const onNewSession = (server: ChamberServerAggregate, workspaceId: string): void => {
-    // 与上游 connectWorkspace 的每工作区 in-flight map 同款：两次点击读到
-    // 同一创建前快照，没有守卫就会各发一次 session/create，多出的空行会
-    // 永远成为不可见垃圾。
-    const key = `${server.id}/workspace/${workspaceId}/new`
-    const inFlight = newSessionRef.current.get(key)
-    if (inFlight !== undefined) return
-    const task = runAction(key, async () => {
-      // 与上游一致：先复用该工作区已有的空会话，没有才创建；候选来自投影
-      // （findReusableBlankSession），因此投影变化必须让签名移动。
-      const reusable = server.workspaces
-        .find(workspace => workspace.id === workspaceId)?.reusableBlankSessionId
-      if (reusable !== undefined) {
-        // 无需 refresh：行已在投影里，打开即成为当前（可见）空行。
-        chamberBridge.requestOpenSession(server.id, reusable)
-        return
-      }
-      // 创建事实由唯一出口在 wire 成功后立即发布：App 把该行并入该工作区并
-      // 立即渲染；官方 summaries 看不见它时，回声账本保证下一次挂载推送不丢行。
-      const sessionId = await createSessionForSource(server.id, workspaceId, { origin: 'user' })
-      // App 重拉快照让该来源其它行收敛；新建行本身走上面的回声事实。
-      chamberBridge.requestRefresh(server.id)
-      chamberBridge.requestOpenSession(server.id, sessionId)
-    })
-    newSessionRef.current.set(key, task)
-    void task.finally(() => {
-      if (newSessionRef.current.get(key) === task) newSessionRef.current.delete(key)
-    })
+  const onNewSession = (sourceId: string, workspaceId: string, navigation = beginSessionNavigation()): void => {
+    void startSidebarWorkspaceSession(sourceId, workspaceId, navigation, runAction)
   }
 
   // 归档两段式，对齐上游 workspace UI：首调只发 workspace/archiveSession

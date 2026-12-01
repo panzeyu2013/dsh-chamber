@@ -27,8 +27,6 @@ import { assertSingletonModule } from './singleton.ts'
 assertSingletonModule('session-mutations')
 
 interface SessionCreationOptions {
-  /** 调用方预分配的会话 id（多步 saga 重试复用；缺省 = 宿主自铸）。 */
-  sessionId?: string
   /** 该次创建**意图**写入的显示标题（fork 的递增标题）：回声行生来就是最终标签，
    *  不必先渲染会话 id 再等 rename 翻转。缺省 = 官方 id 阶梯；权威行始终压过它。 */
   title?: string
@@ -47,13 +45,23 @@ interface SessionCreationOptions {
   workingDirectory?: string
 }
 
+type CreateSessionOptions = SessionCreationOptions & (
+  | { sessionId?: string; reuseSessionId?: never }
+  | { sessionId?: never; reuseSessionId: string }
+)
+
 /** 对 `sourceId` 执行 session.create，并发布创建回声事实（blank = 官方临时行）。 */
 export async function createSessionForSource(
   sourceId: string,
   workspaceId: string,
-  options: SessionCreationOptions = {},
+  options: CreateSessionOptions = {},
 ): Promise<string> {
-  const sessionId = await createSession(getInstanceClient(sourceId), workspaceId, options.sessionId)
+  const { reuseSessionId } = options
+  const identity = reuseSessionId === undefined ? options.sessionId : { reuseSessionId }
+  const sessionId = await createSession(getInstanceClient(sourceId), workspaceId, identity)
+  // The workspace host already owns the matching id. Refresh still handles a
+  // candidate that disappeared before the host could claim it under that id.
+  if (sessionId === reuseSessionId) return sessionId
   chamberBridge.reportSessionCreated({
     sourceId,
     sessionId,

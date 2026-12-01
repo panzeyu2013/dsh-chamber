@@ -405,5 +405,9 @@ test('wiring: the single funnel publishes every workspace fact right after its w
   assert.ok(root.indexOf('chamberBridge.requestRefresh(target.sourceId)', renameAt) > renameAt,
     'the shared rename path keeps its refresh for both kinds')
   assert.notEqual(root.indexOf('createWorkspaceForSource(sourceId, path)'), -1, 'the add-workspace dialog must go through the funnel')
+  assert.match(root, /const navigation = beginSessionNavigation\(\).*createWorkspaceForSource\(sourceId, path\) \.then\(\(\{ workspaceId \}\) => \{[^}]*if \(!navigation\.aborted\) onNewSession\(sourceId, workspaceId, navigation\)/,
+    'directory confirmation captures navigation before the first RPC and carries it to the host-selected workspace')
+  assert.match(root, /<SidebarRootDialogs[^>]*onNewSession=\{onNewSession\}/,
+    'the directory picker and workspace row share the same session action')
   assert.doesNotMatch(root, /chamberBridge\.reportWorkspace(Created|Removed|Renamed)/, 'no call site publishes the facts itself')
 })

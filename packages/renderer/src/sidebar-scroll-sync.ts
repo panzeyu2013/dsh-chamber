@@ -38,6 +38,12 @@ const RETRY_MS = 80
  */
 const FRAME_TIGHT_BUDGET_MS = 200
 
+/** A view switch skips the outgoing anchor when the incoming shell owns a pending
+ *  search reveal; the reveal's own scrollIntoView is authoritative. */
+export function shouldSkipSidebarScrollRestore(instanceId: string, paintedId: string, hasReveal: boolean): boolean {
+  return instanceId === paintedId || hasReveal
+}
+
 function findInstanceView(instanceId: string): HTMLElement | null {
   // Iterate instead of building a selector from the id — registry ids are not
   // guaranteed selector-safe, and the view count is small.
