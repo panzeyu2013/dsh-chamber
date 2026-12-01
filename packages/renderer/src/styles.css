@@ -190,6 +190,7 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
 .instance-session-open-recovery {
   position: absolute;
   z-index: 2;
+  pointer-events: none;
   right: 24px;
   bottom: 24px;
   max-width: min(560px, calc(100% - 48px));

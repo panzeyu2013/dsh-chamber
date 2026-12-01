@@ -40,16 +40,18 @@ test('an absent session face has a deadline while a genuinely blank face does no
   assert.equal(disappeared?.since, 90_002, 'a face disappearing after a real open starts a new incident')
 })
 
-test('the loading failure is the page timer alone and another session never inherits it', () => {
+test('opening a conversation stays quiet until it stalls, and the timer belongs to that session', () => {
   // The terminal-opening evidence does not short-circuit the timer (the api-gateway
   // opening phase machine owns it), so the 20s/90s windows are the whole decision.
   const loading = advanceSessionOpenHealth(null, 's1', { openState: 'loading' }, 0)
-  assert.equal(presentedSessionOpenRecoveryPhase(loading, 's1', false), 'quiet', 'the timer stays quiet this early')
+  assert.equal(presentedSessionOpenRecoveryPhase(loading, 's1', false), 'quiet')
   assert.equal(presentedSessionOpenRecoveryPhase(loading, 's2', false), 'quiet',
     'another session never inherits the presented one\'s loading clock')
   assert.equal(presentedSessionOpenRecoveryPhase(loading, 's1', true), 'quiet',
     'a known blank row with a loading face still waits for the timer')
-  const waiting = advanceSessionOpenHealth(loading, 's1', { openState: 'loading' }, 20_000)
+  const withinBudget = advanceSessionOpenHealth(loading, 's1', { openState: 'loading' }, 19_999)
+  assert.equal(presentedSessionOpenRecoveryPhase(withinBudget, 's1', false), 'quiet')
+  const waiting = advanceSessionOpenHealth(withinBudget, 's1', { openState: 'loading' }, 20_000)
   assert.equal(presentedSessionOpenRecoveryPhase(waiting, 's1', false), 'waiting')
   const failed = advanceSessionOpenHealth(waiting, 's1', { openState: 'loading' }, 90_000)
   assert.equal(presentedSessionOpenRecoveryPhase(failed, 's1', false), 'failed')

@@ -1233,10 +1233,7 @@ export default function App() {
     prewarmEligible, prewarmQueueRef, intentPriorityRef,
   })
 
-  /** 打开某来源的会话：切到该来源 shell（未挂载先挂载）并分发到运行时。进入时 arm 一条打开意图、
-   *  settle 时按本次打开的所有权释放。它是"这次打开还没落地"的唯一事实源，同时驱动①投影门
-   *  （该窗口内不投影 current）②揭示门（遮罩留到本次 open 落定）③boot 期早开（目标 ctx 内的
-   *  侧栏插件读活槽位）。同一会话连点也各有所有权，旧请求的 finally 不会清除新意图。 */
+  // 一次打开的身份沿选择、会话加载和界面提示传递，迟到结算只能释放自己的意图。
   const openAttemptRef = useRef(0)
   const openSession = useCallback(async (instanceId: string, sessionId: string, fromSidebar = false) => {
     // 与 selectView 同款注册表守卫：来源已删除时拒绝入队——否则 open 会挂进 pendingOpens 永不分发，留死键。
@@ -1271,10 +1268,6 @@ export default function App() {
       await openInstanceSession(instanceId, sessionId)
       if (intentOwner === undefined) stepCompletionArmFor(instanceId)
     } catch (err) {
-      // Dictionary copy around a raw cause: `{detail}` is the underlying error text, still whatever
-      // the crossing boundary produced (shell.ts's open-failure diagnostics and the dsh runtime's own
-      // errors have no locale seat, so an English document can still see a Chinese detail clause here).
-      // The frame's half is dictionary copy; translating another module's error text would drift.
       throw new Error(frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(err) }))
     } finally {
       if (intentOwner !== undefined) releaseOpenIntent(instanceId, intentOwner)
@@ -1491,6 +1484,7 @@ export default function App() {
           const currentSummary = aggregates[viewId]?.sessions.find(session => session.sessionId === currentSessionId)
           const blankCurrent = currentSessionId === undefined
             || (currentSummary?.blank ?? true)
+          const awaitingSession = view.revealSession !== undefined || openIntents[activeView] !== undefined
           return (
             <InstanceView
               key={viewId}
@@ -1499,6 +1493,7 @@ export default function App() {
               sourceFingerprint={sourceFingerprint}
               transport={transport}
               active={paintedView === viewId}
+              holdOutgoingConversation={paintedView === viewId && activeView !== viewId && awaitingSession}
               keepHiddenLayout={view.revealSession === undefined ? recentLayoutSource === viewId : memoryAllowsLayout && activeView === viewId}
               label={serverLabels[viewId] ?? (viewId === LOCAL_INSTANCE_ID ? t('source.local') : viewId)}
               locale={locale}

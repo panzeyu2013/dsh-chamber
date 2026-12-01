@@ -98,6 +98,8 @@ interface InstanceViewProps {
    */
   active: boolean
   keepHiddenLayout?: boolean
+  /** The displayed conversation belongs to the outgoing source. */
+  holdOutgoingConversation?: boolean
   /** 服务器显示名（骨架屏文案）。 */
   label: string
   /** 框架文案语言：App 按文档语言解析后传入；本组件只渲染，不读文档语言。 */
@@ -156,6 +158,7 @@ export default function InstanceView({
   retryToken, waitForServing, waitForSessionOpen, holdVeil, openIntentId, onRebootInstance,
   sourcePhase, bootDeferReason, failureOverlayVisible, switchTargets, onSwitchSource, onConnectSource, onRequestRetry,
   currentSessionId, currentSessionKnownBlank,
+  holdOutgoingConversation,
 }: InstanceViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   /** App 算好的推迟事实（undefined = 不推迟）：本组件只消费它，不再从 sourcePhase 反推。 */
@@ -194,7 +197,10 @@ export default function InstanceView({
   /** The mask's only visible fact: the phase the 1 Hz sample derives. The fresh
    *  health object itself stays in the ref, so a sample inside a threshold window
    *  cannot re-render the view. */
-  const [sessionOpenPhase, setSessionOpenPhase] = useState<SessionOpenRecoveryPhase>('quiet')
+  const [sessionOpenPhase, setSessionOpenPhase] = useState<{
+    sessionId: string
+    phase: Exclude<SessionOpenRecoveryPhase, 'quiet'>
+  } | null>(null)
   // Sessions the ladder reports as host-stall exhausted. The map is a Set: the page
   // has NO content-stall producer (the gateway facts cursor is not assistant
   // content), so exhaustion over an open face is always a host-responsiveness fact
@@ -243,7 +249,7 @@ export default function InstanceView({
       // The exhaustion map is per sampled seat: a stale entry would render a false
       // banner for one commit when returning to that session.
       setHostStallSessions(previous => (previous.size === 0 ? previous : new Set()))
-      setSessionOpenPhase('quiet')
+      setSessionOpenPhase(null)
       return
     }
     // Hidden-gap re-anchor: the streak/rebound clocks the delivery ladder reads.
@@ -282,7 +288,11 @@ export default function InstanceView({
       const nextPhase = presentedSessionOpenRecoveryPhase(
         health, currentSessionId, currentSessionKnownBlank === true,
       )
-      setSessionOpenPhase(previous => (previous === nextPhase ? previous : nextPhase))
+      setSessionOpenPhase(previous => {
+        if (nextPhase === 'quiet') return null
+        if (previous?.sessionId === currentSessionId && previous.phase === nextPhase) return previous
+        return { sessionId: currentSessionId, phase: nextPhase }
+      })
       if (health === null) return
       // The episode ordinal mints the chamber-namespace run id until a host run
       // key exists; the owner keys every stall decision on that identity.
@@ -411,7 +421,7 @@ export default function InstanceView({
       document.removeEventListener('visibilitychange', onVisibilityChange)
       clearInterval(timer)
     }
-  }, [active, shell.booted, shell.error, currentSessionId, instanceId])
+  }, [active, shell.booted, shell.error, currentSessionId, currentSessionKnownBlank, instanceId])
 
   useEffect(() => {
     // 来源未连接时绝不启动 shell（一次注定吃满 503 预算的 boot 不该发生）。
@@ -579,9 +589,10 @@ export default function InstanceView({
   // out of levers over an open, healthy face (schedule/input stalls are host
   // responsiveness, not content): the generic failed copy is the correct one, and
   // with no content producer there is no content-copy case at all.
+  const sampledOpenPhase = sessionOpenPhase?.sessionId === currentSessionId ? sessionOpenPhase?.phase : undefined
   const openRecovery: SessionOpenRecoveryPhase = currentSessionId !== undefined && hostStallSessions.has(currentSessionId)
     ? 'failed'
-    : sessionOpenPhase
+    : sampledOpenPhase ?? 'quiet'
   const sourceFailed = isTerminalUnreadyPhase(sourcePhase)
   // 推迟的两种来路（source-readiness.ts 纯判定）：手动断开 → 「连接」；ready+链路 down → 「重试」。
   const deferredReason = deferredBootReason(bootDeferred, bootDeferReason)
@@ -618,15 +629,34 @@ export default function InstanceView({
     }
   }, [active, instanceId])
 
+  useLayoutEffect(() => {
+    const root = containerRef.current
+    if (!holdOutgoingConversation || root === null) return
+    let held: HTMLElement | null = null
+    const lockConversation = (): void => {
+      if (held !== null && root.contains(held)) return
+      if (held !== null) held.inert = false
+      held = root.querySelector<HTMLElement>('[data-conversation-content]:not([inert])')
+      if (held !== null) held.inert = true
+    }
+    lockConversation()
+    const observer = new MutationObserver(lockConversation)
+    observer.observe(root, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      if (held !== null) held.inert = false
+    }
+  }, [holdOutgoingConversation, retryToken])
+
   return (
     <div className={shellHeld ? `${viewClass} instance-veil-held` : viewClass} data-instance={instanceId}
       data-keep-hidden-layout={!active && shell.booted && keepHiddenLayout === true ? '' : undefined}>
       {/* 每次重试换一个容器元素：挂死尝试的 AppWebEntry 仍持有旧容器，复用会让新 boot
           页追加进已有 root（"一容器一 root"不变量）；旧容器随 key 变更被摘除。 */}
       <div key={retryToken ?? 0} ref={containerRef} className="instance-shell" />
-      {active && settled && !veilVisible && failureOverlayVisible !== true && openRecovery !== 'quiet' && (
+      {active && settled && !holdOutgoingConversation && !veilVisible && failureOverlayVisible !== true && openRecovery !== 'quiet' && (
         <div className="instance-session-open-recovery" data-chamber-session-open-recovery={openRecovery}
-          role={openRecovery === 'waiting' ? 'status' : 'alert'}>
+          role={openRecovery === 'failed' ? 'alert' : 'status'}>
           <span>{frameText(locale, openRecovery === 'failed' ? 'sessionOpen.failed' : 'sessionOpen.waiting')}</span>
         </div>
       )}

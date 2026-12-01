@@ -315,6 +315,18 @@ test('stream-health evidence: the page notice is timer-driven and the parked-loa
   assert.doesNotMatch(view, /openSymptomEvidence/)
   assert.doesNotMatch(view, /useState<SessionOpenHealth|setSessionOpenHealth/,
     'the per-second health object must stay in the ref, never in state')
-  assert.match(view, /setSessionOpenPhase\(previous => \(previous === nextPhase \? previous : nextPhase\)\)/)
+  assert.match(view, /setSessionOpenPhase\(previous => \{\s*if \(nextPhase === 'quiet'\) return null\s*if \(previous\?\.sessionId === currentSessionId && previous\.phase === nextPhase\) return previous\s*return \{ sessionId: currentSessionId, phase: nextPhase \}\s*\}\)/)
+  assert.match(view, /sampledOpenPhase = sessionOpenPhase\?\.sessionId === currentSessionId \? sessionOpenPhase\?\.phase : undefined/)
   assert.match(view, /escalationBlocked: observed\?\.resyncInFlight === true \|\| observed\?\.openInFlight === true/)
+})
+
+test('only the outgoing conversation is inert and a switch has no corner notice', () => {
+  const app = stripComments(source('../../../renderer/src/App.tsx'))
+  const view = stripComments(source('../../../renderer/src/components/InstanceView.tsx'))
+  assert.match(app, /awaitingSession = view\.revealSession !== undefined \|\| openIntents\[activeView\] !== undefined/)
+  assert.match(app, /holdOutgoingConversation=\{paintedView === viewId && activeView !== viewId && awaitingSession\}/)
+  assert.match(view, /\{active && settled && !holdOutgoingConversation && !veilVisible && failureOverlayVisible !== true && openRecovery !== 'quiet' && \(\s*<div className="instance-session-open-recovery"/)
+  assert.doesNotMatch(app + view, /openingSessionSource|sessionOpen\.opening/)
+  assert.match(view, /if \(!holdOutgoingConversation \|\| root === null\) return[\s\S]*?querySelector<HTMLElement>\('\[data-conversation-content\]:not\(\[inert\]\)'\)[\s\S]*?held\.inert = true/)
+  assert.match(view, /new MutationObserver\(lockConversation\)\s*observer\.observe\(root, \{ childList: true, subtree: true \}\)\s*return \(\) => \{\s*observer\.disconnect\(\)\s*if \(held !== null\) held\.inert = false/)
 })

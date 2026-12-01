@@ -18,7 +18,7 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 const SOURCE = stripComments(
   readFileSync(new URL('../../src/components/InstanceView.tsx', import.meta.url), 'utf8'),
 )
-const EFFECT_END = '}, [active, shell.booted, shell.error, currentSessionId, instanceId])'
+const EFFECT_END = '}, [active, shell.booted, shell.error, currentSessionId, currentSessionKnownBlank, instanceId])'
 
 /** 抽出自带该依赖数组的 effect 回调体（effect 自己的闭括号不在内）。 */
 function extractSamplerEffectBody(): string {
