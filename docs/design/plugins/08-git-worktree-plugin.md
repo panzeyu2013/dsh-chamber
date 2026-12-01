@@ -13,7 +13,7 @@
 6. **P5b opt-in**：forge bundle 默认不启用；用户在实例前端 Plugins → More 开启“Change requests & worktrees”，启用/关闭需重启。chamber 不预置该 bundle，也不以自定义 profile 冒充默认（§7.2）。两条 provider 行（`forge-github`/`forge-gitlab`）另由 overlay 的 id-targeted disable 关闭——有记录的差异，理由与退役触发见 `bundle-row-disables.ts` 与 §7 的 P5b 段。
 7. **node 已保证，不做回退形态**：Swift 用 sidecar 自带 node（Electron 归档参考由 control-plane 的 PATH shim / string-only 解析提供 `node`，绝不写 `process.execPath`）；远程用 bundle 默认的 `node` + 部署方 PATH。缺失 = fail-fast + 诊断，不设计 E1/E2 回退。
 8. **Swift 原生壳与 sidecar 是唯一出货形态**：P5b 在 Swift 壳内验收（§7.3；Electron 冻结归档，不再作为验收形态——见 `../progress/electron-frozen.md`）。
-9. **worktree 是目录，不是权限边界（上游语义）**：`workingDirectory.set` 只切换目录，不改变现有进程或权限；`sandboxPolicy.resolve({ session })` 的 `workspaceRoot` 取会话的 **effective working directory**（host working-directory 服务的值，缺省回落不可变的 `session.header.cwd`），随每次 host move 移动。链接 checkout 的 Git 目录（admin `<repo>/.git/worktrees/<name>` 与共享的 `<repo>/.git/{objects,refs}`）由 `@deepseek-ai/dsh-sandbox-policy-git` 授权（默认本地 profile 由 startup row 挂载；forge/tool-worktree bundle 启用时由 worktree 服务自己挂载，二者互斥；远程/gateway/CLI/Electron 不挂）：服务初始化时无条件加载该插件，它用 `ctx.sandboxPolicy.registerWritableRoot(session, dir)` 把会话所在 checkout 的 Git 目录注册为可写根（win32 直接返回、不授予），因此 macOS/Linux 上、且默认本地 profile（P0 行）或上游 worktree 服务在位时（forge/tool-worktree bundle），`workspace-write` 会话可在 linked worktree 里 `git add/commit`；远程/gateway/CLI/Electron 与 safe mode 不获得该 Grant，其 Git 目录写面仍归部署/宿主策略（`additionalWritableRoots`、部署方 `registerWritableRoot`、逐命令审批）。P0 行的 owner 裁决与被否方案见 [ADR-0005](../decisions/0005-linked-worktree-git-grant.md)。chamber 不把 worktree 注册成 workspace；会话仍属于源 workspace（官方 UI / mobile / gateway 亦按源 workspace 分组）。fork、subagent、AGENTS.md 与 skills 的目录解析都走 effective `workingDirectory`（fork 另经事件回放继承），与上游一致。**旧日志**：`working-directory/change` 是退役事件、读取侧忽略；升级前的会话在源项目恢复，需显式 enter 才回到 checkout，不静默搬 cwd。
+9. **worktree 是目录，不是权限边界（上游语义）**：`workingDirectory.set` 只切换目录，不改变现有进程或权限；`sandboxPolicy.resolve({ session })` 的 `workspaceRoot` 取会话的 **effective working directory**（host working-directory 服务的值，缺省回落不可变的 `session.header.cwd`），随每次 host move 移动。链接 checkout 的 Git 目录（admin `<repo>/.git/worktrees/<name>` 与共享的 `<repo>/.git/{objects,refs}`）由 `@deepseek-ai/dsh-sandbox-policy-git` 授权（默认本地 profile 由 startup row 挂载；forge/tool-worktree bundle 启用且其 patch 可证明工作树服务在位时由服务自己挂载，proof 不可读时保留本地行并按 symbol 去重；远程/gateway/CLI/Electron 不挂）：服务初始化时无条件加载该插件，它用 `ctx.sandboxPolicy.registerWritableRoot(session, dir)` 把会话所在 checkout 的 Git 目录注册为可写根（win32 直接返回、不授予），因此 macOS/Linux 上、且默认本地 profile（P0 行）或上游 worktree 服务在位时（forge/tool-worktree bundle），`workspace-write` 会话可在 linked worktree 里 `git add/commit`；远程/gateway/CLI/Electron 与 safe mode 不获得该 Grant，其 Git 目录写面仍归部署/宿主策略（`additionalWritableRoots`、部署方 `registerWritableRoot`、逐命令审批）。P0 行的 owner 裁决与被否方案见 [ADR-0005](../decisions/0005-linked-worktree-git-grant.md)。chamber 不把 worktree 注册成 workspace；会话仍属于源 workspace（官方 UI / mobile / gateway 亦按源 workspace 分组）。fork、subagent、AGENTS.md 与 skills 的目录解析都走 effective `workingDirectory`（fork 另经事件回放继承），与上游一致。**旧日志**：`working-directory/change` 是退役事件、读取侧忽略；升级前的会话在源项目恢复，需显式 enter 才回到 checkout，不静默搬 cwd。
 
 ### 1.10 与上游 worktree 引擎的 owner 矩阵
 
@@ -27,7 +27,7 @@
 | remove | seed path-based（显式 dirty/submodule/branch 授权；nested live 守卫） | 侧栏删除 | 不调 workspace.delete/archive；上游 remove 不适用 |
 | exit / restore | 仅上游 | agent tool / forge missing panel | chamber 不开 RPC、不写 restore 记录；enter-only 树无 restore |
 | archive cleanup | 上游 reclamation | `workspace/session-archived` | 只清 owned created 且每次归档首个；entered/seed 树/手工树永不回收 |
-| linked-checkout Git grant | P0 本地 startup row，或 bundle 在位时的上游 `sandbox-policy-git` | 本地 Swift sidecar / 上游 worktree service；二者互斥 | 远程/gateway/CLI/Electron/safe mode 无 P0；旧运行时回退无 Grant | |
+| linked-checkout Git grant | P0 本地 startup row，或 bundle 在位时的上游 `sandbox-policy-git` | 本地 Swift sidecar / 上游 worktree service；能证明服务在位时互斥，proof 不可读时保留本地行（重复挂载按 symbol 去重） | 远程/gateway/CLI/Electron/safe mode 无 P0；旧运行时回退无 Grant |
 
 细则在 §2 / §4.2 / §4.3 / §7.2；本表只做 owner 结论，不复制契约正文。
 
@@ -262,6 +262,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **旧 subagent 行没有 `origin`**：只能按“非 subagent-origin”处理 ⇒ 该边终止、会话照旧阻塞（fail-closed）。
 - **来源面漂移分两类**：agent 行的列漂移逐行诊断（`agent-origin-unknown`/ `agent-status-unknown`/`agent-cwd-unknown`），真正损坏的来源面（归档集非数组/元素非法、 workspace 行畸形）让整次读取以可重试 `state-source-*` 失败；此时没有 mutation 被尝试。
 - **外部 Git TOCTOU**：锁检查、目录重现、递归删除失败后的目录残留只能靠紧邻终态验证缩小，不能消除。
+- **默认本地 Git Grant 的安全残余**：Grant 覆盖 linked checkout 共享的整个 Git common dir（含 hooks/config）；持有写权的 agent shell 可用普通 git 命令做 worktree admin 操作，绕过侧栏 remove 的 running/dirty/nested 守卫（侧栏守卫不是权限边界）。这是上游插件语义，P0 只负责默认挂载；发布说明必须如实陈述。
 - **嵌套 worktree 的残余**：chamber remove 与上游 `worktree` 服务的 create/archive cleanup 没有共享锁（final topology 读后仍有 TOCTOU 窗口）；上游 archive cleanup 可以删除含嵌套树的父树，chamber 无法拦截（owner 是上游，用户文案不得承诺相反）。客户端 `nested` 预检依赖 fresh snapshot；池外/旧 host 不可见的嵌套树由 host topology 守卫兜底，旧 host 无该守卫时只在客户端可见范围内阻止。
 - **unary 抛错期间孤儿入口缺席**：一轮 unary 直接抛错时客户端拿不到新快照，新出现的 `path-unavailable` 无从合并出 `orphaned`，直到下一轮成功快照或重启来源。空快照分支由 `effectiveSnapshot` 合并 errors 收口。
 - **池外 worktree 不可见**：只报池内是发布前提的反面；用户若在池外手工建树，它不会出现在侧栏（可从主 checkout 的 git 命令或 forge 自身视图查看）。这是“旧池不提示”的必要代价。
@@ -298,9 +299,9 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **view-prefs 清理**：回滚/升级脚本清 `__checkout__` 前缀键与 `checkoutOrder`；正常升级无需迁移（旧键若存在，渲染侧跳过未知 path，体积可忽略）。
 - **回滚**：P5b 关闭 bundle + 重启；删除不删用户数据；Swift 保留，无 sidecar 回退项。
 
-### 7.5 验收矩阵（V1–V22）
+### 7.5 验收入口
 
-worktree 的验收判据见 §7.3，执行入口见 [gui-acceptance §4.4](../../checklists/acceptance/gui-acceptance-checklist.md)；未跑项按验收清单开账，不以「代码已合」代替。
+判据 = §1–§6 契约 + §7.3 的 P5b 四条；执行入口见 [gui-acceptance §4.4](../../checklists/acceptance/gui-acceptance-checklist.md)；未跑项按验收清单开账，不以「代码已合」代替。
 
 ## 8. Rejected alternatives（统一模型与 P5b）
 - **worktree 作为 workspace（旧模型：`workspace.create` + `session.create` + 补偿 saga + 删除时 `workspace.delete`）**：否决。会话/工作区是两个持久化域，创建要补偿、删除要归档前置与 registered 删除；未挂载来源还要回声/位置意图才能看见空工作区；而 workspace-write 的写入边界与池位置无关——链接 checkout 的 Git 目录在任何会话根之外（授权由部署/host 插件给，见 §1.9），旧模型并不能靠把 checkout 放进源根获得可提交性。统一模型把 checkout 降为 Git 事实、会话留在源根，用一条 thin `enter` 完成放置，删掉了 workspace/session 生命周期、rollback、echo 与 registered remove。代价 = 旧池必须清空（§7.4）且池外树不可见；接受。

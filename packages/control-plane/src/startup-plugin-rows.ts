@@ -84,8 +84,8 @@ export interface StartupPluginRow {
 }
 
 /**
- * The fixed allowlist of startup upstream rows (the only two upstream packages a local
- * spawn may mount). The renderer accepts no other id/name.
+ * The fixed allowlist of startup upstream rows (the upstream packages a local spawn
+ * may mount). The renderer accepts no other id/name.
  */
 export const STARTUP_PLUGIN_ROWS = {
   workspaceDependencies: {

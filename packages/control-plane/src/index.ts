@@ -216,11 +216,11 @@ export interface ControlPlaneOptions {
   hostOpenInPackageSourceDir?: string
   /**
    * Local startup upstream plugin rows (Swift): the resource capability roots the
-   * sidecar entry resolves — the primary-runtime payload and the office-skills assets
-   * it ships as siblings of `sidecar.js`. Absent = no upstream startup row is mounted
-   * (Electron/CLI/tests). Every spawn re-plans the two rows: each is gated
-   * independently on its resources (missing resources = diagnosed skip, never a spawn
-   * failure), and a row the user profile patch already mounts is skipped.
+   * sidecar entry resolves (primary-runtime + office-skills) plus the config-free grant
+   * row. Absent capability = no resource row; rows are gated independently; a user
+   * profile row is reused; the grant row additionally needs the explicit local flag and
+   * the runtime worktree-family declaration; an unreadable bundle proof keeps the local
+   * row (the plugin dedupes by symbol).
    */
   startupPluginCapabilities?: StartupPluginCapabilities
   /**
