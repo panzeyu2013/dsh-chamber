@@ -153,6 +153,35 @@ test('a throwing store subscribe degrades ready instead of breaking start', () =
   stop()
 })
 
+test('a subscription snapshot failure degrades ready and a later success recovers it', () => {
+  let fail = false
+  let notify: (() => void) | undefined
+  const store: WorkspaceShortcutStore = {
+    getSnapshot: () => {
+      if (fail) throw new Error('transient snapshot')
+      return { searchRequest: 0, addRequested: false }
+    },
+    subscribe: (listener) => { notify = listener; return () => { notify = undefined } },
+  }
+  const warnings: string[] = []
+  const bridge = createShortcutBridge({
+    readFace: () => createFace(store),
+    subscribeSlots: () => () => {},
+    publish: () => {},
+    warn: message => { warnings.push(message) },
+  })
+  const stop = bridge.start()
+  assert.deepEqual(bridge.ready.getSnapshot(), { search: true, add: true })
+  fail = true
+  notify?.()
+  assert.deepEqual(bridge.ready.getSnapshot(), { search: false, add: false })
+  fail = false
+  notify?.()
+  assert.deepEqual(bridge.ready.getSnapshot(), { search: true, add: true })
+  assert.equal(warnings.length, 1)
+  stop()
+})
+
 test('closeAdd failure hides only add and warns; search stays ready', () => {
   const { store, set } = createStore({ searchRequest: 0, addRequested: false })
   const warnings: string[] = []

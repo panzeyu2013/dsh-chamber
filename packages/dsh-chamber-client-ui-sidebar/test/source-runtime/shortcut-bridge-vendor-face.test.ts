@@ -17,4 +17,5 @@ test('vendor workspace registration still exposes the shortcut store and add ack
   assert.match(index, /sidebar\.workspaces/u)
   assert.match(shortcuts, /searchRequest: state\.getSnapshot\(\)\.searchRequest \+ 1/u)
   assert.match(shortcuts, /addRequested: true/u)
+  assert.match(shortcuts, /addRequested: false/u)
 })

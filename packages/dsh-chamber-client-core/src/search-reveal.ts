@@ -19,8 +19,6 @@ export const SEARCH_REVEAL_MAX_AGE_MS = 120_000
 
 export interface SearchReveal {
   readonly sessionId: string
-  /** performance.now() at request time (monotonic; the shell applies a max age). */
-  readonly at: number
   /** True only for keyboard/AT activation; pointer clicks must not steal focus. */
   readonly focus: boolean
   readonly sourceFingerprint: string | undefined
@@ -75,7 +73,6 @@ export function requestSearchReveal(sourceId: string, sessionId: string, focus =
   const source = chamberBridge.getServers().find(server => server.id === sourceId && server.connected)
   const reveal: SearchReveal = {
     sessionId,
-    at: performance.now(),
     focus,
     sourceFingerprint: source?.sourceFingerprint,
   }

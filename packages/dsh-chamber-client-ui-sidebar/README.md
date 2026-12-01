@@ -332,9 +332,10 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
   list while a query is active. A result click requests a page-level reveal,
   clears the query, and opens the session; the painted owning shell unfolds
   the target's source/workspace/checkout/tree ancestors, scrolls the row into
-  view (focus only for keyboard/AT activation), then acknowledges. A target
-  absent from the current projection waits for the authoritative baseline
-  (bounded by 120 s), and an open failure cancels the reveal.
+  view (focus only for keyboard/AT activation), then acknowledges. A click whose
+  target already vanished opens without requesting a reveal; a reveal whose
+  target is temporarily absent from the projection waits for the authoritative
+  baseline (bounded by 120 s), and an open failure cancels it.
 - In-source drag ordering: session rows (real workspaces and the ungrouped
   bucket) and real workspace group headers reorder via HTML5 DnD within
   their own source only (cross-source drops are blocked in code). Real

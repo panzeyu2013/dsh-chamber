@@ -17,6 +17,7 @@ import {
 import { requestSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { SEARCH_QUERY_MAX_CODE_UNITS } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { findProjectedRow } from './server-section-model.ts'
+import { useSidebarPainted } from './sidebar-painted.ts'
 import { useServerSectionSessionState } from './server-section-session-state.tsx'
 import { useSidebarSection } from './sidebar-context.ts'
 import cc from './sidebar-chamber.module.css'
@@ -30,19 +31,21 @@ export interface ServerSectionSearchCapsuleProps {
 }
 
 export function ServerSectionSearchCapsule({ server, search, searchRoot, searchInput, capsuleHeldFocus }: ServerSectionSearchCapsuleProps) {
-  const { t, suppressClickRef } = useSidebarSection()
+  const { t, suppressClickRef, chamberInstanceId } = useSidebarSection()
   // Page shortcut focus is one-shot: the shared state carries the highest request the
   // capsule already consumed, so a remount or a hidden-shell reveal cannot replay an
   // old focus request. Only the painted shell's live snapshot advances the ack.
   const focusRequest = search?.focusRequest ?? 0
   const focusAcknowledged = search?.focusRequestAcknowledged ?? 0
+  const painted = useSidebarPainted()
+  const ownsSource = server.id === chamberInstanceId
   useEffect(() => {
-    if (search === undefined || focusRequest <= focusAcknowledged) return
+    if (!painted || !ownsSource || search === undefined || focusRequest <= focusAcknowledged) return
     const input = searchInput.current
     if (input === null) return
     input.focus()
     acknowledgeSearchFocus(server.id, focusRequest)
-  }, [search, focusRequest, focusAcknowledged, searchInput, server.id])
+  }, [painted, ownsSource, search, focusRequest, focusAcknowledged, searchInput, server.id])
   return (
                   <div
                     ref={searchRoot}

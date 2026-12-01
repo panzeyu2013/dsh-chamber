@@ -86,6 +86,8 @@ test('padding/empty targets clear over and suppress commit, then a valid target 
   assert.match(MODULE, /const onDrop = \(event: DragEvent\): void => \{[\s\S]*?stop\(\)/u)
   assert.match(MODULE, /!current\.isConnected/u)
   assert.match(MODULE, /now - lastDragOverAt > DRAG_STALE_MS/u)
+  assert.match(MODULE, /if \(delta === 0\) frame = requestAnimationFrame\(step\)/u)
+  assert.match(DRAG, /if \(dragActive\) dragOverSuppressedRef\.current = false/u)
   assert.match(DRAG, /dragOverSuppressedRef\.current = true/u)
   assert.match(DRAG, /dragOverSuppressedRef\.current = false/u)
   assert.equal((DRAG.match(/if \(dragOverSuppressedRef\.current\) \{/gu) ?? []).length, 4)

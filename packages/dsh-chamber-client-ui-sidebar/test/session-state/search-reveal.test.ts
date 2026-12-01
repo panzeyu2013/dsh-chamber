@@ -64,3 +64,28 @@ test('page-level expiry removes an unconsumed reveal without a mounted shell', (
   t.mock.timers.tick(SEARCH_REVEAL_MAX_AGE_MS)
   assert.equal(getSearchReveal('reveal-expiry'), undefined)
 })
+
+test('disconnect and source-fingerprint changes invalidate; an absent source does not', () => {
+  const server = (connected: boolean, sourceFingerprint: string) => ({
+    id: 'reveal-gen', sourceFingerprint, kind: 'dsh', transport: 'ssh', label: 'gen', connected,
+    phase: connected ? 'ready' : 'stopped', workspaces: [], updatedAt: 0,
+  })
+  try {
+    chamberBridge.publish([server(true, 'a'.repeat(64))] as never)
+    requestSearchReveal('reveal-gen', 's1')
+    chamberBridge.publish([])
+    assert.equal(getSearchReveal('reveal-gen')?.sessionId, 's1', 'absent roster entry is not removal proof')
+
+    chamberBridge.publish([server(true, 'a'.repeat(64))] as never)
+    requestSearchReveal('reveal-gen', 's1')
+    chamberBridge.publish([server(true, 'b'.repeat(64))] as never)
+    assert.equal(getSearchReveal('reveal-gen'), undefined, 'a new source generation drops the reveal')
+
+    chamberBridge.publish([server(true, 'b'.repeat(64))] as never)
+    requestSearchReveal('reveal-gen', 's1')
+    chamberBridge.publish([server(false, 'b'.repeat(64))] as never)
+    assert.equal(getSearchReveal('reveal-gen'), undefined, 'disconnect drops the reveal')
+  } finally {
+    chamberBridge.publish([])
+  }
+})

@@ -246,8 +246,8 @@ pre-create 位置意图账本（`packages/dsh-chamber-client-core/src/workspace-
   （标题 + snippet）替换该来源的 workspace 列表。点击结果会请求页面级
   reveal、清 query 并打开会话；painted 的 owning 壳展开目标的 source/
   workspace/checkout/tree 祖先，把目标行滚入视野（仅键盘/AT 激活时聚焦），
-  然后 ack。目标暂不在投影中时等权威基线（120s 上界），打开失败则取消
-  reveal。
+  然后 ack。点击时目标已消失则只 open、不请求 reveal；消费侧目标暂不在投影中
+  时等权威基线（120s 上界），打开失败则取消 reveal。
 - **来源内拖拽排序**：会话行（真实 workspace 与未分组桶）与真实 workspace
   分组头经 HTML5 DnD 在各自来源内重排（跨来源 drop 在代码层阻断）。真实
   workspace 经 wire（`insertSessionBefore`/`insertBefore`）提交，渲染期以

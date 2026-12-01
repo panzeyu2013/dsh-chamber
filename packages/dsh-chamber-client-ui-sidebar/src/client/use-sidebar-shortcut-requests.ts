@@ -11,11 +11,9 @@ import { useEffect, useRef } from 'react'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { expandSearch, getSearchStates } from '@dsh-chamber/dsh-chamber-client-core/search-state'
-import {
-  shouldHandleShortcut, subscribeShortcutRequests,
-  type ShortcutRequestStamp,
-} from '@dsh-chamber/dsh-chamber-client-core/shortcut-requests'
+import { subscribeShortcutRequests, type ShortcutRequestStamp } from '@dsh-chamber/dsh-chamber-client-core/shortcut-requests'
 import { getViewPrefs, updateViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
+import { decidePageShortcut } from './sidebar-shortcut-decision.ts'
 
 export interface SidebarShortcutRequestOptions {
   readonly chamberInstanceId: string | undefined
@@ -50,27 +48,28 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
     const id = options.chamberInstanceId
     if (id === undefined || (!options.searchWired && !options.addWired)) return
     return subscribeShortcutRequests((request) => {
-      // Only the shell whose ctx is currently painted may act. `undefined` (boot) fails
-      // closed on purpose: two shells must never open the same request.
-      if (getPaintedSource() !== id) return
-      if (request.kind === 'search' && !options.searchWired) return
-      if (request.kind === 'add' && !options.addWired) return
       const now = performance.now()
       if (last.current.sourceId !== id) {
         last.current = { sourceId: id, kind: '', at: 0 }
       }
-      if (!shouldHandleShortcut(last.current, request.kind, now)) return
       const server = chamberBridge.getServers().find(candidate => candidate.id === id)
-      if (server?.connected !== true) return
-      // The header hides both entries while the aggregate is broken (unless a search
-      // capsule is already open); the keyboard must not open a second surface behind
-      // the error row.
-      if (server.aggregateError !== undefined
-        && (request.kind !== 'search' || getSearchStates().get(id)?.expanded !== true)) return
+      const action = decidePageShortcut({
+        kind: request.kind,
+        paintedSource: getPaintedSource(),
+        instanceId: id,
+        searchWired: options.searchWired,
+        addWired: options.addWired,
+        connected: server?.connected === true,
+        aggregateError: server?.aggregateError !== undefined,
+        searchExpanded: getSearchStates().get(id)?.expanded === true,
+        stamp: last.current,
+        now,
+      })
+      if (action === null) return
       // Only a request that actually reaches an action consumes the coalesce stamp;
       // a boot/aggregate/disconnected no-op must not suppress the next valid edge.
-      last.current = { sourceId: id, kind: request.kind, at: now }
-      if (request.kind === 'search') {
+      last.current = { sourceId: id, kind: action, at: now }
+      if (action === 'search') {
         if (options.collapsed) options.toggleSidebar()
         expandSourceFold(id)
         expandSearch(id, { focus: true })

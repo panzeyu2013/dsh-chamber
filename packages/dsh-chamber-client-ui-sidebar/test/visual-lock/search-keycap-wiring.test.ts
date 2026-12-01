@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
+import { decidePageShortcut } from '../../src/client/sidebar-shortcut-decision.ts'
 
 const read = (rel: string): string =>
   stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
@@ -14,6 +15,7 @@ const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
 const STATE = read('../../../dsh-chamber-client-core/src/search-state.ts')
 const BRIDGE = read('../../src/client/shortcut-bridge.ts')
 const CONSUMER = read('../../src/client/use-sidebar-shortcut-requests.ts')
+const DECISION = read('../../src/client/sidebar-shortcut-decision.ts')
 const CONTRACT = read('../../src/client/contract/slots.ts')
 const INDEX = read('../../src/client/index.ts')
 
@@ -37,6 +39,9 @@ test('SidebarRoot uses a stable fallback snapshot and consumes the page bus', ()
 test('capsule consumes a one-shot shared focus request and acknowledges it', () => {
   assert.match(SEARCH, /focusRequestAcknowledged/u)
   assert.match(SEARCH, /acknowledgeSearchFocus\(server\.id, focusRequest\)/u)
+  assert.match(SEARCH, /const painted = useSidebarPainted\(\)/u)
+  assert.match(SEARCH, /const ownsSource = server\.id === chamberInstanceId/u)
+  assert.match(SEARCH, /if \(!painted \|\| !ownsSource \|\| search === undefined \|\| focusRequest <= focusAcknowledged\) return/u)
   assert.match(SEARCH, /focusRequest <= focusAcknowledged/u)
   assert.match(SEARCH, /input\.focus\(\)/u)
   assert.match(STATE, /focusRequest\?: number/u)
@@ -61,17 +66,37 @@ test('index creates the bridge before inject, starts it in an effect, and publis
 })
 
 test('the consumer fails closed outside the painted shell and gates each wired kind', () => {
-  assert.match(CONSUMER, /getPaintedSource\(\) !== id/u)
-  assert.match(CONSUMER, /request\.kind === 'search' && !options\.searchWired/u)
-  assert.match(CONSUMER, /request\.kind === 'add' && !options\.addWired/u)
-  assert.match(CONSUMER, /shouldHandleShortcut\(last\.current, request\.kind, now\)/u)
-  assert.match(CONSUMER, /server\?\.connected !== true/u)
-  assert.match(CONSUMER, /server\.aggregateError !== undefined/u)
-  assert.match(CONSUMER, /getSearchStates\(\)\.get\(id\)\?\.expanded !== true/u)
+  assert.match(DECISION, /input\.paintedSource !== input\.instanceId/u)
+  assert.match(DECISION, /input\.kind === 'search' && !input\.searchWired/u)
+  assert.match(DECISION, /input\.kind === 'add' && !input\.addWired/u)
+  assert.match(DECISION, /!input\.connected/u)
+  assert.match(DECISION, /input\.aggregateError && !input\.searchExpanded/u)
+  assert.match(DECISION, /shouldHandleShortcut\(input\.stamp, input\.kind, input\.now\)/u)
+  assert.match(CONSUMER, /decidePageShortcut\(\{/u)
   assert.match(CONSUMER, /options\.collapsed\) options\.toggleSidebar\(\)/u)
   assert.match(CONSUMER, /expandSourceFold\(id\)/u)
   assert.match(CONSUMER, /expandSearch\(id, \{ focus: true \}\)/u)
-  const stamp = CONSUMER.indexOf('last.current = { sourceId: id, kind: request.kind')
-  const aggregate = CONSUMER.indexOf('server.aggregateError !== undefined')
-  assert.ok(stamp > aggregate, 'only a request that reaches an action consumes the coalesce stamp')
+  const stamp = CONSUMER.indexOf('last.current = { sourceId: id, kind: action')
+  const action = CONSUMER.indexOf('if (action === null) return')
+  assert.ok(stamp > action, 'only a request that reaches an action consumes the coalesce stamp')
+})
+
+test('decidePageShortcut truth table: painted, wired, live, aggregate and coalesce gates', () => {
+  const base = {
+    kind: 'search' as const, paintedSource: 'a', instanceId: 'a', searchWired: true, addWired: true,
+    connected: true, aggregateError: false, searchExpanded: false,
+    stamp: { kind: '' as const, at: 0 }, now: 1_000,
+  }
+  assert.equal(decidePageShortcut(base), 'search')
+  assert.equal(decidePageShortcut({ ...base, paintedSource: 'b' }), null)
+  assert.equal(decidePageShortcut({ ...base, instanceId: undefined }), null)
+  assert.equal(decidePageShortcut({ ...base, searchWired: false }), null)
+  assert.equal(decidePageShortcut({ ...base, kind: 'add', addWired: false }), null)
+  assert.equal(decidePageShortcut({ ...base, connected: false }), null)
+  assert.equal(decidePageShortcut({ ...base, aggregateError: true }), null)
+  assert.equal(decidePageShortcut({ ...base, aggregateError: true, searchExpanded: true }), 'search')
+  assert.equal(decidePageShortcut({ ...base, aggregateError: true, searchExpanded: true, kind: 'add' }), 'add')
+  assert.equal(decidePageShortcut({ ...base, stamp: { kind: 'search', at: 950 }, now: 1_000 }), null)
+  assert.equal(decidePageShortcut({ ...base, stamp: { kind: 'search', at: 950 }, now: 1_071 }), 'search')
+  assert.equal(decidePageShortcut({ ...base, stamp: { kind: 'add', at: 950 }, now: 1_000 }), 'search')
 })
