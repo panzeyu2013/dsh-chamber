@@ -1,11 +1,12 @@
 # Remote dsh instance (systemd) persistence
 
->
-> Switching to the Gateway? Existing data does not follow the managed instance automatically — after installing the gateway, run the one-time quiescent migration in [deploy-gateway.md §3](./deploy-gateway.md) so sessions/workspaces carry over.
+Use a systemd system unit or user unit to keep the remote dsh instance running. Run dsh as a regular user and store data in that account's home directory. [Documentation map](../INDEX.md) · [中文](./remote-dsh-instance.md)
+
+To switch to the Gateway, install it using the deployment guide, then migrate session and workspace data with the services stopped. [Gateway deployment](./deploy-gateway.md) · [Migration steps](./deploy-gateway.md#3-从直连-dsh-迁移到-gateway无缝延续旧数据)
 
 ## Remote dsh instance (systemd)
 
-The remote server only needs the dsh API-side web profile on loopback — no web frontend: the UI comes from the locally reused frontend through the `/api/i/dsh-<id>/*` same-origin proxy (SSH transport).
+Run the dsh web profile on the remote host's loopback interface. Chamber provides the UI from its local frontend and reaches the remote API over SSH through the `/api/i/dsh-<id>/*` same-origin proxy.
 
 > **BrowserAuth compatibility**: the official dsh web profile's Host enforces a browser-auth gate — every `/api` request and `/api/remote.mux` upgrade must carry a signed cookie minted from a launch token that appears only in the Host process's startup output, and the desktop captures that token only from a same-machine spawn — an SSH attach has no retrieval surface. The desktop's SSH identity probe (`POST /api/session/canOpenWorkspacePath`) therefore ends with HTTP 401 and a terminal failure: bare-dsh SSH attach works only for an ungated remote deployment (an older version or another deployment shape without the gate). For a gated remote, deploy the Gateway per [deploy-gateway.md](./deploy-gateway.md) and attach it as a `gateway` target.
 
@@ -18,7 +19,7 @@ machine (key auth; the desktop drives `systemctl` over SSH).
    dsh --version
    which dsh   # note the install path (npm global, not /usr/bin) for ExecStart below
    which node  # note the node bin dir (nvm-managed, absent from systemd's PATH) for the PATH line below
- ```
+   ```
 
 3. Persist with systemd — either form runs dsh as a non-root user, files landing in its home
 (default `$HOME/.dsh`; no DSH_HOME needed).
@@ -60,13 +61,13 @@ machine (key auth; the desktop drives `systemctl` over SSH).
 
    [Install]
    WantedBy=multi-user.target
- ```
+   ```
 
    ```bash
    sudo systemctl daemon-reload
    sudo systemctl enable --now dsh
    sudo systemctl status dsh
- ```
+   ```
 
    Form B — user unit (no root at all). With no root, create `~/.config/systemd/user/dsh.service` — same shape, no `User=` line (runs as yourself), `WantedBy=default.target`:
 
@@ -88,15 +89,15 @@ machine (key auth; the desktop drives `systemctl` over SSH).
 
    [Install]
    WantedBy=default.target
- ```
+   ```
 
    ```bash
    systemctl --user daemon-reload
    systemctl --user enable --now dsh
    systemctl --user status dsh
-   # Survives logout and boot — one-time step, needs root (or polkit):
-   sudo loginctl enable-linger <YOUR_USERNAME>
- ```
+   # Enable lingering for the current login account. Requires root or polkit.
+   sudo loginctl enable-linger "$(id -un)"
+   ```
 
    Creating/managing `--user` units needs no root; but without linger the user manager (and your service) stops at logout. `loginctl enable-linger` starts it at boot and keeps it past logout.
 

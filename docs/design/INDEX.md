@@ -1,6 +1,6 @@
 # 设计索引
 
-> 27 篇设计文档与 ADR 的单一导航。设计正文只写现行契约；**状态只在本索引维护**（`current / deferred / archived / superseded`），文档内不再写进度状态词。设计体系入口是 [`01-overview.md`](./01-overview.md)（定位 / 收拢原则 / 移出项 / 全局原则）。
+按领域查设计契约。本索引维护文档的 `current`、`deferred`、`archived` 与 `superseded` 状态。 [设计总览](./01-overview.md)
 
 ## runtime — dsh 宿主与运行时
 
@@ -44,7 +44,6 @@
 
 | ID | 文档 | 状态 | 主题 | Owner |
 |---|---|---|---|---|
-| 11 | [11-auto-update.md](./archive/11-auto-update.md) | archived（Swift 更新链见 25 §7） | 桌面更新提示与通道（Electron/electron-updater 半边归档） | desktop |
 | 16 | [16-vscode-deeplink.md](./desktop/16-vscode-deeplink.md) | current | VS Code OS 深链：`dsh-chamber://` → 远端目录；主进程注册表与可用性探测 | desktop |
 | 20 | [20-open-in-registry.md](./desktop/20-open-in-registry.md) | current | open-in 打开面（fork & supersede 官方两份）：seed 宿主半 + 客户端插件超集 | desktop |
 | 25 | [25-macos-swift-native-shell.md](./desktop/25-macos-swift-native-shell.md) | current（唯一出货 flavor） | macOS Swift 原生壳：WKWebView + Node sidecar、A/B 桥、目录锁、原生边沿 | desktop |
@@ -54,12 +53,13 @@
 | ID | 文档 | 状态 | 主题 | Owner |
 |---|---|---|---|---|
 | 08 | [08-git-worktree-plugin.md](./plugins/08-git-worktree-plugin.md) | current（opt-in） | Git worktree 插件：seed host Remote + 打包客户端插件 + `sidebar.workspace.git` 座位 | client-ui-git |
-| 24 | [24-archived-session-cleanup.md](./plugins/24-archived-session-cleanup.md) | current | 已归档会话内容清理：`archiveCleanup/{probe,purge}` + 归档管理器对话框 | client-ui-git |
+| 24 | [24-archived-session-cleanup.md](./plugins/24-archived-session-cleanup.md) | current | 已归档会话内容清理 `archiveCleanup/{probe,purge}` 与归档管理器 | seed-archive-cleanup |
 
 ## archive — 冻结归档
 
 | ID | 文档 | 状态 | 主题 | Owner |
 |---|---|---|---|---|
+| 11 | [11-auto-update.md](./archive/11-auto-update.md) | archived | Electron 更新链，现行 Swift 更新见 [25 §7](./desktop/25-macos-swift-native-shell.md) | desktop |
 | 22 | [22-linux-desktop.md](./archive/22-linux-desktop.md) | archived | Linux 桌面支持（Electron 冻结） | archive |
 | 23 | [23-windows-support.md](./archive/23-windows-support.md) | archived | Windows 支持（Electron 冻结） | archive |
 

@@ -1,16 +1,15 @@
 # 16 · VS Code 深链（deeplink 拉起本机 VS Code 打开对应来源目录）
 
-> **OS 深链与 VS Code 拉起契约**：注册 `dsh-chamber://`，用**本机 VS Code**（本地 `vscode://file`、远程 `vscode://vscode-remote/ssh-remote+…`）打开指定/当前来源的工作区目录。本文只留 OS 深链与 vscode 拉起契约；应用内入口（header 按钮/open-in 面）属 [20-open-in-registry.md](./20-open-in-registry.md)。
-> 形态纪律：**无 host 插件、无 seed**（无实例内执行面）；深链是 OS 级不可信输入，全部校验在主进程。
-> **与设计 20 的分界**：应用内按钮/桥面/IPC 均属 20 的 open-in 面（`open-in-apps` / `open-in`），本设计不承载应用内入口。本地目录探测与 launch 由实例内 chamber host 包（`@dsh-chamber/dsh-chamber-seed-open-in`，见 20 §6）经实例通用 RPC 执行；主进程 open-in 注册表**只有 vscode provider**（目录探测与 launch 由实例内 host 包执行，主进程不注册 `finder`/`stat`/`openPath`/`showItemInFolder`）。
-> **连接模型**：来源 id 为 `dsh-<id>` / `gateway-<id>`，`ssh-<id>` 仅 legacy 兼容映射；kind 是目标类型，VS Code Remote-SSH 可用性由 `transport === 'ssh'` 决定（[17-server-side-gateway.md](../gateway/17-server-side-gateway.md) §2.2/§9.1）。
+Swift 壳接收 `dsh-chamber://`，由 sidecar 校验 OS 输入并启动本机 VS Code。应用内打开入口和实例内目录探测由 open-in 契约持有。 [应用内 open-in](./20-open-in-registry.md)
+
+来源 ID 使用 `dsh-<id>` 或 `gateway-<id>`，`ssh-<id>` 为兼容输入。Remote-SSH 的资格取决于 `transport === 'ssh'`。 [连接模型](../gateway/17-server-side-gateway.md)
 
 ## 1. 目标与非目标
 
 ### 目标
 
-- 注册自定义协议 `dsh-chamber://`，三类入口（macOS `open-url` / Win+Linux `second-instance` argv / 冷启动 argv）统一收进主进程深链核心。
-- 深链按 `instance=<id>` 映射注册表 SSH 实例，构造 `vscode://vscode-remote/...` 经主进程 `shell.openExternal` 打开；应用内入口打开**当前 header 所属会话的工作区**。
+- Swift 壳把 LaunchServices 投递与启动参数交给同一个深链核心。
+- 深链解析 `instance=<id>`，对远程来源查注册表并构造 Remote-SSH URL，对本地目录构造 `vscode://file`。校验后的 URL 交给宿主边 `openExternal`。
 - **本机 VS Code 可用性探测**：不存在（或未知）→ 入口不显示（fail-closed，§6.3）。
 
 ### 非目标（明确不做）
@@ -20,13 +19,14 @@
 ## 2. 形态与分层
 
 ```text
-客户端插件（复合首屏）：会话头部 utilities 按钮（order -10）+ coordinator 单例（应用清单/可用性，单飞共享）+ 门控（来源可用集非空 ∧ 工作区有 path，fail-closed）
-IPC（trustedIpc）：open-in-apps / open-in → 桌面主进程 deep-link.ts（DeepLinkHandler 注册表 + vscode handler：instance 白名单实查 → authority → buildVscodeRemoteUrl → openExternal）
-主进程接线：顶层 open-url + pendingIntents 队列 + 打包门控协议注册 + second-instance argv（无深链 argv → 仅 showMainWindow）+ quit guard；可用性探测 detectVscodeAvailability 纯 fs/PATH、绝不 spawn
+LaunchServices 或 argv → Swift AppDelegate → DeepLinkRelay → B 桥 __host.deepLink
+→ sidecar enqueueDeepLink → 解析与来源校验 → HostEdges.openExternal → NSWorkspace
+→ 成功后投递归一化 intent → renderer 核对来源并确认回执
 ```
 
-- `packages/renderer` 只把插件静态注册进复合 entry（[08-git-worktree-plugin.md](../plugins/08-git-worktree-plugin.md) §7 锁步），不拥有深链事实/业务 UI；`packages/control-plane` 零改动（不经实例反代）；`packages/desktop` 持有深链核心与可用性探测，新 IPC 走既有 `trustedIpc` 围栏（[05-connection-manager.md](../control-plane/05-connection-manager.md) §7.4）。
-- **两条独立链**：VS Code 启动由主进程直接完成、不等 UI；成功后的归一化 intent 进有界 hold/replay 队列——App **先**装 `deepLink.onIntent`、再调 `deepLink.ready()`（失败 5×500ms 有界重试），主进程此后才推送；每条 push 带 `sourceFingerprint`/`deliveryId`/`attempt`，renderer 接受/入队后精确 ACK，主进程才释放记录。远程来源须等首次权威 `instances_get` 成功后以 roster + proof 双门确认才 `selectView`；单槽 last-intent-wins，local 立即激活，缺目标或 proof 过期 loud 丢弃；冷启动/重载不丢激活。通知点击同构 roster/proof，但保留完整 `{sourceId,sourceFingerprint,sessionId,deliveryId,attempt}` 的 64 条有界 FIFO；成功 launch 捕获来源 ownership token，push 携带 `{instanceId,path,sourceFingerprint,deliveryId,attempt}`，删来源/改传输身份即轮换来源代并丢弃旧 pending/in-flight，renderer 激活/ACK 前用权威 roster + proof 复验，同 id 重建不继承旧 intent。
+深链语义和可用性探测由 desktop 核心持有，控制面继续提供连接管理。应用内按钮经 open-in 入口复用 VS Code 启动逻辑。 [深链核心](../../../packages/desktop/deep-link.ts) · [应用内 open-in](./20-open-in-registry.md)
+
+- **两条独立链**：VS Code 启动由 sidecar 发起并交宿主边打开，不等待 renderer；成功后的归一化 intent 进有界 hold/replay 队列——App **先**装 `deepLink.onIntent`、再调 `deepLink.ready()`（失败 5×500ms 有界重试），sidecar 此后才推送；每条 push 带 `sourceFingerprint`/`deliveryId`/`attempt`，renderer 接受/入队后精确 ACK，sidecar 才释放记录。远程来源须等首次权威 `instances_get` 成功后以 roster + proof 双门确认才 `selectView`；单槽 last-intent-wins，local 立即激活，缺目标或 proof 过期 loud 丢弃；冷启动/重载不丢激活。通知点击同构 roster/proof，但保留完整 `{sourceId,sourceFingerprint,sessionId,deliveryId,attempt}` 的 64 条有界 FIFO；成功 launch 捕获来源 ownership token，push 携带 `{instanceId,path,sourceFingerprint,deliveryId,attempt}`，删来源/改传输身份即轮换来源代并丢弃旧 pending/in-flight，renderer 激活/ACK 前用权威 roster + proof 复验，同 id 重建不继承旧 intent。
 
 ## 3. 深链契约
 
@@ -57,7 +57,7 @@ dsh-chamber://open-vscode?instance=<id>&path=<远端绝对路径>
 buildVscodeRemoteUrl(host, user, sshPort, path) → vscode://vscode-remote/ssh-remote+<authority><encoded-path>；buildVscodeFileUrl(path) → vscode://file/<encoded-path>（纯函数，逐段 encodeURIComponent，scheme 硬编码 `vscode:`）
 ```
 
-- scheme **硬编码 `vscode:`**，绝不把原始深链 URL 透传给 `shell.openExternal`（对比 `isAllowedReleaseUrl` 白名单纪律）。
+- scheme **硬编码 `vscode:`**，绝不把原始深链 URL 透传给宿主边 `openExternal`（对比 `isAllowedReleaseUrl` 白名单纪律）。
 - path 逐段 `encodeURIComponent`（首 `/` 保留），空格/中文/`#`/`?`/`&`/`%` 均有单测覆盖；控制字符在 §3.1 已拒绝。
 - **新窗口默认（chamber 设置驱动）**：设置 `vscodeOpenInNewWindow`（`chamber-settings.json`，通用页「运行」组，默认开）开启时两个构造器统一追加 `?windowId=_blank`——VS Code 运行中收到外部文件夹 URL 默认「复用最近活动窗口并替换内容」（`window.openFoldersInNewWindow` 默认 `default` 不参与覆盖；CLI 与 URL 默认分支不同），该参数在复用决策**之前**强制新窗口分支，目标文件夹已开则聚焦旧窗口、不重复开（依据：本机 VS Code 主进程 bundle 的 `handleProtocolUrl`/`shouldOpenNewWindow`/`openInBrowserWindow` 逐级核实）；关闭设置保持裸 URL。参数只追加在编码后的 path 之后，不触碰逐段编码与 scheme 硬编码；主进程注入点前缀复验不受影响（URL 仍以 `vscode://file/` 或 `vscode://vscode-remote/` 开头）。
 - 失败路径全部 loud：对话框（VS Code 未装）/ 日志 / `{error}` 返回，绝不静默假成功。
@@ -82,16 +82,17 @@ vscode handler 为第一个实现；未来「在终端打开/浏览器打开」�
 
 ### 4.2 生命周期接线
 
-- `app.on('open-url')` **在模块顶层注册**（whenReady 之前，与 second-instance 同层）——冷启动深链先于 startup 到达，必须入 `pendingIntents`；startup 完成（transportManager 装载 + 主窗口创建）后顺序 drain，成功拉起只交给独立 `pendingRendererIntents`，不直接向未订阅的 frame 发送。冷启动 argv 在 `whenReady` 内解析（macOS argv 含 `-psn_` 噪声；非深链 argv 零副作用、绝不 throw 打断启动）。
-- preload 暴露 `deepLink.onIntent()` + `ready()`（Electron 归档面；Swift 壳的深链在 Info.plist/AppDelegate，见 [25-macos-swift-native-shell.md](./25-macos-swift-native-shell.md) §4.5）；App 按 listener-before-ready 握手。导航开始/renderer crash/窗口关闭复位 ready；`did-finish-load` 与 ready handler 都尝试 drain（覆盖「React 已握手但慢子资源仍令 isLoading=true」）；App 对 ready 瞬时失败做 5×500ms 有界重试、耗尽即 loud；旧窗口事件不得改变新窗口状态。`webContents.send` 返回只转 in-flight，不代表消费成功；renderer 在完整 intent 接受/入有界 roster 队列后调用 trusted `deep-link-ack(deliveryId,attempt)`，仅精确当前 attempt 释放容量与 single-flight key。reload/crash/start-loading/closed 把未 ACK 前缀按 FIFO 放回队首，下次发送递增 attempt，旧 document 迟到 ACK 无效；同步 send throw 只 rollback 当前 intent，早先前缀继续等 ACK。仅仍为 current 的失败窗口可撤销 readiness，ready IPC 返回 false 令 renderer 进入下一次有界握手。本级 replay 后远程 intent 仍按 §2 的 roster generation + sourceFingerprint 二级 hold/replay（防误判已删除、防旧来源代激活同 id replacement）。
-- Win/Linux：`second-instance(event, commandLine, …)` 扫描 argv；**无深链 argv → 仅 `showMainWindow()`**；`quitRequested` 置位后（before-quit 确认在途 / will-quit 清理）到达的深链（含 `open` intent）直接 ignore——不启动 VS Code、不聚焦/重建窗口。
+Swift 的 `application(_:open:)` 与冷启动 argv 共用 `DeepLinkRelay`，sidecar 未就绪时缓冲，ready 后按 FIFO 经 `__host.deepLink` 送达。sidecar 重启时复位就绪位并保留未发送缓冲。二次启动通过原生通知把参数中的深链转交已运行的 app。 [Swift 入口](../../../macos/Sources/DSHChamber/AppDelegate.swift) · [原生声明](./25-macos-swift-native-shell.md)
+
+renderer 先注册监听，再调用 `deepLink.ready()`。导航或失去 renderer 时复位就绪，未 ACK 项按 FIFO 回放并递增 attempt。只有当前 `deliveryId` 与 attempt 的确认能释放队列和去重键。同步投递失败时回滚本条，先前已投递的记录仍等各自确认。远程 intent 在界面选择来源前继续按 §2 核对 roster 与来源指纹。 [共享核心](../../../packages/desktop/shell-core.ts)
+
+Electron 的 `open-url`、`second-instance` 与 preload 接线参见归档。 [冻结范围](../../progress/electron-frozen.md)
 
 ### 4.3 协议注册（打包门控）
 
-- **`app.isPackaged` 门控** `setAsDefaultProtocolClient('dsh-chamber')`（镜像托盘 `maybeCreateTray` 打包态门控）——开发态注册会把裸 Electron 注册成 scheme handler、污染 LaunchServices，与打包版（bundle id `com.dshchamber.desktop`）冲突；`false` 返回值与 throw 都经 `attemptDeepLinkProtocolRegistration` 变 loud 失败日志，绝不把「未注册」写成成功。
-- **打包 Linux/macOS 均用无 relaunch args 形态**；冷启动 `argv[1]` 可能就是本次 `dsh-chamber://` URL，绝不把它作为固定参数写进协议注册（executable+script 形态仅属 `process.defaultApp` 开发启动，已门控）；打包态 electron-builder `protocols: [{ schemes: ['dsh-chamber'] }]` 自动生成 mac `CFBundleURLTypes` / linux desktop `MimeType` / Windows 注册表项。
-- dev 深链测试：`electron-dev.mjs` 支持透传 argv 注入（URL 作为冷启动 argv），不依赖真实 OS 协议事件。
-- Windows 腿已随 Electron flavor 归档（[electron-frozen.md](../../progress/electron-frozen.md)）；复活时按无参数 `setAsDefaultProtocolClient` + NSIS 注册实证（[23-windows-support.md](../archive/23-windows-support.md)）。`open-url` 为 mac 专属事件，win/linux 由 `second-instance` argv + 冷启动 argv 扫描投递。
+打包 .app 的 `Info.plist` 通过 `CFBundleURLTypes` 声明 `dsh-chamber`。用装配产物验证 LaunchServices 的冷启、已运行实例和二次启动投递。开发时可直接传 argv 验证解析。 [协议模板](../../../macos/Info.plist.template) · [原生验收](../../checklists/acceptance/gui-acceptance-checklist.md)
+
+Electron 的 protocol 注册与 Windows/Linux argv 投递按冻结复活流程复核。 [归档边界](../../progress/electron-frozen.md)
 
 ## 5. VS Code 可用性探测
 
@@ -144,7 +145,7 @@ vscode handler 为第一个实现；未来「在终端打开/浏览器打开」�
 
 ### 7.1 非破坏保证
 
-- **现有包改动 = 0**：sidebar / layout / connections / settings / git 源码零改动；`TransportInstanceSpec` **零字段变更**（注册表只读消费）；新 IPC / 新包 / 新模块 / electron-builder `protocols` 键全部纯新增；`second-instance` 无深链 argv → 仅 `showMainWindow()`；协议注册打包态增量、开发态门控，不影响既有功能。
+深链只读连接注册表并通过宿主边打开已校验的 URL。renderer 选择远程来源前核对来源指纹与 roster。
 
 ### 7.2 客户端插件锁步（10 处，设计 08 §7 + chamber-entry 头注）
 
@@ -152,9 +153,7 @@ vscode handler 为第一个实现；未来「在终端打开/浏览器打开」�
 
 ### 7.3 desktop 接线
 
-- **打包面**：`packages/desktop/*.ts`（含 `deep-link.ts`）由 electron-builder `files` 的 `*.ts` glob 整体收入（`!*.test.ts` 排除），新增主进程模块无需逐文件登记；只有必须解包的模块才进 `asarUnpack`（当前 `sanitize-error.ts` / `dsh-runtime-controller.ts`）。**类型面**：根 `tsconfig.json` 以 `packages/desktop/*.ts` / `*.cts` glob 收入。
-- `preload.cts` 暴露 `deepLink.onIntent()/ready()/ack()` 与 open-in 面（`openIn.apps()/open()`；`build:preload` 自动编译，**Electron 冻结归档**）；Electron main.ts 接线（§4.2/§4.3）；electron-builder `protocols` 键（`schemes: ['dsh-chamber']`，Electron 冻结归档；Swift 壳的深链在 Info.plist/AppDelegate，现行）。
-- release.yml 版本断言自动纳入：`release-preflight --versions-only` 数据驱动核对「根 + `packages/` 下全部非 fork 包 = 目标版本」（`@deepseek-ai/*` fork 副本按 FORK_VERSION），新包必须与根同版本，不额外手工登记。
+`build:sidecar` 将共享深链核心编入 sidecar。Swift 的 A 桥提供 renderer 的监听、就绪和 ACK，B 桥接收 OS 深链并投递到 core。协议声明在 .app 的 `Info.plist`。 [原生桥接设计](./25-macos-swift-native-shell.md) · [装配与闭包](../../checklists/release/packaging-closure-checklist.md)
 
 ## 8. 安全不变量
 
@@ -169,8 +168,8 @@ vscode handler 为第一个实现；未来「在终端打开/浏览器打开」�
 
 ## 10. 边界与已知限制
 
-1. `openExternal` resolve ≠ VS Code 真打开（未注册 handler 的平台可能静默 no-op——Electron 固有局限）。
-2. Linux 打包态无参数 `setAsDefaultProtocolClient` 未经实机协议注册验证。
+1. `openExternal` 的结果覆盖系统打开请求。VS Code 是否出现并打开了目标目录由真机验证。
+2. Linux 的协议验收归 Electron 冻结范围。 [Linux 归档设计](../archive/22-linux-desktop.md)
 3. 深链 path 的 `+` 按表单编码解为空格是标准行为。
 4. 路径段 `..` 不额外编码（合法路径段，无穿越沙箱/无法逃逸 scheme-host——VS Code 在远端解析）。
 5. 插件以局部桥面结构子集 cast 消费桥（未声明全局 Window 增强——避免与 renderer 桥契约 interface-merging 冲突，属 §7.2 第 7 条的文档化偏离）。

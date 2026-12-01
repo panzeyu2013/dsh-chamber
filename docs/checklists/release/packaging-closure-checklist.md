@@ -35,8 +35,6 @@
 
 - [ ] Developer ID 签名 + 公证 + staple：正式发布凭据缺失时 `release.yml` 在任何 Release 变更前 fail-closed；本地构建默认 ad-hoc。嵌套签名权限最小化：payload Node 用 `entitlements.node.plist`；LibreOffice kit native helper 只用 `allow-jit` 的 `entitlements.jit.plist`（[build-swift-app.mjs](../../../macos/scripts/build-swift-app.mjs)）；本地化三处同源：`LOCALIZATIONS`、`Info.plist.template` 的 `CFBundleLocalizations`、`Package.swift` 两个 `.process("…lproj")`；`ShellIdentityTests` 的锁步测试必须绿（拼写变体/多缺即红）。`spctl --assess` / `xcrun stapler validate`（`.app`、dmg、zip 解包后）按 [release-checklist.md](./release-checklist.md) §5 执行。
 
-- [ ] ARCHIVED 边界（本版不执行）：Electron 打包面（electron-builder dmg/zip、`build:preload`、`extraResources` 的 Electron 产物、`latest-mac.yml`/`beta-mac.yml` 更新 feed）与 Windows/Linux 桌面腿冻结归档（[electron-frozen.md](../../progress/electron-frozen.md) §5/§6）；复活只按该清单执行，本清单 ARCHIVED 条目保留原地。
-
 ## 6. ARCHIVED 边界（本版不执行）
 
 Electron 打包产物面（dmg/zip、`build:preload`、`extraResources`、`latest-mac.yml`/`beta-mac.yml` feed）与 Windows（NSIS）/ Linux（AppImage）桌面腿冻结、不发布（`release.yml` 对应 job 恒 skipped）；复活仅按 [electron-frozen.md](../../progress/electron-frozen.md) §6 清单执行，本清单 ARCHIVED 条目保留原地、不删除。

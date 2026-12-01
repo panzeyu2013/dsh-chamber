@@ -1,13 +1,8 @@
 # TODO · 未排期计划与想法
 
-> 本文件只记「未排期 / 未定稿」的计划与想法，**不记进度状态**；契约、取舍与已知限制在 `docs/design/`，
-> [deviations.md](./deviations.md) = 冻结前的双 flavor 历史登记（Electron 已冻结，不再维护）；验收 / 发布 / 实机 / 门禁程序归 `docs/checklists/`，本文件不登记。
->
-> **版本范围与冻结清单**：唯一出货 flavor = macOS Swift 原生壳；Electron/Windows/Linux 桌面腿冻结、不发布（本文件相关计划一律标「冻结，不排期」，只在复活时执行）。范围、共享契约、禁用面与复活清单见 [electron-frozen.md](./electron-frozen.md) §1/§6 与根 [`AGENTS.md`](../../AGENTS.md)。
-> 四部分：A 上游（A 类）、B 平台（B 类）、C 功能（C 类）、D 工程（D 类）。文中 `§N` 指本部分内编号；
-> 跨部分引用写 `A§N` / `B§N` / `C§N` / `D§N`。
-> 条目内的「剩余 / 未做 / 待…」是**计划范围**，不是进度状态；本文件不记状态，契约见 owning design。
-> 新增：先判断阻塞来源；设计定稿移入 `docs/design/0X-*.md`，落地或明确不做则移出（历史归 git / `CHANGELOG.md`）。
+本页记录未排期或未定稿的工作。契约、取舍、验收程序与历史按各自文档维护。 [记录规则](./README.md) · [设计索引](../design/INDEX.md) · [阶段清单](../checklists/README.md)
+
+按阻塞来源查 A 上游、B 平台、C 功能和 D 工程。段内用 `§N`，跨部分用 `A§N`、`B§N`、`C§N` 或 `D§N`。冻结平台相关计划随复活流程处理。 [冻结范围](./electron-frozen.md)
 
 ## 索引
 
@@ -477,14 +472,10 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 #### 3.9 交互/长运行：扩面的残余（M2/M3/M6，未排期）
 
-**证据（运行页实测）**：①**M2** 唤醒/online 扇出：N=5 壳 = 5 个来源（local+4 ssh），resume → 5 个 mux WS、online → 4 次 `ssh.reverify` 是 **per-source 必要成本**，不是冗余（无可合并对象）（设计读法见 [design 14 §D4](../design/runtime/14-sleep-background.md)）；可优化项只有「一次唤醒同时重连」的突发（隐藏壳延迟到下次激活/错峰），代价是隐藏源推送陈旧窗口。②**M3** 每键 20 次 → 105 次 `querySelectorAll(modalSelector)`（≈5/键 = 每壳 1 次，N=5；200 键 1005 次、单键 1.45–1.78ms）；机制 = vendor `shortcuts/dom.ts` 的 `changedModals` 在**任意** mutation 记录时清空 modal 缓存（应只对 modal 相关记录失效），live DOM churn 下每键每壳重查；修点属 vendor-patch 第二类准入（2026-11-29 裁决准入，不设同机 A/B 前置要求），且需先做 stack 归因区分 DOM/native 两条安装路径。④**M6** [两侧停靠轨道](../design/client/06-sidebar-enhancements.md#13-侧栏停靠轨道的即时落位)即时落位，剩余的单次重排见 §3.8。⑤**跨源隐藏壳 reveal/catch-up**：运行页注入实测跨源切换 worst 333–519ms、≥50ms 帧 10–13、阻塞 ~1.7s、settle ~6s（注入代理口径，未随仓归档）；触发为跨源切换时仍出现的布局重建尖峰，按 [跨来源揭示](../design/control-plane/05-connection-manager.md) 的保留条件重新配对测量。⑥**D1 真机生效验证**：docked track 瞬时落位需重建 renderer + 重启 app 后验证；判据 = 开/关帧 p95/worst、≥50ms 帧、track 值/视觉；触发 = 合并后首轮真机验收。
-
-**设计**：M2 若做 = 页面定向派发（事件携带 targetSourceId）+ painted 变更补连，先注入 A/B 判收益再改；M3 = 5 条候选与 2026-11-30 的 6 组 vendor 编辑组已按维护者裁决随发布出货，准入面与 A/B 口径以 [design 09 §3.6](../design/client/09-client-plugin-runtime-loading.md) 与条目 reason 为准（不手抄 id）；其中 `ui-shortcuts/dom.ts` 的修点为收窄 `changedModals` 的失效条件（先 stack 归因）；V1（ui-shortcuts 页级门，design 09 §3.6 第五类）已撤回、未进 `VENDOR_PATCHES`：painted 壳在 reboot/失败期会全页零适配器，重开条件 = 先修该窗口（壳未 settle 时回落上游安装）再按第五类登记；M6 = 只登记，vendor RO 链不在本仓修。
-
-**触发**：按用户反馈排序（唤醒后卡顿 / 打字延迟 / 侧栏宽度变化），先有运行页 A/B 数字再动代码。
-
-**验证**：同口径注入代理 A/B（协议未归档）+ 包单测；M2 判据 = resume WS 数 = active 壳数、隐藏源在下次激活前无额外重连；M3 判据 = quiet 且非 modal mutation 时 qSA/键 = 0、modal 打开/关闭回归绿；M6 先测量后定。
-**相邻小项（已定位、先登记不修）**：① browser `controllers` Map 以 sessionId 为键、仅 ctx dispose 清（[index.ts](../../packages/dsh-chamber-client-ui-browser/src/client/index.ts)）；② `RowHoverCard` 打开时 window scroll 每次 place（[RowHoverCard.tsx](../../packages/dsh-chamber-client-ui-sidebar/src/client/RowHoverCard.tsx)）；③ 设置页服务器下拉打开时 window scroll 同步 GBCR+setState（[SettingsShell.tsx](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx)）——均低频/有早退/量级小，随隐藏壳门控或真实帧证据再处理。
+- **唤醒突发（M2）。** 多来源在同一恢复边沿同时重连时，记录 WS 与 `ssh.reverify` 的并发峰值。若它阻塞首个交互，再评估按来源定向派发、隐藏来源错峰及重新显示时补连。对照时量恢复后的首键与隐藏来源推送的陈旧时间，核对被延后来源在激活前的重连次数。 [后台与恢复](../design/runtime/14-sleep-background.md)
+- **快捷键派发（M3）。** 若流式时仍出现每键重复 modal 查询，先用调用栈区分 DOM 与原生适配器。现行 `changedModals` 补丁把失效范围收窄到可能改变 modal 集合的记录，复测需覆盖 modal 开闭和无关 DOM 变动。只有候选能覆盖屏上壳重建或失败窗口时，再评估页面级安装门。 [补丁准入和回落约束](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写)
+- **跨源揭示与布局。** 若跨服点击后仍有长帧，按同一窗口相位配对采样揭示、正文挂载与布局。停靠列落位后的会话宽度观察器见 §3.8，复测关注回调次数、帧间隔与拖拽反馈。 [跨来源揭示](../design/control-plane/05-connection-manager.md) · [侧栏停靠轨道](../design/client/06-sidebar-enhancements.md#13-侧栏停靠轨道的即时落位) · [原生交互取数](../../.agents/skills/chamber-perf-debug/references/interaction.md)
+- **低频开销。** 若堆或帧样本指向右栏控制器缓存、侧栏 hover card 或设置下拉定位，再分别核对长期 sessionId 累积、滚动时重复定位，以及几何读取后同步更新。 [浏览器控制器](../../packages/dsh-chamber-client-ui-browser/src/client/index.ts) · [侧栏卡片](../../packages/dsh-chamber-client-ui-sidebar/src/client/RowHoverCard.tsx) · [设置壳](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx)
 
 
 ### 4. 多实例常驻的后续研究（未排期）
@@ -495,8 +486,8 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 | # | 工作 | 触发条件 | 说明 / 验收方向 |
 |---|---|---|---|
 | 1 | 侧边栏单实例化 / 隐藏壳监听门控 | 来源 ≥8，或实测 p95（切源/首帧/流式）劣化 | N 壳共享一个 renderer：隐藏壳的 React 更新与监听仍跑。先有帧时/输入延迟度量面，再评估「仅屏上壳订阅/暂停隐藏壳监听」；不得改变「会话保活」契约。**2026-11 取证**：page-channel 9 subs / 8 upstreams、4 个 sessionFacts 与已挂载壳并存（`use-session-facts-lifecycle.ts` 的 spec 未按 `mountedSources` 门控）⇒ 触发条件已满足；注意 gateway facts teardown 会触发 S2 换代语义（假完成风险），需先定设计。**A3 实验面 = 默认关闭的调试开关** `__DSH_CHAMBER_A3_SKIP_MOUNTED_FACTS__`（只认显式 true；mounted 边沿走 teardown ⇒ S2 换代风险，只许 A/B），A/B 判据 = page-channel 订阅数/WebContent CPU/通知四项对拍，未通过不开默认 |
-| 2 | 进程 / 视图隔离（`WebContentsView` / 独立 WKWebView） | 来源 >8，或「一个壳的长任务卡住整页」真机复现 | design 05 §9 的重评触发；开做前先取整页卡顿证据（rAF/帧时/长任务），不以猜测开做 |
-| 3 | 每壳内存研究 | 面板/实测定标显示 N=5 稳态内存不可接受，或需要按壳归因的统计 | 单 renderer 下无每壳字节读数；方向 = Electron `app.getAppMetrics()`（仅 Electron）与 DOM/节点计数代理，**不伪造**每壳字节；Swift 腿只有整机内存 |
+| 2 | 独立 WKWebView 的进程和视图隔离 | 来源 >8，或一个来源的长任务造成整页停顿 | 在原生窗口采集帧间隔和主线程长任务，再对照 [设计 05 §9](../design/control-plane/05-connection-manager.md) |
+| 3 | 每壳内存归因 | 实测表明 N=5 稳态内存失控，或确需按壳归因 | 按 PID 采 Swift 和 WebContent 的 `ri_phys_footprint`。多壳共享一个 WebContent 时，以各壳 DOM 节点数定位可疑来源，字节归因需另取堆证据。 [进程计数](../../.agents/skills/chamber-perf-debug/references/standby.md) |
 | 4 | upstream freeze（vendor pin 升级冻结） | 常驻改造（D1–D4）未收口前冻结；出现上游安全修复/阻断则解冻单次并回归 | 避免 pin 升级把 vendor 隐藏壳行为/补丁面与常驻改造改动混进同一回归窗口；收口后按既有升级 checklist 恢复 |
 ### 5. 右栏浏览器 v3 落地债（未排期）
 

@@ -99,7 +99,7 @@ legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot +
 - **失效的用户可见记录**：壳更新导致运行时选择失效时，settings记录一行「因应用更新，dsh 运行时已回落内建 vX（原选择 vY 保留，可重新选用）」——用户的运行时选择**绝不无声消失**。
 - **pending 清除与重放**：pending 清除与探针裁决**同一次原子写**（override.json单一事务）；重放幂等——当前指针版本 == pending 版本 → 跳过切换直接探针；快照记录 pre-swap 时间戳。
 - **恢复内建在 dev/env**：`DSH_CHAMBER_DSH_PATH` 优先于 override → UI 对 env 来源显示标记「(env)」且禁用版本 mutation；非 env 的 dev 来源仍走 reset-builtin完整事务，成功后回落现有 fallback 链。
-- **dev 工作流边界**：override 优先于 dev 的 ref-dsh 回退——dev 下用户选/装了运行时版本，实例就从「跑 ref-dsh 源码」切换为「跑 npm 装好的树」；持续用 ref-dsh 源码开发的显式设 `DSH_CHAMBER_DSH_PATH`（env 恒最高）即可无视 override。dev 的 userData 由`electron-dev.mjs --user-data-dir` 隔离到 `packages/desktop/.dev-user-data`（已gitignore），override/版本树/快照与打包版真实 userData 零交叉。
+- **dev 工作流边界**。有效的用户 override 优先于 dev 的 `ref-dsh` 回落。持续调试源码树时用 `DSH_CHAMBER_DSH_PATH` 指定生效路径。Swift 开发壳的 userData 默认是 `~/Library/Application Support/dsh-chamber-dev`，可用 `DSH_CHAMBER_SHELL_USER_DATA` 指定，运行时树与快照随该目录隔离。 [目录解析](../../../macos/Sources/DSHChamber/ChamberResources.swift) · [运行时选择](../../../packages/desktop/shell-core.ts)
 
 ### 3.6 状态机与 UI
 
@@ -314,7 +314,8 @@ Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-overrid
 
 ## 10. 关联文档
 
-- 关联设计：`../../design/01-overview.md` §3 文档地图；design 17（gateway 宿主）、11（应用本体更新）、15（设置段）、14（退出/子进程回收）、02 §3.5/§3.6、09 §3.5/§4、13、05 §5、25 §3.2/§4.3；正交事项（更新带宽差分）见 design 11 §6。
+- 桌面和服务端的运行环境、装配与回收。 [Swift 桌面壳](../desktop/25-macos-swift-native-shell.md) · [Gateway](../gateway/17-server-side-gateway.md) · [本地宿主托管](./02-host-management-deployment.md) · [后台与恢复](./14-sleep-background.md)
+- 运行时事实的插件加载与设置呈现。 [客户端插件运行时加载](../client/09-client-plugin-runtime-loading.md) · [Chamber 设置](../client/15-chamber-settings-page.md)
 
 ### Rejected alternatives（架构调整）
 

@@ -1,16 +1,12 @@
 # 远程 dsh 实例（systemd）持久化
 
-> 远程 dsh 实例的完整操作说明（用户面摘要见 README）。远程dsh实例推荐用systemd持久化（系统/用户单元，非root，文件落在其家目录）。服务器端部署统一入口见 [deploy-gateway.md](./deploy-gateway.md)。
->
-> 文档地图：[docs/INDEX.md](../INDEX.md)；阶段矩阵与门禁入口：[docs/checklists/README.md](../checklists/README.md)。
->
-> 改用Gateway？ 直连实例的历史数据不会自动跟随托管实例——装完gateway后按 [deploy-gateway.md §3](./deploy-gateway.md) 做一次停机态迁移，旧会话 / 工作区无缝延续。
+用 systemd 的系统单元或用户单元持久运行远程 dsh。dsh 以普通用户运行，数据保存在该账号的家目录。 [文档地图](../INDEX.md) · [English](./remote-dsh-instance.en-US.md)
 
----
+切换到 Gateway 时，先按部署指引安装，再停机迁移旧会话与工作区数据。 [Gateway 部署](./deploy-gateway.md) · [迁移步骤](./deploy-gateway.md#3-从直连-dsh-迁移到-gateway无缝延续旧数据)
 
 ## 远程 dsh 实例（systemd）
 
-远程服务器只需在loopback运行dsh的API面web profile，无需web前端：UI来自本地复用前端， 经 `/api/i/dsh-<id>/*` 同源反代访问（SSH transport）。
+在远端 loopback 上启动 dsh web profile。Chamber 由本地前端提供界面，经 SSH 与 `/api/i/dsh-<id>/*` 同源反代访问远端 API。
 
 > **BrowserAuth 兼容性**：官方 dsh web profile 的宿主启用 browser-auth 门——每个 `/api` 请求与 `/api/remote.mux` 升级都必须携带启动期签发的签名 cookie，换取它的 launch token 只出现在宿主进程的启动输出里，桌面只在同机 spawn 时捕获、SSH 附着没有取得面。桌面经 SSH 的身份探测（`POST /api/session/canOpenWorkspacePath`）因此会得到 HTTP 401 并终态失败：裸 dsh 的 SSH 接入只适用于不带该门的远端部署（旧版本或其它不带该门的部署形态）。远端带门时请按 [deploy-gateway.md](./deploy-gateway.md) 部署 Gateway，并以 `gateway` 目标接入。
 
@@ -23,7 +19,7 @@
    dsh --version
    which dsh   # 记下安装路径（npm 全局，不在 /usr/bin）供下方 ExecStart 使用
    which node  # 记下 node bin 目录（nvm 托管，systemd 的 PATH 里没有）供下方 PATH 行使用
- ```
+   ```
 
 3. 用systemd持久化 — 两种形态任选，dsh均以非root运行、文件落在其家目录（默认 `$HOME/.dsh`，无需DSH_HOME）。
 
@@ -62,13 +58,13 @@
 
    [Install]
    WantedBy=multi-user.target
- ```
+   ```
 
    ```bash
    sudo systemctl daemon-reload
    sudo systemctl enable --now dsh
    sudo systemctl status dsh
- ```
+   ```
 
    形态B —— 用户单元（完全无需root）。 无root时用用户单元：创建 `~/.config/systemd/user/dsh.service`——形状相同，没有 `User=` 行（以你自己身份运行）， `WantedBy=default.target`：
 
@@ -90,15 +86,15 @@
 
    [Install]
    WantedBy=default.target
- ```
+   ```
 
    ```bash
    systemctl --user daemon-reload
    systemctl --user enable --now dsh
    systemctl --user status dsh
-   # 登出后与开机后仍然存活——一次性操作，需要 root（或 polkit 授权）：
-   sudo loginctl enable-linger <你的用户名>
- ```
+   # 为当前登录账号开启 linger。此步骤需 root 或 polkit 授权
+   sudo loginctl enable-linger "$(id -un)"
+   ```
 
    创建/管理 `--user` 单元不需root；无linger时用户管理器（连同服务）登出即停。 `loginctl enable-linger` 让它在开机时启动、登出后继续运行。
 

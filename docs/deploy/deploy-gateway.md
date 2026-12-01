@@ -1,10 +1,8 @@
 # dsh-chamber Gateway 部署指南
 
-> 一键安装脚本 `scripts/install-gateway.sh`（交互向导/非交互）；子命令install / update / restart / status / logs / uninstall。
->
-> 文档地图：[docs/INDEX.md](../INDEX.md)；阶段矩阵与门禁入口：[docs/checklists/README.md](../checklists/README.md)。
->
-> **前置**：Node.js 满足 pin 住 dsh 运行期的 engines 区间（单源 = 仓库 `package.json` 的 `engines.node`；安装器 `require_node_floor` 按同一常量逐子句判定，区间外拒绝并报真数），以及 systemd Linux 主机（或安装器支持的 `--user` 形态）。
+用安装脚本部署和维护 Gateway，交互与非交互模式共用同一入口。 [安装脚本](../../scripts/install-gateway.sh) · [文档地图](../INDEX.md)
+
+准备 systemd Linux 主机和符合 `engines.node` 的 Node.js。安装器校验该版本区间，并支持 `--user` 用户单元。 [Node 版本声明](../../package.json)
 
 ## 1. 快速开始
 
@@ -202,14 +200,9 @@ bash install-gateway.sh install -y \
   curl -fsSL -o install-gateway.sh \
     https://raw.githubusercontent.com/panzeyu2013/dsh-chamber/main/scripts/install-gateway.sh
   bash -n install-gateway.sh && cp install-gateway.sh ~/.dsh-chamber/bin/install-gateway.sh
-  # 重跑 install 会按 flags 重新生成凭据（install 路径不读既有 conf）：
-  # 照原安装补齐 flags（--gateway-port/--bind/--origin/--ui-password …），或走 update
-  bash ~/.dsh-chamber/bin/install-gateway.sh install -y <原 flags>
-  systemctl daemon-reload && systemctl restart dsh-chamber-gateway
-  systemctl show dsh-chamber-gateway -p Environment | tr ' ' '\n' | grep '^HOME='
  ```
 
-  提醒：① 自拷贝副本不同步时，下次 `update` 会用旧模板重写unit、修复被静默回退（与 `EnvironmentFile` 同源）；② unit路径root为 `/etc/systemd/system/dsh-chamber-gateway.service`、非root为 `~/.config/systemd/user/dsh-chamber-gateway.service`。只改unit也可把四行插到 `EnvironmentFile=` 前再 `daemon-reload` + `restart`。
+  有新版本时用更新后的脚本执行 `update`，沿用已有配置与凭据。留在当前版本时，用 `systemctl edit dsh-chamber-gateway.service` 添加 `[Service]` drop-in，分行设置 `Environment=HOME=…`、`Environment=LOGNAME=…`、`Environment=USER=…` 和 `Environment=XDG_CONFIG_HOME=…`。按运行账号的 passwd 条目填写，`XDG_CONFIG_HOME` 取其家目录下的 `.config`。编辑后重启服务，用 `systemctl show dsh-chamber-gateway.service -p Environment` 核对这四个值。用户单元的 `systemctl` 命令加 `--user`。
 - root与非root：文件统一落在 `~/.dsh-chamber`；root仅用于systemd与npm全局，非root自动 `systemctl --user`/前台。npm全局形态下，安装器以owner-only（0700/0600）创建全局树与 `gateway` 命令——多用户机器上他人无法执行，符合单用户部署定位。
 - **以专用系统用户运行（`--service-user <用户>`）**：gateway及其spawn的dsh/Git全部以该用户运行（数据仍由gateway控制在 `$BASE_DIR` 布局，dsh的 `DSH_HOME` 在state目录下， 不依赖该用户home）。用法（root + systemd服务形态）：
 
@@ -253,7 +246,7 @@ gateway auth clear --state-dir "$STATE"   # 同时删除 tokens.json 与 passwor
 ### 10.3 降级并核对
 
 ```bash
-install-gateway.sh update --version <旧版本>   # 降级需在交互终端确认；非 TTY 会拒绝非交互降级
+install-gateway.sh update --version "${chamber_previous_version:?请先设置旧版本}"  # 在交互终端确认降级
 install-gateway.sh status                     # 健康与版本
 gateway auth status --state-dir "$STATE"      # 只读投影：凭据来源（config|runtime）与写入时间，不显示秘密
 ```

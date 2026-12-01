@@ -16,7 +16,7 @@
 | Reference | [`packages/*/README.md`](../packages/control-plane/README.md) | 包契约：职责、边界、模块、已知限制 | 设计全文、其他包事项 |
 | Entry / mirrors | 根 [`AGENTS.md`](../AGENTS.md)、[`README.md`](../README.md)、[`CONTRIBUTING.md`](../CONTRIBUTING.md)、[`DEVELOPMENT.md`](./DEVELOPMENT.md)、`docs/*.en-US.md` | 用户面与双语镜像 | 内部进度 / 决策叙述 |
 
-**生命周期不是目录**：`commit / push(PR) / release / upstream upgrade / acceptance / ops / maintenance` 只出现在 [`checklists/README.md`](./checklists/README.md) 的阶段矩阵与该阶段清单头部；阶段矩阵是阶段-门禁-入口的唯一来源。design 的生命周期状态只由 [`design/INDEX.md`](./design/INDEX.md) 维护（`current / archived / superseded`）。
+**生命周期不是目录**：`commit / push(PR) / release / upstream upgrade / acceptance / ops / maintenance` 只出现在 [`checklists/README.md`](./checklists/README.md) 的阶段矩阵与该阶段清单头部；阶段矩阵是阶段-门禁-入口的唯一来源。design 的生命周期状态只由 [`design/INDEX.md`](./design/INDEX.md) 维护（`current / deferred / archived / superseded`）。
 
 ## 2. 放置规则：一个事实一个家
 
@@ -77,3 +77,4 @@
 - 提交前证据：[`CONTRIBUTING.md`](../CONTRIBUTING.md) 的「提交前验证」与 [`.agents/skills/chamber-pre-push/SKILL.md`](../.agents/skills/chamber-pre-push/SKILL.md)。
 - 评审流程：[`.agents/skills/chamber-code-review/SKILL.md`](../.agents/skills/chamber-code-review/SKILL.md)。
 - 冗余清理/重构审计：[`.agents/skills/chamber-repo-hygiene/SKILL.md`](../.agents/skills/chamber-repo-hygiene/SKILL.md)（按类型扫描、保留判据与验证/还原流程）。
+- 原生交互、待机和弱网排查见 [`.agents/skills/chamber-perf-debug/SKILL.md`](../.agents/skills/chamber-perf-debug/SKILL.md)。
