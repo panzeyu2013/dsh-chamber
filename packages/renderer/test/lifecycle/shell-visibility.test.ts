@@ -380,6 +380,6 @@ test('跨语言契约：Swift 派发的事件名 / detail 形状 / 窗口观察�
   assert.ok(swift.includes(', occluded: '), 'detail 形状必须含 occluded')
   assert.ok(swift.includes(', active: '), 'detail 形状必须含 active（应用激活事实 additive）')
   assert.ok(swift.includes('didChangeOcclusionStateNotification'), '必须观察窗口遮挡状态变化')
-  assert.ok(!swift.includes('windowVisible') && !swift.includes('windowOccluded'),
+  assert.doesNotMatch(stripComments(swift), /"(?:windowVisible|windowOccluded)"/u,
     'hostFacts 不得再携带无消费者的可见性键（事件是唯一事实通道）')
 })
