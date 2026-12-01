@@ -29,7 +29,7 @@ const GROUPS = {
     // alpha.1 official entered-record interop (the exit_worktree return path):
     // payload shape + record literal + gateway wiring, pinned to the vendored projection.
     'test/enter-record.test.ts',
-    // P2: pinned upstream worktree/forge/sandbox contracts this rail consumes.
+    // Pinned upstream worktree/forge/sandbox contracts this rail consumes.
     'test/vendor-worktree-contract.test.ts',
   ],
 }

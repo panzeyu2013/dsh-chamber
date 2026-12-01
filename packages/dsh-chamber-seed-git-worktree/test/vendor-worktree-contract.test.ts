@@ -5,7 +5,7 @@
  * vendor tree is missing; DSH_CHAMBER_VENDOR_ABSENT=skip is the only opt-out (same
  * pattern as enter-record.test.ts).
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -15,6 +15,7 @@ const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek
 const WORKTREE = VENDOR + 'dsh-experimental-worktree/src/'
 const FORGE = VENDOR + 'dsh-experimental-client-ui-forge/src/'
 const SANDBOX = VENDOR + 'dsh-sandbox-policy-git/src/index.ts'
+const LINKED_WORKTREE = VENDOR + 'dsh-sandbox-policy-git/src/linked-worktree.ts'
 const RUNTIME_LOCK = fileURLToPath(new URL('../../../packages/desktop/vendor/dsh/pnpm-lock.yaml', import.meta.url))
 const MISSING = !existsSync(WORKTREE + 'index.ts') || !existsSync(SANDBOX)
 const OPT_OUT = process.env.DSH_CHAMBER_VENDOR_ABSENT === 'skip'
@@ -53,6 +54,9 @@ seeIt('archive cleanup uses owned created[0], keeps the checkout non-force and p
   const removal = worktree('removal.ts')
   assert.match(removal, /\['worktree', 'remove', '--', request\.path\]/u)
   assert.doesNotMatch(removal, /--force/u)
+  // Both engines keep the branch: a cleanup must not run `git branch -D`.
+  assert.doesNotMatch(removal, /'branch'\s*,\s*'-D'/u)
+  assert.doesNotMatch(archive, /'branch'\s*,\s*'-D'/u)
 })
 
 seeIt('forge projection consumes only created records and restore needs a created checkout', () => {
@@ -68,6 +72,16 @@ seeIt('sandbox-policy-git contract: name, inject, registerWritableRoot, win32 no
   assert.match(sandbox, /export const inject = \['fs', 'sandboxPolicy', 'workingDirectory'\]/u)
   assert.match(sandbox, /ctx\.sandboxPolicy\.registerWritableRoot\(session, directory\)/u)
   assert.match(sandbox, /process\.platform === 'win32'/u)
+  // The P0 row has no config: the upstream plugin must never grow a Config schema
+  // that would make the config-free loader call invalid.
+  assert.doesNotMatch(sandbox, /export const config\b/u)
+  const linked = vendor(LINKED_WORKTREE)
+  assert.match(linked, /basename\(dirname\(administration\)\) !== 'worktrees'/u,
+    'the administration directory must stay under a worktrees/ parent')
+  assert.match(linked, /!== join\(checkout, '\.git'\)/u,
+    'the gitdir pointer must resolve to this checkout .git file')
+  assert.match(linked, /within\(common, checkout\) \|\| within\(checkout, common\)/u,
+    'a common dir containing or inside the checkout must never be granted')
   const index = worktree('index.ts')
   assert.match(index, /ctx\.plugin\(sandboxPolicyGit\)/u, 'the worktree service mounts the same plugin; P0 must skip when the service is present')
 })
@@ -83,8 +97,10 @@ test('runtime lock still carries the grant package and the worktree dependency e
 })
 
 test('chamber writes only the entered record, never created', () => {
-  const index = stripComments(own('index.ts'))
-  assert.match(index, /appendEnteredRecord\(/u)
-  assert.doesNotMatch(index, /plugin:worktree\/created/u)
+  const srcDir = fileURLToPath(new URL('../src/', import.meta.url))
+  for (const name of readdirSync(srcDir).filter(entry => entry.endsWith('.ts'))) {
+    assert.doesNotMatch(stripComments(own(name)), /plugin:worktree\/created/u, name)
+  }
+  assert.match(stripComments(own('index.ts')), /appendEnteredRecord\(/u)
   assert.match(worktree('projection.ts'), /ENTERED_RECORD = 'plugin:worktree\/entered'/u)
 })

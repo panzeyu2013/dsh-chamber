@@ -1114,13 +1114,18 @@ test('remove with deleteBranch deletes at most once and reports a failed delete 
   assert.ok((failed.branchDeleteError ?? '').length > 0)
 })
 
+/** A nested refusal must serialize `retryable: false`: the client uses that flag, not just the code, for its deterministic classification. */
+function refusesNested(error: unknown): boolean {
+  return error instanceof GitWorktreeError && error.code === 'nested-worktree' && error.retryable === false
+}
+
 test('removing a live worktree that contains another live worktree is refused before mutation', async () => {
   const registered = setup({ linked: true })
   registered.repo.addLinked({ path: `${LINKED}/.agents/worktrees/nested`, branch: 'nested', head: FEATURE_HEAD })
   const { expected } = await targetOf(registered.core)
   await assert.rejects(
     registered.core.remove({ operationId: 'op-nested-registered', workspaceId: 'ws-feature', expected, discardChanges: true }),
-    refuses('nested-worktree', /nested/),
+    refusesNested,
   )
   assert.equal(mutationCalls(registered.repo, 'remove').length, 0)
 
@@ -1130,7 +1135,7 @@ test('removing a live worktree that contains another live worktree is refused be
   const unregisteredTarget = await targetOf(unregistered.core, outer.path)
   await assert.rejects(
     unregistered.core.remove({ operationId: 'op-nested-unregistered', expected: unregisteredTarget.expected, path: outer.path }),
-    refuses('nested-worktree'),
+    refusesNested,
   )
   assert.equal(mutationCalls(unregistered.repo, 'remove').length, 0)
 })
