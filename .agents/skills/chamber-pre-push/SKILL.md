@@ -1,30 +1,28 @@
 ---
 name: chamber-pre-push
-description: Use before pushing, opening or updating a pull request, or claiming checks pass on a dsh-chamber branch, to select the smallest evidence covering the outgoing diff from the gate-surfaces modes (static/tests/typecheck/full) instead of running the whole suite or recalling a command list from CI YAML.
+description: Select verification for a dsh-chamber change. Use before committing, pushing, opening or updating a pull request, or reporting passing checks.
 ---
 
-# chamber-pre-push
+# 选择 dsh-chamber 验证门
 
-## 单源与模式
+对照最终改动选最小的证据组合。门、运行平台、CI 和发布归属从注册表读取。 `--list` 只打印计划。 [验证门注册表](../../../scripts/gates/registry/gate-surfaces.json) · [提交前验证](../../../CONTRIBUTING.md#提交前验证)
 
-- 门清单单一来源：`scripts/gates/registry/gate-surfaces.json`（门 id、所属 `modes`、`surfaces.local/ci/release`、门所在 workflow 步）。根 `package.json` 只是命令入口，不是清单。
-- 查看计划（不执行）：`node scripts/gates/runners/run-checks.mjs <mode> --list`。
-- 平台门：gate registry 过滤 `platform: darwin`；linux 的模式里没有 macOS / Swift 腿，那不等于它们通过。
-- 模式之外的门见 `scripts/gates/registry/gate-surfaces.json`（门清单单源；STATUS 已停用，不再承载门名单）。
+## 工作方法
 
-## 按改动面选证据
+```sh
+node scripts/gates/runners/run-checks.mjs static --list
+```
 
-- 文档 / design / checklists / progress / 包 README：`pnpm run check:static` 或至少 `node scripts/gates/checks/verify-md-links.mjs` + `pnpm run verify:i18n` + `node scripts/upstream/registry/registry-views.mjs --check`；纯文档 PR 不需要 install / 构建。
-- 包源码 / 行为：`pnpm run check:tests`（全部包测试，与 CI 同源）或该包 `pnpm --filter <pkg> run test`；新测试文件必须登记，否则 `verify:test-wiring`（static）红。
-- 类型 / 公共导出：`pnpm run check:typecheck`；改桶导出或公共 API 先看 `verify:no-dead-exports`。
-- 跨包边界 / 依赖：`verify:package-boundaries`、`verify:import-cycles`、`verify:file-budgets`（static）。
-- 上游触点（新增 `@deepseek-ai/*` 深导入、改 fork 副本、镜像 wire、新增再生物）：先登记 `scripts/upstream/registry/registry.json`，再 `node scripts/upstream/registry/registry-views.mjs --write`，并跑 `verify-upstream-touchpoints.mjs`；漏登 = CI C1/C3 硬失败。
-- 运行时 / 认证 / 协议 / 桌面壳：静态检查不能证明运行时正确；补聚焦测试，或说明未验证什么。
-- 发布相关（版本、workflow、打包）：先读 `docs/checklists/release/release-checklist.md` 与 `docs/checklists/release/packaging-closure-checklist.md`；发布证明链不在本地模式内。
+| 改动面 | 取证起点 |
+|---|---|
+| 仅文档 | 按文档流程验证链接、双语和生成块 |
+| 静态规则、跨包依赖或测试接线 | 用 `static` 核对包边界、循环依赖、文件预算和测试登记 |
+| 包行为、运行时、认证或协议 | 优先用 `pnpm --filter <pkg> run test` 跑相关包，并执行受影响的复现用例。需要完整包测试时选 `tests` |
+| 类型或公共导出 | 看 `typecheck`，桶导出和公开 API 另核对 `verify:no-dead-exports` |
+| 多面改动或 CI 诊断 | 看 `full` 覆盖的步骤并补相关平台证据 |
 
-## 纪律
+上游触点通过升级指引和 PR 模板定位登记与验证，构建期和装载期按各自路径取证。Swift 行为在 macOS 上验证，原生交互走实际 .app。发布与打包按对应清单选择额外步骤。 [文档验证](../../../docs/AGENTS.md#5-文档变更流程) · [上游触点](../../../docs/checklists/upgrade/upstream-touchpoints.md) · [原生验收](../../../docs/checklists/acceptance/gui-acceptance-checklist.md) · [发布与打包](../../../docs/checklists/README.md)
 
-- 不重复跑刚通过的门；不为「全绿」跑 `full`（除非改动跨多个面或在诊断 CI）。
-- 不把跳过说成通过：报告写实际命令与结果，区分 SKIP / 未跑 / 失败。
-- linux 的绿不能替代 macOS / Swift 腿；这些必须在对应平台跑（Windows/Linux 桌面腿随 Electron 冻结归档，见 `docs/progress/electron-frozen.md`）。
-- 详见 `CONTRIBUTING.md` 的「测试」「提交前验证」。
+## 验证与交付
+
+记录最终改动对应的命令、平台和结果，明确通过、失败、跳过和未执行。复用仍覆盖最终改动的结果，按输入变化或证据缺口复跑。结论限定在已执行的模式、平台与场景。
