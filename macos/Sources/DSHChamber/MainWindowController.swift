@@ -37,15 +37,8 @@ import UniformTypeIdentifiers
 import UserNotifications
 import WebKit
 
-/// `__host.mainWindowShown` 的发送去重门（纯值，单测直测）。
-///
-/// 该入站事件是 core 的 held-resume / 徽标意图**补发边沿**
-/// （shell-core.ts handleMainWindowShown），而同一个用户可见的「窗口恢复」动作在
-/// AppKit 里至少有两条独立事件腿：窗口重新在屏（Dock/托盘/通知恢复 orderOut 或
-/// 最小化的窗口）与应用激活（app 从后台回到前台）。core 语义是「恢复可见」的一次
-/// 边沿而非事件计数，故两条腿都喂进本门，由门保证一个可见周期内**只发一次**：
-///   - 窗口在屏 + 应用同时激活（Dock 点击的常见形态）→ 仅首发；
-///   - 窗口离屏（orderOut/最小化）复位，下一次恢复重新放行。
+/// `__host.mainWindowShown` 每个可见周期补发一次 held-resume 和徽标意图。
+/// 窗口恢复与应用激活共用此门，离屏后复位。
 struct MainWindowShownGate {
     /// 当前可见周期内是否已经放行过一次发送。
     private var emittedInCurrentVisibleSpell = false
@@ -56,8 +49,8 @@ struct MainWindowShownGate {
     }
 
     /// 恢复边沿（窗口在屏 / 应用激活）：true = 本次应发送。
-    mutating func shouldEmit() -> Bool {
-        guard !emittedInCurrentVisibleSpell else { return false }
+    mutating func shouldEmit(windowVisible: Bool) -> Bool {
+        guard windowVisible, !emittedInCurrentVisibleSpell else { return false }
         emittedInCurrentVisibleSpell = true
         return true
     }
@@ -294,6 +287,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// `__host.mainWindowShown` 的发送去重门（双边沿，绝不双发；见
     /// MainWindowShownGate）。主线程独占：两条腿都是主线程回调。
     private var mainWindowShownGate = MainWindowShownGate()
+    private let applicationHide = ShellApplicationHide()
+    private var hiddenPageStatePushes = HiddenPageStatePushes()
     /// 外链打开预算（镜像 shell-core openExternally：10s/8 次 + 30s 冷却）。
     private var externalBudget = ExternalOpenBudget()
 
@@ -905,6 +900,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             center.addObserver(self, selector: #selector(windowBackdropVisibilityDidChange(_:)),
                                name: name, object: nil)
         }
+        center.addObserver(self, selector: #selector(appWillHide(_:)),
+                           name: NSApplication.willHideNotification, object: NSApp)
         // 可见性事实（D2）：遮挡状态把「另一 Space / 完全遮挡」变成可观察事件；
         // 最小化 / 应用显隐复用上面的材质兜底观察者（其内部先派发可见性事实）。
         center.addObserver(self, selector: #selector(shellVisibilityDidChange(_:)),
@@ -943,24 +940,15 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // 故除派发 active=false 外还要显式推一次 focused:false。
         center.addObserver(self, selector: #selector(appDidResignActive(_:)),
                            name: NSApplication.didResignActiveNotification, object: nil)
-        // 窗口恢复在屏腿（design 25 §5 E6/B9 的 onMainWindowShown 对偶）：
-        // 已激活态经 Dock/托盘/通知恢复 orderOut/最小化的窗口**不会**产生
-        // didBecomeActive——只靠应用激活一条腿会漏掉 held-resume 补发。
-        // didBecomeKey 与 didDeminiaturize 都喂同一去重门：AppKit 对
-        // deminiaturize 的伴随通知集合不属契约（版本间可能两条都发），门保证
-        // 一个可见周期内绝不双发；离屏通知复位，下一次恢复重新放行。
-        // AppKit 不向 Swift 导出 orderOn/OffScreen 通知（SDK 头文件无该常量，
-        // swiftc -typecheck 验证过），恢复面用 didBecomeKey + didDeminiaturize，
-        // 离屏面用 didMiniaturize + 应用隐藏；orderOut 型隐藏（关窗
-        // hide-to-tray/托盘）不产生任何可观察通知，由隐藏入口显式调
-        // noteWindowHiddenExplicitly()。
+        // 应用仍激活时，恢复窗口靠 didBecomeKey / didDeminiaturize 补发 held-resume。
+        // 两条通知共享去重门。AppKit 未导出 orderOn/OffScreen 通知，
+        // 隐藏通过最小化、应用隐藏通知或 noteWindowHiddenExplicitly() 复位。
         for name in [NSWindow.didBecomeKeyNotification,
                      NSWindow.didDeminiaturizeNotification] {
             center.addObserver(self, selector: #selector(windowDidRestoreToScreen(_:)),
                                name: name, object: window)
         }
-        // didHide 是**应用级**通知（object = NSApp），object 传 window 会永不
-        // 命中；窗口级的收窄只对 didMiniaturize 成立，故两条分开注册。
+        // didHide 的发送者是应用，didMiniaturize 的发送者是窗口。
         center.addObserver(self, selector: #selector(windowDidLeaveScreen(_:)),
                            name: NSWindow.didMiniaturizeNotification, object: window)
         center.addObserver(self, selector: #selector(windowDidLeaveScreen(_:)),
@@ -1104,22 +1092,18 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         mainWindowShownGate.windowDidLeaveScreen()
     }
 
-    /// 显式 orderOut 隐藏（关窗 hide-to-tray / 托盘切换）：AppKit 不向 Swift 导出
-    /// orderOffScreen 通知，壳自己知道这次隐藏，必须手动复位去重门，否则再次
-    /// orderFront（应用仍激活）时 didBecomeKey 会被门当作重复而抑制。
+    /// 显式关窗隐藏使下一次恢复重新补发，并取消系统复显对原主窗的恢复。
     func noteWindowHiddenExplicitly() {
+        applicationHide.cancelRestore()
         mainWindowShownGate.windowDidLeaveScreen()
-        // orderOut 型隐藏没有 AppKit 可见性通知可挂：按「即将不在屏」强制派发。
-        // 紧随的 orderOut → resignKey 再读实时事实时相位同值（不重跑相位钩子），
-        // 但 active 可能翻转 ⇒ 至多重放一次页面事件（按值去重仍成立）。
-        // 三处 hide 分支都在 orderOut 前调本方法（AppDelegate.handleWindowCloseRequest）。
+        // orderOut 前先关相位门。AppDelegate 随后按真实窗口事实补发。
         dispatchShellVisibility(.hidden, force: true)
     }
 
-    /// 唯一的 `__host.mainWindowShown` 发送点（窗口在屏腿与应用激活腿共用）：
-    /// 去重门放行才发，真机取证仍靠落盘行；失败 loud（core 侧幂等，无需重试）。
+    /// 应用激活与窗口恢复共用去重门，先确认窗已上屏。
     private func sendMainWindowShownIfEdge() {
-        guard mainWindowShownGate.shouldEmit() else { return }
+        let visible = currentShellVisibilityFacts().visible
+        guard mainWindowShownGate.shouldEmit(windowVisible: visible) else { return }
         shellLog("[shell] 窗口恢复/应用激活——发送 __host.mainWindowShown")
         Task { @MainActor in
             do {
@@ -1602,6 +1586,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// hostFactsWindowDidBecomeKey 推回 true）。同时上报 closed 生命周期
     /// （design 25 §5 E19 三事件映射之一：core 复位 ready 位 + in-flight 重排）。
     @objc private func hostFactsWindowWillClose(_ notification: Notification) {
+        applicationHide.cancelRestore()
         mainWindowDeliverable = false
         pushHostFacts(["mainWindowAlive": false])
         // willClose 时窗口对象仍在且 isVisible 可能还是 true：按「即将不在屏」强制派发。
@@ -1682,6 +1667,11 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         evaluateJS(Self.shellVisibilityScript(facts)) { error in
             if let error {
                 shellLog("[shell] 页面可见性事实派发失败：\(error.localizedDescription)")
+            }
+        }
+        if facts.visible, webView?.isLoading == false {
+            for push in hiddenPageStatePushes.takeDeferred() {
+                emitToPage(event: push.event, payload: push.payload)
             }
         }
     }
@@ -1785,15 +1775,11 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
     }
 
-    /// 页面 emit 直写（调用方必须已在主线程）：__dshChamberEmit(eventJSON,
-    /// payloadJSON)。两个实参都经 AnyCodable 单遍写出器——String/AnyCodable
-    /// 恒可序列化，故不存在「注入残缺 JS」的路径（无可选返回，也无静默失败）。
+    /// 页面事件在主线程序列化后经已注入的桥交付。
     private func emitToPage(event: String, payload: AnyCodable?) {
+        shellLog("[shell] notify rendererPush → 页面 emit \(event)")
         let eventJSON = Self.jsonLiteral(of: .string(event))
         let payloadJSON = payload.map { Self.jsonLiteral(of: $0) } ?? "null"
-        // 这一跳必须可考古：失败（JS 抛错 = 页面根本没收到）落盘，否则
-        // 「壳把事件推给页面了吗」只能靠猜；成功不逐条刷日志（emit 是用户可见
-        // 事件的低频面，routeNotify 那行已给出 channel）。
         webView.evaluateJavaScript(
             "__dshChamberEmit(\(nativeTokenLiteral), \(eventJSON), \(payloadJSON))"
         ) { _, error in
@@ -1884,11 +1870,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     private func routeNotify(event: String, payload: AnyCodable?) {
         switch Self.decodeNotify(event: event, payload: payload) {
         case .emitToPage(let channel, let payload):
-            // rendererPush 解包：channel/payload 原样进页面（与 electron-edges
-            // rendererPush = webContents.send(channel, payload) 同语义）。
-            // 壳 → 页面这一跳必须落盘，否则真机上分不开「sidecar 没推」与
-            // 「推了但页面没消费」（唤醒链的最后一跳）。
-            shellLog("[shell] notify rendererPush → 页面 emit \(channel)")
             if channel == Self.settingsChangedChannel {
                 // 设置变了 → 关窗决策缓存作废（缓存必须随设置失效）。
                 onSettingsChanged?()
@@ -1907,7 +1888,10 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                     shellLog("[shell] browser-guest 来源退役：\(retiredSourceIds.count) 个 sourceId、"
                              + "\(retired) 个 guest")
                 }
-                emitToPage(event: channel, payload: payload)
+                if !hiddenPageStatePushes.shouldDefer(event: channel, payload: payload,
+                                                      windowVisible: currentShellVisibilityFacts().visible) {
+                    emitToPage(event: channel, payload: payload)
+                }
             }
         case .hostLeg(let method, let payload):
             Task { @MainActor in
@@ -2007,11 +1991,19 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
     }
 
+    @objc private func appWillHide(_ note: Notification) {
+        applicationHide.willHide(mainWindow: window, keyWindow: NSApp.keyWindow)
+    }
+
     /// 最小化/隐藏期间的材质兜底（上游 darwin `applyBackdrop` 的等价面）。
     /// 同一观察者覆盖 didMiniaturize / didDeminiaturize / 应用 didHide / didUnhide：
     /// 先派发可见性事实（D2），再走材质分支（guard 掉材质时事实仍已派发）。
     @objc private func windowBackdropVisibilityDidChange(_ note: Notification) {
+        if note.name == NSApplication.didUnhideNotification {
+            applicationHide.didUnhide(mainWindow: window)
+        }
         pushShellVisibility()
+        if note.name == NSApplication.didUnhideNotification { sendMainWindowShownIfEdge() }
         guard let window, let windowMaterial else { return }
         let suppressed = window.isMiniaturized || !window.isVisible || NSApp.isHidden
         ShellWindowMaterial.applyBackdrop(suppressed: suppressed, effect: windowMaterial,
@@ -2483,6 +2475,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        hiddenPageStatePushes.reset()
         // handler 的 origin 判定以 message.webView?.url 实时值为优先，
         // 本记录（lastCommittedURL）作兜底（进程终止/测试桩场景）
         bridgeHandler.noteCommitted(url: webView.url?.absoluteString)
@@ -2630,6 +2623,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     func noteSidecarReady(_ ready: Bool = true) {
         sidecarReady = ready
         if !ready {
+            hiddenPageStatePushes.reset()
             evaluateJS("window.__dshChamberBridgeReset && window.__dshChamberBridgeReset(\(nativeTokenLiteral))")
         }
         // ready 帧后让页面重跑一次 info 水化：shim 在 documentStart 就定义
@@ -2991,6 +2985,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 恢复导航成功由 didFinish 推回 alive:true 并 drain。
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         hangWatchdog.reset()
+        hiddenPageStatePushes.reset()
         crashesSinceLoad += 1
         let now = Date()
         let sinceLoad = lastLoadFinishedAt.map { now.timeIntervalSince($0) }

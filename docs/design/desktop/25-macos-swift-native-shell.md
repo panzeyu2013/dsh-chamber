@@ -187,6 +187,14 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 **页面调度采样**。出货页默认每 250 ms 至多请求一帧，文档隐藏时停表。Inspector 可用 `__dshChamberPageTickMode = 'sampled-raf' | 'raf' | 'timer' | 'off'` 对照采样帧、逐帧、定时器与关闭采样。以 `__dshChamberPageTickIntervalMs` 调整采样帧和定时器的间隔，支持 16–5000 ms，其他值回到默认。Swift 的独立卡死看门狗只在窗口可见、未遮挡且应用激活时运行。宿主每秒检查期限，每 5 秒至多探测一次，每次探测在页面最多安排一帧。取舍见 [后台与恢复 §D1](../runtime/14-sleep-background.md)。
 
+系统隐藏应用时，AppKit 在失去 key 的通知中仍可能通过 `NSApp.keyWindow` 返回原主窗，WebKit 因此能在文档已经隐藏后继续更新编辑光标。主窗可见且是应用的 key window 时，[Swift 壳](../../../macos/Sources/DSHChamber/ShellApplicationHide.swift) 在 `willHide` 先通过 `orderOut` 让窗口离屏，保留 WKWebView 的第一响应者和页面选区。在 `didUnhide` 恢复本次被主动移出屏幕且仍需恢复的同一个主窗。显式关窗会取消这次恢复。最小化和其他窗口的隐藏由 AppKit 处理。
+
+**Rejected alternatives（隐藏时的编辑光标）**。切走 WKWebView 的第一响应者会让紧接复显的首键插错位置。调用应用失活无法保证 WebKit 收敛到隐窗的焦点状态。补发 WebKit 的视图可见性回调只更新可见性，实测仍有光标唤醒。 [WebKit 的窗口活跃判定](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/mac/PageClientImplMac.mm#L172-L176)
+
+主窗离屏时，Swift 对运行时和普通更新状态各保留最新快照。窗口恢复且页面加载完成后，先投递可见性状态，再补发快照。更新失败、恢复信号和未知更新相位走实时交付，实时快照覆盖同通道待发状态。文档提交、WebContent 终止或 sidecar 重启会清理待发快照。 [快照交付](../../../macos/Sources/DSHChamber/HiddenPageStatePushes.swift) · [更新恢复消费者](../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/update-store.ts)
+
+**Rejected alternatives（隐藏时的页面状态推送）**。每个快照立即唤起 WKWebView 会在离屏时产生页面工作。整条桥暂停会延后通知、深链及其回执。按更新通道一律保留最新值会丢失用来释放下载或重启操作的失败信号。
+
 **Rejected alternatives（本决策）**：① 接受 60fps、不做——同机 Electron/Chromium 是 120fps，双 flavor 刷新率不同且原生侧更差，无产品理由保留；关闭偏好只是一个 SPI 调用的成本。② 等 WebKit 公开开关——无时间表，期间 60fps 上限持续（S-48）；落地已按「SPI 缺失即 Unknown 降级」设计，换公开 API 只需替换 `apply(to:)` 一处。③ 页面内规避（CSS 合成/自绘）——节流点在引擎调度器，页面拿不到旁路；流式文本必须走渲染更新。④ 按显示器能力门控（仅 `NSScreen.maximumFramesPerSecond > 60` 时关偏好）——页面创建后再改偏好不生效，换屏后无法重配；60Hz 屏 `nominal = 60`、`framesPerSecondNearestFullSpeed(60) = 60` 本不额外限制；建窗前 `NSScreen.main` 未必是最终屏。⑤ 覆盖低电量模式（injected bundle / UI 进程转发 / dyld interpose）——注入面（`_WKProcessPoolConfiguration.injectedBundleURL`，所属类自 macOS 12 deprecated）存在但未实测，覆盖需自建 bundle 并链接 WebCore 测试钩子，代价远超收益；UI 进程不转发。⑥ 换渲染引擎（Chromium/CEF）——唯一能在低电量模式拿满 120fps 的路径，但超出路线 A 定义，发布/签名代价巨大；电池场景替代品是 Electron flavor（已归档）。
 
 ### 5.1.1 调试模式（发布态可开检查器）
