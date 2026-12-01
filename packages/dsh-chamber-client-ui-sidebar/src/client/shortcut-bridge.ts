@@ -160,7 +160,15 @@ export function createShortcutBridge(options: CreateShortcutBridgeOptions): Shor
     lastAdd = closeFailed && initial.addRequested
     try {
       offStore = store.subscribe(() => {
-        const state = store.getSnapshot()
+        let state: WorkspaceShortcutSnapshot
+        try {
+          state = store.getSnapshot()
+        } catch (error) {
+          warn(`[chamber] shortcut bridge getSnapshot failed in subscription: ${String(error)}`)
+          setReady({ search: false, add: false })
+          return
+        }
+        if (!ready.search) setReady({ search: true, add: !closeFailed })
         if (state.searchRequest !== lastSearch) {
           lastSearch = state.searchRequest
           options.publish('search')

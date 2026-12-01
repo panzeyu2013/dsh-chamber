@@ -71,4 +71,7 @@ test('the consumer fails closed outside the painted shell and gates each wired k
   assert.match(CONSUMER, /options\.collapsed\) options\.toggleSidebar\(\)/u)
   assert.match(CONSUMER, /expandSourceFold\(id\)/u)
   assert.match(CONSUMER, /expandSearch\(id, \{ focus: true \}\)/u)
+  const stamp = CONSUMER.indexOf('last.current = { sourceId: id, kind: request.kind')
+  const aggregate = CONSUMER.indexOf('server.aggregateError !== undefined')
+  assert.ok(stamp > aggregate, 'only a request that reaches an action consumes the coalesce stamp')
 })

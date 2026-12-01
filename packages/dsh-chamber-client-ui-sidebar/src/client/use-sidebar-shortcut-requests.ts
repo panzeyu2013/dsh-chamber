@@ -60,7 +60,6 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
         last.current = { sourceId: id, kind: '', at: 0 }
       }
       if (!shouldHandleShortcut(last.current, request.kind, now)) return
-      last.current = { sourceId: id, kind: request.kind, at: now }
       const server = chamberBridge.getServers().find(candidate => candidate.id === id)
       if (server?.connected !== true) return
       // The header hides both entries while the aggregate is broken (unless a search
@@ -68,6 +67,9 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
       // the error row.
       if (server.aggregateError !== undefined
         && (request.kind !== 'search' || getSearchStates().get(id)?.expanded !== true)) return
+      // Only a request that actually reaches an action consumes the coalesce stamp;
+      // a boot/aggregate/disconnected no-op must not suppress the next valid edge.
+      last.current = { sourceId: id, kind: request.kind, at: now }
       if (request.kind === 'search') {
         if (options.collapsed) options.toggleSidebar()
         expandSourceFold(id)
