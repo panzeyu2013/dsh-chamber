@@ -10,6 +10,19 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.6] - 2026-12-01
+
+### Changed
+- **Switch between servers more smoothly.** Keep the current conversation on screen until the target is ready. Long conversations load recent messages first, and the composer can accept drafts while older history loads.
+- **Find and drag sidebar sessions more easily.** Search results expand collapsed groups and reveal the matching session row. Dragging near the list edge scrolls the sidebar automatically.
+- **Reserve request capacity for interactions on slow links.** Limit background concurrency per source. Waiting page requests can retry as soon as an SSH tunnel recovers.
+- **Use Git in linked worktrees from default local sessions.** Run `git add` and `git commit` from a linked worktree.
+
+### Fixed
+- **Reduce flicker and jumps to the bottom after switching.** Load older history in batches and preserve the reading position once the user scrolls. Frequent sidebar switches reuse unchanged session rows and preserve each source's scroll anchor.
+- **Reduce macOS wakeups while the app is hidden.** Pause caret updates and deliver ordinary runtime and update state when the window returns. The composer keeps its focus and selection on restore.
+- **Protect worktree drafts and nested directories.** The worktree row's plus button can recover an unsent session draft. Removal checks for active nested worktrees and registered workspaces.
+
 ## [0.4.6-beta.5] - 2026-11-30
 
 ### Changed
