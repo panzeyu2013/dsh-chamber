@@ -2,23 +2,8 @@
 //  RendererProgressScriptTests.swift
 //  DSHChamberTests
 //
-//  MainWindowController.rendererProgressScript（可见页面渲染进度探针）在
-//  JavaScriptCore 里**直跑 shipped 字面量**——不是文本锁，也不是复制一份脚本：
-//  这里的 JSContext 是真实 JS 引擎，桩只提供脚本真正读取的四个全局
-//  （document/window/requestAnimationFrame/setTimeout），与 packages/desktop 的
-//  node 桩（renderer-frame-watchdog.test.ts）同语义。
-//
-//  覆盖面：
-//   (a) 无注入 → rAF/隐藏语义与改动前逐条一致（含"隐藏丢弃链、可见注入重武装"）；
-//   (b) 合法 frame-stop 注入被兑现（计数冻结、不再续链）；非 frame-stop 集合不误停；
-//   (c) 敌意注入（getter 抛错 / armed 非函数 / armed() 返回非字符串 / 非对象值）
-//       只当"无注入"，绝不从 rAF 回调抛出。
-//  (c) 是与 Electron 字面量的**有意分歧**：Electron 版读注入对象没有 try/catch，
-//  敌意 getter 会把异常抛出 rAF 回调；本壳按"注入不得反伤探针"加固（见
-//  MainWindowController.rendererProgressScript 的注释）。
-//
-//  不在本文件：WKWebView 集成面（脚本确实经 WKUserScript 注入真实页面）——那属
-//  实机/装配面，不在此以假 DOM 冒充。
+//  Run the shipped renderer-progress script in JavaScriptCore. Each Swift
+//  probe may arm one animation frame. The page does not own a recurring timer.
 //
 import XCTest
 import JavaScriptCore
@@ -26,7 +11,7 @@ import JavaScriptCore
 
 final class RendererProgressScriptTests: XCTestCase {
 
-    /// 最小页面桩：只提供脚本真正读取的全局；frame/timer 队列由测试显式驱动。
+    /// 最小页面桩：只提供脚本真正读取的全局；测试显式交付帧。
     private final class ProbePage {
         let context: JSContext
 
@@ -36,9 +21,7 @@ final class RendererProgressScriptTests: XCTestCase {
             var window = {};
             var document = { visibilityState: 'visible' };
             var scheduled = [];
-            var timers = [];
             var requestAnimationFrame = function (cb) { scheduled.push(cb); return scheduled.length; };
-            var setTimeout = function (cb) { timers.push(cb); return timers.length; };
             """)
             if let injection { context.evaluateScript(injection) }
             XCTAssertNil(context.exception, "页面桩与注入建立不得抛错")
@@ -59,37 +42,32 @@ final class RendererProgressScriptTests: XCTestCase {
             XCTAssertNil(context.exception, "帧回调不得抛错")
         }
 
-        func runTimer() {
-            context.exception = nil
-            context.evaluateScript("timers.shift()();")
-            XCTAssertNil(context.exception, "定时器回调不得抛错")
-        }
-
         func setVisibility(_ state: String) {
             context.evaluateScript("document.visibilityState = '\(state)';")
         }
 
-        /// 待续链步数 = 待执行 rAF + 待执行 setTimeout（0 = 链已死，1 = 恰好一条）。
+        /// 尚未执行的动画帧回调数。
         func pending() -> Int {
-            Int(context.evaluateScript("scheduled.length + timers.length").toInt32())
+            Int(context.evaluateScript("scheduled.length").toInt32())
         }
     }
 
     // MARK: - (a) 无注入：既有语义不得变
 
-    func testNoInjectionKeepsTheExistingLoopAndHiddenSemantics() throws {
+    func testEachProbeArmsAtMostOneFrameAndHiddenFramesDoNotCount() throws {
         let page = try ProbePage()
         XCTAssertEqual(try page.probe(), 0, "首次注入初始化计数并武装")
         XCTAssertEqual(page.pending(), 1)
         page.runFrame()
+        XCTAssertEqual(page.pending(), 0, "帧回调结束后页面没有自己的定时器")
         XCTAssertEqual(try page.probe(), 1)
-        XCTAssertEqual(page.pending(), 1, "健康循环恒只有一条待续链")
+        XCTAssertEqual(page.pending(), 1)
 
         page.setVisibility("hidden")
         XCTAssertNil(try page.probe(), "隐藏注入 = 显式挂起，不计帧")
-        XCTAssertEqual(page.pending(), 1, "已在飞的定时器是唯一残留链")
-        page.runTimer()
-        XCTAssertEqual(page.pending(), 0, "隐藏到期的定时器丢弃链，不再申请帧")
+        XCTAssertEqual(page.pending(), 1, "只剩在飞的帧")
+        page.runFrame()
+        XCTAssertEqual(page.pending(), 0, "隐藏帧结束后不会重新申请帧")
         XCTAssertNil(try page.probe())
         XCTAssertEqual(page.pending(), 0, "隐藏注入也不武装")
 
@@ -110,11 +88,13 @@ final class RendererProgressScriptTests: XCTestCase {
         XCTAssertEqual(try page.probe(), 0)
         page.runFrame()
         XCTAssertEqual(try page.probe(), 0, "frame-stop 故障必须让计数冻结")
-        XCTAssertEqual(page.pending(), 0,
-                       "停住的循环不续链（armed 保持 true，与 Electron 同形）")
+        XCTAssertEqual(page.pending(), 1, "下一次 Swift 探针仍能请求一帧")
+        page.runFrame()
+        XCTAssertEqual(page.pending(), 0, "停帧注入也不会自己续链")
+        XCTAssertEqual(try page.probe(), 0)
     }
 
-    func testNonFrameStopArmedSetDoesNotStopTheLoop() throws {
+    func testNonFrameStopArmedSetStillCountsFrames() throws {
         let page = try ProbePage(
             injection: #"window.__dshChamberInjection = { armed: function () { return ['append-silent']; } };"#)
         XCTAssertEqual(try page.probe(), 0)

@@ -1,73 +1,133 @@
-/**
- * 前台相位门的 DOM 投影（design 14 §D1）：窗口隐藏/完全遮挡时 <html> 挂
- * data-chamber-phase="background"，一条 CSS 规则暂停全部纯 CSS 动画（WebKit 遮挡态
- * 只节流 rAF，动画时间线照跑）。本测试是源码文本锁（plain node，无 DOM）。
- * Run directly: node test/frame-chrome/phase-attribute.test.ts
- */
+/** CSS animation pause follows the shell phase without invalidating the whole document. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { installPhaseAttribute } from '../../src/phase-attribute.ts'
-import { fileURLToPath } from 'node:url'
-import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
+import {
+  installShellVisibilityListener,
+  SHELL_VISIBILITY_EVENT,
+  type ShellVisibilityEventTarget,
+} from '../../src/shell-visibility.ts'
 
-const readRaw = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
-const read = (rel: string): string => stripComments(readRaw(rel))
-const MOD = read('../../src/phase-attribute.ts')
-const MAIN = read('../../src/main.tsx')
-const CSS = readRaw('../../src/styles.css')
+const paused = 'data-chamber-animation-paused'
+const tracked = 'data-chamber-instance-motion'
+const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
-test('the attribute mirrors the unified phase gate and is removed on the foreground edge', () => {
-  assert.match(MOD, /export const PHASE_ATTRIBUTE = 'data-chamber-phase'/)
-  assert.match(MOD, /export const BACKGROUND_PHASE_VALUE = 'background'/)
-  assert.match(MOD, /export function installPhaseAttribute\(target: Document\): \(\) => void/)
-  assert.match(MOD, /const background = !shouldRunBackgroundPhase\(target\.visibilityState\)/,
-    'the attribute must read the ONE foreground gate, not a second predicate')
-  assert.match(MOD, /root\.setAttribute\(PHASE_ATTRIBUTE, BACKGROUND_PHASE_VALUE\)/)
-  assert.match(MOD, /root\.removeAttribute\(PHASE_ATTRIBUTE\)/,
-    'the foreground edge removes the attribute so animations resume')
-  assert.match(MOD, /subscribeShellVisibility\(apply\)/,
-    'the shell visibility channel is reused (no second shell listener)')
-  assert.match(MOD, /target\.addEventListener\('visibilitychange', apply\)/,
-    'page visibility is the second source of the same phase edge')
-})
-
-test('the renderer entry installs it once and the stylesheet pauses animations under it', () => {
-  assert.match(MAIN, /import \{ installPhaseAttribute \} from '\.\/phase-attribute\.ts'/)
-  assert.match(MAIN, /__chamberPhaseAttributeInstalled/)
-  assert.match(MAIN, /installPhaseAttribute\(document\)/)
-  assert.match(CSS, /html\[data-chamber-phase='background'\] \*,[\s\S]*?animation-play-state: paused !important;/,
-    'one page-level rule must pause every pure-CSS animation while backgrounded')
-})
-
-test('installPhaseAttribute applies the current phase and reacts to both phase sources (behaviour)', () => {
-  // 行为测（fake Document，无 DOM 依赖）：初值、可见边沿移除、隐藏边沿挂上、dispose 清属性。
-  const listeners: (() => void)[] = []
+function element(ownerDocument: object, inInstance = false) {
   const attributes = new Map<string, string>()
-  const root = {
-    getAttribute: (name: string) => attributes.get(name) ?? null,
-    setAttribute: (name: string, value: string) => { attributes.set(name, value) },
-    removeAttribute: (name: string) => { attributes.delete(name) },
+  return {
+    nodeType: 1,
+    isConnected: true,
+    ownerDocument,
+    attributes,
+    closest(selector: string) { return inInstance && selector === '.instance-shell' ? this : null },
+    hasAttribute(name: string) { return attributes.has(name) },
+    setAttribute(name: string, value: string) { attributes.set(name, value) },
+    removeAttribute(name: string) { attributes.delete(name) },
   }
-  const doc = {
-    visibilityState: 'hidden' as DocumentVisibilityState,
-    documentElement: root,
-    addEventListener: (type: string, listener: () => void) => { if (type === 'visibilitychange') listeners.push(listener) },
-    removeEventListener: (type: string, listener: () => void) => {
-      if (type !== 'visibilitychange') return
-      const at = listeners.indexOf(listener)
-      if (at >= 0) listeners.splice(at, 1)
+}
+
+function fireMotion(doc: EventTarget, name: 'animationstart' | 'transitionrun', owner: Element | ReturnType<typeof element>): void {
+  const event = new Event(name)
+  Object.defineProperty(event, 'target', { value: owner })
+  doc.dispatchEvent(event)
+}
+
+function documentFixture(visibilityState: DocumentVisibilityState) {
+  const target = Object.assign(new EventTarget(), { visibilityState })
+  return Object.assign(target, { documentElement: element(target) })
+}
+
+test('the page installs the phase listener and CSS covers animation owners and their pseudo-elements', () => {
+  const main = read('../../src/main.tsx')
+  assert.match(main, /__chamberPhaseAttributeInstalled\s*=\s*installPhaseAttribute\(document\)/)
+  assert.match(read('../../src/styles.css'), /\[data-chamber-animation-paused\],\s*\[data-chamber-animation-paused\]::before,\s*\[data-chamber-animation-paused\]::after,[\s\S]*?animation-play-state:\s*paused !important/)
+})
+
+test('hide finds CSS owners once, pauses later starts and resumes without a fresh layout query', () => {
+  const doc = documentFixture('visible')
+  const spin = element(doc)
+  const scriptAnimation = element(doc)
+  const later = element(doc)
+  const spare = element(doc)
+  let scans = 0
+  Object.assign(doc, {
+    getAnimations() {
+      scans += 1
+      return [
+        { animationName: 'spin', effect: { target: spin } },
+        { animationName: 'pseudo-spin', effect: { target: spin } },
+        { effect: { target: scriptAnimation } },
+      ]
     },
+  })
+  const shell = new EventTarget()
+  const detach = installShellVisibilityListener(shell as unknown as ShellVisibilityEventTarget)
+  const edge = (active: boolean, occluded: boolean): void => {
+    shell.dispatchEvent(new CustomEvent(SHELL_VISIBILITY_EVENT, { detail: { visible: true, occluded, active } }))
   }
+  const starts = (owner: typeof later): void => fireMotion(doc, 'animationstart', owner)
   const dispose = installPhaseAttribute(doc as unknown as Document)
-  assert.equal(attributes.get('data-chamber-phase'), 'background', 'a page booted hidden starts paused')
-  doc.visibilityState = 'visible'
-  for (const listener of [...listeners]) listener()
-  assert.equal(attributes.has('data-chamber-phase'), false, 'the foreground edge removes the attribute')
-  doc.visibilityState = 'hidden'
-  for (const listener of [...listeners]) listener()
-  assert.equal(attributes.get('data-chamber-phase'), 'background', 'a hidden edge pauses again')
+  try {
+    edge(false, false)
+    assert.equal(scans, 0, 'focus alone does not change the render phase')
+    edge(false, true)
+    assert.equal(scans, 1)
+    assert.equal(doc.documentElement.attributes.size, 0, 'background does not alter any root selector')
+    assert.equal(spin.attributes.has(paused), true)
+    assert.equal(scriptAnimation.attributes.has(paused), false, 'JS-controlled motion has its own owner')
+    edge(true, true)
+    assert.equal(scans, 1, 'another notification in the same phase does not scan')
+    spin.isConnected = false
+    starts(later)
+    assert.equal(spin.attributes.has(paused), false, 'a later animation does not retain disconnected owners')
+    assert.equal(later.attributes.has(paused), true)
+    later.isConnected = false
+    edge(true, false)
+    assert.equal(scans, 1, 'the input-facing edge does not call getAnimations')
+    assert.equal(later.attributes.has(paused), false, 'a detached owner is safe to reinsert later')
+    starts(spare)
+    assert.equal(spare.attributes.has(paused), false, 'foreground starts keep normal playback')
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    starts(spare)
+    assert.equal(spare.attributes.has(paused), true)
+  } finally {
+    dispose()
+    edge(true, false)
+    detach()
+  }
+  assert.equal(spare.attributes.has(paused), false)
+  starts(spare)
+  assert.equal(spare.attributes.has(paused), false, 'dispose removes the background listener')
+})
+
+test('only CSS motion owners in instance shells are marked for the hidden instance rule', () => {
+  const doc = documentFixture('visible')
+  const overlay = element(doc)
+  const animation = element(doc, true)
+  const transition = element(doc, true)
+  const untouched = element(doc, true)
+  const dispose = installPhaseAttribute(doc as unknown as Document)
+  fireMotion(doc, 'animationstart', overlay)
+  fireMotion(doc, 'animationstart', animation)
+  fireMotion(doc, 'transitionrun', transition)
+  assert.equal(overlay.attributes.has(tracked), false)
+  assert.deepEqual([...animation.attributes.keys()], [tracked])
+  assert.deepEqual([...transition.attributes.keys()], [tracked])
+  assert.equal(untouched.attributes.size, 0)
   dispose()
-  assert.equal(attributes.has('data-chamber-phase'), false, 'dispose clears the projection')
-  assert.equal(listeners.length, 0, 'dispose removes the visibilitychange listener')
+  fireMotion(doc, 'transitionrun', untouched)
+  assert.equal(untouched.attributes.size, 0)
+})
+
+test('the stylesheet fallback still starts hidden and resumes on old engines', () => {
+  const doc = documentFixture('hidden')
+  const root = doc.documentElement
+  const dispose = installPhaseAttribute(doc as unknown as Document)
+  assert.equal(root.attributes.get('data-chamber-phase'), 'background')
+  doc.visibilityState = 'visible'
+  doc.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(root.attributes.has('data-chamber-phase'), false)
+  dispose()
 })

@@ -646,13 +646,14 @@ final class HostPathCatalogTests: XCTestCase {
                        ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: true))
     }
 
-    /// 应用激活（active）**不参与前台相位**：Cmd+Tab 离开应用不得停表/停看门狗
-    /// （相位门 = visible && !occluded；注意力门才叠加 active——两条门不混用）。
-    func testApplicationActivationDoesNotChangeThePhasePlan() {
+    /// 失焦只停看门狗。其他应用仍可向可见的窗口拖入文件。
+    func testApplicationActivationOnlyChangesTheHangWatchdogPlan() {
         let foreground = ShellVisibilityFacts(visible: true, occluded: false, active: false)
         let foregroundActive = ShellVisibilityFacts(visible: true, occluded: false, active: true)
-        XCTAssertEqual(ShellPhasePlan.plan(for: foregroundActive), ShellPhasePlan.plan(for: foreground),
-                       "active-only 变化不得切换原生定时器计划")
+        XCTAssertEqual(ShellPhasePlan.plan(for: foregroundActive),
+                       ShellPhasePlan(observeHostPaths: true, runHangWatchdog: true, clearDragSnapshot: false))
+        XCTAssertEqual(ShellPhasePlan.plan(for: foreground),
+                       ShellPhasePlan(observeHostPaths: true, runHangWatchdog: false, clearDragSnapshot: false))
         XCTAssertEqual(ShellPhasePlan.plan(for: .init(visible: true, occluded: true, active: true)),
                        ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: false),
                        "遮挡仍是相位暂停（active 不参与）")
@@ -775,16 +776,19 @@ final class HostPathCatalogTests: XCTestCase {
         guard let funnelBody = functionBody(of: "private func applyPhaseTimers(", in: source) else {
             return XCTFail("applyPhaseTimers not found")
         }
-        XCTAssertTrue(funnelBody.contains("hangProbeTimer?.invalidate()"),
-                      "the funnel must stop the 1Hz hang probe while occluded")
-        XCTAssertTrue(funnelBody.contains("hangWatchdog.reset()"),
-                      "the funnel must drop hang evidence when it stops the watchdog")
-        XCTAssertTrue(funnelBody.contains("guard plan.runHangWatchdog"),
-                      "the watchdog must be driven by the plan, not by an ad-hoc boolean")
         XCTAssertTrue(funnelBody.contains("startPhaseRecheckTimer()"),
                       "the stopped phase must keep a low-frequency recheck")
-        XCTAssertTrue(funnelBody.contains("startHangWatchdog()"),
-                      "a foreground edge must rebuild the watchdog when the funnel stopped it")
+        let afterPhaseBlock = "\n            applyPhaseTimers(facts)\n        }\n"
+            + "        updateHangWatchdog(running: ShellPhasePlan.plan(for: facts).runHangWatchdog)\n"
+        XCTAssertTrue(dispatchBody.contains(afterPhaseBlock),
+                      "an active edge must reach the watchdog even if the visible phase is unchanged")
+        guard let watchdogBody = functionBody(of: "private func updateHangWatchdog(", in: source) else {
+            return XCTFail("updateHangWatchdog not found")
+        }
+        XCTAssertTrue(watchdogBody.contains("hangProbeTimer?.invalidate()"))
+        XCTAssertTrue(watchdogBody.contains("hangWatchdog.reset()"))
+        XCTAssertTrue(watchdogBody.contains("guard hangProbeTimer == nil else"))
+        XCTAssertTrue(watchdogBody.contains("hangProbeTimer = timer"))
     }
 
     /// 相位/注意力分域 + 落盘事实行（v3 A7/A8）：dispatch 只消费纯计划；
@@ -805,7 +809,7 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertTrue(dispatchBody.contains("guard plan.changed else { return }"),
                       "the fact-level dedupe guard stays")
         XCTAssertTrue(dispatchBody.contains("if plan.phaseChanged {"),
-                      "keep-awake / timers must be gated on the phase half only")
+                      "keep-awake and drag polling follow the visible phase")
         XCTAssertTrue(dispatchBody.contains("pushHostFacts([\"focused\": focused])"),
                       "every fact change must push the derived focused fact")
         XCTAssertTrue(dispatchBody.contains("visible=\\(facts.visible) occluded=\\(facts.occluded)"),

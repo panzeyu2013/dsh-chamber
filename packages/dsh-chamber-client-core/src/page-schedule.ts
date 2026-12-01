@@ -12,37 +12,31 @@
  *  1. the shell's hostFacts push (\`focused\`/\`webViewLoading\` — the native truth about the
  *     window, not the page's own guess);
  *  2. \`document.visibilityState\`;
- *  3. a \`requestAnimationFrame\` heartbeat: rAF does not run while the page is throttled,
- *     so a gap in ticks is direct evidence of a scheduling gap.
+ *  3. a sampled render heartbeat: each low-frequency timer asks for one
+ *     animation frame, so a renderer that cannot reach a frame leaves evidence.
  *
- * Framework-free and storage-free. Non-DOM hosts (tests, node) drive it through
- * \`notePageTick/noteFocus/noteVisibility\`; the rAF loop installs only when a DOM exists.
+ * Framework-free and storage-free. Non-DOM hosts drive the observation methods
+ * directly.
  */
 
-/** A rAF gap at or above this is a scheduling gap, not jitter (60fps ⇒ ~16ms). */
+/** A gap at or above this is a scheduling gap, allowing several missed samples. */
 export const PAGE_SCHEDULE_GAP_MS = 1_000
 
 /**
- * Devtools A/B switch for the heartbeat source (design 14 §D4; measurement only).
- * The shipped page never sets it: absent = `raf` = the upstream evidence source.
- *  - `raf`: one `notePageTick` per animation frame (default; unchanged behaviour).
- *  - `timer`: low-frequency `setTimeout` heartbeat (interval from
- *    {@link PAGE_TICK_INTERVAL_KEY}, default {@link DEFAULT_PAGE_TICK_INTERVAL_MS}) —
- *    the A/B arm that shows what the display-rate pump costs on focused idle.
- *  - `off`: no heartbeat at all (checks that nothing else drives the pump).
- * Read on every arm, so flipping it in the Inspector takes effect within one tick.
+ * Devtools overrides for the sampled render probe (design 14 §D4).
+ * "raf" runs on every frame, "timer" samples the event loop, and "off" suppresses samples.
  */
 export const PAGE_TICK_MODE_KEY = '__dshChamberPageTickMode'
-/** Timer-mode interval global (ms, clamped to [16, 5000]); invalid = default. */
+/** Sampled-rAF and timer interval override in ms. Values outside [16, 5000] use the default. */
 export const PAGE_TICK_INTERVAL_KEY = '__dshChamberPageTickIntervalMs'
-/** Timer-mode default interval: 250ms (4 Hz) keeps gap evidence usable while cheap. */
+/** Default interval for the sampled render probe and the timer diagnostic. */
 export const DEFAULT_PAGE_TICK_INTERVAL_MS = 250
 
-export type PageTickMode = 'raf' | 'timer' | 'off'
+export type PageTickMode = 'sampled-raf' | 'raf' | 'timer' | 'off'
 
-/** Normalize the devtools mode global (anything unknown = default raf). */
+/** Resolve the diagnostic override, defaulting to the sampled render probe. */
 export function normalizePageTickMode(value: unknown): PageTickMode {
-  return value === 'timer' || value === 'off' ? value : 'raf'
+  return value === 'raf' || value === 'timer' || value === 'off' ? value : 'sampled-raf'
 }
 
 /** Normalize the timer interval global (invalid = default). */
@@ -61,7 +55,7 @@ function readPageTickIntervalMs(): number {
 }
 
 export interface PageScheduleSnapshot {
-  /** Last rAF tick observed by this module (ms, \`Date.now()\` clock), null before the first. */
+  /** Last tick observed by this module (ms, \`Date.now()\` clock), null before the first. */
   readonly lastTickAt: number | null
   /** Last gap detected on resume (null when no gap has been seen since the last reset). */
   readonly lastGap: { readonly from: number; readonly to: number } | null
@@ -91,7 +85,7 @@ const state: ScheduleState = {
   installed: false,
 }
 
-/** One rAF tick. Records a gap when the previous tick is older than the threshold. */
+/** One sample. Records a gap when the previous tick is older than the threshold. */
 export function notePageTick(now: number = Date.now(), gapMs: number = PAGE_SCHEDULE_GAP_MS): void {
   const previous = state.lastTickAt
   state.lastTickAt = now
@@ -153,13 +147,14 @@ export function resetPageScheduleForTests(): void {
 }
 
 /**
- * Install the rAF heartbeat + visibility listener (idempotent, no-op without a DOM).
+ * Install the sampled render heartbeat and visibility listener once.
  * Returns a disposer; the App calls this once at boot.
  */
 export function startPageScheduleProbe(): () => void {
   if (state.installed) return () => {}
   const global = globalThis as {
     requestAnimationFrame?: (cb: (t: number) => void) => number
+    cancelAnimationFrame?: (handle: number) => void
     document?: {
       visibilityState?: string
       hasFocus?: () => boolean
@@ -181,35 +176,40 @@ export function startPageScheduleProbe(): () => void {
   // current afterwards — no per-frame read needed.
   if (typeof doc?.hasFocus === 'function') noteFocus(doc.hasFocus())
   const windowLike = globalThis as { addEventListener?: (t: string, l: () => void) => void, removeEventListener?: (t: string, l: () => void) => void }
-  /**
-   * Arm the next tick from the CURRENT mode (re-read every arm, so the devtools A/B
-   * switch applies within one tick; the shipped page never sets it -> always raf).
-   */
   const schedule = (): void => {
-    if (disposed) return
+    if (disposed || !state.visible) return
     const mode = readPageTickMode()
-    if (mode === 'off') {
-      // Keep a cheap poll so switching back to raf/timer while off still takes effect.
-      timer = setTimeout(schedule, DEFAULT_PAGE_TICK_INTERVAL_MS)
+    if (mode === 'raf') {
+      rafHandle = raf(loop)
       return
     }
-    if (mode === 'timer') {
-      timer = setTimeout(() => {
-        notePageTick()
-        schedule()
-      }, readPageTickIntervalMs())
-      return
-    }
-    rafHandle = raf(loop)
+    timer = setTimeout(() => {
+      timer = undefined
+      if (mode === 'sampled-raf') rafHandle = raf(loop)
+      else if (mode === 'timer') loop()
+      else schedule()
+    }, readPageTickIntervalMs())
   }
   const loop = (): void => {
+    rafHandle = undefined
+    if (disposed || !state.visible) return
     notePageTick()
-    // Focus is tracked by the focus/blur listeners below; reading hasFocus() on every
-    // frame re-fetched the same fact at 60–120 Hz without any state change.
     schedule()
   }
+  const cancelTick = (): void => {
+    if (timer !== undefined) clearTimeout(timer)
+    if (rafHandle !== undefined) global.cancelAnimationFrame?.(rafHandle)
+    timer = undefined
+    rafHandle = undefined
+  }
   schedule()
-  const onVisibility = (): void => { noteVisibility(global.document?.visibilityState === 'visible') }
+  const onVisibility = (): void => {
+    const visible = doc?.visibilityState === 'visible'
+    if (visible === state.visible) return
+    noteVisibility(visible)
+    cancelTick()
+    if (visible) schedule()
+  }
   const onFocus = (): void => { noteFocus(true) }
   const onBlur = (): void => { noteFocus(false) }
   doc?.addEventListener?.('visibilitychange', onVisibility)
@@ -218,8 +218,7 @@ export function startPageScheduleProbe(): () => void {
   return () => {
     disposed = true
     state.installed = false
-    if (timer !== undefined) clearTimeout(timer)
-    if (rafHandle !== undefined) (globalThis as { cancelAnimationFrame?: (handle: number) => void }).cancelAnimationFrame?.(rafHandle)
+    cancelTick()
     doc?.removeEventListener?.('visibilitychange', onVisibility)
     windowLike.removeEventListener?.('focus', onFocus)
     windowLike.removeEventListener?.('blur', onBlur)

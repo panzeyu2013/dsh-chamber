@@ -185,7 +185,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 **隐藏/电池降频（不采纳；渲染 P0 批工作名 D4，非本设计编号）**：现有 C target 只有单向「关偏好」函数（`DSHChamberWebKitSupport.h`），且建页后改偏好实测不生效（上文「创建后再改不生效」）⇒ 隐藏/遮挡/低电量时把偏好置回 near-60 只能建页时定型或重建视图；扩 C target 双向函数并重建视图的成本/收益未证，**不采纳**——隐藏期由 D2 相位门 + keep-awake 条件降载，真机若仍见 GPU/合成开销再按 §5.1 测量协议重开。
 
-**测量杠杆（非产品开关）**：`packages/dsh-chamber-client-core/src/page-schedule.ts` 的心跳源可在 Inspector 里用 `__dshChamberPageTickMode = 'timer' | 'off'`（缺省 `'raf'`，出货页面不设置）与 `__dshChamberPageTickIntervalMs`（缺省 250ms）即时切换，用来量化「显示刷新率泵本身」在聚焦空闲期的成本，为本节 120/60 裁决提供 A/B 数据；缺省路径仍是原来的 rAF 证据源，切换只影响测量，不改变产品行为。
+**页面调度采样**。出货页默认每 250 ms 至多请求一帧，文档隐藏时停表。Inspector 可用 `__dshChamberPageTickMode = 'sampled-raf' | 'raf' | 'timer' | 'off'` 对照采样帧、逐帧、定时器与关闭采样。以 `__dshChamberPageTickIntervalMs` 调整采样帧和定时器的间隔，支持 16–5000 ms，其他值回到默认。Swift 的独立卡死看门狗只在窗口可见、未遮挡且应用激活时运行。宿主每秒检查期限，每 5 秒至多探测一次，每次探测在页面最多安排一帧。取舍见 [后台与恢复 §D1](../runtime/14-sleep-background.md)。
 
 **Rejected alternatives（本决策）**：① 接受 60fps、不做——同机 Electron/Chromium 是 120fps，双 flavor 刷新率不同且原生侧更差，无产品理由保留；关闭偏好只是一个 SPI 调用的成本。② 等 WebKit 公开开关——无时间表，期间 60fps 上限持续（S-48）；落地已按「SPI 缺失即 Unknown 降级」设计，换公开 API 只需替换 `apply(to:)` 一处。③ 页面内规避（CSS 合成/自绘）——节流点在引擎调度器，页面拿不到旁路；流式文本必须走渲染更新。④ 按显示器能力门控（仅 `NSScreen.maximumFramesPerSecond > 60` 时关偏好）——页面创建后再改偏好不生效，换屏后无法重配；60Hz 屏 `nominal = 60`、`framesPerSecondNearestFullSpeed(60) = 60` 本不额外限制；建窗前 `NSScreen.main` 未必是最终屏。⑤ 覆盖低电量模式（injected bundle / UI 进程转发 / dyld interpose）——注入面（`_WKProcessPoolConfiguration.injectedBundleURL`，所属类自 macOS 12 deprecated）存在但未实测，覆盖需自建 bundle 并链接 WebCore 测试钩子，代价远超收益；UI 进程不转发。⑥ 换渲染引擎（Chromium/CEF）——唯一能在低电量模式拿满 120fps 的路径，但超出路线 A 定义，发布/签名代价巨大；电池场景替代品是 Electron flavor（已归档）。
 

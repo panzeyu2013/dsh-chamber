@@ -66,7 +66,7 @@ struct MainWindowShownGate {
 /// 壳窗口可见性事实（design 14 §D1「隐藏窗口不消耗前台算力」/ design 25 §5 E21）：
 /// 渲染侧**两个门**的宿主事实半边（事实级单一出处；两条门不得混用）：
 ///   - 前台相位门 foregroundAllowed（renderer background-phase.ts / 本文件 ShellPhasePlan）
-///     = visible && !occluded——后台算力、keep-awake、原生常驻定时器只看它；
+///     = visible && !occluded——后台算力、keep-awake 与拖拽轮询只看它；
 ///   - 页面注意力门（renderer page-attention.ts）= 相位 && active——完成未读/横幅看它；
 ///     缺 active 的壳事实时页面回退 document.hasFocus（旧壳/旧页混跑边界）。
 ///
@@ -79,7 +79,7 @@ struct MainWindowShownGate {
 ///   - visible：窗口在屏且未最小化 / 未隐藏（orderOut / 最小化 / Cmd+H → false）；
 ///   - occluded：窗口被完全遮挡或不在当前可见 Space（只有 visible 为 true 时才载）；
 ///   - active：应用是否激活（NSApp.isActive）。active-only 变化（Cmd+Tab）不改前台相位，
-///     只驱动页面注意力门（渲染侧按值去重；宿主侧分域见 ShellVisibilityDispatchPlan）。
+///     驱动页面注意力门与原生渲染看门狗。
 /// 无窗口（首位启动期 / 无窗常驻）按 .hidden 处理。
 struct ShellVisibilityFacts: Equatable {
     var visible: Bool
@@ -105,7 +105,7 @@ struct ShellPhasePlan: Equatable {
 
     static func plan(for facts: ShellVisibilityFacts) -> ShellPhasePlan {
         ShellPhasePlan(observeHostPaths: facts.foregroundAllowed,
-                       runHangWatchdog: facts.foregroundAllowed,
+                       runHangWatchdog: facts.foregroundAllowed && facts.active,
                        clearDragSnapshot: !facts.visible)
     }
 }
@@ -115,7 +115,7 @@ struct ShellPhasePlan: Equatable {
 ///   - changed：事实与最近派发值不同，或 force 穿透去重（didFinish 后页面监听器重装，
 ///     JS 事件必须重放；隐藏入口的 .hidden 也必须穿透）；
 ///   - phaseChanged：visible/occluded 变化（或首次派发）——只有它驱动 keep-awake 回调
-///     与原生定时器漏斗；active-only 变化（Cmd+Tab）绝不重跑相位钩子。
+///     与可见相位定时器；active-only 变化只另行重算看门狗。
 /// design 14 §D1 登记：同相位的 force 只重放 JS/日志/focused 推送，不重跑相位钩子。
 struct ShellVisibilityDispatchPlan: Equatable {
     let changed: Bool
@@ -747,9 +747,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             ))
             shellLog("[shell] DSH_CHAMBER_SHELL_DEBUG=1：已安装 shellConsole 回传（\(Self.consoleMessageName)）+ 帧率观测")
         }
-
-        // 渲染器卡死自愈（空闲 ping + 有界重载）。
-        startHangWatchdog()
 
         // sidecar 出站 **notify 帧**（{"notify":event,"payload":…}——
         // node-edges 的 sendNotify 族：rendererPush/setBadge/
@@ -1673,6 +1670,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             onShellVisibilityDidChange?(facts.foregroundAllowed)
             applyPhaseTimers(facts)
         }
+        updateHangWatchdog(running: ShellPhasePlan.plan(for: facts).runHangWatchdog)
         let windowKey = window?.isKeyWindow ?? false
         let focused = Self.focusedFact(isKeyWindow: windowKey,
                                        foregroundAllowed: facts.foregroundAllowed,
@@ -2781,11 +2779,11 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     // MARK: - 可见页面渲染进度探测
 
     /// JS 求值确认事件循环能应答，rAF 计数确认可见页面仍在调度帧。
-    /// 静态 DOM 也会驱动这个主动 rAF 心跳；每帧后延迟约 1s 再申请下一帧，
-    /// 避免在 rAF 路径上常驻高频循环。
-    /// 隐藏页面不作为故障证据：注入时隐藏直接返回 null（主进程 reset，不累计
-    /// strike）；心跳链在隐藏期被丢弃、可见后的下一次注入经 arm() 重新武装
-    /// （与 Electron flavor 的 RENDERER_FRAME_PROGRESS_SCRIPT 同一语义）。
+    /// 只有 Swift 发起一次探针时才请求一帧，静态页面也可以因此提供进度证据。
+    /// JS 回调只记本帧，不续接新的计时器或帧。
+    /// 注入时文档隐藏直接返回 null（Swift 重置探针，不累计 strike），
+    /// 帧回调到达时文档已隐藏则跳过计数。可见后由 Swift 的下一次探针恢复采样。
+    /// 未收到帧回调时保留 armed，避免多个探针堆积帧请求。
     /// internal（非 private）：单测在 JavaScriptCore 里直跑本字面量
     /// （RendererProgressScriptTests），不复制第二份脚本。
     static let rendererProgressScript = """
@@ -2813,13 +2811,10 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         } catch (e) { return false; }
       }
       function frame(state) {
+        state.armed = false;
+        if (document.visibilityState !== 'visible') { return; }
         if (faultStopsLoop()) { return; }
         state.frames += 1;
-        if (document.visibilityState !== 'visible') { state.armed = false; return; }
-        setTimeout(function () {
-          if (document.visibilityState !== 'visible') { state.armed = false; return; }
-          requestAnimationFrame(function () { frame(state); });
-        }, 1000);
       }
       var state = window[name];
       if (!state) {
@@ -2831,25 +2826,17 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     })()
     """
 
-    /// 前台相位定时器漏斗（唯一出口 = `dispatchShellVisibility` 的 phaseChanged 分支）：
-    /// 遮挡/隐藏期停掉只服务可见交互的两个常驻定时器——6.7Hz 拖拽板轮询与 1Hz 渲染看门狗。
-    /// 看门狗在遮挡期本来每个 tick 都 reset、不累计证据，停表只是把空转唤醒也去掉；恢复可见时
-    /// 重建并从零开始计证据。active-only 变化（Cmd+Tab）不经过这里（分域见
-    /// ShellVisibilityDispatchPlan）。
+    /// 只有可见相位边沿改变拖拽轮询与可见性复检。
     private func applyPhaseTimers(_ facts: ShellVisibilityFacts) {
         guard !quitting else { return }
         let plan = ShellPhasePlan.plan(for: facts)
         hostPaths?.setObserving(plan.observeHostPaths, clearDragSnapshot: plan.clearDragSnapshot)
         phaseRecheckTimer?.invalidate()
         phaseRecheckTimer = nil
-        guard plan.runHangWatchdog else {
-            hangProbeTimer?.invalidate()
-            hangProbeTimer = nil
-            hangWatchdog.reset()
+        guard plan.observeHostPaths else {
             startPhaseRecheckTimer()
             return
         }
-        if hangProbeTimer == nil { startHangWatchdog() }
         // 可见边沿后 250ms 补读一次（同值命中派发去重，不成环），吸收边沿抖动。
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.pushShellVisibility() }
     }
@@ -2864,9 +2851,15 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         phaseRecheckTimer = timer
     }
 
-    /// 一秒 tick 使单次探针的三秒超时按真实期限生效。
-    private func startHangWatchdog() {
-        hangProbeTimer?.invalidate()
+    /// 未激活时不产生探针。每次探针最多请求一帧，由 Swift 保有采样时钟。
+    private func updateHangWatchdog(running: Bool) {
+        guard running && !quitting else {
+            hangProbeTimer?.invalidate()
+            hangProbeTimer = nil
+            hangWatchdog.reset()
+            return
+        }
+        guard hangProbeTimer == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             self?.tickHangWatchdog()
         }

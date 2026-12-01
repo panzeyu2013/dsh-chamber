@@ -2,8 +2,7 @@
  * Source lock for the "invisible but clickable" blank-icon fix: an entrance
  * animation first-framed at `opacity: 0` freezes invisible-but-hit-testable in a hidden
  * or occluded shell (no self-heal until remount; WKWebView measurement in design 06/14),
- * so content-bearing UI carries no entrance animation at all and the renderer refuses
- * to create one inside a shell nobody renders.
+ * so content-bearing UI carries no entrance animation at all.
  *
  * This lock covers the ANIMATION face only; the current root cause
  * (document-level duplicate SVG resource ids x hidden shells) and its fix
@@ -16,7 +15,6 @@ import { test } from 'node:test'
 const source = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8')
 const sidebarCss = source('../../src/client/SidebarRoot.module.css')
 const settingsShellCss = source('../../../dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.module.css')
-const rendererCss = source('../../../renderer/src/styles.css')
 
 /** Every `@keyframes` block whose from/0% frame sets `opacity: 0`. */
 function entranceKeyframes(css: string): string[] {
@@ -54,25 +52,4 @@ test('no chamber stylesheet reintroduces an invisible first frame (repo-wide swe
   }
   walk(new URL('../../../', import.meta.url))
   assert.deepEqual(offenders, [], 'content-bearing UI must not depend on an entrance timeline to become visible')
-})
-
-test('the renderer forbids creating animations inside a shell nobody renders', () => {
-  // 遮罩持有期（`.instance-veil-held`，renderer 的 P1 兜底不变量）也在同一门里。
-  // 这里不逐字钉"两条选择器 + 紧跟 {"，而是要求**三条隐藏态选择器都在门里**——
-  // 语义是"新增隐藏态必须进门"（逐字钉两条选择器的正则会在新增第三条时失配）；
-  // 声明体仍逐字断言，门本身没有被放宽。
-  // 先剥注释再匹配：否则把第三条选择器写成 `/* … */` 就能骗过本锁。
-  const block = /\.instance-hidden \.instance-shell \*,[\s\S]*?\{([\s\S]*?)\}/u.exec(
-    rendererCss.replace(/\/\*[\s\S]*?\*\//gu, ''),
-  )
-  assert.ok(block !== null, 'the gate block must exist')
-  for (const selector of [
-    '.instance-hidden .instance-shell *',
-    '.instance-pending .instance-shell *',
-    '.instance-veil-held .instance-shell *',
-  ]) {
-    assert.ok(block![0].includes(selector), `${selector} must join the hidden-shell animation gate`)
-  }
-  assert.match(block![1], /animation: none !important;/u)
-  assert.match(block![1], /transition: none !important;/u)
 })

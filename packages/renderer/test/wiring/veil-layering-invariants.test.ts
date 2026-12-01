@@ -7,7 +7,7 @@
  * 获胜，与壳内未来的任何 z 值无关。本文件用源码文本把不变量钉住（node 直跑，无 DOM 依赖）：
  *  1. `.instance-shell` 必须声明 `isolation: isolate`，遮罩仍是 z-index:1；
  *  2. `.instance-view.instance-veil-held .instance-shell` 必须 `visibility:hidden`，
- *     且三条隐藏态选择器都必须进"隐藏壳不创建动画"门（跨包锁在 sidebar 包，这里是我方半边）；
+ *     三种隐藏态都必须抑制实际有动效的元素；
  *  3. 只有活动视图带 `view-transition-name`，非活动显式 `none`；`cut` 意图把命名组硬切；
  *  4. 揭幕读容器内会话根相位、窗口基准是**本次持有起点**（不是 settle 时刻），
  *     且兜底/外层两个上界是导出常量。
@@ -48,22 +48,23 @@ test('P0：租客根是 stacking context（veil 由结构获胜，不靠 z 值�
   assert.match(decls(css, '.instance-loading'), /z-index: 1/, '遮罩层级保持 1：结构由租客边界保证，不升 z')
 })
 
-test('P1：遮罩持有期隐藏租客，并进"隐藏壳不创建动画"门', () => {
+test('P1：遮罩持有期隐藏租客，并和其他隐藏态一样抑制 CSS 动效', () => {
   const css = readCss('../../src/styles.css')
   assert.match(
     decls(css, '.instance-view.instance-veil-held .instance-shell'),
     /visibility: hidden/,
     '持有期必须是 visibility:hidden（保留 layout；不用 content-visibility 以免每次持有付缓存失效）',
   )
-  for (const selector of [
-    '.instance-hidden .instance-shell *',
-    '.instance-pending .instance-shell *',
-    '.instance-veil-held .instance-shell *',
-  ]) {
-    const body = decls(css, selector)
-    assert.match(body, /animation: none !important/, `${selector} 必须进"隐藏壳不创建动画"门`)
-    assert.match(body, /transition: none !important/, `${selector} 的过渡同样要关门`)
+  const guard = css.match(/:is\(([^()]+)\)\s+\.instance-shell \[data-chamber-instance-motion\]([^{}]*)\{([^}]*)\}/u)
+  assert.ok(guard)
+  assert.deepEqual(guard[1].split(',').map(part => part.trim()).sort(), [
+    '.instance-hidden', '.instance-pending', '.instance-veil-held',
+  ])
+  for (const pseudo of ['::before', '::after']) {
+    assert.ok(guard[2].includes(`:is(${guard[1]}) .instance-shell [data-chamber-instance-motion]${pseudo}`))
   }
+  assert.match(guard[3], /animation: none !important/u)
+  assert.match(guard[3], /transition: none !important/u)
   const view = read('../../src/components/InstanceView.tsx')
   assert.match(view, /const shellHeld = settled && veilHeld/, '隐藏判定耦合帧的 held 事实（P2 释放时同帧恢复可见）')
   assert.ok(view.includes('instance-veil-held'), '状态类必须存在')

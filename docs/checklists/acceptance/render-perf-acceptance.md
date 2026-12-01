@@ -42,8 +42,8 @@ __perfProbe.arm('typing', 15000)  // 15 s 内打 20 字再删；report 自动打
 ## 4. 稀疏/后台相位（长窗）
 
 - 遮挡：切到别的 app 10 s，页面功率应低于 §1 的修前线；
-- 隐藏：⌘H 后 5 min，隐藏期不再跑 30 s 每源对账（相位关闭时定时器只重臂、不开基线），只保留 5 min 相位复检兜底；恢复边沿由前台补偿补跑一轮（远端 RPC 计数可验：隐藏 5 min 内每源 follow ≈ 0，恢复后 = 1 轮）；
-- 刷新率：`globalThis.__dshChamberPageTickMode = 'timer' | 'off'`（缺省 raf）可量化显示刷新率泵的聚焦空闲成本，是本批「120→60」裁决的测量杠杆，出货页面不设置。
+- 隐藏：⌘H 后 5 min，记录 `session/list`、`session/follow` 及进程唤醒。隐藏期的每源对账不开基线，可见性复检走低频兜底。空闲会话的进度探针仍可发送 `maxMessages: 1` 的 follow，恢复边沿补跑一次前台对账。
+- 页面采样可在 Inspector 对照 `__dshChamberPageTickMode = 'raf' | 'timer' | 'off'`。移除覆盖值即恢复出货页的 250 ms 单帧采样。记录每进程唤醒、CPU 与 WebContent 能量。
 
 ## 5. 证据归档
 

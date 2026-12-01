@@ -49,10 +49,8 @@ installPageLanguageOwner()
 // alpha.3 loads that row with its overlay gated off by the build-time vendor patch;
 // this is the page-level net for the explicit recovery mode and any future
 // carrier-gated family — report the episode and release the hold.
-// 前台相位门 → DOM 投影（design 14 §D1）：窗口隐藏/完全遮挡时给 <html> 挂
-// data-chamber-phase="background"，renderer/styles.css 用一条规则暂停全部 CSS 动画
-// （WebKit 遮挡时不停动画时间线，只有 rAF 被节流）。锚定赋值同 SVG/schedule 行——esbuild
-// 保留点号属性名；产物门当前只覆盖 SVG scoper，本行入口调用由 phase-attribute.test.ts 锁住。
+// 前台相位门 → CSS 动画暂停（design 14 §D1）。只标记拥有动画的元素，
+// 切回窗口时只恢复这些元素的样式。入口赋值由 phase-attribute.test.ts 锁住。
 ;(globalThis as unknown as { __chamberPhaseAttributeInstalled?: unknown }).__chamberPhaseAttributeInstalled =
   installPhaseAttribute(document)
 

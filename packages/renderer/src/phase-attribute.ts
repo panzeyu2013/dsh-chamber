@@ -1,42 +1,84 @@
-/**
- * Foreground-phase DOM projection (design 14 §D1).
- *
- * WHY. The unified phase predicate already stops rAF-driven work, but pure-CSS animations
- * (spinners / shimmer / decorative loops) run on the compositor and keep painting while the
- * window is hidden or fully occluded — WebKit throttles page rendering, not the animation
- * timeline. One page attribute lets a single CSS rule pause them all without touching any
- * component stylesheet.
- *
- * CONTRACT. `html[data-chamber-phase="background"]` is present iff the unified phase gate is
- * closed (`background-phase.ts#shouldRunBackgroundPhase`, i.e. document hidden OR the shell
- * window hidden/occluded). The attribute is removed on the foreground edge, so animations
- * resume from their current position. No timers, no polling: the two phase sources (the
- * shell's visibility event and `visibilitychange`) are read through the ONE gate.
- */
+/** Limit window and instance visibility rules to elements that use CSS motion. */
 import { shouldRunBackgroundPhase } from './background-phase.ts'
 import { subscribeShellVisibility } from './shell-visibility.ts'
 
-export const PHASE_ATTRIBUTE = 'data-chamber-phase'
-export const BACKGROUND_PHASE_VALUE = 'background'
+const PHASE_ATTRIBUTE = 'data-chamber-phase'
+const PAUSED_ANIMATION_ATTRIBUTE = 'data-chamber-animation-paused'
+const INSTANCE_MOTION_ATTRIBUTE = 'data-chamber-instance-motion'
+const capture = { capture: true }
 
 /**
- * Install the attribute projection on one document; returns the disposer (tests / teardown).
- * Applies the CURRENT phase immediately — a page booted while hidden starts paused.
+ * Use an attribute on each animation owner so restoring an occluded window does not
+ * invalidate the styles of all its mounted conversations and sidebars.
  */
 export function installPhaseAttribute(target: Document): () => void {
   const root = target.documentElement
+  const scoped = typeof target.getAnimations === 'function'
+  const paused = new Set<Element>()
+  let previousBackground: boolean | undefined
+  const pause = (owner: Element): void => {
+    if (!owner.isConnected || owner.ownerDocument !== target || paused.has(owner)) return
+    paused.add(owner)
+    owner.setAttribute(PAUSED_ANIMATION_ATTRIBUTE, '')
+  }
+  const rememberInstanceMotion = (event: Event): Element | null => {
+    const owner = event.target as Element | null
+    if (owner?.nodeType !== 1) return null
+    if (!owner.hasAttribute(INSTANCE_MOTION_ATTRIBUTE) && owner.closest('.instance-shell') !== null) {
+      owner.setAttribute(INSTANCE_MOTION_ATTRIBUTE, '')
+    }
+    return owner
+  }
+  const onAnimationStart = (event: AnimationEvent): void => {
+    const owner = rememberInstanceMotion(event)
+    if (!scoped || !previousBackground || owner === null) return
+    for (const previous of paused) {
+      if (previous.isConnected) continue
+      previous.removeAttribute(PAUSED_ANIMATION_ATTRIBUTE)
+      paused.delete(previous)
+    }
+    pause(owner)
+  }
+  const resume = (): void => {
+    for (const owner of paused) owner.removeAttribute(PAUSED_ANIMATION_ATTRIBUTE)
+    paused.clear()
+  }
   const apply = (): void => {
     const background = !shouldRunBackgroundPhase(target.visibilityState)
-    const current = root.getAttribute(PHASE_ATTRIBUTE)
-    if (background && current !== BACKGROUND_PHASE_VALUE) root.setAttribute(PHASE_ATTRIBUTE, BACKGROUND_PHASE_VALUE)
-    else if (!background && current !== null) root.removeAttribute(PHASE_ATTRIBUTE)
+    if (background === previousBackground) return
+    previousBackground = background
+    if (!scoped) {
+      if (background) root.setAttribute(PHASE_ATTRIBUTE, 'background')
+      else root.removeAttribute(PHASE_ATTRIBUTE)
+      return
+    }
+    if (!background) {
+      resume()
+      return
+    }
+    // Reading getAnimations can flush style. Do it only on the way out.
+    // Snapshot first so our writes cannot force repeated style resolution.
+    const owners = target.getAnimations().flatMap(animation => {
+      const effect = animation.effect
+      if (!('animationName' in animation) || effect === null || !('target' in effect)) return []
+      const owner = (effect as KeyframeEffect).target
+      return owner === null ? [] : [owner]
+    })
+    for (const owner of owners) pause(owner)
   }
+  // Instance reveals also toggle visibility. Learn the small set that needs a
+  // motion rule from browser events, with no style query during view switches.
+  target.addEventListener('animationstart', onAnimationStart, capture)
+  target.addEventListener('transitionrun', rememberInstanceMotion, capture)
   apply()
   const unsubscribeShell = subscribeShellVisibility(apply)
   target.addEventListener('visibilitychange', apply)
   return () => {
     unsubscribeShell()
+    target.removeEventListener('animationstart', onAnimationStart, capture)
+    target.removeEventListener('transitionrun', rememberInstanceMotion, capture)
     target.removeEventListener('visibilitychange', apply)
-    root.removeAttribute(PHASE_ATTRIBUTE)
+    if (scoped) resume()
+    else root.removeAttribute(PHASE_ATTRIBUTE)
   }
 }

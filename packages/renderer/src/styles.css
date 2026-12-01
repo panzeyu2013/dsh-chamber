@@ -140,14 +140,12 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
   content-visibility: visible;
 }
 
-/* 「看不到但能点」的空白图标防御：无人渲染的壳里不得创建任何动画/
-   过渡。CSS 时间线只在子树被渲染时推进，在隐藏壳里创建的入场动画会被钉在首帧
-   （`opacity: 0`）——元素仍可命中，重挂载前不自愈。侧栏与设置壳没有入场动画
-   （各自的样式表有说明），这条门是防回归：将来任何一处重新引入入场动画
-   都不会在隐藏壳里被创建。 */
-.instance-hidden .instance-shell *,
-.instance-pending .instance-shell *,
-.instance-veil-held .instance-shell * {
+/* 隐藏壳只抑制实际使用 CSS 动效的元素。phase-attribute.ts 在浏览器
+   发出 start/run 事件时标记元素，切换来源时无需让整棵树重算动效规则。
+   侧栏与设置入口自身不依赖入场动画显示必要控件。 */
+:is(.instance-hidden, .instance-pending, .instance-veil-held) .instance-shell [data-chamber-instance-motion],
+:is(.instance-hidden, .instance-pending, .instance-veil-held) .instance-shell [data-chamber-instance-motion]::before,
+:is(.instance-hidden, .instance-pending, .instance-veil-held) .instance-shell [data-chamber-instance-motion]::after {
   animation: none !important;
   transition: none !important;
 }
@@ -589,9 +587,10 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
   align-items: center;
   flex-wrap: wrap;
 }
-/* 前台相位门（design 14 §D1）的 CSS 投影：窗口隐藏/完全遮挡时暂停所有纯 CSS 动画
-   （WebKit 遮挡态只节流 rAF，动画时间线照跑）。只读页面属性，不改任何组件样式；
-   恢复可见时属性被移除，动画从当前位置继续。 */
+/* 只改变动画归属元素及其伪元素的样式。文档缺少 Animation API 时用原来的整页回退。 */
+[data-chamber-animation-paused],
+[data-chamber-animation-paused]::before,
+[data-chamber-animation-paused]::after,
 html[data-chamber-phase='background'] *,
 html[data-chamber-phase='background'] *::before,
 html[data-chamber-phase='background'] *::after {
