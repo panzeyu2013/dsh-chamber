@@ -23,6 +23,7 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const SECTION = read('../../src/client/ServerSection.tsx')
+const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROOT = read('../../src/client/SidebarRoot.tsx')
 const HOOK = read('../../src/client/server-section-session-state.tsx')
 const CARD = read('../../src/client/RowHoverCard.tsx')
@@ -165,7 +166,7 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   const SECTION = stripComments(read('../../src/client/ServerSection.tsx'))
   assert.match(SECTION, /usePaintedExternalStore\(subscribeSearch, getSearchStates\)/,
     'the section search snapshot must defer behind the painted gate')
-  assert.match(SECTION, /const gitFlagsVersion = usePaintedGitFlagsVersion\(\)/,
+  assert.match(REVEAL, /const gitFlagsVersion = usePaintedGitFlagsVersion\(\)/,
     'the section git-flags version must ride the same shared gate')
   const MENUS = stripComments(read('../../src/client/sidebar-root-menus.ts'))
   assert.match(MENUS, /usePaintedExternalStore\(subscribeSearch, getSearchStates, painted\)/,

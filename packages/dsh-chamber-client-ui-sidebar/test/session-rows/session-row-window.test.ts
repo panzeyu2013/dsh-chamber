@@ -20,7 +20,10 @@ const paramsOf = (over: Over) => ({
 })
 const window = (over: Over = {}) => sessionRowWindow(paramsOf(over))
 const disclosure = (over: Over = {}) =>
-  sessionRowDisclosure({ total: over.total ?? 10, currentIndex: over.currentIndex ?? -1, visibleFirst: over.visibleFirst ?? LIMIT })
+  sessionRowDisclosure({
+    total: over.total ?? 10, currentIndex: over.currentIndex ?? -1, visibleFirst: over.visibleFirst ?? LIMIT,
+    ...(over.attentionIndex === undefined ? {} : { attentionIndex: over.attentionIndex }),
+  })
 
 test('小于等于上限全量渲染、无隐藏', () => {
   assert.deepEqual(window({ total: LIMIT }), { renderCount: LIMIT, hiddenCount: 0 })
@@ -78,6 +81,11 @@ test('展开条窗口与展开态无关：展开态下仍报出隐藏数（可�
   // 展开后渲染窗口变成全量（hiddenCount 0）——而展开条读的是自己的窗口（不看 expanded），
   // 因此同一个控件在展开态仍报出 300 并可收起（上面第一条断言即该事实；纯函数，无需重复调用）。
   assert.deepEqual(window({ total, expanded: true }), { renderCount: total, hiddenCount: 0 })
+})
+
+test('展开条窗口同样被 attention 行抬高，隐藏数与渲染数一致', () => {
+  const total = LIMIT + 300
+  assert.deepEqual(disclosure({ total, attentionIndex: LIMIT + 100 }), { renderCount: LIMIT + 101, hiddenCount: 199 })
 })
 
 test('展开条窗口继承当前会话的保持可见规则（与渲染窗口同源）', () => {

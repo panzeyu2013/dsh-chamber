@@ -8,6 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  acknowledgeSearchFocus,
   clearSearch,
   collapseSearch,
   expandSearch,
@@ -47,6 +48,31 @@ test('search-state: expand/collapse/clear transitions notify and are idempotent'
   assert.equal(getSearchStates().get('s1'), undefined)
 
   unsubscribe()
+})
+
+test('search-state: focus request is one-shot and the ack is monotonic', () => {
+  clearSearch('s1')
+  expandSearch('s1', { focus: true })
+  let state = getSearchStates().get('s1')
+  assert.equal(state?.focusRequest, 1)
+  assert.equal(state?.focusRequestAcknowledged, undefined)
+  acknowledgeSearchFocus('s1', 1)
+  state = getSearchStates().get('s1')
+  assert.equal(state?.focusRequestAcknowledged, 1)
+
+  let notified = 0
+  const unsubscribe = subscribeSearch(() => { notified += 1 })
+  acknowledgeSearchFocus('s1', 1)
+  assert.equal(notified, 0, 'a repeated ack is a no-op')
+  expandSearch('s1', { focus: true })
+  assert.equal(getSearchStates().get('s1')?.focusRequest, 2)
+  assert.equal(getSearchStates().get('s1')?.focusRequestAcknowledged, 1)
+  acknowledgeSearchFocus('s1', 1)
+  assert.equal(getSearchStates().get('s1')?.focusRequestAcknowledged, 1, 'stale ack is ignored')
+  acknowledgeSearchFocus('s1', 2)
+  assert.equal(getSearchStates().get('s1')?.focusRequestAcknowledged, 2)
+  unsubscribe()
+  clearSearch('s1')
 })
 
 test('search-state: setSearchQuery sanitizes, marks loading, and clear drops the state', () => {

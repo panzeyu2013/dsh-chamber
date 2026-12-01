@@ -10,7 +10,7 @@
  * composition and the sort-menu anchor-cleanup; the header, search surface,
  * rows and pure helpers live in the sibling ServerSection* / server-section-*.
  */
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from 'react'
 import clsx from 'clsx'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
@@ -33,9 +33,8 @@ import { partitionPinnedSessions } from '@dsh-chamber/dsh-chamber-client-core/pi
 import { createPrewarmIntent, type PrewarmIntent } from '@dsh-chamber/dsh-chamber-client-core/prewarm-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
-import { usePaintedExternalStore, usePaintedGitFlagsVersion } from './sidebar-painted.ts'
+import { usePaintedExternalStore } from './sidebar-painted.ts'
 import { resolveWorkspaceDrop } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
-import { workspaceTreeDepths, workspaceTreeParents } from '@dsh-chamber/dsh-chamber-client-core/workspace-tree'
 import {
   checkoutFamilyMainOf, checkoutPathOf, checkoutRowFacts, isCheckoutRow, isRealWorkspaceRow, workspaceFlagOf,
 } from './checkout-row.ts'
@@ -46,6 +45,7 @@ import {
 import { orderWorkspaceRows, useSidebarSection, workspaceDropEnv } from './sidebar-context.ts'
 import { ServerSectionHeader } from './ServerSectionHeader.tsx'
 import { ServerSectionSearchCapsule, ServerSectionSearchResults } from './ServerSectionSearch.tsx'
+import { useServerSectionReveal } from './use-server-section-reveal.ts'
 import { ServerSectionSessionRows } from './ServerSectionRows.tsx'
 // Row motion is upstream's own animator, ported verbatim into ./rows (the vendor
 // file is an `export class`, so registry C16's vendor-source pass-through — which
@@ -105,29 +105,11 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   // 分组轴（per-source）：'workspace'（默认）| 'workspace-tree' | 'flat'。
   const groupByMode = viewPrefs.groupBy?.[server.id] ?? 'workspace'
   const flatGroupBy = groupByMode === 'flat'
-  // git flags 是独立于 servers 投影的通道（flags 更新不产生新 server 身份）：**订阅**它，
-  // 否则 ctxValue 稳定后树家族锚点 / main-fold 隐藏 / worktree 字形会冻结到下一次无关渲染。
-  // 隐藏壳读冻结版本（-1）：git 布局发布不得让后台 section 重渲；reveal 时读到当前版本
-  // 补一次（design 06 §2.5 的同一道闸，与投影共用 sidebar-painted.ts 的同一个 hook）。
-  const gitFlagsVersion = usePaintedGitFlagsVersion()
-  // 「按工作区树」：父级/深度一次算好（家族优先；无家族信息 = 上游纯前缀），与渲染解耦。
-  // 依赖 = 工作区集合 / 轴 / git flags 版本（flags 变化必须重算家族锚点）；非树态零成本。
-  // 树家族锚点：真实 workspace 读 git flag；**派生 checkout 行**带自己的 familyMainId
-  // （flags store 不发布合成行），先查行、后查 flag——让 checkout 行与 main 同层级（§4「树」）。
-  const treeDepths = useMemo(
-    () => groupByMode !== 'workspace-tree' ? undefined : workspaceTreeDepths(workspaceTreeParents(
-      server.workspaces.map(workspace => ({
-        id: workspace.id,
-        ...(workspace.path === undefined ? {} : { path: workspace.path }),
-        ...(workspace.synthetic === true ? { synthetic: true } : {}),
-        ...(workspace.ungrouped === true ? { ungrouped: true } : {}),
-      })),
-      id => {
-        const row = server.workspaces.find(candidate => candidate.id === id)
-        return row === undefined ? undefined : (checkoutFamilyMainOf(row) ?? workspaceFlagOf(server.id, row)?.mainWorkspaceId)
-      },
-    )),
-    [server.workspaces, server.id, groupByMode, gitFlagsVersion],
+  // Tree parents/depths and the page-level search reveal live in one hook so
+  // the file-budgeted section does not grow; the reveal is gated on painted +
+  // owning source and expands folds without touching the shell's actions.
+  const { treeDepths, revealSessionId, revealFocus } = useServerSectionReveal(
+    server, groupByMode, chamberInstanceId, viewPrefs,
   )
 
   // Per-source search state (capsule/query/results) and its debounced fetch
@@ -731,7 +713,15 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           // alpha.3 #6062：注意力行（运行中 / 子代理在跑 / 待用户 / 未读完成 /
                           // 当前行）必须进入窗口——上游 requiredWatermark 的等价物。按非 ghost 且
                           // 非 blank 行计数并受自动上限约束；水位只升不降（上游 raiseWatermarks 单调）。
-                          let requiredAttentionIndex = -1
+                          // A search reveal must be visible even beyond the 200-row
+                          // window and the 50-row attention cap. It seeds the same
+                          // monotonic floor as attention (upstream requiredWatermark
+                          // raises for reveal too), so the row does not vanish when
+                          // the reveal is acknowledged.
+                          const revealIndex = revealSessionId === undefined
+                            ? -1
+                            : sessions.findIndex(session => session.id === revealSessionId)
+                          let requiredAttentionIndex = revealIndex
                           {
                             let seen = 0
                             sessions.forEach((session, index) => {
@@ -742,7 +732,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                               const attention = fact?.running === true || (fact?.runningSubagents ?? 0) > 0
                                 || fact?.pending !== undefined || fact?.completed === true
                                 || session.id === currentId
-                              if (attention) requiredAttentionIndex = index
+                              if (attention) requiredAttentionIndex = Math.max(requiredAttentionIndex, index)
                             })
                           }
                           const previousAttentionFloor = sessionAttentionFloorRef.current[accountStateKey] ?? -1
@@ -770,6 +760,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           const disclosureWindow = sessionRowDisclosure({
                             total: sessions.length,
                             currentIndex: currentSessionIndex,
+                            attentionIndex: attentionFloor,
                             visibleFirst: SESSION_ROWS_VISIBLE_FIRST,
                           })
                           const hiddenVisibleCount = disclosureWindow.hiddenCount === 0
@@ -1319,6 +1310,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                 workspace={workspace}
                                 sessions={visibleSessions}
                                 currentId={currentId}
+                                revealSessionId={revealSessionId}
+                                revealFocus={revealFocus}
                                 sessionMarker={sessionMarker}
                                 activeSessionDrag={activeSessionDrag}
                                 isGhostSession={isGhostSession}

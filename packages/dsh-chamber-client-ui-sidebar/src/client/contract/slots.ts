@@ -20,6 +20,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
+import type { ShortcutBridgeReady } from '../shortcut-bridge.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
@@ -200,6 +201,9 @@ export type SidebarRootInjected = {
   /** chamber: the directory-browser dialog's copy (`directory-browser` namespace,
    *  mounted by every boot); the wire calls come from each source's own ctx. */
   directoryBrowserT: Translate
+  /** Page shortcut bridge readiness (P1-4): false hides the matching keycap/aria
+   *  while the button itself stays usable. */
+  shortcutBridge?: HostObservable<ShortcutBridgeReady>
 }
 
 /** Full component props: layout owner state/actions, the declared holes' render

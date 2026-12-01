@@ -11,6 +11,7 @@ import { useCallback, useRef } from 'react'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { rawInstanceIdFromSourceId } from '../transport-source.ts'
 import { PERF_MARKS, perfMark } from '../perf-marks.ts'
+import { getSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import type { recordPrewarm } from '../prewarm-ledger.ts'
 import type { harvestSatisfied } from '../baseline-harvest.ts'
 import type { captureSidebarScrollAnchor } from '../sidebar-scroll-sync.ts'
@@ -127,7 +128,11 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     // restoreSidebarScroll parks the raw scroll once the incoming container mounts, then refines the
     // anchored row once it is visible; a missing row keeps the parked position and real pointer /
     // wheel / keyboard input cancels the refinement.
-    const scrollAnchor = viewId === view.painted ? null : captureSidebarScrollAnchor(view.painted)
+    // A search-result reveal owns the incoming scroll position; restoring the outgoing
+    // anchor after its scrollIntoView would overwrite the target row.
+    const scrollAnchor = viewId === view.painted || getSearchReveal(viewId) !== undefined
+      ? null
+      : captureSidebarScrollAnchor(view.painted)
     pendingViewRef.current = viewId
     // perf 仪器：switchFrameMs = view-request → view-reveal 两条 mark 之差（纯观测，无业务语义）。
     perfMark(PERF_MARKS.appViewRequest, viewId)

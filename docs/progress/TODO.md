@@ -170,8 +170,7 @@
 
 **U2 会话行时间列**：上游行尾静息 `trailingLabel ?? timeLabel(updatedAt)`，hover 换出；本仓行尾是状态槽（10px/14px）， 时间只在卡片。候选 A 状态槽静息分支/B 双尾随/C 不落。
 
-**U3 快捷键回调接线**：四活键 = new/fork/archive 调共享服务、rename 走 `shell.overlay`（官方模态真出现）；三死键 = search/add 只写被覆盖 store、openLocal 键被消费无反馈（`noPicker` 门因 pin 了 directory-picker-browse 而放行）。
-注册表 `register` 对重复 id / 默认键冲突抛错 ⇒ 不能覆盖同名 id、不能沿用同键。候选 C1 维持；C2 实机判定（⌘N/⌥⌘F/ ⌥⌘R/⇧⌘A 有效；一次键只出一层；⌘K/⌘O 无反应），再定登记口径。归档走官方两段式，`RowActionToast` 同座席可见。
+**U3 快捷键回调接线**：四活键 = new/fork/archive 调共享服务、rename 走 `shell.overlay`（官方模态真出现）；search/add 已由每实例 shortcut bridge 观察官方 store → 页面总线 → painted 壳执行（见 design 06 §7，键帽仅在 bridge ready 时显示）。剩余 = page-level shortcut gate 让隐藏壳不再先消费 `session.new`/archive 等命令，以及 `openLocal` 的消费无反馈；注册表 `register` 对重复 id / 默认键冲突抛错 ⇒ 不能覆盖同名 id、不能沿用同键。归档走官方两段式，`RowActionToast` 同座席可见。
 
 **U4 重命名**：本仓行内 `ServerSectionRenameForm`（双击，拖拽/pending-click 围着它写）vs 上游 `shell.overlay`
 `SessionRenameDialog`；换模态属交互层重写。

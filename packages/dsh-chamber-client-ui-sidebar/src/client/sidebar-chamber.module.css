@@ -1016,6 +1016,14 @@
   cursor: pointer;
 }
 
+/* Programmatic search-reveal focus (tabIndex=-1); P1-5 later makes rows a Tab
+   stop. The ring follows the shared icon-button language, inset so the 26px
+   row box does not grow. */
+.sessionRow:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary);
+  outline-offset: -1px;
+}
+
 /* Hover wash shared by the nav session rows and the archive-manager
    dialog's rows (select-all row included — one rule
    list, the same token). */
@@ -2283,4 +2291,3 @@
 .workspaceTreeNested {
   padding-left: calc(var(--chamber-tree-depth, 1) * 12px);
 }
-

@@ -73,6 +73,8 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
     sortMenuOpen,
     setSortMenuOpen,
     useShortcuts,
+    shortcutSearchWired,
+    shortcutAddWired,
     panels,
     usePanelInfo,
     selectPanel,
@@ -109,6 +111,9 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
   const foreign = server.id !== chamberInstanceId && headerActivatable
     ? (foreignPanelAxis ?? (server.connected ? fallbackPanels : NO_FOREIGN_PANELS))
     : NO_FOREIGN_PANELS
+  // The bridge dispatch targets the painted source, so a non-owning source header must
+  // not advertise that command's keycap/aria even though its button stays usable.
+  const shortcutWiredHere = server.id === chamberInstanceId
   // 头部控件用官方 Tooltip（不是借来的原生 title=）；触发器打开三轴视图选项菜单，
   // 气泡与可访问名都报 viewOptions.label，活动排序只由 .sortActive 着色承载。
   // 视图选项三轴的当前值（上游 ViewOptionsMenu 的 selectedIds）：分组 / 排序 / 筛选。
@@ -432,7 +437,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                     {server.connected && (server.aggregateError === undefined || search?.expanded === true) && (
                       <Tooltip
                         label={t('action.addWorkspace')}
-                        shortcutKeys={addWorkspaceShortcut?.keys}
+                        shortcutKeys={shortcutAddWired && shortcutWiredHere ? addWorkspaceShortcut?.keys : undefined}
                         side="bottom"
                         delayMs={500}
                       >
@@ -440,7 +445,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                           type="button"
                           className={clsx(cc.actionIcon, cc.addWorkspace)}
                           aria-label={t('action.addWorkspace')}
-                          aria-keyshortcuts={addWorkspaceShortcut?.aria}
+                          aria-keyshortcuts={shortcutAddWired && shortcutWiredHere ? addWorkspaceShortcut?.aria : undefined}
                           onClick={(event) => {
                             event.stopPropagation()
                             if (suppressClickRef.current) return
@@ -457,7 +462,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                     {server.connected && (server.aggregateError === undefined || search?.expanded === true) && (
                       <Tooltip
                         label={t('search.sessions.aria')}
-                        shortcutKeys={searchShortcut?.keys}
+                        shortcutKeys={shortcutSearchWired && shortcutWiredHere ? searchShortcut?.keys : undefined}
                         side="bottom"
                         delayMs={500}
                         disabled={search?.expanded === true}
@@ -466,7 +471,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                           type="button"
                           className={cc.searchButton}
                           aria-label={t('search.sessions.aria')}
-                          aria-keyshortcuts={searchShortcut?.aria}
+                          aria-keyshortcuts={shortcutSearchWired && shortcutWiredHere ? searchShortcut?.aria : undefined}
                           aria-expanded={search?.expanded === true}
                           ref={searchButton}
                           onClick={(event) => {
@@ -482,6 +487,9 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                                 searchInput.current?.blur()
                               }
                             } else {
+                              // A folded source has no mounted capsule: open it in the same click
+                              // instead of setting a focus flag that would wait forever.
+                              if (sourceFolded) toggleSourceFold(server.id)
                               expandSearch(server.id)
                               focusSearchOnMount.current = true
                             }

@@ -329,13 +329,20 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
   in-flight job; Escape / the clear button / outside-click with an empty
   query collapse the capsule — a non-empty query survives blur by design,
   official semantics) — result rows (title + snippet) replace the workspace
-  list while a query is active.
+  list while a query is active. A result click requests a page-level reveal,
+  clears the query, and opens the session; the painted owning shell unfolds
+  the target's source/workspace/checkout/tree ancestors, scrolls the row into
+  view (focus only for keyboard/AT activation), then acknowledges. A target
+  absent from the current projection waits for the authoritative baseline
+  (bounded by 120 s), and an open failure cancels the reveal.
 - In-source drag ordering: session rows (real workspaces and the ungrouped
   bucket) and real workspace group headers reorder via HTML5 DnD within
   their own source only (cross-source drops are blocked in code). Real
   workspaces commit through the wire (`insertSessionBefore`/`insertBefore`)
   with a transient optimistic order override that self-heals on the next
-  pull; the ungrouped order persists in view prefs.
+  pull; the ungrouped order persists in view prefs. Native drags auto-scroll
+  the list inside a 48 px top/bottom band; dropping on list padding or empty
+  space cancels the commit instead of reusing the last marker.
 - Source-group drag ordering (2026-09, design 06 §2.4): source headers are
   the drag handles — dropping on a section boundary reorders the source
   groups. A pure DISPLAY preference: the new order persists into the shared
@@ -398,6 +405,12 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
   absent while the command is unbound). It reuses the shell's inject face and
   `sidebar` locale (no id/order/priority — official ui-sidebar parity); the
   control band keeps the frame-priced 28 + 8 + 28 geometry.
+- Official `session.search` / `workspace.add` commands are observed per
+  instance through the winner `sidebar.workspaces` inject face and
+  republished on a page-level request bus; only the painted shell acts on a
+  request (120 ms coalesce). Each bridge exposes readiness; a non-owning source
+  header and a missing/broken vendor face hide the two keycaps/
+  `aria-keyshortcuts` while the buttons remain usable.
 
 ## Shared gateway-runtime face (design 21 §5.2)
 

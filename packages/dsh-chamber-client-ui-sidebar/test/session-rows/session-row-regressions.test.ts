@@ -18,6 +18,7 @@ const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(n
 const ROOT = read('../../src/client/SidebarRoot.tsx')
 const CTX = read('../../src/client/sidebar-context.ts')
 const SECTION = read('../../src/client/ServerSection.tsx')
+const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
 const DRAG = read('../../src/client/sidebar-root-drag.ts')
@@ -47,10 +48,10 @@ test('git flags reach the tree memo reactively (subscription + exact dep, painte
   assert.ok(PAINTED.includes('subscribeWorkspaceGitFlags,'), 'the git-flags channel stays subscribed inside the shared gate')
   // 快照：可见壳读实时版本，隐藏壳读冻结版本 -1；闸的单源是 sidebar-painted.ts 的
   // usePaintedGitFlagsVersion（design 06 §2.5；闸的行为与扩面锁在 row-render-cost.test.ts）。
-  assert.ok(SECTION.includes('const gitFlagsVersion = usePaintedGitFlagsVersion()'),
+  assert.ok(REVEAL.includes('const gitFlagsVersion = usePaintedGitFlagsVersion()'),
     'the section reads the version through the shared painted gate')
   // 树 memo 的依赖仍必须含 git flags 版本，否则 flags 变化不重算家族锚点。
-  assert.ok(SECTION.includes('[server.workspaces, server.id, groupByMode, gitFlagsVersion]'),
+  assert.ok(REVEAL.includes('[server.workspaces, server.id, groupByMode, gitFlagsVersion]'),
     'the tree memo must still depend on the git-flags version')
 })
 

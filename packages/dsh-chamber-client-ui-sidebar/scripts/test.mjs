@@ -30,6 +30,8 @@ export const GROUPS = {
   'session-rows': [
     // 三处拖拽闭包共用的 over-目标推进（纯叶子）。
     'test/session-rows/drag-over-state.test.ts',
+    // P1-2 拖拽边缘滚动：纯速度/边界 + document capture/stop/padding suppress 源码锁。
+    'test/session-rows/drag-edge-scroll.test.ts',
     'test/session-rows/derive.test.ts',
     // N-ctx 完成修正臂（官方 completionUnread 之外的唯一 App 侧状态）；facts-merge /
     // ordering / label / search-archive 契约在 derive.test.ts。
@@ -73,6 +75,9 @@ export const GROUPS = {
     // 行为（design 06 §4.3）：?? 与 || 的差别在这里承重，禁止静默改名/删除。
     'test/session-rows/running-resolution.test.ts',
     'test/session-rows/session-row-window.test.ts',
+    // P1-3 搜索 reveal：纯 fold target + painted/owning/window/click 接线锁。
+    'test/session-rows/search-reveal.test.ts',
+    'test/session-rows/search-reveal-wiring.test.ts',
     // 上游 useTitleMarquee 的移植：placeTitle/restTitle 的两个渐隐钩子 + 常数下限。
     'test/session-rows/session-title-marquee.test.ts',
     // 官方「创建于 {time}」悬停行：zh/en 日期模板 + createdLabel 组合（无时钟行为测）。
@@ -120,6 +125,8 @@ export const GROUPS = {
     'test/session-state/workspace-git-flags.test.ts',
     'test/session-state/view-prefs.test.ts',
     'test/session-state/search-state.test.ts',
+    // P1-3 page-level reveal request/ack/failure/other-navigation lifecycle.
+    'test/session-state/search-reveal.test.ts',
     'test/session-state/todo-prefs.test.ts',
   ],
   // open-flow: the page-wide open intent, its boot-time arm and the open outcome/click seams
@@ -178,6 +185,9 @@ export const GROUPS = {
     { file: 'test/plugin-kernel/panel-source.test.ts', nodeArgs: ['--import', './test/support/vendor-register.mjs'] },
     // 面板轴位置锁（design 06 §4.7）：宽态进 owning source 的头动作簇（视图选项左侧）、rail 保留全局字形行，恰好一次。
     'test/plugin-kernel/panel-entry-placement.test.ts',
+    // P1-4 page shortcut request bus + bridge lifecycle (plain node).
+    'test/plugin-kernel/shortcut-requests.test.ts',
+    'test/plugin-kernel/shortcut-bridge.test.ts',
     // 非活动来源的面板轴回落（N-ctx 两档真相 + 页面级发布/选中意图接线 + 字形/默认组合/文案锁）。
     'test/plugin-kernel/foreign-panel-axis.test.ts',
     // 面板选中意图的两个竞态窗口（boot 竞态 / 拆除窗口回灌保 TTL）的纯行为测。
@@ -208,6 +218,7 @@ export const GROUPS = {
   // trips the runner's zero-test guard) it always fails, and the runner stops at the first
   // failing file — a missing submodule must never hide the runnable suite.
   'visual-lock': [
+    'test/visual-lock/search-keycap-wiring.test.ts',
     'test/visual-lock/sidebar-entrance-visibility.test.ts',
     // The git occupant's rest-state footprint (design 08 §3.2): its container must
     // leave the flex flow at rest (`data-git-occupant`) and return on exactly the
@@ -235,6 +246,11 @@ export const GROUPS = {
     // Expanded-state window chrome: the darwin top strip (traffic-light band) and the
     // panel toggle it carries — geometry + wiring lock against the vendor CSS.
     'test/leading/macos-top-strip.test.ts',
+    // P1-4 vendor face: reads the pinned WorkspaceBrowserInjected registration. It
+    // has no vendor test member of its own, so under the unmaterialized/submodule
+    // opt-out it contributes zero executed tests here (the zero-test guard is the
+    // intended loud failure); keep it after all non-vendor members.
+    'test/source-runtime/shortcut-bridge-vendor-face.test.ts',
     // Upstream session-fact semantics source lockstep. LAST on purpose: under the opt-out it
     // contributes zero executed tests, so the zero-test guard always stops the run here — it
     // must never sit in front of a file that can still run.

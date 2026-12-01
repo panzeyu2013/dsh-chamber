@@ -188,6 +188,12 @@ export interface SidebarSectionContextValue {
    *  row-level affordance selects its own command row for the tooltip keycap and
    *  `aria-keyshortcuts`, exactly as upstream threads `useShortcuts` down. */
   useShortcuts: ShortcutsHook
+  /** Whether the official `session.search` command is actually routed to this shell's
+   *  chamber search (bridge ready). False hides the keycap/aria only; the button works. */
+  shortcutSearchWired: boolean
+  /** Whether the official `workspace.add` command is routed to this shell's directory
+   *  dialog (bridge ready + addRequested ack available). */
+  shortcutAddWired: boolean
   /** The chamber Git plugin's per-workspace seat (slot inject). */
   renderWorkspaceGit: (
     key: 'sidebar.workspace.git',
