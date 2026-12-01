@@ -11,6 +11,7 @@ import { useCallback, useRef } from 'react'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { rawInstanceIdFromSourceId } from '../transport-source.ts'
 import { PERF_MARKS, perfMark } from '../perf-marks.ts'
+import { cancelSessionNavigation } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { getSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { shouldSkipSidebarScrollRestore } from '../sidebar-scroll-sync.ts'
 import type { recordPrewarm } from '../prewarm-ledger.ts'
@@ -100,6 +101,7 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
    * 仍由 view-transition.ts 直通模式接管（揭示即时落地，持有窗不变——持有是内容决策，不是动效）。
    * 注册表守卫：来源已被删除时不挂载/不切换（点击时与提交时各查一次）。local 常驻。 */
   const selectView = useCallback((viewId: string, onApply?: (applied: boolean) => void, paintReady = false, revealSession?: string): boolean => {
+    cancelSessionNavigation()
     // 用户又选中这个视图 = 撤回"放弃"意图（否则它下一次离开会被遮罩切换的放弃臂立即释放）；切换来源的动作写在**另一个** id 上，不会被误删。
     abandonedViewsRef.current.delete(viewId)
     // 用户点击 = 意图使用该来源：ready 但会话/远端已死的来源立即探测一次（heartbeat 即时加速）。

@@ -28,8 +28,20 @@ export interface WorkspaceShortcutSnapshot {
 }
 
 export interface WorkspaceShortcutStore {
-  getSnapshot(): WorkspaceShortcutSnapshot
+  getSnapshot(): unknown
   subscribe(listener: () => void): () => void
+}
+
+function readSnapshot(store: WorkspaceShortcutStore): WorkspaceShortcutSnapshot {
+  const value = store.getSnapshot()
+  if (value !== null && typeof value === 'object') {
+    const { searchRequest, addRequested } = value as Partial<Record<keyof WorkspaceShortcutSnapshot, unknown>>
+    if (typeof searchRequest === 'number' && Number.isSafeInteger(searchRequest) && searchRequest >= 0
+      && typeof addRequested === 'boolean') {
+      return { searchRequest, addRequested }
+    }
+  }
+  throw new TypeError('invalid workspace shortcut snapshot')
 }
 
 /** The minimal vendor registration face this bridge needs. */
@@ -137,7 +149,7 @@ export function createShortcutBridge(options: CreateShortcutBridgeOptions): Shor
     face = next
     let initial: WorkspaceShortcutSnapshot
     try {
-      initial = store.getSnapshot()
+      initial = readSnapshot(store)
     } catch (error) {
       warn(`[chamber] shortcut bridge getSnapshot failed on attach: ${String(error)}`)
       detach()
@@ -162,7 +174,7 @@ export function createShortcutBridge(options: CreateShortcutBridgeOptions): Shor
       offStore = store.subscribe(() => {
         let state: WorkspaceShortcutSnapshot
         try {
-          state = store.getSnapshot()
+          state = readSnapshot(store)
         } catch (error) {
           warn(`[chamber] shortcut bridge getSnapshot failed in subscription: ${String(error)}`)
           setReady({ search: false, add: false })

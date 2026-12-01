@@ -702,10 +702,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                             (count, session) => count + (isGhostSession(session) ? 0 : 1),
                             0,
                           )
-                          // 会话行渲染窗口——行 DOM 不随会话数无界膨胀。组头
-                          // 徽标与一切数据面操作仍用全量 sessions；这里只决定
-                          // 渲染行数与展开条文案。当前会话行不被藏匿（窗口自动
-                          // 覆盖之）。
+                          // 窗口只限制渲染，当前会话始终可见。
                           const rowsExpanded = sessionRowsExpanded[accountStateKey] === true
                           const currentSessionIndex = currentId === undefined
                             ? -1
@@ -713,11 +710,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           // alpha.3 #6062：注意力行（运行中 / 子代理在跑 / 待用户 / 未读完成 /
                           // 当前行）必须进入窗口——上游 requiredWatermark 的等价物。按非 ghost 且
                           // 非 blank 行计数并受自动上限约束；水位只升不降（上游 raiseWatermarks 单调）。
-                          // A search reveal must be visible even beyond the 200-row
-                          // window and the 50-row attention cap. It seeds the same
-                          // monotonic floor as attention (upstream requiredWatermark
-                          // raises for reveal too), so the row does not vanish when
-                          // the reveal is acknowledged.
+                          // Reveal can raise the window past the attention cap and
+                          // keep the target visible after acknowledgement.
                           const revealIndex = revealSessionId === undefined
                             ? -1
                             : sessions.findIndex(session => session.id === revealSessionId)
@@ -752,22 +746,20 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           const visibleSessions = sessionWindow.hiddenCount === 0
                             ? sessions
                             : sessions.slice(0, sessionWindow.renderCount)
-                          // 展开条文案按「可见（非 ghost）会话」计：直接复用窗口 hiddenCount
-                          // 会在幽灵期内与组头徽标（visibleSessionCount 已去 ghost）漂移
-                          // ±幽灵数；窗口切片仍保留 ghost 行（占位防回流），仅对外文案
-                          // 减去窗口内 ghost 数。disclosure 自己的窗口忽略展开标记，所以
-                          // 展开时仍知道折叠后的数量，同一控件可显示 `sessions.collapse`。
+                          // Like upstream, disclosure compares the current window with
+                          // the live baseline. Past reveals never raise the collapse target.
                           const disclosureWindow = sessionRowDisclosure({
                             total: sessions.length,
                             currentIndex: currentSessionIndex,
-                            attentionIndex: attentionFloor,
+                            attentionIndex: requiredAttentionIndex,
                             visibleFirst: SESSION_ROWS_VISIBLE_FIRST,
                           })
-                          const hiddenVisibleCount = disclosureWindow.hiddenCount === 0
-                            ? 0
-                            : Math.max(0, visibleSessionCount - sessions
-                              .slice(0, disclosureWindow.renderCount)
-                              .reduce((count, session) => count + (isGhostSession(session) ? 0 : 1), 0))
+                          const showDisclosure = disclosureWindow.hiddenCount > 0 && sessions
+                            .some((session, index) => index >= disclosureWindow.renderCount && !isGhostSession(session))
+                          const hiddenVisibleCount = sessionWindow.hiddenCount === 0 ? 0
+                            : visibleSessionCount - visibleSessions
+                              .reduce((count, session) => count + (isGhostSession(session) ? 0 : 1), 0)
+                          const allRowsVisible = hiddenVisibleCount === 0
                           const marker = workspaceDragMarker(workspace) ?? checkoutDragMarker(workspace)
                           // 会话拖拽的**放置**身份：一个账号可以渲染成两行（源行 + 它的
                           // checkout 行），marker 与提交都按行判定，不按 accountKey。
@@ -802,7 +794,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           for (const session of hoistedOpenErrors) rowKeys.push(`error:open:${session.id}`)
                           if (!folded) {
                             for (const session of visibleSessions) rowKeys.push(`session:${session.id}`)
-                            if (hiddenVisibleCount > 0) rowKeys.push(`more:${workspace.id}`)
+                            if (showDisclosure) rowKeys.push(`more:${workspace.id}`)
                           }
                           // The workspace header row, hoisted so real workspaces wrap it
                           // in a HoverCard (the ungrouped bucket has no workspace and no
@@ -1128,7 +1120,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                           onClick={() => {
                                             if (suppressClickRef.current) return
                                             clearPendingClick()
-                                            onNewSession(server, workspace.id)
+                                            onNewSession(server.id, workspace.id)
                                           }}
                                         >
                                           <IconNewChatOutlineRegular />
@@ -1322,19 +1314,18 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                 dragPlacementId={workspace.id}
                                 dragCheckoutPath={checkoutFacts?.path}
                               />
-                              {hiddenVisibleCount > 0 && (
+                              {showDisclosure && (
                                 <button
                                   type="button"
                                   className={cc.sessionRowsMore}
                                   data-row-key={`more:${workspace.id}`}
-                                  // A real two-way disclosure: the control
-                                  // reports its state and collapses again.
-                                  aria-expanded={rowsExpanded}
+                                  aria-expanded={allRowsVisible}
                                   onClick={() => {
-                                    setSessionRowsExpanded(prev => ({ ...prev, [accountStateKey]: !rowsExpanded }))
+                                    if (allRowsVisible) delete sessionAttentionFloorRef.current[accountStateKey]
+                                    setSessionRowsExpanded(prev => ({ ...prev, [accountStateKey]: !allRowsVisible }))
                                   }}
                                 >
-                                  {rowsExpanded
+                                  {allRowsVisible
                                     ? t('sessions.collapse')
                                     : t('sessions.expand', { n: hiddenVisibleCount })}
                                 </button>

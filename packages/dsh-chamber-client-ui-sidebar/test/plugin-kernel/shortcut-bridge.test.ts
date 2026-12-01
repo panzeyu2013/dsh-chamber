@@ -8,7 +8,7 @@ import {
 import { decidePageShortcut } from '../../src/client/sidebar-shortcut-decision.ts'
 
 function createStore(initial: WorkspaceShortcutSnapshot): {
-  store: WorkspaceShortcutStore
+  store: Omit<WorkspaceShortcutStore, 'getSnapshot'> & { getSnapshot(): WorkspaceShortcutSnapshot }
   set(next: Partial<WorkspaceShortcutSnapshot>): void
   listeners(): number
   subscribeCalls(): number
@@ -153,6 +153,40 @@ test('a throwing store subscribe degrades ready instead of breaking start', () =
   const stop = bridge.start()
   assert.deepEqual(bridge.ready.getSnapshot(), { search: false, add: false })
   assert.equal(warnings.length, 1)
+  stop()
+})
+
+test('malformed snapshots neither advertise shortcuts nor abort the slot lifecycle', () => {
+  let snapshot: unknown = null
+  let notify = () => {}
+  let attach = () => {}
+  const events: string[] = []
+  const face = createFace({
+    getSnapshot: () => snapshot,
+    subscribe: listener => { notify = listener; return () => {} },
+  })
+  const bridge = createShortcutBridge({
+    readFace: () => face,
+    subscribeSlots: listener => { attach = listener; return () => {} },
+    publish: kind => { events.push(kind) },
+    warn: () => {},
+  })
+  const stop = bridge.start()
+  const unavailable = { search: false, add: false }
+  assert.deepEqual(bridge.ready.getSnapshot(), unavailable)
+  snapshot = {}
+  attach()
+  assert.deepEqual(bridge.ready.getSnapshot(), unavailable)
+  snapshot = { searchRequest: 1, addRequested: false }
+  attach()
+  assert.deepEqual(bridge.ready.getSnapshot(), { search: true, add: true })
+  snapshot = { searchRequest: '2', addRequested: true }
+  notify()
+  assert.deepEqual(bridge.ready.getSnapshot(), unavailable)
+  assert.deepEqual(events, [])
+  snapshot = { searchRequest: 2, addRequested: false }
+  notify()
+  assert.deepEqual(events, ['search'])
   stop()
 })
 

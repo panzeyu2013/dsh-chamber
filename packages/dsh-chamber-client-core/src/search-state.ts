@@ -13,6 +13,7 @@
 import type { SearchRow } from './instance-api.ts'
 import { chamberBridge } from './aggregate-store.ts'
 import { sanitizeSearchQuery } from './derive.ts'
+import { clearSearchReveal } from './search-reveal.ts'
 import { assertSingletonModule } from './singleton.ts'
 import { recordEvidence } from './evidence-log.ts'
 import { InstanceRpcError } from './instance-rpc-error.ts'
@@ -155,6 +156,7 @@ export function setSearchQuery(sourceId: string, query: string): void {
   const sanitized = sanitizeSearchQuery(query)
   const prev = states.get(sourceId)
   if (prev === undefined || prev.query === sanitized) return
+  if (sanitized.trim() !== '') clearSearchReveal(sourceId)
   const previousJob = jobs.get(sourceId)
   if (previousJob !== undefined) stopJob(sourceId, previousJob)
   const status = sanitized === '' ? 'idle' : (disabledUntil.get(sourceId) ?? 0) > Date.now() ? 'disabled' : 'loading'

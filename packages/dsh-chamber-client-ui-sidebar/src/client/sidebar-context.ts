@@ -280,7 +280,7 @@ export interface SidebarSectionContextValue {
   openWorkspaceBrowser: (sourceId: string) => void
 
   openSession: (serverId: string, sessionId: string) => void
-  onNewSession: (server: ChamberServerAggregate, workspaceId: string) => void
+  onNewSession: (sourceId: string, workspaceId: string) => void
   onArchiveSession: (server: ChamberServerAggregate, sessionId: string, displayTitle: string) => void
   /** `currentlyPinned` 是点击那一刻行的置顶事实（true = 该退出 unpin），不是目标方向。 */
   onPinSession: (server: ChamberServerAggregate, sessionId: string, currentlyPinned: boolean) => void

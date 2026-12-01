@@ -32,10 +32,11 @@ interface WorkspaceDeleteTarget {
   orphaned: boolean
 }
 
-export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors }: {
+export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors, beginSessionNavigation }: {
   servers: readonly ChamberServerAggregate[]
   runActionWithOutcome: RunActionWithOutcome
   setRowErrors: Dispatch<SetStateAction<Record<string, string>>>
+  beginSessionNavigation: () => AbortSignal
 }) {
   const [addingWorkspace, setAddingWorkspace] = useState<string | null>(null)
   const [addingWorkspaceBusy, setAddingWorkspaceBusy] = useState(false)
@@ -353,9 +354,10 @@ export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors 
     [browseClient],
   )
   const browsePick = useCallback(
-    (path: string) => {
+    (path: string, onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void) => {
       const sourceId = addingWorkspace
       if (sourceId === null || browseClient === null) return
+      const navigation = beginSessionNavigation()
       setAddingWorkspaceBusy(true)
       const key = `${sourceId}/add-workspace`
       setRowErrors((prev) => {
@@ -368,9 +370,10 @@ export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors 
       // 从 session cwd 派生分组，新工作区还没有；已推送来源的工作区集是冻结的）。App 立即回显，
       // 挂载后的 follow 基线稍后收敛。
       createWorkspaceForSource(sourceId, path)
-        .then(() => {
+        .then(({ workspaceId }) => {
           setAddingWorkspace(null)
           chamberBridge.requestRefresh(sourceId)
+          if (!navigation.aborted) onNewSession(sourceId, workspaceId, navigation)
         })
         .catch((reason: unknown) => {
           const message = reason instanceof Error ? reason.message : String(reason)
@@ -381,7 +384,7 @@ export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors 
           setAddingWorkspaceBusy(false)
         })
     },
-    [addingWorkspace, browseClient],
+    [addingWorkspace, browseClient, beginSessionNavigation],
   )
   const browseClose = useCallback(() => {
     openLayersRef.current.browser = false
@@ -400,11 +403,12 @@ export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors 
 }
 
 /** The three dialog layers, rendered at the shell root. */
-export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT }: {
+export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, onNewSession }: {
   dialogs: ReturnType<typeof useSidebarDialogs>
   servers: readonly ChamberServerAggregate[]
   t: SidebarRootComponentProps['t']
   directoryBrowserT: SidebarRootComponentProps['directoryBrowserT']
+  onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void
 }) {
   const {
     addingWorkspace, addingWorkspaceBusy, archiveManagerServerId,
@@ -424,7 +428,7 @@ export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT }: {
           createDirectory={browseCreateDirectory}
           busy={addingWorkspaceBusy}
           t={directoryBrowserT}
-          onOpen={browsePick}
+          onOpen={path => { browsePick(path, onNewSession) }}
           onClose={browseClose}
         />
       )}

@@ -38,7 +38,7 @@ test('flat pseudo-account view state is namespaced apart from a real __flat__ wo
   assert.ok(SECTION.includes('const accountStateKey = flatAccount ? flatAccountKey(server.id) : workspaceKey'))
   assert.ok(SECTION.includes('viewPrefs.folded[accountStateKey] === true'))
   assert.ok(SECTION.includes('sessionRowsExpanded[accountStateKey] === true'))
-  assert.ok(SECTION.includes('[accountStateKey]: !rowsExpanded'))
+  assert.ok(SECTION.includes('[accountStateKey]: !allRowsVisible'))
 })
 
 test('git flags reach the tree memo reactively (subscription + exact dep, painted-gated)', () => {
@@ -63,6 +63,13 @@ test('pinned rows never take part in a drag commit, and blank targets normalize 
   assert.ok(DRAG.includes('if (activeDrag.pinned || sourceSession?.pinned === true || targetSession?.pinned === true) return'),
     'the source row is re-read too (a mid-drag pin flip no-ops)')
   assert.ok(DRAG.includes("const half: 'before' | 'after' = targetSession?.blank === true ? 'after' : over.half"))
+})
+
+test('a rejected session drop also clears drag state before checking the final target', () => {
+  const commit = DRAG.slice(DRAG.indexOf('const commitSessionDrag ='), DRAG.indexOf('const commitWorkspaceDrag ='))
+  assert.match(commit, /if \(sessionDropCommitted\.current\) return\s+sessionDropCommitted\.current = true\s+setSessionDrag\(null\)/)
+  assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (activeDrag.pinned'))
+  assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (rowOfSession(over.id)'))
 })
 
 test('a lost dragend cannot leave the click-suppress flag stuck', () => {

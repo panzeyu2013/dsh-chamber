@@ -9,12 +9,6 @@
  * step) onto a document-level capture listener. Listening on the document and
  * resolving the list from the event target avoids a ref that would go stale if
  * `.chamberList` is unmounted while a drag is still active.
- *
- * When the pointer is over the list but not over a row/section (bottom padding,
- * empty gap), the handlers report an invalid target. The caller clears the four
- * drag `over` states and suppresses their commit: auto-scroll may move rows
- * under a later pointer position, so dropping on padding must cancel instead of
- * committing the last (stale) marker.
  */
 import { useEffect } from 'react'
 
@@ -55,23 +49,12 @@ export function clampDragFrameDelta(previous: number, now: number): number {
 }
 
 const LIST_SELECTOR = '[data-chamber-sidebar-scroll]'
-/** Session/workspace row or source-section boundary: the only valid drop areas for a
- *  list drag. Non-place rows (error/more/empty) must read as invalid so their release
- *  cancels instead of committing the last marker. */
-const TARGET_SELECTOR = '[data-row-key^="workspace:"], [data-row-key^="session:"], [data-chamber-section]'
 
 /**
  * Bind the document-level drag auto-scroll while a sidebar drag is active.
  * @param active - whether one of the four sidebar drags is in flight.
- * @param onInvalidTarget - called for padding/empty list targets; caller clears
- *   the four drag `over` states and suppresses commit.
- * @param onValidTarget - called for a row/section target; caller re-allows commit.
  */
-export function useDragEdgeScroll(
-  active: boolean,
-  onInvalidTarget: () => void,
-  onValidTarget: () => void,
-): void {
+export function useDragEdgeScroll(active: boolean): void {
   useEffect(() => {
     if (!active) return
     let list: HTMLElement | null = null
@@ -118,15 +101,8 @@ export function useDragEdgeScroll(
         list = null
         return
       }
-      if (target === null) {
-        stop()
-        list = null
-        return
-      }
       if (list !== null && list !== next) stop()
       list = next
-      if (target.closest(TARGET_SELECTOR) === null) onInvalidTarget()
-      else onValidTarget()
       if (next.scrollHeight <= next.clientHeight) {
         stop()
         return
@@ -149,33 +125,22 @@ export function useDragEdgeScroll(
       list = null
     }
 
-    const onDrop = (event: DragEvent): void => {
-      const target = event.target instanceof Element ? event.target : null
-      const current = target?.closest<HTMLElement>(LIST_SELECTOR) ?? null
-      if (current !== null && target !== null) {
-        if (target.closest(TARGET_SELECTOR) === null) onInvalidTarget()
-        else onValidTarget()
-      }
-      stop()
-      list = null
-    }
-
-    const onDragEnd = (): void => {
+    const finishDrag = (): void => {
       stop()
       list = null
     }
 
     document.addEventListener('dragover', onDragOver, true)
     document.addEventListener('dragleave', onDragLeave, true)
-    document.addEventListener('drop', onDrop, true)
-    document.addEventListener('dragend', onDragEnd, true)
+    document.addEventListener('drop', finishDrag, true)
+    document.addEventListener('dragend', finishDrag, true)
     return () => {
       stop()
       list = null
       document.removeEventListener('dragover', onDragOver, true)
       document.removeEventListener('dragleave', onDragLeave, true)
-      document.removeEventListener('drop', onDrop, true)
-      document.removeEventListener('dragend', onDragEnd, true)
+      document.removeEventListener('drop', finishDrag, true)
+      document.removeEventListener('dragend', finishDrag, true)
     }
-  }, [active, onInvalidTarget, onValidTarget])
+  }, [active])
 }

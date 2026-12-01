@@ -289,8 +289,8 @@ const SessionRow = memo(function SessionRow({
             over: null,
           })
         }}
-      onDragEnd={() => {
-        if (sessionDrag !== null && sessionDrag.over !== null) {
+      onDragEnd={event => {
+        if (event.dataTransfer.dropEffect !== 'copy' && sessionDrag !== null && sessionDrag.over !== null) {
           commitSessionDrag(server, sessionDrag, sessionDrag.over)
         } else {
           setSessionDrag(null)

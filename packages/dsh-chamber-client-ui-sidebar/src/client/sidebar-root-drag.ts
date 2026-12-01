@@ -1,7 +1,7 @@
 /** In-source drag state machines and their commit helpers: session/workspace/
  *  server drags, native drag acceptance, trailing-click guards, wire commits. */
 
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useDragEdgeScroll } from './drag-edge-scroll.ts'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { nextServerOrder, orderServersForDisplay, reconciledSessionOrder } from '@dsh-chamber/dsh-chamber-client-core/derive'
@@ -73,28 +73,10 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
   // recorded on pointerdown — a gesture begun on a button must never initiate a
   // header drag (a >4px micro-drag on the fold toggle would swallow its click).
   const dragPressOnButtonRef = useRef(false)
-  // Padding/empty drop target: clearing the four `over` states is asynchronous,
-  // so the commit functions also consult this ref; a padding drop must cancel
-  // even when the dragend handler still observes the previous marker.
-  const dragOverSuppressedRef = useRef(false)
-  const clearDragOver = useCallback((): void => {
-    dragOverSuppressedRef.current = true
-    setSessionDrag(current => (current === null || current.over === null ? current : { ...current, over: null }))
-    setWorkspaceDrag(current => (current === null || current.over === null ? current : { ...current, over: null }))
-    setCheckoutDrag(current => (current === null || current.over === null ? current : { ...current, over: null }))
-    setServerDrag(current => (current === null || current.over === null ? current : { ...current, over: null }))
-  }, [])
-  const restoreDragOver = useCallback((): void => {
-    dragOverSuppressedRef.current = false
-  }, [])
   const dragActive = sessionDrag !== null || workspaceDrag !== null
     || checkoutDrag !== null || serverDrag !== null
   useNativeDragAcceptance(dragActive)
-  useDragEdgeScroll(dragActive, clearDragOver, restoreDragOver)
-  // A new drag starts unsuppressed even if the previous one ended on padding.
-  useEffect(() => {
-    if (dragActive) dragOverSuppressedRef.current = false
-  }, [dragActive])
+  useDragEdgeScroll(dragActive)
 
   // 看门狗：拖拽期间源从投影消失 / 断连（行卸载、外部归档、来源停机）时，dragend 可能落在
   // 已卸载的源节点上而不达 React 的根代理处理器——拖拽态与 suppressClickRef 会永久悬留，
@@ -155,13 +137,9 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
     activeDrag: SessionDragState,
     over: NonNullable<SessionDragState['over']>,
   ): void => {
-    // Padding/empty drop: clear the drag state even though the row's dragend
-    // handler may still carry the previous (stale) marker; the mutation is skipped.
-    if (dragOverSuppressedRef.current) {
-      setSessionDrag(null)
-      return
-    }
     if (sessionDropCommitted.current) return
+    sessionDropCommitted.current = true
+    setSessionDrag(null)
     // 置顶门（选项1，提交侧防御）：置顶块内拖拽/跨块守卫未实现，任何涉及置顶行的提交都
     // 必须落空——显示序是分区后的，未分区的锚点会算出反向位置并写进账号/wire。
     const allSessions = server.workspaces.flatMap(workspace => workspace.sessions)
@@ -184,8 +162,6 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
       return undefined
     }
     if (rowOfSession(over.id) !== activeDrag.placementId) return
-    sessionDropCommitted.current = true
-    setSessionDrag(null)
     // 单列表账号：没有 workspace 行可解析；顺序只落本地账号（manual → flatOrder，
     // updated → flatAccountKey(sourceId) 哨兵账号），不发 wire（上游 flat 账号同规则）。
     if (activeDrag.flat) {
@@ -285,10 +261,6 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
     activeDrag: WorkspaceDragState,
     over: NonNullable<WorkspaceDragState['over']>,
   ): void => {
-    if (dragOverSuppressedRef.current) {
-      setWorkspaceDrag(null)
-      return
-    }
     if (workspaceDropCommitted.current) return
     workspaceDropCommitted.current = true
     setWorkspaceDrag(null)
@@ -353,10 +325,6 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
     activeDrag: CheckoutDragState,
     over: NonNullable<CheckoutDragState['over']>,
   ): void => {
-    if (dragOverSuppressedRef.current) {
-      setCheckoutDrag(null)
-      return
-    }
     if (checkoutDropCommitted.current) return
     checkoutDropCommitted.current = true
     setCheckoutDrag(null)
@@ -392,10 +360,6 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
     activeDrag: ServerDragState,
     over: NonNullable<ServerDragState['over']>,
   ): void => {
-    if (dragOverSuppressedRef.current) {
-      setServerDrag(null)
-      return
-    }
     if (serverDropCommitted.current) return
     serverDropCommitted.current = true
     setServerDrag(null)

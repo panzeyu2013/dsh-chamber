@@ -27,6 +27,8 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { onSessionRestored } from '@dsh-chamber/dsh-chamber-client-core/session-restore'
 import { createWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
+import { beginSessionNavigation, cancelSessionNavigation } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
+import { startSidebarWorkspaceSession } from '../../src/client/sidebar-root-sessions.ts'
 import { session as sessionRow, snapshot as instanceSnapshot, server as serverFixture } from '../support/derive-fixtures.ts'
 
 interface SessionFacts {
@@ -104,6 +106,12 @@ function stubCreate(sourceId: string, value: unknown): { calls: unknown[] } {
   return { calls }
 }
 
+function deferredCreate() {
+  let resolve!: (result: UnaryResult<unknown>) => void
+  const promise = new Promise<UnaryResult<unknown>>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 test('createSessionForSource: the HOST id and the blank fact are published after the wire accepted it', async () => {
   const sourceId = 'session-funnel-create'
   const stub = stubCreate(sourceId, { sessionId: 'host-minted' })
@@ -127,6 +135,70 @@ test('createSessionForSource: a preallocated id rides the wire and the returned 
     assert.equal(facts.created[0]?.sessionId, 's-pre')
     assert.equal('title' in (facts.created[0] ?? {}), false, 'the fact stays sparse without a title hint')
   } finally { facts.off(); releaseInstanceClient(sourceId) }
+})
+
+test('sidebar New Session asks the host to claim its cached candidate and opens the returned id', async t => {
+  const sourceId = 'sidebar-new-workspace'
+  const previous = chamberBridge.getServers()
+  chamberBridge.publish([serverFixture(sourceId, {
+    workspaces: [{ id: 'ws', title: 'Workspace', sessions: [], reusableBlankSessionId: 'cached-blank' }],
+  })])
+  const opens: string[] = []
+  const off = chamberBridge.onOpenSession(open => { if (open.sourceId === sourceId) opens.push(open.sessionId) })
+  const facts = collectFacts(sourceId)
+  t.after(() => { off(); facts.off(); chamberBridge.publish(previous); releaseInstanceClient(sourceId); cancelSessionNavigation() })
+  const run = (_key: string, action: () => Promise<void>) => action()
+  const refused = stubCreate(sourceId, { sessionId: 'fresh-blank' })
+  await startSidebarWorkspaceSession(sourceId, 'ws', beginSessionNavigation(), run)
+  assert.deepEqual(refused.calls, [{ workspaceId: 'ws', sessionId: 'cached-blank' }])
+  assert.deepEqual(opens, ['fresh-blank'])
+  assert.deepEqual(facts.created.map(fact => fact.sessionId), ['fresh-blank'])
+
+  const accepted = stubCreate(sourceId, { sessionId: 'cached-blank' })
+  await startSidebarWorkspaceSession(sourceId, 'ws', beginSessionNavigation(), run)
+  assert.deepEqual(accepted.calls, refused.calls)
+  assert.deepEqual(opens, ['fresh-blank', 'cached-blank'])
+  assert.deepEqual(facts.created.map(fact => fact.sessionId), ['fresh-blank'])
+})
+
+test('later session and source navigation supersede a pending create without discarding its receipt', async t => {
+  const sourceId = 'sidebar-slow-session'
+  const opens: string[] = []
+  const off = chamberBridge.onOpenSession(open => opens.push(open.sessionId))
+  const facts = collectFacts(sourceId)
+  t.after(() => { off(); facts.off(); releaseInstanceClient(sourceId); cancelSessionNavigation() })
+  const run = (_key: string, action: () => Promise<void>) => action()
+  for (const [index, navigate] of [
+    () => chamberBridge.requestOpenSession('other-source', 'chosen'),
+    () => chamberBridge.requestActivateSource('other-source'),
+  ].entries()) {
+    const reply = deferredCreate()
+    getInstanceClient(sourceId).session.create = () => reply.promise
+    const pending = startSidebarWorkspaceSession(sourceId, 'ws', beginSessionNavigation(), run)
+    navigate()
+    reply.resolve({ ok: true, value: { sessionId: 'slow-' + index } })
+    await pending
+  }
+  assert.deepEqual(opens, ['chosen'])
+  assert.deepEqual(facts.created.map(fact => fact.sessionId), ['slow-0', 'slow-1'])
+})
+
+test('returning to a pending New Session reuses the same host request with the newer navigation', async t => {
+  const sourceId = 'sidebar-join-create'
+  const opens: string[] = []
+  const off = chamberBridge.onOpenSession(open => { if (open.sourceId === sourceId) opens.push(open.sessionId) })
+  t.after(() => { off(); releaseInstanceClient(sourceId); cancelSessionNavigation() })
+  const reply = deferredCreate()
+  const run = (_key: string, action: () => Promise<void>) => action()
+  let calls = 0
+  getInstanceClient(sourceId).session.create = () => { calls += 1; return reply.promise }
+  const pending = startSidebarWorkspaceSession(sourceId, 'ws', beginSessionNavigation(), run)
+  chamberBridge.requestActivateSource('other-source')
+  startSidebarWorkspaceSession(sourceId, 'ws', beginSessionNavigation(), run)
+  reply.resolve({ ok: true, value: { sessionId: 'joined' } })
+  await pending
+  assert.equal(calls, 1)
+  assert.deepEqual(opens, ['joined'])
 })
 
 test('forkSessionForSource: the child carries its parent and the content (blank:false) fact', async () => {

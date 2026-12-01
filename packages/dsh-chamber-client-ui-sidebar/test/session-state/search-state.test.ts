@@ -19,11 +19,31 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { InstanceRpcError } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { clearSearchReveal, getSearchReveal, requestSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 
 function server(id: string, connected: boolean): ChamberServerAggregate {
   return { id, sourceFingerprint: 'a'.repeat(64), kind: 'dsh', transport: 'ssh', label: id, connected,
     phase: connected ? 'ready' : 'stopped', workspaces: [], updatedAt: 0 }
 }
+
+test('a new non-empty query cancels the old reveal only for that source', () => {
+  const sourceId = 'new-query'
+  const otherId = 'other-query'
+  try {
+    expandSearch(sourceId)
+    requestSearchReveal(sourceId, 'old')
+    requestSearchReveal(otherId, 'other')
+    setSearchQuery(sourceId, '  ')
+    assert.equal(getSearchReveal(sourceId)?.sessionId, 'old')
+    setSearchQuery(sourceId, 'replacement')
+    assert.equal(getSearchReveal(sourceId), undefined)
+    assert.equal(getSearchReveal(otherId)?.sessionId, 'other')
+  } finally {
+    clearSearch(sourceId)
+    clearSearchReveal(sourceId)
+    clearSearchReveal(otherId)
+  }
+})
 
 test('search-state: expand/collapse/clear transitions notify and are idempotent', () => {
   clearSearch('s1') // clean slate

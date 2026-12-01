@@ -27,6 +27,7 @@ import { SidebarLeadingControls } from './SidebarLeadingControls.tsx'
 import { resolveInstanceListFace } from './instance-list-face.ts'
 import {
   getOpenIntent,
+  beginSessionNavigation,
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { startEarlyOpenArm } from './early-open.ts'
 import { en, zh, type SidebarKey } from './locales.ts'
@@ -168,6 +169,7 @@ export function apply(ctx: ClientContext): void {
   const injectProps = (): SidebarRootInjected => ({
     // New Session 走本 ctx 的 Workspace UI 共享动作（当前会话工作区 → 最近工作区），始终作用于当前来源。
     startSession: (workspaceId) => { workspaceNavigation.startSession(workspaceId) },
+    beginSessionNavigation: () => AbortSignal.any([beginSessionNavigation(), ctx.layout.beginNavigation()]),
     toggleSidebar: () => { ctx.layout.toggleSidebar() },
     // 直调：没有 `selectPanel` 的布局属配置错误（本壳只与声明了该方法的布局同载），
     // 必须响亮失败而不是静默丢点击。

@@ -60,6 +60,12 @@ test('the section exposes the reveal to the row window and rows', () => {
   assert.match(SECTION, /attentionIndex: attentionFloor/)
 })
 
+test('collapse ignores the historical reveal floor and resets it', () => {
+  assert.match(SECTION, /sessionRowDisclosure\(\{[^}]*attentionIndex: requiredAttentionIndex/)
+  assert.match(SECTION, /if \(allRowsVisible\) delete sessionAttentionFloorRef\.current\[accountStateKey\]/)
+  assert.match(SECTION, /aria-expanded=\{allRowsVisible\}/)
+})
+
 test('a pending reveal owns the incoming scroll instead of the outgoing anchor', () => {
   assert.match(VIEW_SELECTION, /shouldSkipSidebarScrollRestore\(viewId, view\.painted, getSearchReveal\(viewId\) !== undefined\)/)
   assert.equal(shouldSkipSidebarScrollRestore('a', 'a', false), true)

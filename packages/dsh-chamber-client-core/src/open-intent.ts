@@ -25,6 +25,24 @@ import { assertSingletonModule } from './singleton.ts'
 
 assertSingletonModule('open-intent')
 
+// Pre-dispatch intent for a sidebar action that must wait for the host before opening.
+let sessionNavigation: AbortController | undefined
+
+/** A newer navigation supersedes the previous one across all source shells. */
+export function beginSessionNavigation(): AbortSignal {
+  const previous = sessionNavigation
+  const current = new AbortController()
+  sessionNavigation = current
+  previous?.abort()
+  return current.signal
+}
+
+export function cancelSessionNavigation(): void {
+  const previous = sessionNavigation
+  sessionNavigation = undefined
+  previous?.abort()
+}
+
 type OpenIntentListener = () => void
 
 interface OpenIntent {

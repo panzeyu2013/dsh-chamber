@@ -79,6 +79,7 @@ export function SidebarRoot({
   width,
   drawer = false,
   startSession,
+  beginSessionNavigation,
   toggleSidebar,
   selectPanel,
   usePanels,
@@ -170,9 +171,10 @@ export function SidebarRoot({
   } = useSidebarMenus({ servers, runAction, painted })
   // 对话框状态先于会话动作：归档的两段式确认层归 dialogs 所有（单层规则在
   // 那里执行一次），行级归档入口只在宿主拒绝后代 dialogs.openArchiveConfirm 武装它。
-  const dialogs = useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors })
+  const dialogs = useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors, beginSessionNavigation })
   const { onOpenArchiveManager, openWorkspaceBrowser, onDeleteWorkspace, openArchiveConfirm } = dialogs
-  const { onForkSession, onNewSession, onArchiveSession, onUnarchiveSession, onPinSession, onMarkSessionRead } = useSidebarSessionActions({ runAction, openArchiveConfirm })
+  const { onForkSession, onNewSession, onArchiveSession, onUnarchiveSession, onPinSession, onMarkSessionRead } =
+    useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation })
 
   // Page-level shortcut requests: only this shell when it is the painted source. The
   // bridge publishes from ANY instance's command store (a hidden shell may consume the
@@ -532,6 +534,7 @@ export function SidebarRoot({
         servers={servers}
         t={t}
         directoryBrowserT={directoryBrowserT}
+        onNewSession={onNewSession}
       />
 
     </div>

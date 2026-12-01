@@ -247,13 +247,15 @@ pre-create 位置意图账本（`packages/dsh-chamber-client-core/src/workspace-
   reveal、清 query 并打开会话；painted 的 owning 壳展开目标的 source/
   workspace/checkout/tree 祖先，把目标行滚入视野（仅键盘/AT 激活时聚焦），
   然后 ack。点击时目标已消失则只 open、不请求 reveal；消费侧目标暂不在投影中
-  时等权威基线（120s 上界），打开失败则取消 reveal。
+  时等权威基线（120s 上界）。开始新查询或打开失败会取消尚未完成的定位。
+  点击收起后按当前会话和实时注意力恢复窗口。
+- 添加工作区后，在同一来源打开该工作区的既有空会话或新建会话。原草稿保留在原会话中。
 - **来源内拖拽排序**：会话行（真实 workspace 与未分组桶）与真实 workspace
   分组头经 HTML5 DnD 在各自来源内重排（跨来源 drop 在代码层阻断）。真实
   workspace 经 wire（`insertSessionBefore`/`insertBefore`）提交，渲染期以
   瞬态乐观序覆盖、下轮拉取自愈；未分组序持久化于视图偏好。原生拖拽在
-  列表上下 48px 带内自动滚动；落在列表 padding/空白处会取消本次提交，
-  而不是复用最后 marker。
+  列表上下 48px 带内自动滚动。会话和工作区拖拽沿用上游收尾行为，以最后有效
+  落点提交排序。会话被复制目标消费时跳过排序。
 - **来源组拖拽排序（2026-09，设计 06 §2.4）**：来源分组头为拖柄，落点在
   section 边界即重排来源组。**纯显示偏好**：新序持久化到共享 `serverOrder`
   视图偏好（跨 ctx 实时联动；无 wire、不动 App 层 N-ctx/注册表——导航按

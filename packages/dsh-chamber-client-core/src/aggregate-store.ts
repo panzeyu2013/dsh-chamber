@@ -1,16 +1,14 @@
 /**
- * chamberBridge — the renderer-shared single instance (design 05 §3). The
- * chamber App layer (renderer main entry) publishes the merged multi-source
- * projection and consumes open-session requests; the sidebar plugin
- * subscribes to the projection and publishes open-session requests. Both
- * import this module through `@dsh-chamber/dsh-chamber-client-ui-sidebar/shared`; a
- * vite shared chunk keeps the runtime single instance.
+ * chamberBridge is shared by the renderer and sidebar (design 05 §3).
+ * The renderer publishes the merged projection and consumes the sidebar's
+ * navigation requests. A Vite shared chunk keeps one copy per page.
  */
 import type { InstanceSnapshot } from './instance-api.ts'
 import type { ArchivedSessionMetaRow, ChamberServerWorkspace } from './aggregate-types.ts'
 import type { GoalFact, SubagentActivity } from './session-row-state.ts'
 import type { SessionAuthoritySnapshot } from './session-fact-reconcile.ts'
 import { assertSingletonModule } from './singleton.ts'
+import { cancelSessionNavigation } from './open-intent.ts'
 import {
   publishSessionCreationInstrument, sessionCreationLedger, type SessionCreationOrigin,
 } from './session-create-ledger.ts'
@@ -690,6 +688,7 @@ export const chamberBridge = {
 
   /** Ask the App layer to switch to the source shell and open the session. */
   requestOpenSession(sourceId: string, sessionId: string): void {
+    cancelSessionNavigation()
     openChannel.emit({ sourceId, sessionId })
   },
 
@@ -930,6 +929,7 @@ export const chamberBridge = {
 
   /** Sidebar call when the user clicks a source header: ask the App layer to switch the active view. */
   requestActivateSource(sourceId: string): void {
+    cancelSessionNavigation()
     activateSourceChannel.emit(sourceId)
   },
 

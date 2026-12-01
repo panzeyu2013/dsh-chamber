@@ -184,6 +184,8 @@ export type SidebarRootInjected = {
    *  and open it; without one, inherit the current Session Workspace, then the
    *  recent Workspace, else clear into the pure New Session view. */
   startSession: (workspaceId?: WorkspaceId) => void
+  /** Superseded by a new page navigation or navigation in this shell's layout. */
+  beginSessionNavigation: () => AbortSignal
   /** Toggle the sidebar column through the layout service. */
   toggleSidebar: () => void
   /** Select the main panel addressed by a sidebar row (the keyed `main` entry

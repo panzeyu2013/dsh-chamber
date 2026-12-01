@@ -335,15 +335,20 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
   view (focus only for keyboard/AT activation), then acknowledges. A click whose
   target already vanished opens without requesting a reveal; a reveal whose
   target is temporarily absent from the projection waits for the authoritative
-  baseline (bounded by 120 s), and an open failure cancels it.
+  baseline (bounded by 120 s). A new query or an open failure cancels the pending
+  reveal. Show fewer resets the expanded window to the current session and live
+  attention baseline.
+- Adding a workspace opens its existing blank or starts a session in that workspace
+  on the same source. The previous draft stays with its session.
 - In-source drag ordering: session rows (real workspaces and the ungrouped
   bucket) and real workspace group headers reorder via HTML5 DnD within
   their own source only (cross-source drops are blocked in code). Real
   workspaces commit through the wire (`insertSessionBefore`/`insertBefore`)
   with a transient optimistic order override that self-heals on the next
   pull; the ungrouped order persists in view prefs. Native drags auto-scroll
-  the list inside a 48 px top/bottom band; dropping on list padding or empty
-  space cancels the commit instead of reusing the last marker.
+  the list inside a 48 px top/bottom band. Session and workspace ordering use
+  the last valid target at drag end, as upstream does. A session drop claimed
+  by a copy target skips ordering.
 - Source-group drag ordering (2026-09, design 06 §2.4): source headers are
   the drag handles — dropping on a section boundary reorders the source
   groups. A pure DISPLAY preference: the new order persists into the shared

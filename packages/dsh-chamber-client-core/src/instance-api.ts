@@ -801,19 +801,19 @@ export async function insertWorkspaceBefore(
 }
 
 /**
- * session.create under a workspace; returns the published session id. A
- * caller-supplied id makes multi-step sagas retryable without minting a second
- * session after an ambiguous response.
+ * session.create under a workspace. A preallocated id is strict for sagas.
+ * A named reuse candidate lets the host return a new id when it declines reuse.
  */
 export async function createSession(
   client: InstanceApiClient,
   workspaceId: string,
-  sessionId?: string,
+  identity?: string | { reuseSessionId: string },
 ): Promise<string> {
+  const sessionId = typeof identity === 'object' ? identity.reuseSessionId : identity
   const payload: { workspaceId: string; sessionId?: string } = { workspaceId }
   if (sessionId !== undefined) payload.sessionId = sessionId
   const result = await callAndThrow(() => client.session.create(payload))
-  return decodeSessionCreateValue(result.ok ? result.value : undefined, sessionId)
+  return decodeSessionCreateValue(result.ok ? result.value : undefined, typeof identity === 'string' ? identity : undefined)
 }
 
 /**
