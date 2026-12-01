@@ -1,9 +1,8 @@
 /**
  * Reveal-gate wiring (the rules live in reveal-gate.ts): while the hold window is
- * open, observe the target conversation body and reveal as soon as the requested
- * session's active body has a rendered row; a replaced selection or session intent
- * invalidates the queued reveal. Swift paints directly, other carriers use the
- * 'view' transition.
+ * open, observe the requested active body and its loading composer. A rendered row
+ * reveals immediately, and a known session can reveal its composer after a short wait.
+ * A replaced selection or session intent invalidates the queued reveal.
  */
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ViewSnapshot, ViewStore } from '../host/view-store.ts'
@@ -11,7 +10,7 @@ import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { monotonicNow } from '../monotonic-now.ts'
 import { PERF_MARKS, perfMark } from '../perf-marks.ts'
 import { revealHoldRemainingMs, revealHoldStartedAt, shouldReveal } from '../reveal-gate.ts'
-import { isSessionPresentationReady } from '../session-surface.ts'
+import { isSessionLoadingSurface, isSessionPresentationReady } from '../session-surface.ts'
 import { isSettledShellState, type ShellState } from '../shell.ts'
 import { runViewTransition, type PaintIntent } from '../view-transition.ts'
 
@@ -45,6 +44,8 @@ export function useViewReveal(
     const surface = revealSession !== undefined && targetSettled ? findInstanceView(selected) : null
     const targetSessionPending = revealSession !== undefined
       && (surface === null || !isSessionPresentationReady(surface, revealSession))
+    const targetSessionLoading = revealSession !== undefined && surface !== null
+      && isSessionLoadingSurface(surface, revealSession)
     const verdict = shouldReveal({
       selectedViewId: selected,
       paintedViewId: painted,
@@ -52,11 +53,12 @@ export function useViewReveal(
       targetSettled,
       targetFailed: (targetState?.error ?? null) !== null,
       targetSessionPending,
+      targetSessionLoading,
       holdStartedAtMs: holdStartedAt.current,
       nowMs,
     })
     const ownsReveal = (): boolean => viewStore.getSnapshot() === view
-    const enqueueReveal = (): void => {
+    const enqueueReveal = (checkLoading = false): void => {
       // The transition fallback can call flushSync. Leave the layout commit
       // before dispatching and recheck ownership again inside the transition.
       queueMicrotask(() => {
@@ -76,6 +78,11 @@ export function useViewReveal(
         const reveal = (): void => {
           if (!ownsReveal()) return
           if (target !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(target)) return
+          if (checkLoading && surface !== null && revealSession !== undefined
+            && !isSessionLoadingSurface(surface, revealSession) && !isSessionPresentationReady(surface, revealSession)) {
+            setRevealTick(tick => tick + 1)
+            return
+          }
           viewStore.paint(target)
           perfMark(PERF_MARKS.appViewReveal, target)
         }
@@ -84,26 +91,34 @@ export function useViewReveal(
       })
     }
     if (verdict.reveal) {
-      enqueueReveal()
+      enqueueReveal(verdict.reason === 'loading')
       return
     }
     if (verdict.reason !== 'painted') return
-    const remainingMs = revealHoldRemainingMs(holdStartedAt.current, nowMs)
+    const remainingMs = revealHoldRemainingMs(holdStartedAt.current, nowMs, targetSessionLoading)
     if (!(remainingMs > 0)) return
     const timeout = setTimeout(() => setRevealTick(tick => tick + 1), remainingMs)
     // DOM mutations already arrive as a batch after the conversation commits.
     // Reveal in that turn to avoid waiting behind another render/backfill frame.
+    let observedLoading = targetSessionLoading
     const observer: MutationObserver | undefined = surface === null || revealSession === undefined
       ? undefined
       : new MutationObserver(() => {
-        if (!ownsReveal() || !isSessionPresentationReady(surface, revealSession)) return
-        observer?.disconnect()
-        enqueueReveal()
+        if (!ownsReveal()) return
+        if (isSessionPresentationReady(surface, revealSession)) {
+          observer?.disconnect()
+          enqueueReveal()
+          return
+        }
+        const loading = isSessionLoadingSurface(surface, revealSession)
+        if (loading === observedLoading) return
+        observedLoading = loading
+        setRevealTick(tick => tick + 1)
       })
     if (surface !== null) {
       observer?.observe(surface, {
         subtree: true, childList: true, attributes: true,
-        attributeFilter: ['data-conversation-session', 'data-content-phase', 'hidden'],
+        attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-chamber-history-loading', 'hidden'],
       })
     }
     return () => {

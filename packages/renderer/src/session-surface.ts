@@ -82,3 +82,11 @@ export function isSessionPresentationReady(root: SessionPresentationRoot, sessio
     && body.getAttribute('data-content-phase') === 'active'
     && body.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)') !== null
 }
+
+/** The main panel has bound the requested session and can show its own docked composer. */
+export function isSessionLoadingSurface(root: SessionPresentationRoot, sessionId: string): boolean {
+  const body = root.querySelector('[data-chamber-history-loading] [data-conversation-content]')
+  return body !== null && body.getAttribute('data-conversation-session') === sessionId
+    && body.getAttribute('data-content-phase') === 'active'
+    && body.querySelector('[data-composer-seat]') !== null
+}

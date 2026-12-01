@@ -220,7 +220,7 @@
 
   SettingsShell Modal 与其它官方 portal 面仍未修，同族 `ui-attachment/DropOverlay` 每个挂载中的 ComposerAttachments 各渲染一份（N 层遮罩）；⑤**主题样式表重复**——vendor `installThemeStyles` 每个实例 ctx 各插 6 个 `<style>`（同内容，随各自 fiber 移除，良性重复）。①（document 级 drop 扇出）已按「构建期 vendor 补丁 + 按落点壳 containment」落地：drop/dragenter/dragover/dragleave 四副作用同归属、隐藏壳不再入稿或叠遮罩（25 §5.7，残余见 S-56）；④ 的 portal 逃逸仍未修（任意打开态在程序化切换后盖在别的视图上），其中 `ui-attachment` 的 N 层遮罩已随 containment 消除。
 
-- **跨源切换的重投影成本**：活动来源切换时本节 theme/`<html lang>` 投影按 `useLayoutEffect` 在绘制前重放；`<html lang>` 只在值变化时写（`page-language.ts` 的 `recompute` 早退，`enforce` 只做未授权写回），theme 侧**没有文档态 diff**——每次激活都整份重放：`document-theme.ts` 的 self/缓存分支 → `applyDocumentTheme`（ui-layout `index.ts`）→ vendor `ThemePresenter.apply`（retract 旧 token + 重写全部 token + `getComputedStyle(body)` 的 theme-color）。实测同主题跨源切换 3–5 次 `getComputedStyle`、≈0ms（[TODO §3.9](../../progress/TODO.md)）；可省的部分只有同值重写、收益≈0，故不设同值短路；light↔dark 是换调色板固有成本，整页 restyle 量级需要 light↔dark 或 zh↔en 来源 fixture 才能测。
+- **跨源切换的文档主题**。页面级 presenter 比较实际投影到文档的配色模式、系统偏好标记、字体和 token。相同投影沿用已有样式。不同投影仅同步写入变化的属性，并撤回新主题缺席的旧 token。单例观察器在样式表变动后仍从实际背景色更新浏览器主题色。同一 Swift WKWebView 在两条 SSH 来源之间交替切换，每组 32 次，字体属性写入由每次 6 个降至 1 个，64 次主题色均与实际背景色一致。**Rejected alternatives** 按主题 id 跳过会漏掉来源覆盖值，revision 在不同来源间没有共同语义。把主题色读取推到绘制后，在双 SSH 的原生对照中增加了切换期帧间隔。 [页面主题投影](../../../packages/dsh-chamber-client-ui-layout/src/client/document-theme.ts) · [主题差分补丁](../../../packages/renderer/scripts/vendor-interaction-patches.mjs)
 
 ### 4.7 面板轴（`sidebar.panellist` 的宽态落点）
 
@@ -464,15 +464,17 @@
 5. **降级时清掉筛选存储值**：把瞬时可用性问题固化成偏好改写；改禁用三项 + 按默认渲染 + 保留存储值（并因此整体禁用——点击默认项也会把存储值写回 `default`）。
 6. **归档/置顶动作失败也弹来源警示**：失败面仍归行级 `rowErrors` 槽（既有族约定），警示条只承载「归档行不可打开」这一种瞬态通知（归档完成/停止并归档两态已按用户裁决移除，§3.4）。
 
-## 13. Rejected alternatives（右栏 docked 开/关不做 frame track 过渡）
+## 13. 侧栏停靠轨道的即时落位
 
-现行行为：右栏 docked 的展开/收起把 `rightbarInstant` 置真，vendor `AppFrame` 的 `grid-template-columns` 过渡因此被抑制——中心列轨道在**一帧内落位**，面板自身仍保留 300ms transform 滑动。全屏进入不依赖本标记：vendor `.frame[data-rightbar-fullscreen]` 已把 frame 与 `.handle` 的 transition 置 none（进入全屏本就瞬时）；全屏退出（回到 docked）与 docked close 一样置真，保持「离开覆盖层即落位」。实现 = 本仓 ui-layout store fork 的 `openRightbar`/`closeRightbar`（`packages/dsh-chamber-client-ui-layout/src/client/store-core.ts`），vendor `AppFrame` 不动（vendor store 本身也有 `rightbarInstant`，但语义只覆盖全屏：open 置 `rightbarFullscreen && !fullscreen`、close 置 `rightbarFullscreen`；本 fork 扩到 docked 呈现——open=`!fullscreen`、close=true，同名不同义，pin 重放以本节 fork 行为为准）；回归锁 = 该包 `test/layout-store.test.ts` 的行为臂（含 4 个几何动作复位）+ `test/frame-slots.test.ts` 的 vendor 源文本臂（属性落点、层叠顺序、无 `!important`）。
+左栏停靠态开关、右栏停靠态呈现变化和全屏退出在 [`store-core.ts`](../../../packages/dsh-chamber-client-ui-layout/src/client/store-core.ts) 置位 `rightbarInstant`。vendor `AppFrame` 使用该标记同时抑制两侧网格列宽和拖拽手柄位置的过渡，中心列轨道在一帧内落位。右侧面板和窄视口左抽屉各自保留 transform 滑动。左抽屉开关保留在途轨道标记，拖拽改宽或视口宽度发生变化时复位。右栏全屏进入仍由 vendor `[data-rightbar-fullscreen]` 抑制轨道过渡。用 [`layout-store.test.ts`](../../../packages/dsh-chamber-client-ui-layout/test/layout-store.test.ts) 锁定开关与复位，用 [`frame-slots.test.ts`](../../../packages/dsh-chamber-client-ui-layout/test/frame-slots.test.ts) 校验上游 CSS 接口和层叠顺序。
 
 动机（运行页 A/B：向运行中的打包版页面注入 `[data-animating]{transition:none!important}` 作为「track 瞬时」代理，点击后 700ms 帧窗）：docked 开关的 300ms eased track 让活动壳的整棵会话树逐帧重排。4+4 reps 实测（基线每 rep 35–44 帧、抑制后 63–70 帧；注入代理一次性验证，协议与原始 rep 数据未随仓归档，witness-only）：开基线 p95 62/66/105/62ms、关 111–119ms；抑制后开 p95 11–17ms、关 10–15ms（p50 两者都 ~8–9ms；≥50ms 帧 4–5→2；阻塞 285–360→93–124ms）。重会话样本（~20k 节点）基线开 p95 113/213ms→抑制后 16/22ms；另有一次 close p95 645ms 的离群样本（track:false，n=6、p50 161ms、blocked ~1129ms），说明 p95 在长短样本混合时不稳定——引用以 worst/≥50ms 帧/阻塞为主。该 A/B 是**注入代理**，不是构建产物路径；handle/窄视口未被 A/B 覆盖，真机生效验证需重建+重启（登记 [TODO §3.9](../../progress/TODO.md) 的 D1 真机项）。
 
-被否方案：1. **保留 300ms eased track**——逐帧重排是右栏交互卡顿主因，长会话下更明显；2. **vendor patch 缩短过渡/改用 overlay 呈现**——需要第二类准入（macOS 同机 A/B + 每 pin 维护），overlay 还改 presentation 语义；3. **只改 CSS 覆盖 vendor 过渡**——vendor CSS module 选择器不归 chamber 所有，覆盖会随 pin 漂移；4. **同时去掉面板 transform 滑动**——多损失一层动效且不解决 track 重排；5. **条件化瞬时（只在内容重时）**——同一开关的视觉跳变会随会话大小变化，反而不一致；6. **先做 F2（ChatView ResizeObserver/`scrollHeight` 链）让 eased track 变便宜**——成本在 vendor 且需第二类准入；本项只消除「逐帧」部分，残余单次重排仍归 F2/行级渲染。
+### Rejected alternatives
 
-残余：轨道一帧落位时中心列内容仍有一次重排（抑制后 worst 69–90ms，baseline worst 137ms；重会话样本 worst ~100–140ms）；跨来源切换另付隐藏壳 reveal/catch-up；左栏 collapse/expand 仍走同一 eased track（未在本项范围）。后两者与 chamber 侧放大器一起登记在 TODO §3.9（跨源隐藏壳 reveal/catch-up 证据）。左栏 track 窗口内另有 vendor 3 条 per-shell RO 链（已定位 `ui-conversation` 座位 RO、`ui-conversation/src/client/skeleton/ConversationWidthControls.tsx` 的 WidthControls RO 两条，第三条待上游核对；后者每回调 localStorage 读 + 改写 `--dsh-chat-user-width`），不在本仓可修面（上游/class② 准入），与左栏触发一起登记 TODO §3.8/§3.9；右栏 docked 窗口已由本项消除。
+保留网格过渡会在整个 300ms 动画内逐帧重排长会话。用覆盖样式缩短过渡会依赖上游 CSS 模块选择器，改用覆盖层还会改变停靠形态。为左栏新增专用标记会重复已有 frame-wide 信号和上游重放触点。面板的 transform 与网格轨道独立，可以继续反馈开关动作。
+
+中心列落位仍有一次重排。若此时出现长帧，复测上游会话宽度观察器与行渲染的开销。 [待办](../../progress/TODO.md#38-侧栏停靠后会话宽度观察器)
 
 ## 14. Rejected alternatives（拖拽边缘滚动、搜索 reveal、页面快捷键桥）
 

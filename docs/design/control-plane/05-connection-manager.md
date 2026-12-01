@@ -73,13 +73,13 @@ Swift 窗口（WKWebView，单 frame，载控制面 origin）→ dsh 官方前�
 3. **boot 期早开臂**：目标 ctx 内的侧栏插件读**活**意图，在 sessions 列表可寻址的瞬间调用官方视图所有者的 `uiWorkspace.openSession(intent)`（`packages/dsh-chamber-client-ui-sidebar/src/client/early-open.ts`：预算 8s、50ms 节奏、按 id 探针（不物化 id 集合）、一次成功即退位、绝不自行上报终态——终态报告归 App 分发）。presentation 归 ui-workspace：`openSession` 用 `retain(target,{source:'mainView'})` 持有目标并释放被替换的 reference，同时把 `mainReference` 立起来——官方 `UiWorkspaceService.watchNavigation()` 的初始导航策略只要看到 `mainReference !== undefined` 就跳过自己的 restore/新建（该策略需 workspace + session **两条**基线 ready 才会"复用或新建（宿主侧 `session.create`！）blank 会话并打开"），因此本臂胜出时宿主上**不再留 blank**，不再只是抢在两条基线之前的竞速。**诚实边界**：策略若已先进入 `restoreSelection` 的异步 `connectWorkspace`（宿主侧 `session.create` 已在飞），本臂无法取消它，blank 仍可能出现；此时挡住可见性的是上面两道闸门而非本臂。
 4. **被取代的请求不得再开**（`packages/renderer/src/shell.ts` 的 `lastRequestedSession`）。同一来源的 open 以最近一次请求为准。同一会话连续打开时共享在途分发，A→B→A 时两次 A 仍是不同请求。冷启动 flush、运行时轮询和最终打开均检查请求身份，被覆盖的请求静默结算，行内错误由当前请求负责。记录随来源退役清除。
 
-Swift 的跨源暖会话点击先给侧栏行一次绘制机会。目标壳已启动且主会话面已呈现所点会话时，选中和揭示可由同一个快照发布。若暖壳还没有该会话的正文，保留屏上的视图，直到目标会话进入 active 且正文行到达。沿用一次切换最多 1 秒的持有窗，目标世代或会话意图被取代时撤销旧揭示。内存允许时仅为待揭示的目标壳保留布局，目标正文提交后在同一轮调度揭示。壳启动完成或先收到 runtime current 都可能领先于正文。以这两个信号单独揭示会让右侧先出现无正文的一帧。 [主栏揭示](../../../packages/renderer/src/app-hooks/use-view-reveal.ts)
+Swift 的跨源暖会话点击先给侧栏行一次绘制机会。目标主会话面已呈现所点会话时，选中与揭示由同一个快照发布。否则目标正文提交后立即揭示。目标主栏已绑定所点会话且会话列表确认其为非空时，历史加载中的输入栏可在 200 ms 后先行揭示，草稿仍由目标会话持有。其余打开继续采用最长 1 秒的持有窗。目标世代或会话意图被取代时撤销旧请求，内存允许时仅为待揭示的目标壳保留布局。 [主栏揭示](../../../packages/renderer/src/app-hooks/use-view-reveal.ts)
 
 Swift 最多短留上一个屏上壳的布局 3 秒，以降低快速折返的布局重建。仅在窗口可见、当前会话空闲且内存采样允许时启用。窗口隐藏或遮挡、会话开始运行以及内存压力均结束这次保留。隐藏壳继续使用隐藏容器原有的绘制及交互限制。
 
 点选侧栏会话或从通知、深链请求打开时，持有上一来源画面期间正文与输入控件暂时禁用。正文节点如在等待期内替换，新节点继续禁用。侧栏仍能接受新的选择并取代当前请求。目标上屏后，右下角仅呈现会话健康采样确认的加载停滞或失败。[会话打开呈现](../../../packages/renderer/src/components/InstanceView.tsx)
 
-**Rejected alternatives（跨来源切换）**。常规切换时叠加右下角提示会在频繁切换时打断阅读。全屏遮罩会挡住侧栏的重新选择入口。保留旧画面继续接收输入可能把操作发给上一个会话。把整壳设为 inert 则会同时禁用侧栏。
+**Rejected alternatives（跨来源切换）**。常规切换时叠加右下角提示会在频繁切换时打断阅读。全屏遮罩会挡住侧栏的重新选择入口。保留旧画面继续接收输入可能把操作发给上一个会话。把整壳设为 inert 则会同时禁用侧栏。 等整页历史到齐才开放输入会把链路等待传到草稿操作。依靠壳启动或 runtime current 单独提前揭示会暴露尚未完成绑定的会话。
 
 **Rejected alternatives（Swift 暖壳切换与布局短留）**：① 对所有跨源切换都先 arm 打开意图再揭示（暖壳上多两次全 fleet 派生与 App render，无收益）；② 不用 `afterNextPaint` 直接同步揭示（侧栏行的点击反馈被同一提交吞掉）；③ 用 View Transition 承载 Swift 切换（WKWebView 整文档快照 + 强制 React 提交成本高于原生一帧替换）；④ 常留全部隐藏壳布局（内存与耗电不可控；3s 有界保留 + 结束后恢复隐藏容器限制是折中）；⑤ 切换时重建外壳替代布局保留（快速折返重新 layout，正是要消除的成本）；⑥ 只按壳 booted 或 runtime current 揭示——两者都可能领先正文，单独作为揭示依据会先画一帧无正文的目标视图。
 

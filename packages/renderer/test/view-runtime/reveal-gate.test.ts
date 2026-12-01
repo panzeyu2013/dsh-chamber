@@ -66,6 +66,20 @@ test('a settled destination holds until the requested body is ready or the hold 
   )
 })
 
+test('only a settled loading surface gets the shorter reveal window', () => {
+  const opening = { targetSettled: true, targetSessionPending: true, targetSessionLoading: true }
+  assert.deepEqual(shouldReveal(facts({ ...opening, holdStartedAtMs: NOW - 199 })),
+    { reveal: false, reason: 'painted' })
+  assert.deepEqual(shouldReveal(facts({ ...opening, holdStartedAtMs: NOW - 200 })),
+    { reveal: true, reason: 'loading' })
+  assert.deepEqual(shouldReveal(facts({ ...opening, targetSettled: false, holdStartedAtMs: NOW - 200 })),
+    { reveal: false, reason: 'painted' })
+  assert.deepEqual(shouldReveal(facts({ ...opening, targetSessionPending: false, holdStartedAtMs: NOW })),
+    { reveal: true, reason: 'settled' })
+  assert.equal(revealHoldRemainingMs(NOW - 199, NOW, true), 1)
+  assert.equal(revealHoldRemainingMs(NOW - 200, NOW), 800)
+})
+
 test('未 settle：持有窗内保持旧视图', () => {
   assert.deepEqual(
     shouldReveal(facts({ holdStartedAtMs: NOW - 400 })),

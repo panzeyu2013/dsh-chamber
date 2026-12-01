@@ -531,16 +531,59 @@ test('a trackless docked open is still an instant land and writes no persistence
   assert.equal(viewPrefs.getViewPrefs().sidebarWidth, undefined, 'no sidebar width was ever persisted here')
 })
 
-test('a sidebar geometry action re-arms the frame easing after an instant right-panel landing', () => {
-  for (const action of ['setSidebar', 'toggleSidebar', 'setViewportWidth'] as const) {
+test('dock toggles on either side share the frame instant signal', () => {
+  const { env } = makeEnv({ sidebarWidth: 340 })
+  const instance = createLayoutStore(env).create()
+  const layout = () => instance.getSnapshot().layoutInfo
+  instance.actions.toggleSidebar()
+  assert.equal(layout().sidebar, 0)
+  assert.equal(layout().rightbarInstant, true)
+  instance.actions.openRightbar(true, false)
+  assert.equal(layout().rightbarTrack, true)
+  assert.equal(layout().rightbarInstant, true)
+  instance.actions.toggleSidebar()
+  assert.equal(layout().sidebar, 340)
+  assert.equal(layout().rightbarInstant, true)
+  instance.actions.closeRightbar()
+  assert.equal(layout().rightbarTrack, false)
+  assert.equal(layout().rightbarInstant, true)
+})
+
+test('the docked narrow override snaps the track and a drawer only changes its presentation', () => {
+  const { env } = makeEnv()
+  const instance = createLayoutStore(env).create()
+  const layout = () => instance.getSnapshot().layoutInfo
+  instance.actions.setViewportWidth(SIDEBAR_DRAWER_BREAKPOINT)
+  instance.actions.toggleSidebar()
+  assert.equal(layout().narrowExpanded, true)
+  assert.equal(layout().rightbarInstant, true)
+  instance.actions.setViewportWidth(SIDEBAR_DRAWER_BREAKPOINT - 1)
+  assert.equal(layout().narrowExpanded, false)
+  assert.equal(layout().rightbarInstant, false)
+  instance.actions.toggleSidebar()
+  assert.equal(layout().narrowExpanded, true)
+  assert.equal(layout().rightbarInstant, false)
+
+  instance.actions.openRightbar(true, false)
+  assert.equal(layout().narrowExpanded, false)
+  instance.actions.toggleSidebar()
+  assert.equal(layout().narrowExpanded, true)
+  assert.equal(layout().rightbarInstant, true, 'a drawer action leaves a right-panel landing armed')
+})
+
+test('drag and a changed viewport reset the instant flag after a presentation change', () => {
+  for (const action of ['setSidebar', 'setViewportWidth'] as const) {
     const { env } = makeEnv()
     const instance = createLayoutStore(env).create()
     const layout = () => instance.getSnapshot().layoutInfo
     instance.actions.openRightbar(true, false)
     assert.equal(layout().rightbarInstant, true, action)
     if (action === 'setSidebar') instance.actions.setSidebar(300)
-    else if (action === 'toggleSidebar') instance.actions.toggleSidebar()
-    else instance.actions.setViewportWidth(layout().viewportWidth + 10)
+    else {
+      instance.actions.setViewportWidth(layout().viewportWidth)
+      assert.equal(layout().rightbarInstant, true, 'an unchanged ResizeObserver report leaves the signal armed')
+      instance.actions.setViewportWidth(layout().viewportWidth + 10)
+    }
     assert.equal(layout().rightbarInstant, false, action)
   }
 })

@@ -11,11 +11,79 @@
  */
 
 import { createListenerSet } from '@dsh-chamber/dsh-chamber-client-core'
+import { afterNextPaint } from '../frame-coalescer.ts'
+
 export interface ViewSnapshot {
   active: string
   painted: string
   /** A cross-source navigation waiting for this session's main body. */
   revealSession?: string
+}
+
+export interface WarmHistoryOpening {
+  getSnapshot(): boolean
+  subscribe(listener: () => void): () => void
+  start(): () => void
+}
+
+/** Let an opening composer finish a layout before a withheld, already-loaded transcript mounts. */
+export function scopeWarmHistoryOpening(
+  store: ViewStore,
+  sourceId: string,
+  ownsShell: () => boolean,
+  schedule: typeof afterNextPaint = afterNextPaint,
+): (sessionId: string) => WarmHistoryOpening | undefined {
+  return (sessionId) => {
+    const eligible = (view: ViewSnapshot): boolean => ownsShell() && view.active === sourceId
+      && view.painted !== sourceId && view.revealSession === sessionId
+    if (!eligible(store.getSnapshot())) return undefined
+
+    let released = false
+    const listeners = createListenerSet()
+    return {
+      getSnapshot: () => released || (ownsShell() && store.getSnapshot().painted === sourceId),
+      subscribe: listeners.subscribe,
+      start() {
+        if (released) return () => {}
+        let disposed = false
+        let owner: ViewSnapshot | undefined
+        let cancel: (() => void) | undefined
+        const close = (): void => {
+          if (disposed) return
+          disposed = true
+          cancel?.()
+          unsubscribe()
+        }
+        const publish = (): void => {
+          close()
+          released = true
+          listeners.notify()
+        }
+        const refresh = (): void => {
+          if (disposed) return
+          const view = store.getSnapshot()
+          if (view === owner) return
+          cancel?.()
+          cancel = undefined
+          owner = view
+          if (!ownsShell()) { close(); return }
+          if (view.painted === sourceId) { publish(); return }
+          if (eligible(view)) {
+            cancel = schedule(() => {
+              if (disposed) return
+              if (!ownsShell()) { close(); return }
+              if (store.getSnapshot() === view) publish()
+            })
+          }
+          // A replaced request leaves this body parked. A new request or direct
+          // paint for this source may release it while the resident shell stays mounted.
+        }
+        const unsubscribe = store.subscribe(refresh)
+        refresh()
+        return close
+      },
+    }
+  }
 }
 
 export interface ViewStore {

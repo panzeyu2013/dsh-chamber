@@ -473,7 +473,7 @@
           "src/client/DocumentTitle.tsx": "上游同包文件，本 fork 不镜像（vendor 树内保留）",
           "src/client/columns.ts": "列几何不镜像：深引 vendor 源并以其常数钉 clamp 范围",
           "src/client/service.ts": "LayoutController/ILayout/PanelInfo 面深引 vendor 源",
-          "src/client/theme-presenter.ts": "文档级投影仍用 vendor ThemePresenter（本包只加活动视图门控）",
+          "src/client/theme-presenter.ts": "文档级投影深引 vendor ThemePresenter 并在 renderer 构建时差分写属性，本包持有活动视图门控",
           "src/css-modules.d.ts": "本包不编译 vendor CSS module；实际 specifier 的 ambient 面在 src/vendor-modules.d.ts",
           "tests/": "上游 tsdown spec 不镜像（本包 test/ 覆盖 store 与 theme 决策）",
           "tsdown.config.ts": "死配置：本仓不构建 lib、引用不存在的 tsdown.client.ts，已删除"

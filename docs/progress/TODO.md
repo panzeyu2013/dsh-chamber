@@ -394,7 +394,7 @@ grep -rEn '\b(PR[0-9]|P[0-9]-[0-9]|RT-?[0-9]+|INC-[0-9]+|R[0-9]-[0-9]+|B[0-9]-[0
 
 ### 3. 页面侧性能残项（推迟中）
 
-> 本节只承载页面侧性能修订中**未实现**的残项（侧栏 T2、E2 首屏 markdown 按需化、A5 重订阅修正、B2 style 归属测量、B5 虚拟化 spike、A7 剩余、3.7 切会话放大器、3.8 左栏/M×N/recall watcher、3.9 唤醒/快捷键/主题/vendor-RO 扩面（M2/M3/M5/M6））；
+> 本节只承载页面侧性能修订中**未实现**的残项（侧栏 T2、E2 首屏 markdown 按需化、A5 重订阅修正、B2 style 归属测量、B5 虚拟化 spike、A7 剩余、3.7 切会话放大器、3.8 侧栏宽度测量、3.9 唤醒/快捷键/vendor-RO 扩面（M2/M3/M6））；
 > 既有实现面契约见 `docs/design` 的 05 §3（发布门与投影缓存）、14 §7（观察者对账与页面恢复：隐藏期不采样）、19 §3.5（覆盖边界与诚实性：`factAt` 1s 签名桶、facts/mux 空帧去重）、
 > 24 F5（purged 孤儿键收敛）。各项都保留证据与设计以便下次决策，落地前不进入任何提交面。本节条目 ID（E2/A5/B2/B5/A7 与 E1/W2/D4/B1/B6 等）是渲染 P0 批的工作名，只在本节内有效；与各 design 文档的既有编号（design 25 §5 的 E2/E7/E21、[design 14](../design/runtime/14-sleep-background.md) §D4 唤醒恢复、design 25 §8 的 W2 菜单快捷键、design 06 §3.4 的 B6「本地账号成员集」、[remote-browser-acceptance.md](../checklists/acceptance/remote-browser-acceptance.md) §E2 等）无关。
 >
@@ -467,30 +467,23 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 **验收判据（重建后）**：①同源热开不得在冷 boot 期跳过 intent（壳未 settle 必须走完整 intent）；②同源点击 publishes 增量 ≤1、无 profile 级 derive 峰；③若做 `openSession` 跳过 `ssh.reverify`：先证明探针不在点击同步路径上的收益（fire-and-forget IPC），并保证 ready-but-dead 来源恢复时延不高于基线。
 
-仍余：`retainedBy` 窄签名、行级成本（vendor 虚拟化/markdown 按需化）。
+仍余：长会话正文的 DOM 挂载和布局。跨服冷开巨型会话时，权限控件挂载和模型标签更新会由 [输入控制行的 MutationObserver](../../vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/control-row-layout.ts) 触发同步测量。双 SSH Chromium 的 12 次注入样本中，这次测量耗时 25.2–31.2 ms。按尺寸观察结果同帧写入折叠状态，在带祖先观察器的夹具中仍会触发 ResizeObserver 循环错误。上游可协调输入栏和会话视口的尺寸读取与样式写入，或过滤已证实不影响几何的 DOM 变化。验收覆盖权限迟到、字体加载和窄窗口阈值两侧的首帧。缩小历史分片的两项对照没有稳定降低帧间隔，继续验证前应按挂载、布局和解析分别采样。
 
 **验证**：运行页注入探针同口径 A/B（帧 p95/worst、≥50ms 帧、__dshChamberRenderCounters publishes/derivations）+ 相关包测试；真机生效需重建+重启（单独安排）。
 
-#### 3.8 交互卡顿：同族未修项（左栏 track / 侧栏 M×N / recall watcher）
+#### 3.8 侧栏停靠后会话宽度观察器
 
+左右停靠轨道即时落位后若仍有单次长帧，采样 `ui-conversation` 布局及 `ConversationWidthControls` 的宽度观察器。记录列宽变化后的回调次数、几何读取和 `--dsh-chat-user-width` 写入，验证手动拖拽期间的实时反馈。 [侧栏轨道契约](../design/client/06-sidebar-enhancements.md#13-侧栏停靠轨道的即时落位)
 
-**证据**：vendor `.frame[data-animating]` 的 300ms `grid-template-columns` 同样作用于左栏 collapse/expand（本仓 D1 只压右栏）；多源侧栏在每个常驻壳各渲一遍全部来源 section（`SidebarRoot.tsx` 常驻 policy 硬上限 12），每 section 挂 document 级 pointer 捕获/click 监听与 search 订阅，`setSearchQuery` 每击键 notify 全部监听者（壳数 M×来源数 N，上限 12×12）；`window-drag/recall.ts` 每壳一份 MutationObserver + document 监听 + 每行 ResizeObserver，行移动过渡期间逐帧全行测量。
+#### 3.9 交互/长运行：扩面的残余（M2/M3/M6，未排期）
 
-**设计**：①左栏 toggle 复用 track 瞬时落位（视觉变化需先裁决/或先 A/B）；②侧栏 document 监听收成页面单例、search notify 按帧合并且只让承载该来源的 active 壳订阅；③recall watcher 页面级单例（首装复用 + dispose 引用计数）。
+**证据（运行页实测）**：①**M2** 唤醒/online 扇出：N=5 壳 = 5 个来源（local+4 ssh），resume → 5 个 mux WS、online → 4 次 `ssh.reverify` 是 **per-source 必要成本**，不是冗余（无可合并对象）（设计读法见 [design 14 §D4](../design/runtime/14-sleep-background.md)）；可优化项只有「一次唤醒同时重连」的突发（隐藏壳延迟到下次激活/错峰），代价是隐藏源推送陈旧窗口。②**M3** 每键 20 次 → 105 次 `querySelectorAll(modalSelector)`（≈5/键 = 每壳 1 次，N=5；200 键 1005 次、单键 1.45–1.78ms）；机制 = vendor `shortcuts/dom.ts` 的 `changedModals` 在**任意** mutation 记录时清空 modal 缓存（应只对 modal 相关记录失效），live DOM churn 下每键每壳重查；修点属 vendor-patch 第二类准入（2026-11-29 裁决准入，不设同机 A/B 前置要求），且需先做 stack 归因区分 DOM/native 两条安装路径。④**M6** [两侧停靠轨道](../design/client/06-sidebar-enhancements.md#13-侧栏停靠轨道的即时落位)即时落位，剩余的单次重排见 §3.8。⑤**跨源隐藏壳 reveal/catch-up**：运行页注入实测跨源切换 worst 333–519ms、≥50ms 帧 10–13、阻塞 ~1.7s、settle ~6s（注入代理口径，未随仓归档）；触发为跨源切换时仍出现的布局重建尖峰，按 [跨来源揭示](../design/control-plane/05-connection-manager.md) 的保留条件重新配对测量。⑥**D1 真机生效验证**：docked track 瞬时落位需重建 renderer + 重启 app 后验证；判据 = 开/关帧 p95/worst、≥50ms 帧、track 值/视觉；触发 = 合并后首轮真机验收。
 
-**触发**：按「左栏折叠卡顿 / 搜索打字卡顿 / 窗口拖动/行移动耗电」的用户反馈排序，右栏/切 session 主项收敛后再排期。
+**设计**：M2 若做 = 页面定向派发（事件携带 targetSourceId）+ painted 变更补连，先注入 A/B 判收益再改；M3 = 5 条候选与 2026-11-30 的 6 组 vendor 编辑组已按维护者裁决随发布出货，准入面与 A/B 口径以 [design 09 §3.6](../design/client/09-client-plugin-runtime-loading.md) 与条目 reason 为准（不手抄 id）；其中 `ui-shortcuts/dom.ts` 的修点为收窄 `changedModals` 的失效条件（先 stack 归因）；V1（ui-shortcuts 页级门，design 09 §3.6 第五类）已撤回、未进 `VENDOR_PATCHES`：painted 壳在 reboot/失败期会全页零适配器，重开条件 = 先修该窗口（壳未 settle 时回落上游安装）再按第五类登记；M6 = 只登记，vendor RO 链不在本仓修。
 
-**验证**：运行页 A/B（左栏 toggle、搜索每键、窗口 resize 与行移动）+ 无行为回归；先登记再排期。
+**触发**：按用户反馈排序（唤醒后卡顿 / 打字延迟 / 侧栏宽度变化），先有运行页 A/B 数字再动代码。
 
-#### 3.9 交互/长运行：扩面的残余（M2/M3/M5/M6，未排期）
-
-**证据（运行页实测）**：①**M2** 唤醒/online 扇出：N=5 壳 = 5 个来源（local+4 ssh），resume → 5 个 mux WS、online → 4 次 `ssh.reverify` 是 **per-source 必要成本**，不是冗余（无可合并对象）（设计读法见 [design 14 §D4](../design/runtime/14-sleep-background.md)）；可优化项只有「一次唤醒同时重连」的突发（隐藏壳延迟到下次激活/错峰），代价是隐藏源推送陈旧窗口。②**M3** 每键 20 次 → 105 次 `querySelectorAll(modalSelector)`（≈5/键 = 每壳 1 次，N=5；200 键 1005 次、单键 1.45–1.78ms）；机制 = vendor `shortcuts/dom.ts` 的 `changedModals` 在**任意** mutation 记录时清空 modal 缓存（应只对 modal 相关记录失效），live DOM churn 下每键每壳重查；修点属 vendor-patch 第二类准入（2026-11-29 裁决准入，不设同机 A/B 前置要求），且需先做 stack 归因区分 DOM/native 两条安装路径。③**M5** 同主题跨源切换实测≈0（3–5 次 getComputedStyle/切换、≈0ms），异主题整页 restyle 是换调色板固有成本；本机 5 源全 light/zh-CN，数百条 token 定义量级未测。④**M6** 右栏 docked 窗口已由 [design 06 §13](../design/client/06-sidebar-enhancements.md) 消除；剩余左栏 track 与 vendor RO 链见 §3.8①，不在本仓修。⑤**跨源隐藏壳 reveal/catch-up**：运行页注入实测跨源切换 worst 333–519ms、≥50ms 帧 10–13、阻塞 ~1.7s、settle ~6s（注入代理口径，未随仓归档）；当前无修复，触发=跨源切换用户反馈/右栏主项收敛后 A/B。⑥**D1 真机生效验证**：docked track 瞬时落位需重建 renderer + 重启 app 后验证；判据 = 开/关帧 p95/worst、≥50ms 帧、track 值/视觉；触发 = 合并后首轮真机验收。
-
-**设计**：M2 若做 = 页面定向派发（事件携带 targetSourceId）+ painted 变更补连，先注入 A/B 判收益再改；M3 = 5 条候选与 2026-11-30 的 6 组 vendor 编辑组已按维护者裁决随发布出货，准入面与 A/B 口径以 [design 09 §3.6](../design/client/09-client-plugin-runtime-loading.md) 与条目 reason 为准（不手抄 id）；其中 `ui-shortcuts/dom.ts` 的修点为收窄 `changedModals` 的失效条件（先 stack 归因）；V1（ui-shortcuts 页级门，design 09 §3.6 第五类）已撤回、未进 `VENDOR_PATCHES`：painted 壳在 reboot/失败期会全页零适配器，重开条件 = 先修该窗口（壳未 settle 时回落上游安装）再按第五类登记；M5 = 需 light↔dark 或 zh↔en 来源 fixture，同值短路收益≈0，不排期；M6 = 只登记，vendor RO 链不在本仓修。
-
-**触发**：按用户反馈排序（唤醒后卡顿 / 打字延迟 / 跨源主题切换 / 左栏折叠），先有运行页 A/B 数字再动代码。
-
-**验证**：同口径注入代理 A/B（协议未归档）+ 包单测；M2 判据 = resume WS 数 = active 壳数、隐藏源在下次激活前无额外重连；M3 判据 = quiet 且非 modal mutation 时 qSA/键 = 0、modal 打开/关闭回归绿；M5/M6 先测量后定。
+**验证**：同口径注入代理 A/B（协议未归档）+ 包单测；M2 判据 = resume WS 数 = active 壳数、隐藏源在下次激活前无额外重连；M3 判据 = quiet 且非 modal mutation 时 qSA/键 = 0、modal 打开/关闭回归绿；M6 先测量后定。
 **相邻小项（已定位、先登记不修）**：① browser `controllers` Map 以 sessionId 为键、仅 ctx dispose 清（[index.ts](../../packages/dsh-chamber-client-ui-browser/src/client/index.ts)）；② `RowHoverCard` 打开时 window scroll 每次 place（[RowHoverCard.tsx](../../packages/dsh-chamber-client-ui-sidebar/src/client/RowHoverCard.tsx)）；③ 设置页服务器下拉打开时 window scroll 同步 GBCR+setState（[SettingsShell.tsx](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx)）——均低频/有早退/量级小，随隐藏壳门控或真实帧证据再处理。
 
 

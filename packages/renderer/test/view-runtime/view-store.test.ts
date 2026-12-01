@@ -10,8 +10,100 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { createViewStore, type ViewSnapshot } from '../../src/host/view-store.ts'
+import { createViewStore, scopeWarmHistoryOpening, type ViewSnapshot } from '../../src/host/view-store.ts'
 import { createSessionOpenPacer } from '../../src/session-open-pacer.ts'
+
+function trackWarmHistory() {
+  const store = createViewStore('local')
+  const tasks: Array<{ run(): void; cancelled: boolean }> = []
+  let ownsShell = true
+  let subscriptions = 0
+  const open = scopeWarmHistoryOpening({
+    ...store,
+    subscribe(listener) {
+      subscriptions += 1
+      const unsubscribe = store.subscribe(listener)
+      return () => { subscriptions -= 1; unsubscribe() }
+    },
+  }, 'remote', () => ownsShell, run => {
+    const task = { run, cancelled: false }
+    tasks.push(task)
+    return () => { task.cancelled = true }
+  })
+  return { store, open, tasks, invalidateShell: () => { ownsShell = false }, subscriptions: () => subscriptions }
+}
+
+test('only an exact withheld target waits for the composer paint opportunity', () => {
+  const { store, open, tasks, subscriptions } = trackWarmHistory()
+  assert.equal(open('first'), undefined)
+  store.select('remote', true, 'first')
+  assert.equal(open('first'), undefined)
+  store.select('local', true)
+  store.select('remote', false, 'first')
+  assert.equal(open('second'), undefined)
+  assert.equal(subscriptions(), 0)
+  const opening = open('first')
+  assert.ok(opening)
+  let updates = 0
+  opening.subscribe(() => { updates += 1 })
+  const stop = opening.start()
+  assert.equal(opening.getSnapshot(), false)
+  assert.equal(tasks.length, 1)
+  tasks[0].run()
+  assert.equal(opening.getSnapshot(), true)
+  assert.equal(updates, 1)
+  stop()
+  assert.equal(subscriptions(), 0)
+})
+
+test('a replaced reveal parks loaded history and cannot publish for a later request', () => {
+  const { store, open, tasks, subscriptions } = trackWarmHistory()
+  store.select('remote', false, 'first')
+  const opening = open('first')
+  assert.ok(opening)
+  const stop = opening.start()
+  store.select('local', true)
+  assert.equal(tasks[0].cancelled, true)
+  tasks[0].run()
+  assert.equal(opening.getSnapshot(), false)
+  store.select('remote', false, 'first')
+  assert.equal(tasks.length, 2)
+  store.select('remote', false, 'second')
+  assert.equal(tasks[1].cancelled, true)
+  store.select('remote', false, 'first')
+  tasks[1].run()
+  assert.equal(opening.getSnapshot(), false)
+  tasks[2].run()
+  assert.equal(opening.getSnapshot(), true)
+  stop()
+  assert.equal(subscriptions(), 0)
+})
+
+test('direct paint, a retired boot and unmount each close the pending watch', () => {
+  const { store, open, tasks, subscriptions, invalidateShell } = trackWarmHistory()
+  store.select('remote', false, 'first')
+  const opening = open('first')
+  assert.ok(opening)
+  opening.start()
+  store.select('local', true)
+  store.select('remote', true)
+  assert.equal(opening.getSnapshot(), true)
+  assert.equal(subscriptions(), 0)
+  store.select('local', true)
+  store.select('remote', false, 'second')
+  const pending = open('second')
+  assert.ok(pending)
+  pending.start()()
+  assert.equal(tasks[1].cancelled, true)
+  tasks[1].run()
+  assert.equal(pending.getSnapshot(), false)
+  assert.equal(subscriptions(), 0)
+  pending.start()
+  invalidateShell()
+  tasks[2].run()
+  assert.equal(pending.getSnapshot(), false)
+  assert.equal(subscriptions(), 0)
+})
 
 test('a later click replaces the reveal target even within the same incoming source', () => {
   const store = createViewStore('local')

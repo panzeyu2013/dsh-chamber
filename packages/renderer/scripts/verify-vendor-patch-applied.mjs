@@ -39,6 +39,21 @@ const WEB = join(ROOT, 'desktop', 'dist', 'web')
  */
 export const VENDOR_PATCH_MARKERS = [
   {
+    what: 'document theme compares the current inline color scheme',
+    vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts',
+    present: /\.getPropertyPriority\(["']color-scheme["']\)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
+    what: 'subscribed document viewports share resize-driven geometry',
+    present: /getSnapshot:\s*\(\)\s*=>\s*[\w$]+\.size\s*===\s*0\s*\?[\s\S]{0,600}?new\s+[\w$]+\.ResizeObserver\([\w$]+\)[\s\S]{0,100}?\.observe\([\w$]+\.documentElement\)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
+    what: 'the main panel reports a known session loading its history',
+    present: /["']data-chamber-history-loading["']\s*:/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
     what: 'trajectory assembler release hook',
     present: /releaseTrajectoryView\(\)\s*\{\s*this\.activeTargets\.delete\(["']trajectory["']\)/u,
@@ -193,20 +208,20 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
     what: 'the reader samples input before automatic follow can re-pin the tail',
-    present: /(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*this\.readerScrollStart\s*!==\s*null\s*&&[^;]*?Math\.min\(this\.readerScrollStart,[^)]*\.metrics\.floor\)[\s\S]{0,400}?this\.follow\.sample\([^)]*\)\s*&&\s*!\1\b[\s\S]{0,120}?if\s*\(\s*[A-Za-z_$][\w$]*\s*\)\s*this\.followTail\s*\(\)/,
+    present: /(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*this\.readerScrollStart\s*!==\s*null\s*&&[^;]*?Math\.min\(this\.readerScrollStart,[^)]*\.metrics\.floor\)[\s\S]{0,400}?this\.follow\.sample\([^)]*\)\s*&&\s*!\1\b[\s\S]{0,120}?if\s*\(\s*[A-Za-z_$][\w$]*\s*\)\s*this\.followTail\s*\(["']instant["'],\s*[\w$]+\.metrics\)/,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
     what: 'an open conversation owns its reader gesture and preserves prepends within the commit',
-    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?(?:\.current\.opened\s*&&\s*[$\w]+\.beginReaderScroll\([$\w]+\)|if\s*\(\s*[$\w]+\.current\.opened\s*\)\s*[$\w]+\.beginReaderScroll\([$\w]+\))/,
+    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.scheduleTailFollow\(\)[\s\S]{0,2000}?(?:\.current\.opened\s*&&\s*[$\w]+\.beginReaderScroll\([$\w]+\)|if\s*\(\s*[$\w]+\.current\.opened\s*\)\s*[$\w]+\.beginReaderScroll\([$\w]+\))/,
   },
   {
-    what: 'layout fork publishes the chamberFileApiBase root standard prop',
+    what: 'layout fork publishes the per-entry file API and history reveal root props',
     // Chamber-package half of the ui-chat patch (not a vendor file): without
     // the prop the patched resolver falls back to document.baseURI, which is
     // correct for an official-layout deployment but means the N-ctx fix did
     // not land. Presence-only: the prop has no unpatched token of its own.
-    present: /props:\s*[A-Za-z_$][\w$]*\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase\s*:\s*[A-Za-z_$][\w$]*\s*\}/,
+    present: /props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx',

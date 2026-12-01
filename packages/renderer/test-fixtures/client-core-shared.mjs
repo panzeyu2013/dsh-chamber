@@ -15,6 +15,7 @@
 export { chamberBridge } from '../../dsh-chamber-client-core/src/aggregate-store.ts'
 export { linkReady } from '../../dsh-chamber-client-core/src/link-projection.ts'
 export { describeThrown } from '../../dsh-chamber-client-core/src/error-text.ts'
+export { createListenerSet } from '../../dsh-chamber-client-core/src/listener-set.ts'
 // 会话打开证据读取：open-in 的 stream-health-probe（abstract 侧单源化后新增）。
 export { sessionOpenPromiseInFlight } from '../../dsh-chamber-client-core/src/session-open.ts'
 // 证据有效性层（design 14 §D4）：页面调度记录 + 有界持久证据账本。两个模块零依赖

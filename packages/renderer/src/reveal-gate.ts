@@ -8,8 +8,9 @@
  * 规则（顺序即优先级）：
  *  1. `selected === painted` ⇒ 稳态不做事；2. 目标不可挂载（已回收/退役）⇒ 立即收敛
  *     （绝不把死视图留在屏上等一个永远不来的揭示）；3. 目标 boot 失败 ⇒ 立即揭示（失败覆盖层
- *     模态且不透明）；4. 壳已 settle 且指定会话正文可呈现 ⇒ 立即揭示；5. 其余 ⇒ 持有到单调钟
- *     走过 `REVEAL_HOLD_MAX_MS` 才揭示（展示目标自己的主题化遮罩）。`holdStartedAtMs === null`
+ *     模态且不透明）；4. 壳已 settle 且指定会话正文可呈现 ⇒ 立即揭示；
+ *  5. 目标是已绑定的非空会话且在加载历史 ⇒ 给正文一个短窗口，随后先展示目标输入栏；
+ *  6. 其余 ⇒ 持有到单调钟走过 `REVEAL_HOLD_MAX_MS` 才揭示。`holdStartedAtMs === null`
  *     = 窗口未锚定：保持持有，锚定由调用方在同一拍完成。
  *
  * 时基纪律：持有窗只做差值比较，调用方必须传单调钟（`performance.now()`）；墙钟回拨会让
@@ -19,6 +20,8 @@
 
 /** 旧视图最长的保留窗（ms）：1s 内覆盖典型预热/温壳 settle，更长会让「点了没反应」成为主投诉面。 */
 export const REVEAL_HOLD_MAX_MS = 1_000
+/** Give fast opens time to show the transcript before revealing a loading conversation. */
+const SESSION_LOADING_HOLD_MS = 200
 
 export interface RevealFacts {
   /** 用户选中的来源（App 的 activeView）。 */
@@ -31,6 +34,8 @@ export interface RevealFacts {
   targetSettled: boolean
   /** A clicked session is still missing a ready main conversation body. */
   targetSessionPending?: boolean
+  /** The requested session has its own docked composer while history loads. */
+  targetSessionLoading?: boolean
   /** 目标 boot 失败（error !== null）；缺省视为未知 = 未失败。 */
   targetFailed?: boolean
   /** 本次在途揭示的持有起点（单调钟 ms；null = 尚未锚定）。 */
@@ -39,7 +44,7 @@ export interface RevealFacts {
   nowMs: number
 }
 
-export type RevealReason = 'steady' | 'painted' | 'unmountable' | 'settled' | 'failed' | 'expired'
+export type RevealReason = 'steady' | 'painted' | 'unmountable' | 'settled' | 'failed' | 'loading' | 'expired'
 
 export interface RevealVerdict {
   /** true = 这一拍把 painted 收敛到 selected；false = 继续持有旧视图。 */
@@ -53,8 +58,9 @@ export function shouldReveal(facts: RevealFacts): RevealVerdict {
   if (!facts.targetMountable) return { reveal: true, reason: 'unmountable' }
   if (facts.targetFailed === true) return { reveal: true, reason: 'failed' }
   if (facts.targetSettled && facts.targetSessionPending !== true) return { reveal: true, reason: 'settled' }
-  if (facts.holdStartedAtMs !== null && facts.nowMs - facts.holdStartedAtMs >= REVEAL_HOLD_MAX_MS) {
-    return { reveal: true, reason: 'expired' }
+  const loading = facts.targetSettled && facts.targetSessionLoading === true
+  if (revealHoldRemainingMs(facts.holdStartedAtMs, facts.nowMs, loading) === 0) {
+    return { reveal: true, reason: loading ? 'loading' : 'expired' }
   }
   return { reveal: false, reason: 'painted' }
 }
@@ -76,8 +82,9 @@ export function revealHoldStartedAt(
  * 距到期还有多久（ms；钳到 [0, REVEAL_HOLD_MAX_MS]），调用方据此重臂一次性定时器。
  * 未锚定 ⇒ 返回满窗（不是 0）——锚定缺失绝不能变成提前揭示。
  */
-export function revealHoldRemainingMs(holdStartedAtMs: number | null, nowMs: number): number {
-  if (holdStartedAtMs === null) return REVEAL_HOLD_MAX_MS
+export function revealHoldRemainingMs(holdStartedAtMs: number | null, nowMs: number, loading = false): number {
+  const limit = loading ? SESSION_LOADING_HOLD_MS : REVEAL_HOLD_MAX_MS
+  if (holdStartedAtMs === null) return limit
   const elapsed = nowMs - holdStartedAtMs
-  return Math.min(REVEAL_HOLD_MAX_MS, Math.max(0, REVEAL_HOLD_MAX_MS - elapsed))
+  return Math.min(limit, Math.max(0, limit - elapsed))
 }

@@ -2,6 +2,33 @@
  * The owning registry retains the admission reasons for edit groups in existing files.
  */
 
+export const COMPOSER_OPENING_EDITS = Object.freeze([
+  Object.freeze({
+    expect: `function NoConversationWidthControls() {`,
+    replace: `const warmHistoryReadyByDefault = (): boolean => true
+const subscribeToNoWarmHistory = (): (() => void) => () => {}
+
+function NoConversationWidthControls() {`,
+  }),
+  Object.freeze({
+    expect: `  const [body, setBody] = useState<HTMLDivElement | null>(null)`,
+    replace: `  // Capture only the initial state of this occurrence. A cold session that
+  // finishes loading in place keeps its normal history publication path.
+  const warmHistory = useMemo(() =>
+    props.variant === 'main' && phase === 'active' && sessionId !== undefined
+      && session?.openState === 'open' && session.blank === false
+      ? props.chamberStageWarmHistory?.(sessionId)
+      : undefined, [sessionId, Views])
+  const warmHistoryReady = useSyncExternalStore(
+    warmHistory?.subscribe ?? subscribeToNoWarmHistory,
+    warmHistory?.getSnapshot ?? warmHistoryReadyByDefault,
+    warmHistoryReadyByDefault,
+  )
+  useLayoutEffect(() => warmHistory?.start(), [warmHistory])
+  const [body, setBody] = useState<HTMLDivElement | null>(null)`,
+  }),
+])
+
 export const TRAJECTORY_LIFETIME_EDITS = Object.freeze([
   Object.freeze({
     expect: "  private readonly targetSources = new Map<string, ObservableSnapshot<unknown>>()",
@@ -213,6 +240,12 @@ export const STAGED_HISTORY_EDITS = Object.freeze([
 
 export const BOTTOM_LANDING_EDITS = Object.freeze([
   Object.freeze({
+    expect: `  scrollToBottom(follow: ScrollFollow, behavior: 'instant' | 'smooth' = 'instant'): ViewportLanding | null {
+    const metrics = this.metrics()`,
+    replace: `  scrollToBottom(follow: ScrollFollow, behavior: 'instant' | 'smooth' = 'instant', measured?: ViewportMetrics): ViewportLanding | null {
+    const metrics = measured ?? this.metrics()`,
+  }),
+  Object.freeze({
     expect: "  reclaimBelow(): void {\n    const elements = this.elements\n    if (elements === null || elements.spacer === null) return\n    const current = this.spacerHeight()\n    if (current === 0 || this.motion.foldActive()) return\n    const scroll = this.readScroll()\n    // Trimming the range before sampling could misclassify a reader's move as a layout clamp.\n    if (scroll === null || scroll.movedByReader) return\n    const floorWithoutSpacer = scroll.metrics.floor - current\n    this.setSpacer(Math.min(current, Math.max(0, scroll.metrics.top - floorWithoutSpacer)))\n  }",
     replace: "  reclaimBelow(measured?: ViewportMetrics): boolean {\n    const elements = this.elements\n    if (elements === null || elements.spacer === null) return false\n    const current = this.spacerHeight()\n    if (current === 0 || this.motion.foldActive()) return false\n    const scroll = measured === undefined ? this.readScroll() : {\n      metrics: measured,\n      movedByReader: Math.abs(measured.top - Math.min(this.observation.top, measured.floor)) > 0.5,\n    }\n    // Trimming the range before sampling could misclassify a reader's move as a layout clamp.\n    if (scroll === null || scroll.movedByReader) return false\n    const floorWithoutSpacer = scroll.metrics.floor - current\n    const next = Math.min(current, Math.max(0, scroll.metrics.top - floorWithoutSpacer))\n    if (Math.ceil(next) === current) return false\n    this.setSpacer(next)\n    return true\n  }",
   }),
@@ -224,12 +257,82 @@ export const BOTTOM_LANDING_EDITS = Object.freeze([
 
 export const READER_SCROLL_EDITS = Object.freeze([
   Object.freeze({
+    expect: `  restore(): void {
+    const saved = this.store.read()
+    if (saved === null) { this.followTail(); return }`,
+    replace: `  restore(historyReadyOnMount = false): void {
+    const saved = this.store.read()
+    if (saved === null) {
+      // A remounted view with loaded history can land after native layout and before paint.
+      // Initialize the rail from its loaded turns without reading layout in the commit.
+      if (historyReadyOnMount && this.viewport.requestOpeningObservation()) this.refreshActiveTurn()
+      else this.followTail()
+      return
+    }`,
+  }),
+  Object.freeze({
     expect: "export class ChatReading {\n  private sampleTimer: number | null = null",
-    replace: "export class ChatReading {\n  private readerScrollStart: number | null = null\n  private sampleTimer: number | null = null",
+    replace: "export class ChatReading {\n  private readerScrollStart: number | null = null\n  private cancelTailFollow: (() => void) | undefined\n  private sampleTimer: number | null = null",
+  }),
+  Object.freeze({
+    expect: '  setStore(store: PositionStore): void { this.store = store }',
+    replace: `  setStore(store: PositionStore): void {
+    if (store !== this.store) this.cancelTailFollow?.()
+    this.store = store
+  }`,
+  }),
+  Object.freeze({
+    expect: `  followTail(behavior: 'instant' | 'smooth' = 'instant'): void {
+    const landing = this.viewport.scrollToBottom(this.follow, behavior)`,
+    replace: `  followTail(behavior: 'instant' | 'smooth' = 'instant', measured?: ViewportScroll['metrics']): void {
+    this.cancelTailFollow?.()
+    const landing = this.viewport.scrollToBottom(this.follow, behavior, measured)`,
+  }),
+  Object.freeze({
+    expect: "  /**\n   * Follow the tail on the active fold's animation clock.",
+    replace: `  /** Let the size observer land on the new layout. A paint task covers commits with no size notification. */
+  scheduleTailFollow(): void {
+    if (this.cancelTailFollow !== undefined) return
+    if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {
+      this.followTail()
+      return
+    }
+    let task: number | undefined
+    const frame = requestAnimationFrame(() => {
+      task = window.setTimeout(() => {
+        this.cancelTailFollow = undefined
+        if (!this.pending && this.followingTail && !this.viewport.motion.foldActive()) this.followTail()
+      }, 0)
+    })
+    this.cancelTailFollow = () => {
+      cancelAnimationFrame(frame)
+      if (task !== undefined) window.clearTimeout(task)
+      this.cancelTailFollow = undefined
+    }
+  }
+
+  /**
+   * Follow the tail on the active fold's animation clock.`,
+  }),
+  Object.freeze({
+    expect: '  private cancelPending(): void {',
+    replace: '  private cancelPending(): void {\n    this.cancelTailFollow?.()',
+  }),
+  Object.freeze({
+    expect: `      this.followTail()
+      this.sampled?.({ position: null, movedByReader: scroll.movedByReader, followingTail: true })`,
+    replace: `      this.followTail('instant', scroll.metrics)
+      this.sampled?.({ position: null, movedByReader: scroll.movedByReader, followingTail: true })`,
+  }),
+  Object.freeze({
+    expect: `      if (this.follow.settle(scroll.metrics)) {
+        this.followTail()`,
+    replace: `      if (this.follow.settle(scroll.metrics)) {
+        this.followTail('instant', scroll.metrics)`,
   }),
   Object.freeze({
     expect: "    this.viewport.interruptFollow(this.follow)\n  }\n\n  /** Restore the Session's semantic position",
-    replace: "    this.viewport.interruptFollow(this.follow)\n  }\n\n  /** Give input ownership before the browser delivers its first scroll event. */\n  beginReaderScroll(beforeUpwardWheel?: number): void {\n    this.interruptFollow()\n    if (!this.state.initialized || this.readerScrollStart !== null) return\n    const scroll = this.viewport.readScroll()\n    if (scroll === null) return\n    this.readerScrollStart = Math.max(scroll.metrics.top, beforeUpwardWheel ?? scroll.metrics.top)\n    this.sampleTimer ??= window.setTimeout(this.flushSample, SCROLL_SAMPLE_INTERVAL_MS)\n  }\n\n  get readerPrependNeedsAnchor(): boolean {\n    return this.state.initialized && (!this.followingTail || this.readerScrollStart !== null)\n  }\n\n  /** Shift the current gesture's origin by the history insertion, then retain the reader's anchor. */\n  acceptReaderPrepend(landing: ViewportLanding, previousTop: number): void {\n    if (this.readerScrollStart !== null) this.readerScrollStart += landing.metrics.top - previousTop\n    if (!this.followingTail && landing.position !== null) this.store.save(landing.position)\n  }\n\n  /** Restore the Session's semantic position",
+    replace: "    this.viewport.interruptFollow(this.follow)\n  }\n\n  /** Give input ownership before the browser delivers its first scroll event. */\n  beginReaderScroll(beforeUpwardWheel?: number): void {\n    this.cancelTailFollow?.()\n    this.interruptFollow()\n    if (!this.state.initialized || this.readerScrollStart !== null) return\n    const scroll = this.viewport.readScroll()\n    if (scroll === null) return\n    this.readerScrollStart = Math.max(scroll.metrics.top, beforeUpwardWheel ?? scroll.metrics.top)\n    this.sampleTimer ??= window.setTimeout(this.flushSample, SCROLL_SAMPLE_INTERVAL_MS)\n  }\n\n  get readerPrependNeedsAnchor(): boolean {\n    return this.state.initialized && (!this.followingTail || this.readerScrollStart !== null)\n  }\n\n  /** Shift the current gesture's origin by the history insertion, then retain the reader's anchor. */\n  acceptReaderPrepend(landing: ViewportLanding, previousTop: number): void {\n    if (this.readerScrollStart !== null) this.readerScrollStart += landing.metrics.top - previousTop\n    if (!this.followingTail && landing.position !== null) this.store.save(landing.position)\n  }\n\n  /** Restore the Session's semantic position",
   }),
   Object.freeze({
     expect: "    if (this.follow.animating) return\n    if ((!scroll.movedByReader",
@@ -254,6 +357,20 @@ export const READER_SCROLL_EDITS = Object.freeze([
 ])
 
 export const VIEWPORT_READING_EDITS = Object.freeze([
+  Object.freeze({
+    expect: '  /** Discard geometry-dependent landing knowledge while retaining scroll attribution. */',
+    replace: `  /** Refresh the pre-paint size delivery even when the viewport size did not change. */
+  requestOpeningObservation(): boolean {
+    const scroller = this.elements?.scroller
+    const observer = this.observer
+    if (scroller === undefined || observer === null || this.motion.foldActive()) return false
+    observer.unobserve(scroller)
+    observer.observe(scroller)
+    return true
+  }
+
+  /** Discard geometry-dependent landing knowledge while retaining scroll attribution. */`,
+  }),
   Object.freeze({
     expect: "  intent?: () => void",
     replace: "  intent?: (beforeUpwardWheel?: number) => void",
@@ -294,13 +411,198 @@ export const LONG_MARKDOWN_EDITS = Object.freeze([
   }),
 ])
 
+const THEME_PRESENTER_PATCH = Object.freeze({
+  idSuffixes: Object.freeze(['dsh-client-ui-layout/src/client/theme-presenter.ts', 'packages/client/ui-layout/src/client/theme-presenter.ts']),
+  vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts',
+  reason: 'ADMITTED (cross-source theme writes, paired Swift WKWebView evidence 2026-12-01). On the same screen and two live SSH sources with dark 16px and light 14px themes, alternating four 16-switch batches removed five font-property writes per switch (32 switches per arm, baseline always six, candidate always one). Theme-color matched all 64 computed colors. Palette and metadata remain synchronous. Alias retention, token removal and stylesheet-installed metadata are covered by vendor regressions.',
+  noRetireForm: 'Retire when upstream applies only changed inline document theme properties.',
+  edits: Object.freeze([
+    Object.freeze({
+      expect: `    document.documentElement.style.colorScheme = scheme
+    document.documentElement.setAttribute(THEME_SOURCE_ATTRIBUTE,
+      snapshot.preference === 'system' ? 'system' : scheme)
+    const body = document.body
+    if (scheme === 'dark') body.setAttribute(DARK_ATTRIBUTE, '')
+    else body.removeAttribute(DARK_ATTRIBUTE)
+    for (const [role, name] of Object.entries(FONT_SIZE_VARIABLES)) {
+      body.style.setProperty(name, \`\${snapshot.fontSizes[role as FontRole]}px\`)
+    }
+    for (const [kind, name] of Object.entries(FONT_FAMILY_VARIABLES)) {
+      const list = snapshot.fontFamilies[kind as FontRole]
+      if (list === '') body.style.removeProperty(name)
+      else body.style.setProperty(name, list)
+    }
+    for (const name of this.appliedTokens) body.style.removeProperty(name)
+    this.appliedTokens = []
+    for (const [name, value] of Object.entries(snapshot.active.tokens)) {
+      body.style.setProperty(name, value)
+      this.appliedTokens.push(name)
+    }
+    this.refreshThemeColor()
+  }
+
+  private refreshThemeColor(): void {
+    this.themeColorMeta.content = getComputedStyle(document.body).backgroundColor
+    if (!this.themeColorMeta.isConnected) document.head.append(this.themeColorMeta)
+  }`,
+      replace: `    const root = document.documentElement
+    const source = snapshot.preference === 'system' ? 'system' : scheme
+    if (root.style.colorScheme !== scheme || root.style.getPropertyPriority('color-scheme') !== '') {
+      root.style.colorScheme = scheme
+    }
+    if (root.getAttribute(THEME_SOURCE_ATTRIBUTE) !== source) root.setAttribute(THEME_SOURCE_ATTRIBUTE, source)
+    const body = document.body
+    body.toggleAttribute(DARK_ATTRIBUTE, scheme === 'dark')
+
+    const variables = new Map<string, string>()
+    for (const [role, name] of Object.entries(FONT_SIZE_VARIABLES)) {
+      variables.set(name, \`\${snapshot.fontSizes[role as FontRole]}px\`)
+    }
+    for (const [role, name] of Object.entries(FONT_FAMILY_VARIABLES)) {
+      variables.set(name, snapshot.fontFamilies[role as FontRole])
+    }
+    const tokens = Object.entries(snapshot.active.tokens)
+    for (const [name, value] of tokens) variables.set(name, value)
+    const style = body.style
+    for (const name of this.appliedTokens) {
+      if (!variables.has(name)) style.removeProperty(name)
+    }
+    for (const [name, value] of variables) {
+      const current = style.getPropertyValue(name)
+      if (value === '') {
+        if (current !== '') style.removeProperty(name)
+      } else if (current !== value || style.getPropertyPriority(name) !== '') {
+        style.setProperty(name, value)
+      }
+    }
+    this.appliedTokens = tokens.map(([name]) => name)
+    this.refreshThemeColor()
+  }
+
+  private refreshThemeColor(): void {
+    const color = getComputedStyle(document.body).backgroundColor
+    if (this.themeColorMeta.content !== color) this.themeColorMeta.content = color
+    if (!this.themeColorMeta.isConnected) document.head.append(this.themeColorMeta)
+  }`,
+    }),
+  ]),
+})
+
 export const SESSION_INTERACTION_PATCHES = Object.freeze([
+  Object.freeze({
+    idSuffixes: Object.freeze(['dsh-client-ui-renderer/src/client/document-viewport.ts', 'packages/client/ui-renderer/src/client/document-viewport.ts']),
+    vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
+    reason: 'ADMITTED (2026-12-01 maintainer ruling: document viewport snapshots). two oversized-session switches sampled 129 ms in documentElement.clientWidth below the upstream external-store getter. All N-ctx mounts in one document read the same dimensions. Share one snapshot and measure on resize or a root content-box change, rather than forcing layout in React renders. A detached or unobserved document still reads on demand.',
+    noRetireForm: 'Retire once the upstream document viewport shares one measured snapshot and subscribed reads do not query live DOM geometry.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: `/**
+ * Read the current dimensions even between subscribers; unchanged dimensions keep the snapshot identity.
+ * @param page - Document of this application mount. A detached document has no resize events.
+ * @returns Source invalidated by that window's native resize events.
+ */
+export function documentViewport(page: Document): HostObservable<DocumentViewport> {
+  let snapshot: DocumentViewport | undefined
+  return {
+    getSnapshot() {
+      const { clientWidth: width, clientHeight: height } = page.documentElement
+      if (snapshot?.width !== width || snapshot.height !== height) snapshot = { width, height }
+      return snapshot
+    },
+    subscribe(listener) {
+      const view = page.defaultView
+      view?.addEventListener('resize', listener)
+      return () => { view?.removeEventListener('resize', listener) }
+    },
+  }
+}`,
+        replace: `const documentViewports = new WeakMap<Document, HostObservable<DocumentViewport>>()
+
+/** Share the measured layout viewport while any app root is subscribed. */
+export function documentViewport(page: Document): HostObservable<DocumentViewport> {
+  const existing = documentViewports.get(page)
+  if (existing !== undefined) return existing
+  const listeners = new Set<() => void>()
+  let snapshot: DocumentViewport | undefined
+  let resizeObserver: ResizeObserver | undefined
+  const measure = (): DocumentViewport => {
+    const { clientWidth: width, clientHeight: height } = page.documentElement
+    if (snapshot?.width !== width || snapshot.height !== height) snapshot = { width, height }
+    return snapshot
+  }
+  const update = (): void => {
+    const previous = snapshot
+    if (measure() !== previous) for (const listener of [...listeners]) listener()
+  }
+  const viewport: HostObservable<DocumentViewport> = {
+    getSnapshot: () => listeners.size === 0 ? measure() : snapshot ?? measure(),
+    subscribe(listener) {
+      const view = page.defaultView
+      if (view === null) return () => {}
+      if (listeners.size === 0) {
+        measure()
+        view.addEventListener('resize', update)
+        // A scrollbar can change clientWidth without a window resize.
+        if (typeof view.ResizeObserver === 'function') {
+          resizeObserver = new view.ResizeObserver(update)
+          resizeObserver.observe(page.documentElement)
+        }
+      }
+      const notify = () => { listener() }
+      listeners.add(notify)
+      return () => {
+        if (!listeners.delete(notify) || listeners.size !== 0) return
+        view.removeEventListener('resize', update)
+        resizeObserver?.disconnect()
+        resizeObserver = undefined
+      }
+    },
+  }
+  documentViewports.set(page, viewport)
+  return viewport
+}`,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    idSuffixes: Object.freeze(['dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx', 'packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx']),
+    vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
+    reason: 'THIRD ADMITTED CLASS (behavioral defect): a known nonblank session hid its composer during the entire first journal response, including multi-second waits for an oversized message over SSH. Once the target has its own binding and a nonblank list summary, its resident composer can use the docked position while history loads. Expose that exact loading state to the Chamber reveal gate. Unknown summaries still use the settling layout.',
+    noRetireForm: 'Retire when the upstream main panel exposes an identity-bound docked composer while the history of a known nonblank session is loading.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: `  const settling = sessionId !== undefined && shellPhase === 'blank' && openState === 'loading' && summaryBlank !== true`,
+        replace: `  const loadingKnownSession = sessionId !== undefined && session !== undefined
+    && openState === 'loading' && summaryBlank === false
+  const settling = sessionId !== undefined && shellPhase === 'blank' && openState === 'loading' && summaryBlank === undefined`,
+      }),
+      Object.freeze({
+        expect: `    <div className={css.root} data-phase={phase}>`,
+        replace: `    <div className={css.root} data-phase={phase} data-chamber-history-loading={loadingKnownSession ? '' : undefined}>`,
+      }),
+    ]),
+  }),
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts", "packages/client/ui-chat/src/client/chat/use-chat-scroll.ts"]),
     vendorFile: "dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts",
-    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit.",
-    noRetireForm: "Retire with the paired ChatReading and prepend commit edits when upstream keeps reader ownership from input dispatch and retains the visible anchor across staged inserts.",
+    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Remember whether this ChatView mounted with loaded history so the paired reader and viewport edits can wait for a fresh size delivery before the first paint of an unanchored remount. See the ChatReading entry for the paired measurements.",
+    noRetireForm: "Retire the prepend edits with the paired ChatReading edits when upstream retains reader ownership and the visible anchor across staged inserts. Retire automatic tail scheduling when passive commits stop forcing a synchronous layout and input can still preempt the pending follow.",
     edits: Object.freeze([
+      Object.freeze({
+        expect: `  const content = useRef<{ input: ChatScrollInput; applied: ChatScrollInput | null; opened: boolean }>({
+    input, applied: null, opened: false,
+  })`,
+        replace: `  const content = useRef<{
+    input: ChatScrollInput
+    applied: ChatScrollInput | null
+    opened: boolean
+    readonly historyReadyOnMount: boolean
+  }>({ input, applied: null, opened: false, historyReadyOnMount: isOpen })`,
+      }),
+      Object.freeze({
+        expect: '      navigation.reset()\n      reading.restore()',
+        replace: '      navigation.reset()\n      reading.restore(content.current.historyReadyOnMount)',
+      }),
       Object.freeze({
         expect: "import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'",
         replace: "import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'",
@@ -314,6 +616,12 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
         replace: "      intent: (beforeUpwardWheel) => {\n        cancelPendingFollow()\n        if (content.current.opened) reading.beginReaderScroll(beforeUpwardWheel)\n      },",
       }),
       Object.freeze({
+        expect: `      if (current.deferCompletedTurns && reading.followInputFold(false)) return
+      reading.followTail()`,
+        replace: `      if (current.deferCompletedTurns && reading.followInputFold(false)) return
+      reading.scheduleTailFollow()`,
+      }),
+      Object.freeze({
         expect: "  return {\n    listRef, columnRef, ...state, busyTurn, motion: viewport.motion,",
         replace: "  const beforePrepend = useCallback((): RestorePrepend | null => {\n    if (!content.current.opened || !reading.readerPrependNeedsAnchor) return null\n    const restore = viewport.captureReaderPrepend()\n    if (restore === null) return null\n    return () => {\n      const result = restore()\n      if (result !== null) reading.acceptReaderPrepend(result.landing, result.previousTop)\n    }\n  }, [reading, viewport])\n\n  return {\n    listRef, columnRef, ...state, busyTurn, motion: viewport.motion, beforePrepend,",
       }),
@@ -322,7 +630,7 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/transport.ts", "packages/api/session-controller/src/client/transport.ts"]),
     vendorFile: "dsh-api-session-controller/src/client/transport.ts",
-    reason: 'ADMISSION PENDING (passive one-message probe). The Chamber journal watchdog reads only the opening cursor and assistant revision. Reusing the normal history window made two quiet sessions receive six full opening snapshots (2,578,938 UTF-16 code units) while the Swift window was hidden for 328 seconds. In a paired Swift WKWebView test, one-message probes kept cursor 435 and assistant revision 0 while reducing a snapshot from 429,815 to 24,485 code units. Use a passive one-message follow so a progress check cannot promote a prepared agent. Full follow, pagination and recovery retain their own requests. A large final message or assistant stream still contributes to the probe.',
+    reason: 'ADMITTED (2026-12-01 maintainer ruling: passive one-message probe). The Chamber journal watchdog reads only the opening cursor and assistant revision. Reusing the normal history window made two quiet sessions receive six full opening snapshots (2,578,938 UTF-16 code units) while the Swift window was hidden for 328 seconds. In a paired Swift WKWebView test, one-message probes kept cursor 435 and assistant revision 0 while reducing a snapshot from 429,815 to 24,485 code units. Use a passive one-message follow so a progress check cannot promote a prepared agent. Full follow, pagination and recovery retain their own requests. A large final message or assistant stream still contributes to the probe.',
     noRetireForm: 'Retire this override with the journal probe hook when the upstream peer exposes equivalent cursor and assistant revision evidence through a bounded read.',
     edits: Object.freeze([
       Object.freeze({
@@ -366,7 +674,7 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/sessions/session.ts", "packages/api/session-controller/src/client/sessions/session.ts"]),
     vendorFile: "dsh-api-session-controller/src/client/sessions/session.ts",
-    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMISSION PENDING applies to the smaller first SSH or HTTP page. In a same-machine Swift WKWebView test with 380 ms nominal RTT and 384 Kibit/s downstream, three cold SSH session opens went from 1.93–2.12 s to 1.03–1.19 s before the first body, with snapshots going from about 540,435 to 167,461 UTF-16 code units. The two-turn preference, explicit older pages, normal reopen limit and journal cursor still apply. A single oversized message or tool result still costs its full bytes.",
+    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). In a same-machine Swift WKWebView test with 380 ms nominal RTT and 384 Kibit/s downstream, three cold SSH session opens went from 1.93–2.12 s to 1.03–1.19 s before the first body, with snapshots going from about 540,435 to 167,461 UTF-16 code units. The two-turn preference, explicit older pages, normal reopen limit and journal cursor still apply. A single oversized message or tool result still costs its full bytes.",
     noRetireForm: "Retire once the vendor offers byte-aware first history or a bounded first-page policy that preserves ordinary reopens and explicit older reads.",
     edits: Object.freeze([
       Object.freeze({
@@ -393,4 +701,5 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
       }),
     ]),
   }),
+  THEME_PRESENTER_PATCH,
 ])

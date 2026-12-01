@@ -82,15 +82,19 @@ const FILES = {
   // document-styles page-global entry dedupes for N-ctx.
   iconSprite: VENDOR + 'dsh-client-ui-theme/src/client/icon-sprite.ts',
   documentStyles: VENDOR + 'dsh-client-ui-renderer/src/client/styles/document-styles.ts',
+  documentViewport: VENDOR + 'dsh-client-ui-renderer/src/client/document-viewport.ts',
+  themePresenter: VENDOR + 'dsh-client-ui-layout/src/client/theme-presenter.ts',
   chatViewport: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
   reasoningRow: VENDOR + 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
   conversationContent: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
+  conversationMainPanel: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
   markdownText: VENDOR + 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDom: VENDOR + 'dsh-client-shortcuts/src/client/dom.ts',
 }
 
 /** Module ids in both forms: the symlinked vendor path and the realpath'd submodule path. */
 const IDS = {
+  themePresenter: '/x/vendor/harness-checkout/packages/client/ui-layout/src/client/theme-presenter.ts',
   trajectoryAssembler: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/conversation/assembler.ts',
   followOpen: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/session.ts',
   sessionTransport: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/transport.ts',
@@ -119,12 +123,89 @@ const IDS = {
   chatScroll: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-scroll.ts',
   iconSpriteReal: '/x/vendor/harness-checkout/packages/client/ui-theme/src/client/icon-sprite.ts',
   documentStylesReal: '/x/vendor/harness-checkout/packages/client/ui-renderer/src/client/styles/document-styles.ts',
+  documentViewportReal: '/x/vendor/harness-checkout/packages/client/ui-renderer/src/client/document-viewport.ts',
   chatViewportReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-viewport.ts',
   reasoningRowReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
   conversationContentReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx',
+  conversationMainPanelReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
   markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDomReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/dom.ts',
 }
+
+test('all roots share an observed document viewport without reading during render', () => {
+  const source = readFileSync(FILES.documentViewport, 'utf8')
+  const { code } = applyVendorPatches(IDS.documentViewportReal, source)
+  const viewportFor = evaluateSlice(code, { from: 'const documentViewports', binding: 'documentViewport' })
+  let width = 900
+  let widthReads = 0
+  const resizeListeners = new Set()
+  let rootResize
+  let disconnects = 0
+  const page = {
+    documentElement: { get clientWidth() { widthReads += 1; return width }, clientHeight: 720 },
+    defaultView: {
+      addEventListener(type, callback) { assert.equal(type, 'resize'); resizeListeners.add(callback) },
+      removeEventListener(type, callback) { assert.equal(type, 'resize'); resizeListeners.delete(callback) },
+      ResizeObserver: class {
+        constructor(callback) { rootResize = callback }
+        observe(root) { assert.equal(root, page.documentElement) }
+        disconnect() { disconnects += 1 }
+      },
+    },
+  }
+  const first = viewportFor(page)
+  const other = viewportFor(page)
+  assert.equal(first, other)
+  const updates = []
+  const offFirst = first.subscribe(() => { updates.push(first.getSnapshot()) })
+  const offOther = other.subscribe(() => { updates.push(other.getSnapshot()) })
+  assert.equal(resizeListeners.size, 1)
+  assert.equal(first.getSnapshot(), other.getSnapshot())
+  assert.equal(widthReads, 1, 'render-time reads use the snapshot')
+
+  width = 880
+  rootResize()
+  assert.deepEqual(updates, [{ width: 880, height: 720 }, { width: 880, height: 720 }])
+  assert.equal(widthReads, 2, 'one scrollbar observation measures once')
+  resizeListeners.values().next().value()
+  assert.equal(updates.length, 2, 'an equal observation does not publish')
+  offFirst()
+  assert.equal(resizeListeners.size, 1)
+  offOther()
+  assert.equal(resizeListeners.size, 0)
+  assert.equal(disconnects, 1)
+  width = 850
+  assert.equal(first.getSnapshot().width, 850, 'an unobserved page keeps the on-demand read')
+})
+
+test('only a known nonblank main session starts loading with its composer docked', () => {
+  const source = readFileSync(FILES.conversationMainPanel, 'utf8')
+  const { code } = applyVendorPatches(IDS.conversationMainPanelReal, source)
+  const Panel = evaluateSlice(code, {
+    from: 'export function ConversationMainPanel',
+    binding: 'ConversationMainPanel',
+    loader: 'tsx',
+    transform: { jsx: 'transform', jsxFactory: 'element' },
+    params: {
+      CONTENT_SLOTS: {},
+      css: { root: 'root' },
+      conversationPhase: () => 'blank',
+      element: (_tag, props) => props,
+    },
+  })
+  const render = (blank, openState = 'loading') => Panel({
+    sessionId: 'target',
+    useSession: select => select({ openState }),
+    useConversation: select => select({}),
+    useSessions: select => select({ byId: { target: blank === undefined ? undefined : { blank } } }),
+    renderSlot: () => null,
+    renderFactorySlot: () => null,
+  })
+  assert.deepEqual(render(false), { className: 'root', 'data-phase': 'active', 'data-chamber-history-loading': '' })
+  assert.deepEqual(render(undefined), { className: 'root', 'data-phase': 'settling', 'data-chamber-history-loading': undefined })
+  assert.deepEqual(render(true), { className: 'root', 'data-phase': 'hero', 'data-chamber-history-loading': undefined })
+  assert.equal(render(false, 'error')['data-chamber-history-loading'], undefined)
+})
 
 /** Strip a leading export keyword so a sliced declaration can run inline. */
 function unexport(code) {
@@ -148,6 +229,76 @@ function evaluateSlice(code, { from, to, loader = 'ts', params = {}, binding, tr
   const names = Object.keys(params)
   return new Function(...names, js + NL + 'return ' + binding)(...names.map((name) => params[name]))
 }
+
+test('document theme writes only changed styles while preserving the palette and metadata', () => {
+  const raw = readFileSync(FILES.themePresenter, 'utf8')
+  const patched = applyVendorPatches(IDS.themePresenter, raw)
+  assert.ok(patched)
+  const snapshot = (scheme, size, tokens = {}) => ({
+    preference: scheme,
+    active: { colorScheme: scheme, tokens },
+    fontSizes: { text: size, code: 14, terminal: 14 },
+    fontFamilies: { text: '', code: '', terminal: '' },
+  })
+  const fixture = (code) => {
+    const values = new Map([['--foreign-token', 'keep']])
+    const writes = []
+    const style = {
+      colorScheme: '',
+      getPropertyPriority: () => '',
+      getPropertyValue: name => values.get(name) ?? '',
+      setProperty(name, value) { values.set(name, value); writes.push(name) },
+      removeProperty(name) { values.delete(name); writes.push(name) },
+    }
+    const attrs = new Map()
+    const root = { style, getAttribute: name => attrs.get(name), setAttribute: (name, value) => attrs.set(name, value),
+      removeAttribute: name => attrs.delete(name) }
+    const body = {
+      style,
+      setAttribute(name) { attrs.set(name, '') },
+      removeAttribute(name) { attrs.delete(name) },
+      toggleAttribute(name, on) { if (on) attrs.set(name, ''); else attrs.delete(name) },
+    }
+    const meta = { content: '', isConnected: false, remove() { this.isConnected = false } }
+    let reads = 0
+    let observer
+    let stylesheetColor
+    const Presenter = evaluateSlice(code, {
+      from: 'export const DARK_ATTRIBUTE', binding: 'ThemePresenter', params: {
+        document: { documentElement: root, body, head: { append: node => { node.isConnected = true } }, createElement: () => meta },
+        getComputedStyle: () => {
+          reads++
+          return { backgroundColor: stylesheetColor ?? (attrs.has('data-ds-dark-theme') ? 'dark' : 'light') }
+        },
+        MutationObserver: class { constructor(notify) { observer = notify } observe() {} disconnect() {} },
+      },
+    })
+    const presenter = new Presenter()
+    presenter.start()
+    return {
+      presenter, meta, values, writes, reads: () => reads,
+      stylesheet: color => { stylesheetColor = color; observer([{ target: { nodeName: 'STYLE' } }]) },
+    }
+  }
+  const old = fixture(raw)
+  const current = fixture(patched.code)
+  for (const arm of [old, current]) {
+    arm.presenter.apply(snapshot('light', 14, { '--stable-token': 'same', '--old-token': 'delete' }))
+    assert.equal(arm.meta.content, 'light', 'the first paint receives its theme color')
+    arm.writes.length = 0
+    arm.presenter.apply(snapshot('dark', 16, { '--stable-token': 'same' }))
+  }
+  assert.deepEqual(current.writes, ['--old-token', '--dsh-content-font-size'])
+  assert.ok(old.writes.length > current.writes.length, 'the raw upstream writer reapplies unchanged values')
+  assert.equal(current.reads(), 2, 'the computed color follows each actual theme switch')
+  assert.equal(current.values.get('--dsh-content-font-size'), '16px', 'font and palette still change before paint')
+  assert.equal(current.meta.content, 'dark', 'the meta agrees with the visible palette before paint')
+  current.stylesheet('updated color')
+  assert.equal(current.meta.content, 'updated color', 'a stylesheet installation refreshes the meta')
+  current.presenter.dispose()
+  assert.equal(current.meta.isConnected, false)
+  assert.equal(current.values.get('--foreign-token'), 'keep')
+})
 
 /** The createSnapshotStore seam these modules import; enough for the controllers. */
 function fakeSnapshotStore(initial) {
@@ -669,9 +820,10 @@ test('immediate publications bypass the scheduler and cancel the pending frame (
  * viewport reports a reader-attributed offset (inside or beyond the follow
  * tolerance) and the settle decides whether the tail is re-pinned.
  */
-function readingHarness(code, { movedByReader, top, floor }) {
+function readingHarness(code, { movedByReader, top, floor, animation, canObserveOpening = false, savedPosition = null, initialized = true }) {
   const metrics = { top, floor, height: 500 }
-  const calls = { scrollToBottom: 0, states: [] }
+  const calls = { scrollToBottom: 0, openingObservations: 0, restored: [], states: [] }
+  const landingMeasurements = []
   let sampleTimer = null
   const scroll = { metrics, movedByReader }
   const follow = {
@@ -686,19 +838,33 @@ function readingHarness(code, { movedByReader, top, floor }) {
   }
   const viewport = {
     readScroll: () => scroll,
+    motion: { foldActive: () => false },
+    requestOpeningObservation: () => {
+      calls.openingObservations += 1
+      return canObserveOpening
+    },
+    restore: (position) => {
+      calls.restored.push(position)
+      return { metrics, turn: 1, position }
+    },
     interruptFollow: () => { follow.animating = false },
-    scrollToBottom: () => { calls.scrollToBottom += 1; return { metrics, turn: 1, position: null } },
+    scrollToBottom: (_follow, _behavior, measured) => {
+      calls.scrollToBottom += 1
+      landingMeasurements.push(measured)
+      return { metrics, turn: 1, position: null }
+    },
     capturePosition: () => null,
     acknowledge: () => {},
     latestTurn: 1,
     readVisibleTurn: () => 1,
   }
-  const store = { read: () => null, save: () => {} }
+  const store = { read: () => savedPosition, save: () => {} }
   const ChatReading = evaluateSlice(code, {
     from: 'export class ChatReading {',
     to: 'export function useChatReading',
     binding: 'ChatReading',
     params: {
+      ...animation,
       SCROLL_SAMPLE_INTERVAL_MS: 500,
       window: {
         setTimeout: (callback) => { sampleTimer = callback; return 1 },
@@ -706,10 +872,108 @@ function readingHarness(code, { movedByReader, top, floor }) {
       },
     },
   })
-  const reading = new ChatReading(viewport, store, { initialized: true, followingTail: true }, (state) => { calls.states.push(state) }, follow)
+  const reading = new ChatReading(viewport, store, { initialized, followingTail: savedPosition === null }, (state) => { calls.states.push(state) }, follow)
   reading.sampleTimer = 1
-  return { reading, calls, scroll, expireSample: () => sampleTimer() }
+  return { reading, calls, scroll, landingMeasurements, expireSample: () => sampleTimer() }
 }
+
+test('a remount with loaded history can land at the tail on the first size delivery', () => {
+  const source = readFileSync(FILES.reading, 'utf8')
+  const { code } = applyVendorPatches(IDS.readingReal, source)
+  const make = (options) => {
+    const harness = readingHarness(code, { top: 1400, floor: 1400, movedByReader: false, initialized: false, ...options })
+    harness.reading.cancelPending()
+    return harness
+  }
+  const warm = make({ canObserveOpening: true })
+  warm.reading.restore(true)
+  assert.equal(warm.calls.openingObservations, 1)
+  assert.equal(warm.calls.scrollToBottom, 0)
+  assert.deepEqual(warm.calls.states, [{ initialized: true, followingTail: true, activeTurn: 1 }])
+  warm.reading.onResize()
+  assert.equal(warm.calls.scrollToBottom, 1)
+
+  const reading = make({ canObserveOpening: true })
+  reading.reading.restore(true)
+  reading.reading.beginReaderScroll()
+  reading.scroll.metrics.top -= 220
+  reading.scroll.movedByReader = true
+  reading.reading.onResize()
+  reading.expireSample()
+  assert.equal(reading.calls.scrollToBottom, 0, 'the first size delivery must not overwrite an in-flight gesture')
+  assert.equal(reading.reading.followingTail, false)
+
+  const cold = make({ canObserveOpening: true })
+  cold.reading.restore(false)
+  assert.equal(cold.calls.openingObservations, 0)
+  assert.equal(cold.calls.scrollToBottom, 1)
+
+  const fallback = make({ canObserveOpening: false })
+  fallback.reading.restore(true)
+  assert.equal(fallback.calls.scrollToBottom, 1, 'a view without a live observer still lands synchronously')
+
+  const position = { anchorKey: 'reader', anchorTop: 13, scrollTop: 700 }
+  const saved = make({ canObserveOpening: true, savedPosition: position, top: 700 })
+  saved.reading.restore(true)
+  assert.deepEqual(saved.calls.restored, [position])
+  assert.equal(saved.calls.openingObservations, 0)
+  assert.equal(saved.calls.scrollToBottom, 0)
+
+  const control = readingHarness(source, { top: 1400, floor: 1400, movedByReader: false, canObserveOpening: true })
+  control.reading.restore(true)
+  assert.equal(control.calls.scrollToBottom, 1, 'the pinned implementation reads native geometry in the commit')
+})
+
+test('passive commits share a scheduled landing that resize and reader input can consume', () => {
+  const source = readFileSync(FILES.reading, 'utf8')
+  const { code } = applyVendorPatches(IDS.readingReal, source)
+  const frames = new Map()
+  let nextFrame = 0
+  const { reading, calls, scroll, landingMeasurements, expireSample } = readingHarness(code, {
+    movedByReader: false, top: 1400, floor: 1400,
+    animation: {
+      requestAnimationFrame(callback) { const id = ++nextFrame; frames.set(id, callback); return id },
+      cancelAnimationFrame(id) { frames.delete(id) },
+    },
+  })
+  const paint = () => {
+    const [[id, callback]] = frames
+    frames.delete(id)
+    callback()
+  }
+  reading.sampleTimer = null
+
+  reading.scheduleTailFollow()
+  reading.scheduleTailFollow()
+  assert.equal(calls.scrollToBottom, 0)
+  assert.equal(frames.size, 1)
+  reading.onResize()
+  assert.equal(calls.scrollToBottom, 1)
+  assert.equal(frames.size, 0, 'the resize landing cancels the duplicate frame')
+
+  reading.scheduleTailFollow()
+  paint()
+  assert.equal(calls.scrollToBottom, 1, 'the fallback lets the frame finish first')
+  expireSample()
+  assert.equal(calls.scrollToBottom, 2)
+
+  reading.scheduleTailFollow()
+  paint()
+  reading.beginReaderScroll()
+  scroll.metrics.top -= 160
+  scroll.movedByReader = true
+  expireSample()
+  assert.equal(calls.scrollToBottom, 2, 'upward movement owns the position even after the fallback frame')
+  assert.equal(reading.followingTail, false)
+
+  scroll.metrics.top = scroll.metrics.floor
+  reading.onScroll(scroll)
+  assert.equal(calls.scrollToBottom, 3)
+  assert.equal(landingMeasurements.at(-1), scroll.metrics, 'an already measured scroll does not re-read geometry')
+  reading.scheduleTailFollow()
+  reading.dispose()
+  assert.equal(frames.size, 0)
+})
 
 test('the follow sampler re-pins a residual offset inside the tolerance (executed patched class)', () => {
   const source = readFileSync(FILES.reading, 'utf8')
@@ -1412,7 +1676,12 @@ test('every registered vendor patch targets a composite-covered package or depen
     const short = id.replace(/^@[^/]+\//u, '').replace(/^dsh-(client-|chamber-)/u, '')
     assert.ok(coveredHeader.includes(short), 'the covered header no longer documents a skip: ' + short)
   }
-  const packages = VENDOR_PATCHES.map((patch) => '@deepseek-ai/' + patch.vendorFile.slice(0, patch.vendorFile.indexOf('/')))
+  // The chamber layout imports vendor implementation files without loading
+  // the official layout registration, which would declare a second root slot.
+  const layout = readFileSync(new URL('../../dsh-chamber-client-ui-layout/src/client/index.ts', import.meta.url), 'utf8')
+  const packages = VENDOR_PATCHES
+    .filter(({ vendorFile }) => !layout.includes(`from '@deepseek-ai/${vendorFile}'`))
+    .map(({ vendorFile }) => '@deepseek-ai/' + vendorFile.slice(0, vendorFile.indexOf('/')))
   // Precision on top of the covered-list check: the covered set is a boot-DEDUPE set, so a
   // phantom id (covered but never loaded) would pass it while its patch can never apply.
   // Bind every patched package to the ids chamber-entry.ts actually loads (plus the listed
@@ -1561,9 +1830,12 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-workspace/src/client/index.ts', key: 'workspaceIndex', real: IDS.workspaceIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts', key: 'iconSprite', real: IDS.iconSpriteReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/styles/document-styles.ts', key: 'documentStyles', real: IDS.documentStylesReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts', key: 'documentViewport', real: IDS.documentViewportReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts', key: 'themePresenter', real: IDS.themePresenter, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts', key: 'chatViewport', real: IDS.chatViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx', key: 'reasoningRow', real: IDS.reasoningRowReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx', key: 'conversationMainPanel', real: IDS.conversationMainPanelReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/dom.ts', key: 'shortcutsDom', real: IDS.shortcutsDomReal, loader: 'ts', route: '' },
   ]
@@ -2060,7 +2332,7 @@ test('a detached shared sprite is re-attached by the next acquire (external all-
  * ------------------------------------------------------------------------- */
 
 /** Fake scrollport with geometry read counters; frames are drained manually. */
-function createViewportHarness(code, { animate = true, spacer = null } = {}) {
+function createViewportHarness(code, { animate = true, spacer = null, ResizeObserver } = {}) {
   const start = code.indexOf('const READING_INTENTS')
   const end = code.indexOf('/**\n * Bind viewport resource ownership')
   assert.notEqual(start, -1, 'chat viewport slice start marker not found')
@@ -2126,7 +2398,7 @@ function createViewportHarness(code, { animate = true, spacer = null } = {}) {
   const ChatViewport = new Function(
     'scrollMetrics', 'ScrollFollow', 'createFlowMotion', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver',
     js + NL + 'return ChatViewport',
-  )(scrollMetricsStub, ScrollFollowStub, createFlowMotion, requestFrame, animate ? cancelFrame : undefined, undefined)
+  )(scrollMetricsStub, ScrollFollowStub, createFlowMotion, requestFrame, animate ? cancelFrame : undefined, ResizeObserver)
   const viewport = new ChatViewport()
   viewport.attach(list, column)
   viewport.connect({
@@ -2141,6 +2413,36 @@ function createViewportHarness(code, { animate = true, spacer = null } = {}) {
   }
   return { viewport, geometry, reads, frames, dispatches, flushFrame, scroller }
 }
+
+test('opening on an unchanged viewport refreshes the size delivery without measuring in the commit', () => {
+  let resize
+  const changes = []
+  class ResizeObserver {
+    constructor(delivery) { resize = delivery }
+    observe(target) { changes.push(['observe', target]) }
+    unobserve(target) { changes.push(['unobserve', target]) }
+    disconnect() { changes.push(['disconnect']) }
+  }
+  const source = readFileSync(FILES.chatViewport, 'utf8')
+  const { code } = applyVendorPatches(IDS.chatViewportReal, source)
+  const { viewport, reads, scroller, dispatches } = createViewportHarness(code, { ResizeObserver })
+  const initialResize = [{ target: scroller }]
+  resize(initialResize)
+  const measured = { ...reads }
+  changes.length = 0
+  dispatches.length = 0
+  assert.equal(viewport.requestOpeningObservation(), true)
+  assert.deepEqual(changes, [['unobserve', scroller], ['observe', scroller]])
+  assert.deepEqual(reads, measured)
+  resize(initialResize)
+  assert.deepEqual(dispatches, [{ resize: true }])
+
+  viewport.detach()
+  assert.deepEqual(changes.at(-1), ['disconnect'])
+  assert.equal(viewport.requestOpeningObservation(), false)
+  resize(initialResize)
+  assert.deepEqual(dispatches, [{ resize: true }], 'a queued old view delivery does not land on a replacement')
+})
 
 test('a small native upward wheel stays owned when the compositor moved before the JS event', () => {
   const viewportSource = readFileSync(FILES.chatViewport, 'utf8')
@@ -2945,6 +3247,73 @@ test('the transcript slot element is memoized on the slot factory only (executed
   assert.equal(seenDeps.length, 1)
   assert.deepEqual(seenDeps[0], [Views],
     'the memo must depend on the slot factory only - never on the live input state')
+})
+test('a withheld warm history renders its composer before the Views slot (executed patched component)', () => {
+  const source = readFileSync(FILES.conversationContent, 'utf8')
+  const patched = applyVendorPatches(IDS.conversationContentReal, source)
+  assert.ok(patched)
+  function Views() {}
+  let ready = false
+  let captures = 0
+  let starts = 0
+  const render = (code, overrides = {}) => {
+    const tree = evaluateSlice(code, {
+      from: 'function ConversationSessionView',
+      loader: 'tsx',
+      binding: 'ConversationContent(props)',
+      params: {
+        props: {
+          sessionId: 's1', phase: 'active', variant: 'main', hero: false,
+          useSession: select => select({ openState: 'open', blank: false }),
+          useSessions: select => select({ byId: {} }),
+          useSessionStatus: select => select(new Map()),
+          useWorkspaces: select => select({ items: [] }),
+          useInput: select => select({}),
+          useComposerBlock: select => select(undefined),
+          useFactorySlot: (name, fallback) => name === 'views' ? Views : fallback,
+          renderSlot: (key, props, options) => options?.children ?? { type: key, props },
+          renderSlotChain: (_key, _props, options) => options.fallback,
+          t: key => key,
+          chamberStageWarmHistory: id => {
+            assert.equal(id, 's1')
+            captures += 1
+            return {
+              subscribe: () => () => {},
+              getSnapshot: () => ready,
+              start: () => { starts += 1; return () => {} },
+            }
+          },
+          ...overrides,
+        },
+        React: { createElement: (type, props, ...children) => ({ type, props, children }) },
+        clsx: () => '', css: {}, WorkspaceChip: () => {},
+        useState: value => [value, () => {}], useRef: current => ({ current }),
+        useCallback: fn => fn, useMemo: fn => fn(), useEffect: () => {},
+        useLayoutEffect: fn => fn(), useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+      },
+    })
+    // The frame's test seat passes its scroll body through directly.
+    const { children } = tree.children[0]
+    return { hasViews: children[0]?.type === Views, hasComposer: children[1]?.props?.['data-composer-seat'] === '' }
+  }
+  assert.deepEqual(render(source), { hasViews: true, hasComposer: true })
+  assert.equal(captures, 0)
+  assert.deepEqual(render(patched.code), { hasViews: false, hasComposer: true })
+  assert.equal(captures, 1)
+  assert.equal(starts, 1)
+  ready = true
+  assert.deepEqual(render(patched.code), { hasViews: true, hasComposer: true })
+  ready = false
+  captures = 0
+  for (const overrides of [
+    { variant: 'embedded' },
+    { useSession: select => select({ openState: 'loading', blank: false }) },
+    { useSession: select => select({ openState: 'open', blank: true }) },
+    { chamberStageWarmHistory: undefined },
+  ]) {
+    assert.deepEqual(render(patched.code, overrides), { hasViews: true, hasComposer: true })
+  }
+  assert.equal(captures, 0)
 })
 /**
  * A staged-window host over a REAL module body: the fake feed dispatches

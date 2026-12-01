@@ -13,8 +13,30 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createDocumentThemeProjector, type DocumentThemeEnvironment } from '../src/client/document-theme.ts'
+import { createDocumentThemeProjector, sameDocumentTheme, type DocumentThemeEnvironment } from '../src/client/document-theme.ts'
 import { createSourceThemeCache, decidePrime } from '../src/client/theme-cache.ts'
+
+test('different sources with equal document styles can reuse the applied theme', () => {
+  const left = {
+    preference: 'first-dark',
+    active: { id: 'first-dark', colorScheme: 'dark', tokens: { 'a': '#111', 'b': '#222' } },
+    fontSizes: { text: 14, code: 13, terminal: 12 },
+    fontFamilies: { text: '', code: 'Menlo', terminal: '' },
+    revision: 1,
+  }
+  const right = {
+    ...left,
+    preference: 'other-dark',
+    active: { ...left.active, id: 'other-dark', tokens: { 'b': '#222', 'a': '#111' } },
+    revision: 19,
+  }
+  assert.equal(sameDocumentTheme(left, right), true)
+  assert.equal(sameDocumentTheme(left, { ...right, preference: 'system' }), false)
+  assert.equal(sameDocumentTheme(left, { ...right, active: { ...right.active, colorScheme: 'light' } }), false)
+  assert.equal(sameDocumentTheme(left, { ...right, fontSizes: { ...right.fontSizes, code: 15 } }), false)
+  assert.equal(sameDocumentTheme(left, { ...right, fontFamilies: { ...right.fontFamilies, code: '' } }), false)
+  assert.equal(sameDocumentTheme(left, { ...right, active: { ...right.active, tokens: { 'a': '#111' } } }), false)
+})
 
 /** Fake page-wide environment recording every document write. */
 function environment(active?: string): DocumentThemeEnvironment & {

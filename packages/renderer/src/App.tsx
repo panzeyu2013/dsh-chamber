@@ -1489,7 +1489,7 @@ export default function App() {
             <InstanceView
               key={viewId}
               instanceId={viewId}
-              basePath={instanceBasePath(viewId)}
+              basePath={instanceBasePath(viewId)} pageViewStore={viewStore}
               sourceFingerprint={sourceFingerprint}
               transport={transport}
               active={paintedView === viewId}

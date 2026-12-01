@@ -35,11 +35,9 @@ export type LayoutInfo = {
   /** Reported fullscreen presentation; hides the outer resize handle. */
   rightbarFullscreen: boolean
   /**
-   * Suppress the frame's animated grid-track transition for the right panel's
-   * docked presentation changes: a docked open/close lands the column track in one
-   * frame (the panel keeps its own transform slide). A fullscreen exit also sets it;
-   * fullscreen entries rely on the vendor's own `[data-rightbar-fullscreen]`
-   * suppression instead. The next geometry action resets it.
+   * The vendor signal suppresses grid and handle transitions on the whole frame.
+   * Docked toggles on either side and a right-panel fullscreen exit set it.
+   * Drawer and panel transform transitions are independent of the grid signal.
    */
   rightbarInstant: boolean
 }
@@ -306,9 +304,11 @@ export function createLayoutStore(env: LayoutStoreEnvironment): EngineStoreHandl
         // 0/closed); idempotent, so the adoption guard breaks any echo loop.
         scheduleSidebarWidthWrite(d.layoutInfo.sidebar)
       },
-      // Narrow toggles flip only the override; the width preference survives untouched.
       toggleSidebar: (d) => {
-        d.layoutInfo.rightbarInstant = false
+        // The frame's existing instant arm applies to both tracks. A drawer has no
+        // grid track and leaves a concurrent right-panel landing armed.
+        if (d.layoutInfo.viewportWidth >= columns.SIDEBAR_DRAWER_BREAKPOINT) d.layoutInfo.rightbarInstant = true
+        // Narrow toggles flip only the override; the width preference survives.
         if (d.layoutInfo.viewportWidth < columns.SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
         // Reopening expands to the SHARED persisted width (the vendor default
         // would fight the remembered width); closing writes 0 without persisting it.

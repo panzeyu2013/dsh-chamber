@@ -230,8 +230,8 @@ test('P4/W3：可见性由 paintedView 驱动，选择与绘制分离', () => {
     'guard across both the microtask and a queued transition')
   assert.ok(reveal.includes('if (viewStore.getSnapshot().painted === target) return'))
   assert.ok(reveal.includes('queueMicrotask('), 'the transition cannot flush inside a layout commit')
-  assert.ok(reveal.includes('revealHoldRemainingMs(holdStartedAt.current, nowMs)'),
-    'hold and expiry share a monotonic clock')
+  assert.ok(reveal.includes('revealHoldRemainingMs(holdStartedAt.current, nowMs, targetSessionLoading)'),
+    'both reveal windows use the same monotonic clock and loading fact as the gate')
   assert.ok(reveal.includes('revealHoldStartedAt(holdStartedAt.current, {'),
     'anchor the hold once, including while a user changes targets')
   assert.match(reveal, /isSessionPresentationReady\(surface, revealSession\)/u,

@@ -77,6 +77,7 @@ import {
 import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { PendingOpenQueue } from './pending-open-queue.ts'
 import { PERF_MARKS, perfMark } from './perf-marks.ts'
+import { scopeWarmHistoryOpening, type ViewStore } from './host/view-store.ts'
 
 const CHAMBER_BOOT = '@dsh-chamber/app'
 export type ChamberTransport = 'local' | 'ssh' | 'http'
@@ -389,6 +390,7 @@ export function createChamberContextSetup(
   transport: ChamberTransport = instanceId === 'local' ? 'local' : 'ssh',
   bootGeneration?: number,
   reportBootDegraded?: (report: ShellDegradedReport) => void,
+  stageWarmHistory?: ReturnType<typeof scopeWarmHistoryOpening>,
 ): (ctx: Pick<Context, 'provide'> & Partial<Pick<Context, 'effect'>>) => void {
   if (instanceId.trim() === '') throw new Error('shell: empty instance id')
   if (!isChamberSourceId(instanceId)
@@ -411,6 +413,7 @@ export function createChamberContextSetup(
     ctx.provide('chamberBasePath', basePath)
     ctx.provide('chamberSourceFingerprint', sourceFingerprint)
     ctx.provide('chamberTransport', transport)
+    if (stageWarmHistory !== undefined) ctx.provide('chamberStageWarmHistory', stageWarmHistory)
     // The machine catalog is a PAGE fact, not per-source: every entry reads the same
     // instance the shell built for the LOCAL instance — a remote source cannot serve it.
     ctx.provide('chamberMachineCatalog', machineCatalogForPage())
@@ -634,6 +637,7 @@ export function bootInstanceShell(
   options: {
     waitForServing?: (instanceId: string) => Promise<boolean>
     waitForSessionOpen?: WaitForSessionOpen
+    pageViewStore?: ViewStore
     /** App-owned sink for post-settle republishes; the caller passes the SAME handler
      *  as `onStateChange` (the view's `onState` cannot reach the App's mirror). */
     onRepublish?: (instanceId: string, state: ShellState) => void
@@ -689,7 +693,8 @@ export function bootInstanceShell(
     reportSettledDegrade(instanceId, report, serial)
   }
   const configureContext = createChamberContextSetup(
-    instanceId, basePath, sourceFingerprint, transport, gen, reportBootDegraded)
+    instanceId, basePath, sourceFingerprint, transport, gen, reportBootDegraded,
+    options.pageViewStore === undefined ? undefined : scopeWarmHistoryOpening(options.pageViewStore, instanceId, mayPublish))
   const previousInstanceTail = instanceBootTails.get(instanceId)
   // 前代 boot 的起始时刻（绝对等待上限用）：必须在覆盖本代记录之前读取。
   const previousInstanceBootStartedAt = instanceBootStartedAt.get(instanceId)

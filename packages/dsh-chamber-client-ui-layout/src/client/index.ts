@@ -24,7 +24,7 @@ import { createLayoutStore, trackLayoutInstance } from './stores.ts'
 import { LayoutController } from '@deepseek-ai/dsh-client-ui-layout/src/client/service.ts'
 import { ThemePresenter } from '@deepseek-ai/dsh-client-ui-layout/src/client/theme-presenter.ts'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core'
-import { createDocumentThemeProjector, type DocumentThemeSnapshot } from './document-theme.ts'
+import { createDocumentThemeProjector, sameDocumentTheme, type DocumentThemeSnapshot } from './document-theme.ts'
 import { resolveSourceThemeCache } from './theme-cache.ts'
 
 /**
@@ -42,9 +42,11 @@ import { resolveSourceThemeCache } from './theme-cache.ts'
  * N `getComputedStyle` calls per head mutation). See design 06 §4.6.
  */
 let documentThemePresenter: ThemePresenter | undefined
+let appliedDocumentTheme: DocumentThemeSnapshot
 
 /** Project one resolved snapshot onto the shared document. */
 function applyDocumentTheme(snapshot: DocumentThemeSnapshot): void {
+  if (documentThemePresenter !== undefined && sameDocumentTheme(appliedDocumentTheme, snapshot)) return
   if (documentThemePresenter === undefined) {
     const presenter = new ThemePresenter()
     // alpha.1 lifecycle: absent from the repo-level loose vendor face (which W4
@@ -54,6 +56,7 @@ function applyDocumentTheme(snapshot: DocumentThemeSnapshot): void {
     documentThemePresenter = presenter
   }
   documentThemePresenter.apply(snapshot)
+  appliedDocumentTheme = snapshot
 }
 
 // Contract exports only: cross-package consumers keep a symbol exported;
@@ -64,6 +67,7 @@ export type { LayoutState } from './store-core.ts'
 
 /** Selector hook over root-scoped panel selection (the `usePanelInfo` seat). */
 export type UsePanelInfo = SnapshotSelectorHook<PanelInfo>
+type StageWarmHistory = (sessionId: string) => (HostObservable<boolean> & { start(): () => void }) | undefined
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -82,6 +86,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * Absent on official-layout deployments, where the patch falls back upstream.
      */
     chamberFileApiBase?: string
+    /** Page-owned reveal gate for an already-loaded, withheld conversation. */
+    chamberStageWarmHistory?: StageWarmHistory
   }
 
   interface SlotMap {
@@ -198,9 +204,13 @@ export function apply(ctx: ClientContext): void {
     } catch {
       chamberFileApiBase = undefined
     }
+    const chamberStageWarmHistory = ctx.get('chamberStageWarmHistory') as StageWarmHistory | undefined
     const disposePanelInfo = ctx.slots.provideRoot({
       hooks: { panelInfo: layout.panelInfo },
-      props: chamberFileApiBase === undefined ? {} : { chamberFileApiBase },
+      props: {
+        ...(chamberFileApiBase === undefined ? {} : { chamberFileApiBase }),
+        ...(chamberStageWarmHistory === undefined ? {} : { chamberStageWarmHistory }),
+      },
     })
     const disposeService = ctx.reflect.provide('layout', layout)
     const disposeRegistration = ctx.slots.register({

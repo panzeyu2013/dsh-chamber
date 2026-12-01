@@ -13,6 +13,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  isSessionLoadingSurface,
   isSessionPresentationReady,
   readSessionSurfacePhase,
   SESSION_PHASE_ATTRIBUTE, SESSION_SCROLL_ANCHOR, SURFACE_SAMPLE_MIN_INTERVAL_MS,
@@ -32,6 +33,27 @@ const root = (phase: string | null, options: { anchor?: boolean } = {}) => ({
       },
     }
   },
+})
+
+test('early reveal needs the selected main composer in a known history-loading panel', () => {
+  const panel = (id: string, phase: string, composer: boolean, loading = true) => ({
+    querySelector(selector: string) {
+      assert.equal(selector, '[data-chamber-history-loading] [data-conversation-content]')
+      if (!loading) return null
+      return {
+        getAttribute: (name: string) => name === 'data-content-phase' ? phase : id,
+        querySelector(selector: string) {
+          assert.equal(selector, '[data-composer-seat]')
+          return composer ? {} : null
+        },
+      }
+    },
+  })
+  assert.equal(isSessionLoadingSurface(panel('previous', 'active', true), 'target'), false)
+  assert.equal(isSessionLoadingSurface(panel('target', 'settling', true), 'target'), false)
+  assert.equal(isSessionLoadingSurface(panel('target', 'active', false), 'target'), false)
+  assert.equal(isSessionLoadingSurface(panel('target', 'active', true, false), 'target'), false)
+  assert.equal(isSessionLoadingSurface(panel('target', 'active', true), 'target'), true)
 })
 
 test('a warm cross-source reveal needs the requested active conversation and rendered content', () => {

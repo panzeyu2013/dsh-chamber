@@ -46,6 +46,7 @@ import { createSessionDeliveryOwner } from '../session-delivery-state.ts'
 import { activeSymptomSinceMs, advanceContentStallStreak, openStallSymptomActive, upperTierStallEvidence, type ContentStallStreak } from '../session-content-stall.ts'
 import { documentReloadBudgetStorage, shouldReloadDocument } from '../document-reload-budget.ts'
 import { readRendererStallStrikes } from '../renderer-stall-evidence.ts'
+import type { ViewStore } from '../host/view-store.ts'
 
 /**
  * One small store for the facts this view's async callbacks must read.
@@ -87,6 +88,7 @@ function createInstanceViewStore(active: boolean, shell: ShellState): InstanceVi
 interface InstanceViewProps {
   instanceId: string
   basePath: string
+  pageViewStore?: ViewStore
   /** Immutable non-secret transport identity bound to this exact boot ctx. */
   sourceFingerprint: string
   /** Immutable transport mechanism for open-in and other per-entry capability gates. */
@@ -155,7 +157,7 @@ interface InstanceViewProps {
 
 export default function InstanceView({
   instanceId, basePath, sourceFingerprint, transport, active, keepHiddenLayout, label, locale, onSettled, onStateChange,
-  retryToken, waitForServing, waitForSessionOpen, holdVeil, openIntentId, onRebootInstance,
+  retryToken, waitForServing, waitForSessionOpen, pageViewStore, holdVeil, openIntentId, onRebootInstance,
   sourcePhase, bootDeferReason, failureOverlayVisible, switchTargets, onSwitchSource, onConnectSource, onRequestRetry,
   currentSessionId, currentSessionKnownBlank,
   holdOutgoingConversation,
@@ -439,6 +441,7 @@ export default function InstanceView({
     void bootInstanceShell(instanceId, basePath, el, viewStore.setShell, sourceFingerprint, transport, {
       waitForServing,
       waitForSessionOpen,
+      pageViewStore,
       // 结算后补发的事实（5s 探针判词、延迟簇失败）必须到达 **App**：shell 的
       // onState 是本视图的 React setter，只发它 App 的 shellStates 镜像收不到，
       // 而横幅/侧栏投射/自愈都读它。只由过栅栏的结算后路径调用。
@@ -455,7 +458,7 @@ export default function InstanceView({
       // 失败呈现由 App 统一负责（覆盖层）：每次 settle 上报最终状态。
       onStateChange?.(instanceId, next)
     })
-  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, waitForSessionOpen, bootDeferred])
+  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, waitForSessionOpen, pageViewStore, bootDeferred])
 
   // 重试令牌：递增 → 复位 boot 状态 → boot effect 观察 shell 变化重新启动。
   const lastRetryTokenRef = useRef(retryToken)
