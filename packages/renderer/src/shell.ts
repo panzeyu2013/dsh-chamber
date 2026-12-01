@@ -1516,8 +1516,8 @@ export function disposeAllShells(): void {
  * the current connection generation and opens a fresh one, whose baseline replay
  * re-establishes the workspace follow. NO shell reboot. Guards mirror dispatchOpen (no
  * holder / no ctx are no-ops; external access is try/catch-wrapped; errors logged, never
- * thrown). Returns true only when reconnect() was invoked, so callers can decide whether a
- * no-op attempt consumes their backoff window.
+ * thrown). On transport-ready, retryIfWaiting() can only wake a parked retry. Returns
+ * true when either action was dispatched, so a no-op does not consume caller backoff.
  *
  * `reason` is the caller tag and is REQUIRED: the stale and fallback arms have no other
  * attribution, and a caller that forgot the tag would be silently mislabelled. The
@@ -1527,7 +1527,7 @@ export function disposeAllShells(): void {
  */
 export function reconnectInstanceConnection(
   instanceId: string,
-  reason: 'stale' | 'fallback' | 'authority' | 'manual',
+  reason: 'stale' | 'fallback' | 'authority' | 'manual' | 'transport-ready',
 ): boolean {
   const holder = entries.get(instanceId)
   if (holder === undefined) return false
@@ -1536,14 +1536,19 @@ export function reconnectInstanceConnection(
     if (ctx === undefined) return false
     // Shape-typed: the ambient cordis module only declares the sessions face, so read the
     // connection service through its minimal surface instead of extending vendor-modules.d.ts.
-    const connection = (ctx as { connection?: { reconnect(): void } }).connection
-    if (connection === undefined || typeof connection.reconnect !== 'function') return false
-    connection.reconnect()
+    const connection = (ctx as { connection?: { reconnect(): void; retryIfWaiting?(): boolean } }).connection
+    if (reason === 'transport-ready') {
+      if (connection?.retryIfWaiting?.() !== true) return false
+    } else {
+      if (typeof connection?.reconnect !== 'function') return false
+      connection.reconnect()
+    }
     // One bounded attribution line per attempt (the arms are backoff-bounded, so this
     // cannot storm). Isolated: a throwing logger must not turn a successful reconnect
     // into `false` (the caller would skip its backoff bookkeeping and retry every tick).
     try {
-      console.warn(`[renderer] connection reconnect: ${instanceId} (${reason})`)
+      const action = reason === 'transport-ready' ? 'retry woken' : 'reconnect'
+      console.warn(`[renderer] connection ${action}: ${instanceId} (${reason})`)
     } catch { /* logging never decides the reconnect outcome */ }
     // ConnectionHandle.reconnect() is a silent no-op with no owner (deep no-op still reports
     // true here); unreachable for this caller.

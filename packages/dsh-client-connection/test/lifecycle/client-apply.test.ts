@@ -22,6 +22,7 @@ import {
   type ConnectionGenerationSource,
   type ConnectionHandle,
   type ConnectionLoop,
+  type ConnectionRecoveryConfig,
   type ConnectionState,
 } from '../../src/client/index.ts'
 
@@ -204,7 +205,7 @@ interface ProbedConnection {
   readonly handle: ConnectionHandle
   readonly attempts: () => number
   readonly states: ConnectionState[]
-  start(): ConnectionLoop
+  start(config?: ConnectionRecoveryConfig): ConnectionLoop
 }
 
 /**
@@ -215,6 +216,7 @@ interface ProbedConnection {
 function probedConnection(options: {
   basePath: string
   chamberTransport?: CarrierTransport
+  failFirst?: boolean
   /** false = a pre-fact shell that exposes only the Context property, no `ctx.get`. */
   providedRead?: boolean
 }): ProbedConnection {
@@ -234,6 +236,7 @@ function probedConnection(options: {
   const states: ConnectionState[] = []
   const source: ConnectionGenerationSource = (signal, ready) => {
     attempts.count += 1
+    if (options.failFirst && attempts.count === 1) return Promise.reject(new Error('source paused'))
     const stopped = new Promise<void>((_resolve, reject) => {
       signal.addEventListener('abort', () => { reject(new Error('probe source aborted')) }, { once: true })
     })
@@ -245,7 +248,7 @@ function probedConnection(options: {
     handle: connection,
     attempts: () => attempts.count,
     states,
-    start: () => connection.start({ onStateChange: state => states.push(state) }),
+    start: (config) => connection.start({ onStateChange: state => states.push(state) }, config),
   }
 }
 
@@ -257,6 +260,34 @@ async function until(predicate: () => boolean, label: string): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 5))
   }
 }
+
+test('source recovery wakes one pending retry without replacing a healthy or offline generation', async () => {
+  await withFakePage(true, async (win) => {
+    const probe = probedConnection({ basePath: '/api/i/dsh-one', chamberTransport: 'ssh', failFirst: true })
+    assert.equal(probe.handle.retryIfWaiting(), false)
+    const loop = probe.start({ backoffBaseMs: 10_000, backoffMaxMs: 10_000 })
+    try {
+      assert.equal(probe.handle.retryIfWaiting(), false, 'the first attempt is in flight')
+      await until(() => probe.states.at(-1) === 'connecting', 'the failed attempt to enter backoff')
+      assert.equal(probe.handle.retryIfWaiting(), true)
+      assert.equal(probe.handle.retryIfWaiting(), false, 'duplicate recovery cannot wake the same timer twice')
+      await until(() => probe.states.at(-1) === 'connected', 'the expedited retry to connect')
+      assert.equal(probe.attempts(), 2)
+      assert.equal(probe.handle.retryIfWaiting(), false, 'the connected generation stays open')
+      win.navigator.onLine = false
+      win.emit('offline')
+      await until(() => probe.states.at(-1) === 'disconnected', 'the browser to go offline')
+      // The disconnected state is emitted before the pump parks on its offline
+      // delay. Let the pump install that delay so the offline guard is exercised.
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.equal(probe.handle.retryIfWaiting(), false, 'a transport edge cannot bypass the browser offline gate')
+      assert.equal(probe.attempts(), 2)
+    } finally {
+      loop.stop()
+    }
+    assert.equal(probe.handle.retryIfWaiting(), false, 'a stopped loop cannot wake a retry')
+  })
+})
 
 test('a local carrier makes its first attempt while the browser reports offline', async () => {
   await withFakePage(false, async (win) => {

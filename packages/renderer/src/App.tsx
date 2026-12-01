@@ -125,7 +125,6 @@ import {
   isServiceableLocalStatus,
   rawInstanceIdFromSourceId,
   sourceIdForInstance,
-  statusWriteAccepted,
 } from './transport-source.ts'
 import {shouldRunBackgroundPhase} from './background-phase.ts'
 import { bootDeferralReasonForSource, type BootDeferralReason } from './source-readiness.ts'
@@ -509,14 +508,7 @@ export default function App() {
   const liveServerIdsRef = useRef<Set<string>>(new Set([LOCAL_INSTANCE_ID]))
   const liveServerIds = useMemo(() => new Set(servers.map(server => server.id)), [servers])
 
-  // 隧道相位与实例表（按原始注册表 id 键控，onStatusChanged 推送的 payload.id）：
-  // ensureRemoteConnected 经 remotesStore.getSnapshot() 读最新相位而不进依赖——
-  // selectView/openSession 的身份保持稳定，相位变化不重建这些回调。
-
-  // pendingViewRef = 在途/顺延中的最新切换意图（过渡链 apply 前有效）。
-  // selectView 的早期返回必须查已落地的 active（store 快照，永远最新）而非闭包：
-  // 过渡在途时 UI 仍显示旧视图，用闭包里的 activeView 会把「切回旧视图」的撤销
-  // 意图误判为无操作丢弃——违反 view-transition.ts 的「最后一次意图胜出」性质。
+  // 切换在途时页面仍显示原视图，选择命令从 viewStore 读取最新状态判断是否取消。
   const pendingViewRef = useRef<string | null>(null)
   /**
    * 用户在遮罩上显式放弃的视图：只由遮罩的「切换来源」写入，由 `selectView`（用户又点回 =
@@ -902,14 +894,11 @@ export default function App() {
     const ssh = window.dshChamber?.desktopSsh
     if (ssh === undefined) return
     const unsubscribe = ssh.onStatusChanged((payload) => {
-      // A removed transport may emit one final phase while main tears it down; the delta already
-      // retired this incarnation, and a real re-add supplies the replacement's first projection.
-      // Push is synchronous, so the owner proof is trivially held; the write-time row still decides.
-      if (!statusWriteAccepted({
-        id: payload.id, projection: payload.status, instances: remotesStore.getSnapshot().instances,
+      const recovered = remotesStore.receiveStatus({
+        id: payload.id, projection: payload.status,
         live: liveServerIdsRef.current, ownerHeld: true,
-      })) return
-      remotesStore.setStatus(prev => ({ ...prev, [payload.id]: payload.status }))
+      })
+      if (recovered !== undefined) reconnectInstanceConnection(recovered, 'transport-ready')
     })
     // 注册表变更推送：设置页增/删/改实例即时重拉 roster（自动连接新 id、回收已删视图），不等 30s 轮询。
     const refreshAuthoritativeRoster = (): void => {

@@ -39,6 +39,10 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 
 - 旧 renderer/bridge/shim 缺省按 `healthy` 处理。epoch 递增语义见 I4（两处递增点）；§3.2 的「只有 down→healthy 才 bump」仅描述探针路径，不覆盖进入 ready 的新化身。
 
+**已连接隧道的短时恢复窗口**。连接从 ready 掉线后记录 90 秒窗口。快速重试耗尽且窗口仍有效时保留单个 12 秒基准的带抖动后台重试。窗口过期回到 60 秒基准。系统唤醒触发错峰即时重试，保留原窗口的截止时间。手动连接开始新一轮，手动断开撤销待发尝试，鉴权与主机密钥失败沿用用户处理路径。拒绝对所有冷连失败持续高频重试，因为长时间离线和配置错误会积累 SSH 进程启动开销。 [重试调度](../../../packages/desktop/transport-manager.ts)
+
+已知来源从不可用转为可用时，渲染器唤醒该来源页面连接的退避，并从首档重新计重试序列。桥推送与状态补读共用同一个写入口，先接受恢复状态的一方只触发一次。已连通、正在握手或受系统离线门约束的连接沿用当前处理。继续等待页面自己的退避会让恢复后的点击滞后数秒，强制重连则可能中断已恢复的流。 [连接循环](../../../packages/dsh-client-connection/src/client/connection.ts)
+
 ### 3.2 探测策略（LINK_POLICY）
 
 - **探针期限**取 provider 声明的 `verifyUpBudgetMs`（复合流程：gateway 口令 login 10s→probe 5s→401→relogin 10s→reprobe 5s，最坏 30s，声明 35s），未声明时回落 `probeTimeoutMs`（5s，单次身份交换）；期限是 dead-man 兜底，不是预算——把可跑完的复合探针按 5s 判失败会把「慢但可达」记成网络失败。connect 期的 verifyUp 用同一预算。
@@ -57,7 +61,7 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 - forced resume/online 探针若撞上 in-flight 探针，会在其 settle 后补跑一次。
 - **终态可自愈**：`verifyUp` 可带 provider 显式 `terminalRetryable`（仅「远端 dsh 版本/身份不匹配」的升级窗口）；manager 只认该位，**不用 `failureKind`/`userActionKind` 猜**——gateway 403 与 dsh 404 同为 `protocol`，gateway 口令拒绝也是 `protocol+terminal`，按 protocol 挂探会向确定性拒绝重发凭据。命中时落 error + `requiresUserAction`，按 5m→15m→45m→60m 上限慢重探；复探期 `phase=connecting` 但修复位保持（连接页提示不闪断），瞬时失败恢复红态并继续，成功 ready 清红。凭据/配置拒绝永不设位。
 - **就绪窗口一次性延展**：到 ready 期限时 child 仍存活且无 auth/hostkey 失败 → 再延一个窗口（默认等长、可注入）；`ConnectTimeout` 已覆盖建连/banner/初始 KEX，本项只救 post-KEX 认证与转发建立；延展只一次。ProxyCommand 到首 banner 仍受 `ConnectTimeout` 约束（`ProxyUseFdpass` 例外）；DNS/配置求值等不受它约束的挂起会吃一次延展。
-- **慢探去同步**：慢重探延迟 ±20%（均值不变 = 文档的 ~60s），日志写实际值；端口分配失败的慢探同表。
+- **慢探去同步**：慢重探在当前基准上加 ±20% 抖动，日志写实际值；端口分配失败的慢探同表。
 
 ### 3.3 代理 health
 

@@ -167,11 +167,15 @@ test('ready tunnel drop → degraded → reconnects with backoff → ready again
 })
 test('bounded retry: repeated pre-ready exits exhaust attempts and land on error', async t => {
   const maxRetryAttempts = 3
-  const { manager, children, spawnCalls } = await noProbeManager(t, { options: { maxRetryAttempts } })
+  const { manager, children, spawnCalls } = await noProbeManager(t, {
+    options: { maxRetryAttempts, slowRetryMs: 60_000 }, random: () => 0.5,
+  })
   await exhaustBurst({ manager, children, spawnCalls }, maxRetryAttempts)
   const status = manager.status('s1')!
   assert.equal(status.retryAttempt, maxRetryAttempts)
   assert.equal(status.requiresUserAction, false)
+  assert.ok(manager.logs('s1').some(entry => entry.message.includes('slow re-probe in 60000ms')),
+    'failing to establish a tunnel never uses the recently dropped tunnel cadence')
   await sleep(80)
   assert.equal(spawnCalls.length, maxRetryAttempts + 1)
 })
@@ -253,6 +257,59 @@ test('a single auth-looking stderr line is a hint, not a verdict (P2-3 two-hit)'
   assert.equal(manager.status('s1')!.requiresUserAction, true)
   assert.equal(manager.status('s1')!.userActionKind, 'auth')
   assert.equal(spawnCalls.length, 1, 'no auto-retry after the confirmed credential failure')
+})
+
+test('an established tunnel keeps a shorter background retry after the fast burst', async t => {
+  const harness = await readyManager(t, { options: { maxRetryAttempts: 1, slowRetryMs: 60_000 }, random: () => 0.5 })
+  harness.setProbe(false)
+  await exhaustBurst(harness, 1)
+  assert.ok(harness.manager.logs('s1').some(entry => entry.message.includes('slow re-probe in 12000ms')))
+  assert.equal(harness.manager.status('s1')?.requiresUserAction, false)
+  harness.manager.disconnect('s1')
+  assert.equal(harness.manager.status('s1')?.phase, 'idle')
+})
+
+test('an established tunnel uses the ordinary slow retry once its recovery window expires', async t => {
+  const now = Date.now
+  let offset = 0
+  t.mock.method(Date, 'now', () => now() + offset)
+  const { manager, children, spawnCalls, setProbe } = await readyManager(t, {
+    options: { maxRetryAttempts: 1, slowRetryMs: 60_000 }, random: () => 0.5,
+  })
+  setProbe(false)
+  children[0].simulateExit(1)
+  await waitFor(() => manager.status('s1')?.phase === 'degraded')
+  await waitFor(() => spawnCalls.length === 2)
+  offset = 91_000
+  children[1].simulateExit(1)
+  await waitFor(() => manager.status('s1')?.phase === 'error')
+  assert.ok(manager.logs('s1').some(entry => entry.message.includes('slow re-probe in 60000ms')))
+})
+
+test('a wake retries immediately and retains only the remaining established recovery window', async t => {
+  const now = Date.now
+  let offset = 0
+  t.mock.method(Date, 'now', () => now() + offset)
+  const harness = await readyManager(t, { options: { maxRetryAttempts: 1, slowRetryMs: 60_000 }, random: () => 0.5 })
+  const { manager, children, spawnCalls, setProbe } = harness
+  setProbe(false)
+  await exhaustBurst(harness, 1)
+  offset = 40_000
+  reconnectStaleTransports(manager, () => false, (_message, error) => { assert.fail(String(error)) }, '[test]')
+  await waitFor(() => spawnCalls.length === 3, 2_000, 'wake replaces the parked retry')
+  children[2].simulateExit(1)
+  await waitFor(() => spawnCalls.length === 4)
+  children[3].simulateExit(1)
+  await waitFor(() => manager.status('s1')?.phase === 'error')
+  assert.match(manager.logs('s1').at(-1)?.message ?? '', /slow re-probe in 12000ms/)
+  offset = 91_000
+  reconnectStaleTransports(manager, () => false, (_message, error) => { assert.fail(String(error)) }, '[test]')
+  await waitFor(() => spawnCalls.length === 5)
+  children[4].simulateExit(1)
+  await waitFor(() => spawnCalls.length === 6)
+  children[5].simulateExit(1)
+  await waitFor(() => manager.status('s1')?.phase === 'error')
+  assert.match(manager.logs('s1').at(-1)?.message ?? '', /slow re-probe in 60000ms/)
 })
 
 test('mid-line password chatter from banners never counts as auth evidence (P2-3 tightening)', async t => {

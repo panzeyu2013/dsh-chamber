@@ -218,6 +218,8 @@ export interface ConnectionHandle {
   openWebSocket(path: string): ConnectionWebSocket
   /** Reset retry progression and replace the current attempt immediately. */
   reconnect(): void
+  /** Resume a pending online retry after this source's transport recovers. */
+  retryIfWaiting(): boolean
   /**
    * Register the sole source defining Host generations. The source reports
    * ready only after its incremental listeners are attached.
@@ -378,6 +380,9 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
     rpc,
     reconnect() {
       owner?.controller.reconnect()
+    },
+    retryIfWaiting() {
+      return owner?.controller.retryIfWaiting() ?? false
     },
     registerGenerationSource(source) {
       if (generationSource !== undefined) {

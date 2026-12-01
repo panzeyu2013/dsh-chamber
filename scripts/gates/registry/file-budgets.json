@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "packages/renderer/src/App.tsx",
-      "lines": 1670,
+      "lines": 1659,
       "target": 1600,
       "note": "App is the composition root: state containers + 28 named app-hooks + the view shell. Raised by 4 lines in the 2026-10-27 re-review to restore the missing withdrawSourceRef backfill (a text-locked INV-7 seam). Net 0 at the rebase onto the 0.4.3 line: +3 = the degraded-serviceability port (the isServiceableLocalStatus import and the note at the local link.ready arm, design 02 §3.5) −3 = the boot-effect docblock that no longer describes anything here became a two-line pointer (it moved with its hook). Target 1600 = after retireSources/refreshRemotes move; the JSX shell stays as the recorded boundary. +5 = retireSources 事件侧立即 pruneSourceLedger（同 id 换代不继承上一代 sessionListRefresh*/authoritativeArchiveSet；接线锁在 source-registry-wiring.test.ts）。refreshRemotes 已抽到 app-hooks/use-roster-commit.ts（净 -112 行）。；壳换届窄重挂的 sink 收窄与 boot 推迟集合（deferredBootIds）门（页面首连 effect 删除后净减）；目标 1600 保持不变，待 retireSources/refreshRemotes 后续搬迁；+13 = 2026-11 修复批：retireSources 同拍清 host facts（同 id 换代不显示上一代 dshVersion）与分叉标题预留账本退役；review-justified raise。；+3 = 2026-11 完成未读对齐批：运行中行不呈现完成点，运行中会话集由聚合投影派生（与行尾运行环同一位，facts-only 来源的合并行没有 running；design 06 §4.3；第 2 轮 review PASS 的 review-justified raise）；+24（2026-11-28 渲染性能批：painted layout 发布 + hotOpen 的壳已 settle 门 + 热开显式已读步进 + 相位恢复经 compensation 的 reconcile 注册）；review-justified raise；−89 = 2026-11-30 揭示门抽取（app-hooks/use-view-reveal.ts）与 painted 发布合并；review-justified lower（目标 1600 不变）"
     },
@@ -67,7 +67,7 @@
     },
     {
       "path": "packages/desktop/transport-manager.ts",
-      "lines": 1877,
+      "lines": 1869,
       "target": 1300,
       "note": "Transport manager: registry/link-loop/link-health/instance-state extracted (B2); target 1300 assumes the exec channel (~110 lines) moves next. The leftover tunnel lifecycle callbacks form one call graph; the extraction candidate is the host-key attempt path (probe/failHostKey/gate) as a leaf."
     },

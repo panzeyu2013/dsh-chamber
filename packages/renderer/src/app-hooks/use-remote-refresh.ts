@@ -1,15 +1,15 @@
 /**
- * Read-only refresh commands: the connection rows, the host health probe, one
- * transport status projection and the synchronous roster invalidation.
+ * Refresh the connection rows, host health and transport status. An accepted
+ * transport recovery can wake a waiting page connection.
  *
- * Extracted verbatim from App.tsx. Every dependency is an explicit input (the two
- * stores, the ownership registry, the live-id ref and the roster generation seq), so
- * the callbacks stay empty-dependency and identity-stable exactly as before.
+ * Stores and ownership guards are explicit inputs, so callers can retain the
+ * refresh callbacks across renders.
  */
 import { useCallback } from 'react'
 import api from '../api.ts'
 import { errorMessage } from '../status.ts'
-import { sourceIdForRawInstance, statusWriteAccepted } from '../transport-source.ts'
+import { reconnectInstanceConnection } from '../shell.ts'
+import { sourceIdForRawInstance } from '../transport-source.ts'
 import type { RosterGate } from '../host/roster-gate.ts'
 import type { RemotesStore } from '../host/remotes-store.ts'
 import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
@@ -63,18 +63,16 @@ export function useRemoteRefresh(inputs: RemoteRefreshInputs) {
       // Write-time rows decide (design 06 §4.8): a projection from a replaced transport
       // mechanism must never overwrite the installed row; the owner proof captured before
       // the await still gates the write.
-      if (projection !== null && statusWriteAccepted({
+      const recovered = remotesStore.receiveStatus({
         id,
         projection,
-        instances: remotesStore.getSnapshot().instances,
         expectedSourceId,
         live: liveServerIdsRef.current,
         ownerHeld: sourceLifecyclesRef.current!.owns(sourceOwner),
-      })) {
-        remotesStore.setStatus(prev => ({ ...prev, [id]: projection }))
-      }
+      })
+      if (recovered !== undefined) reconnectInstanceConnection(recovered, 'transport-ready')
     } catch {
-      // 状态读取失败时保持已有投影（权威状态来自 onStatusChanged 推送）
+      // A failed read leaves the last accepted projection in place.
     }
   }, [])
 

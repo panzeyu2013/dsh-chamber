@@ -19,6 +19,7 @@ export interface ConnectionGeneration {
 
 const MANUAL_RECONNECT = new Error('connection: manual reconnect requested')
 const NETWORK_STATE_CHANGED = new Error('connection: browser network state changed')
+const TRANSPORT_RECOVERED = new Error('connection: source transport recovered')
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -111,6 +112,15 @@ export class ConnectionController {
     if (!this.isRunning()) return
     this.current?.abort(MANUAL_RECONNECT)
     this.retryDelay?.abort(MANUAL_RECONNECT)
+  }
+
+  /** Expedite backoff after the source recovers, without replacing a live attempt. */
+  retryIfWaiting(): boolean {
+    const delay = this.retryDelay
+    if (!this.running || !this.networkAvailable || delay === null || delay.signal.aborted) return false
+    this.immediateRetry = true
+    delay.abort(TRANSPORT_RECOVERED)
+    return true
   }
 
   /** Suspend automatic retries while offline; restart backoff when the network returns. */

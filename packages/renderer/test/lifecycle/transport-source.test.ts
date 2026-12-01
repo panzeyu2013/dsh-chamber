@@ -179,26 +179,17 @@ test('partitionSourceReachability: ready+down is parked; suspect refreshes; notR
   'the stale old-kind READY is not-connected for the replacement row')
 })
 
-test('the two status receivers write through ONE acceptance reading (contract lock)', () => {
-  // design 06 §4.8: pull and push share the acceptance reading, so no write path can drift.
+test('push and pull publish transport status and wake recovery through the same store', () => {
   const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   const pull = read('../../src/app-hooks/use-remote-refresh.ts')
   const app = read('../../src/App.tsx')
-  assert.match(pull, /statusWriteAccepted\(\{/, 'the pull receiver calls the shared acceptance reading')
-  assert.match(pull, /ownerHeld: sourceLifecyclesRef\.current!\.owns\(sourceOwner\)/,
-    'the pull writer keeps its pre-await owner proof')
-  assert.match(pull, /expectedSourceId,/, 'the pull writer forwards the caller expectedSourceId; the write-time row decides when absent')
-  assert.match(pull, /instances: remotesStore\.getSnapshot\(\)\.instances/,
-    'the pull writer passes the rows installed AT WRITE TIME (not a pre-await snapshot)')
-  assert.match(app, /instances: remotesStore\.getSnapshot\(\)\.instances/,
-    'the push writer passes the rows installed AT WRITE TIME')
-  assert.equal(pull.includes('sourceIdForTransport(projection.kind'), false,
-    'no residual inline source-id condition may survive next to the shared reading')
-  assert.match(app, /statusWriteAccepted\(\{/, 'the push receiver calls the same acceptance reading')
-  assert.match(app, /ownerHeld: true/, 'push is synchronous: the owner proof is trivially held')
-  assert.equal((app.match(/statusWriteAccepted\(/g) ?? []).length, 1, 'exactly ONE push call site')
-  assert.equal(app.includes('sourceIdForTransport(payload.status.kind'), false,
-    'no residual inline four-condition push gate may survive')
+  assert.match(pull, /const recovered = remotesStore\.receiveStatus\(\{\s*id,\s*projection,\s*expectedSourceId,\s*live: liveServerIdsRef\.current,\s*ownerHeld: sourceLifecyclesRef\.current!\.owns\(sourceOwner\),\s*\}\)/,
+    'the pull receiver preserves the owner and expected source captured before awaiting status')
+  assert.match(app, /ssh\.onStatusChanged\(\(payload\) => \{\s*const recovered = remotesStore\.receiveStatus\(\{\s*id: payload\.id, projection: payload\.status,\s*live: liveServerIdsRef\.current, ownerHeld: true,\s*\}\)/,
+    'the synchronous push receiver uses the same writer')
+  for (const receiver of [app, pull]) {
+    assert.match(receiver, /\}\)\s*if \(recovered !== undefined\) reconnectInstanceConnection\(recovered, 'transport-ready'\)/)
+  }
 })
 
 test('same-mechanism reconnect has no wire discriminator (documented residual)', () => {

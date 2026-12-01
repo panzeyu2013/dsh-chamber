@@ -72,6 +72,25 @@ test('identity-preserving writes stay silent, real changes notify once', () => {
   assert.equal(notifications, 1)
 })
 
+test('the status writer returns the ready edge exactly once across pull and push', () => {
+  const store = createRemotesStore({ instances: [spec('a')] })
+  const source = { id: 'a', live: new Set(['dsh-a']), ownerHeld: true }
+  const ready = projection('ready')
+  // The first ready observation builds the baseline. It has no earlier failure to recover from.
+  assert.equal(store.receiveStatus({ ...source, projection: ready }), undefined)
+  const down: SshStatusProjection = { ...ready, link: { state: 'down', linkEpoch: 1 } }
+  assert.equal(store.receiveStatus({ ...source, projection: down }), undefined)
+
+  assert.equal(store.receiveStatus({ ...source, projection: ready, ownerHeld: false }), undefined)
+  assert.equal(store.receiveStatus({ ...source, projection: { ...ready, transport: 'http' } }), undefined)
+  assert.equal(store.getSnapshot().status.a, down, 'rejected observations cannot erase the edge')
+
+  assert.equal(store.receiveStatus({ ...source, projection: ready, expectedSourceId: 'dsh-a' }), 'dsh-a',
+    'a status read can observe recovery before the bridge push')
+  assert.equal(store.receiveStatus({ ...source, projection: { ...ready } }), undefined,
+    'the subsequent push sees the ready baseline')
+})
+
 test('the App and the bridge hook keep ONE remotes store, not ref mirrors', () => {
   const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   // The store is created in app-hooks/use-app-registry.ts now; the enumerated frame

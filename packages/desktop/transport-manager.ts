@@ -115,6 +115,8 @@ export const RETRY_MAX_MS = 30_000
  * connect()/disconnect() cancels the probe.
  */
 export const SLOW_RETRY_MS = 60_000
+const RECENT_DROP_RETRY_MS = 12_000
+const RECENT_DROP_WINDOW_MS = 90_000
 
 /** Quiet window between a completed re-verification and a USER-INITIATED
  *  reverify(): the periodic cadence is the authority, rapid clicks must not pile
@@ -340,7 +342,7 @@ export interface TransportManager {
    *  that gate is closed, must not write the live file at all (F19). */
   saveInstances(next: TransportInstanceInput[], provenance?: SaveInstancesProvenance): TransportInstanceSpec[]
   listInstances(): TransportInstanceSpec[]
-  connect(id: string): TransportStatusProjection | null
+  connect(id: string, trigger?: 'wake'): TransportStatusProjection | null
   disconnect(id: string): void
   status(id: string): TransportStatusProjection | null
   /** On-demand ready-state re-verification (user activation/resume/online): one
@@ -550,6 +552,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
   const states = new Map<string, InstanceState>()
   /** Per-incarnation terminal re-probe attempt count (kept out of InstanceState). */
   const terminalRetryAttempts = new WeakMap<InstanceState, number>()
+  const recentDropUntil = new WeakMap<InstanceState, number>()
   /** States currently running a terminal re-check: a transient failure restores the red projection. */
   const terminalRechecks = new WeakSet<InstanceState>()
   /** In-flight provider exec children, SIGTERMed by dispose() (app quit). */
@@ -661,6 +664,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       // EVERY phase change flows through here, so arming on ready and canceling on
       // leaving ready cannot drift from the machine.
       if (next === 'ready') {
+        recentDropUntil.delete(state)
         // A fresh ready edge is the page-channel's reset key. Health starts healthy
         // for this incarnation; the probe reducer owns any later suspect/down.
         state.link = { ...INITIAL_LINK_HEALTH }
@@ -856,15 +860,8 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     failTerminal(id, state, 'host key verification failed — review the fingerprint and trust it', true, 'hostkey')
   }
 
-  /**
-   * Bounded reconnect scheduling: land on degraded, then a fresh transport after
-   * a jittered exponential backoff capped at retryMaxMs. maxRetryAttempts bounds
-   * the FAST burst; a fresh connect() resets the counter. When the burst is
-   * exhausted the machine lands on error but keeps an indefinite slow re-probe —
-   * transient conditions are time-dependent and must recover without user action.
-   * A manual connect()/disconnect() cancels the pending probe; terminal failures
-   * never reach here.
-   */
+  /** Back off through the fast burst, then keep one background retry. Explicit
+   * connect/disconnect cancels the pending attempt. */
   function scheduleReconnect(id: string, state: InstanceState, reason: string) {
     if (!isCurrentState(id, state)) return
     if (terminalRechecks.has(state)) {
@@ -894,9 +891,10 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     }
     clearDownGrace(state)
     if (state.reconnectTimer !== null) return
+    const now = Date.now()
+    if (state.phase === 'ready') recentDropUntil.set(state, now + RECENT_DROP_WINDOW_MS)
     if (state.retryAttempt >= maxRetryAttempts) {
-      // 与快速路径同款清理：耗尽可能经 ready-loop 超时/验证失败到达，彼时子
-      // 进程还活着——不留僵尸隧道与过期 localPort 投影。
+      // Exhaustion can occur with a live child after a readiness timeout.
       stopReadyLoop(state)
       if (state.child !== null) {
         signalChild(state.child, 'SIGTERM')
@@ -905,12 +903,12 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       state.child = null
       state.localPort = null
       state.socketPath = null
-      const slowDelay = slowRetryDelayMs(slowRetryMs, doRandom)
+      // A short outage can outlast the fast burst of an established tunnel.
+      const retryInterval = (recentDropUntil.get(state) ?? 0) > now
+        ? Math.min(slowRetryMs, RECENT_DROP_RETRY_MS) : slowRetryMs
+      const slowDelay = slowRetryDelayMs(retryInterval, doRandom)
       transition(id, 'error', `transport failed: max retry attempts exceeded (${reason}); retrying periodically`, state)
       appendLogInternal(state, 'error', `max retry attempts exceeded (${reason}); slow re-probe in ${slowDelay}ms`)
-      // The phase stays error (honest red state — the probe is background
-      // recovery): each fire runs ONE fresh attempt, success lands ready and
-      // resets counters, and requiresUserAction stays false.
       state.reconnectTimer = setTimeout(() => {
         state.reconnectTimer = null
         if (!isCurrentState(id, state)) return
@@ -928,15 +926,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     state.localPort = null
     state.socketPath = null
     state.retryAttempt += 1
-    // A throwing injected RNG must never crash main from the exit handler — fall
-    // back to the raw backoff.
-    let backoff: number
-    try {
-      backoff = jitteredBackoffMs(Math.min(retryBaseMs * 2 ** (state.retryAttempt - 1), retryMaxMs), doRandom)
-    } catch (randomError) {
-      warn(`transport-manager: injected random threw: ${describeTransportError(randomError)}`)
-      backoff = Math.min(retryBaseMs * 2 ** (state.retryAttempt - 1), retryMaxMs)
-    }
+    const backoff = jitteredBackoffMs(Math.min(retryBaseMs * 2 ** (state.retryAttempt - 1), retryMaxMs), doRandom)
     appendLogInternal(state, 'warn', `reconnect in ${backoff}ms (attempt ${state.retryAttempt}/${maxRetryAttempts}): ${reason}`)
     transition(id, 'degraded', reason, state)
     state.reconnectTimer = setTimeout(() => {
@@ -1614,8 +1604,8 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
   } = registry
 
   /** Start (or restart) the transport for one instance: idempotent while
-   *  connecting/ready; a manual connect resets retry and clears the pending reconnect. */
-  function connect(id: string): TransportStatusProjection | null {
+   *  connecting/ready; a wake keeps any remaining recovery window. */
+  function connect(id: string, trigger?: 'wake'): TransportStatusProjection | null {
     if (disposed) return status(id)
     if (!instances.has(id)) {
       const error: CodedError = new Error('ssh instance not found')
@@ -1637,6 +1627,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     state.portBindRetries = 0
     state.requiresUserAction = false
     terminalRetryAttempts.delete(state)
+    if (trigger !== 'wake') recentDropUntil.delete(state)
     terminalRechecks.delete(state)
     transition(id, 'connecting', 'starting transport', state)
     void startTransport(id).catch(error => warn(`transport-manager: startTransport rejected: ${describeTransportError(error)}`))
@@ -1692,6 +1683,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     state.hostKeyFailed = false
     state.hostKeyProbing = false
     state.hostKey = null
+    recentDropUntil.delete(state)
     transition(id, 'idle', 'disconnected', state)
     appendLogInternal(state, 'info', 'disconnected')
   }

@@ -306,7 +306,7 @@ export function reconnectStaleTransports(
       const status = sm.status(id)
       return status === null ? null : { phase: status.phase, requiresUserAction: status.requiresUserAction }
     },
-    connect: (id) => { sm.connect(id) },
+    connect: (id) => { sm.connect(id, 'wake') },
     ...(sm.connectionIntents === undefined ? {} : { connectionIntents: () => sm.connectionIntents!() }),
     ...(sm.getAttemptFacts === undefined ? {} : { getAttemptFacts: (id: string) => sm.getAttemptFacts!(id) }),
     isQuitting,
