@@ -21,7 +21,7 @@ export interface SearchReveal {
   readonly sessionId: string
   /** True only for keyboard/AT activation; pointer clicks must not steal focus. */
   readonly focus: boolean
-  readonly sourceFingerprint: string | undefined
+  readonly sourceFingerprint: string
 }
 
 const reveals = new Map<string, SearchReveal>()
@@ -74,7 +74,9 @@ export function requestSearchReveal(sourceId: string, sessionId: string, focus =
   const reveal: SearchReveal = {
     sessionId,
     focus,
-    sourceFingerprint: source?.sourceFingerprint,
+    // Empty sentinel: a reveal requested while the source is absent must NOT survive the
+    // next connected generation. A real fingerprint is captured when available.
+    sourceFingerprint: source?.sourceFingerprint ?? '',
   }
   reveals.set(sourceId, reveal)
   scheduleExpiry(sourceId, reveal)
@@ -127,8 +129,7 @@ chamberBridge.subscribe(() => {
   for (const [sourceId, reveal] of [...reveals]) {
     const live = servers.find(server => server.id === sourceId)
     if (live === undefined) continue
-    if (live.connected !== true
-      || (reveal.sourceFingerprint !== undefined && live.sourceFingerprint !== reveal.sourceFingerprint)) {
+    if (live.connected !== true || live.sourceFingerprint !== reveal.sourceFingerprint) {
       drop(sourceId)
       changed = true
     }

@@ -55,8 +55,10 @@ export function clampDragFrameDelta(previous: number, now: number): number {
 }
 
 const LIST_SELECTOR = '[data-chamber-sidebar-scroll]'
-/** Row or source-section boundary: the only valid drop areas for a list drag. */
-const TARGET_SELECTOR = '[data-row-key], [data-chamber-section]'
+/** Session/workspace row or source-section boundary: the only valid drop areas for a
+ *  list drag. Non-place rows (error/more/empty) must read as invalid so their release
+ *  cancels instead of committing the last marker. */
+const TARGET_SELECTOR = '[data-row-key^="workspace:"], [data-row-key^="session:"], [data-chamber-section]'
 
 /**
  * Bind the document-level drag auto-scroll while a sidebar drag is active.

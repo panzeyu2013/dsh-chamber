@@ -44,10 +44,17 @@ function expandSourceFold(sourceId: string): void {
  */
 export function useSidebarShortcutRequests(options: SidebarShortcutRequestOptions): void {
   const last = useRef<ConsumerStamp>({ sourceId: undefined, kind: '', at: 0 })
+  // Actions/callbacks are refreshed by the render but are not subscription keys: the
+  // dialog opener is a fresh closure every render, so depending on it would rebuild the
+  // page-bus subscription on every sidebar render.
+  const stable = useRef(options)
+  stable.current = options
   useEffect(() => {
-    const id = options.chamberInstanceId
-    if (id === undefined || (!options.searchWired && !options.addWired)) return
+    const initial = stable.current
+    const id = initial.chamberInstanceId
+    if (id === undefined || (!initial.searchWired && !initial.addWired)) return
     return subscribeShortcutRequests((request) => {
+      const current = stable.current
       const now = performance.now()
       if (last.current.sourceId !== id) {
         last.current = { sourceId: id, kind: '', at: 0 }
@@ -57,8 +64,8 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
         kind: request.kind,
         paintedSource: getPaintedSource(),
         instanceId: id,
-        searchWired: options.searchWired,
-        addWired: options.addWired,
+        searchWired: current.searchWired,
+        addWired: current.addWired,
         connected: server?.connected === true,
         aggregateError: server?.aggregateError !== undefined,
         searchExpanded: getSearchStates().get(id)?.expanded === true,
@@ -70,15 +77,14 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
       // a boot/aggregate/disconnected no-op must not suppress the next valid edge.
       last.current = { sourceId: id, kind: action, at: now }
       if (action === 'search') {
-        if (options.collapsed) options.toggleSidebar()
+        if (current.collapsed) current.toggleSidebar()
         expandSourceFold(id)
         expandSearch(id, { focus: true })
         return
       }
-      options.openWorkspaceBrowser(id)
+      current.openWorkspaceBrowser(id)
     })
   }, [
-    options.chamberInstanceId, options.searchWired, options.addWired, options.collapsed,
-    options.toggleSidebar, options.openWorkspaceBrowser,
+    options.chamberInstanceId, options.searchWired, options.addWired,
   ])
 }

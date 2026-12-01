@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
+import { shouldSkipSidebarScrollRestore } from '../../../renderer/src/sidebar-scroll-sync.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
@@ -60,5 +61,8 @@ test('the section exposes the reveal to the row window and rows', () => {
 })
 
 test('a pending reveal owns the incoming scroll instead of the outgoing anchor', () => {
-  assert.match(VIEW_SELECTION, /const scrollAnchor = viewId === view\.painted \|\| getSearchReveal\(viewId\) !== undefined/)
+  assert.match(VIEW_SELECTION, /shouldSkipSidebarScrollRestore\(viewId, view\.painted, getSearchReveal\(viewId\) !== undefined\)/)
+  assert.equal(shouldSkipSidebarScrollRestore('a', 'a', false), true)
+  assert.equal(shouldSkipSidebarScrollRestore('b', 'a', true), true)
+  assert.equal(shouldSkipSidebarScrollRestore('b', 'a', false), false)
 })

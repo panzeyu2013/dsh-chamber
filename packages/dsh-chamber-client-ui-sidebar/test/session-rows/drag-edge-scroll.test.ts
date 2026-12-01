@@ -72,7 +72,7 @@ test('the hook listens on the document with capture and resolves the list from t
   assert.match(MODULE, /document\.addEventListener\('drop', onDrop, true\)/u)
   assert.match(MODULE, /document\.addEventListener\('dragend', onDragEnd, true\)/u)
   assert.match(MODULE, /data-chamber-sidebar-scroll/u)
-  assert.match(MODULE, /\[data-row-key\], \[data-chamber-section\]/u)
+  assert.match(MODULE, /\[data-row-key\^="workspace:"\], \[data-row-key\^="session:"\], \[data-chamber-section\]/u)
   assert.match(MODULE, /cancelAnimationFrame\(frame\)/u)
   assert.match(MODULE, /scrollHeight <= next\.clientHeight/u)
   assert.doesNotMatch(MODULE, /prefers-reduced-motion/u)

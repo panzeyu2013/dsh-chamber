@@ -12,6 +12,7 @@ import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { rawInstanceIdFromSourceId } from '../transport-source.ts'
 import { PERF_MARKS, perfMark } from '../perf-marks.ts'
 import { getSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
+import { shouldSkipSidebarScrollRestore } from '../sidebar-scroll-sync.ts'
 import type { recordPrewarm } from '../prewarm-ledger.ts'
 import type { harvestSatisfied } from '../baseline-harvest.ts'
 import type { captureSidebarScrollAnchor } from '../sidebar-scroll-sync.ts'
@@ -130,7 +131,7 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     // wheel / keyboard input cancels the refinement.
     // A search-result reveal owns the incoming scroll position; restoring the outgoing
     // anchor after its scrollIntoView would overwrite the target row.
-    const scrollAnchor = viewId === view.painted || getSearchReveal(viewId) !== undefined
+    const scrollAnchor = shouldSkipSidebarScrollRestore(viewId, view.painted, getSearchReveal(viewId) !== undefined)
       ? null
       : captureSidebarScrollAnchor(view.painted)
     pendingViewRef.current = viewId

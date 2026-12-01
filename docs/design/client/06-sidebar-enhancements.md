@@ -282,7 +282,7 @@
 - 结果标题滞后 / 聚合错误源隐藏搜索 / rail 无搜索：接受（§1.2）。拖拽无 touch/键盘：已知限制（官方亦然）；拖拽乐观重排不设回滚：pull 模型自愈 + inline 错误，接受。
 - **blank 行 ghost 槽的跨 shell 残余**：ghost 的到期渲染门是**每个 SidebarRoot 一份的本地映射**（`useSidebarGhost` 的 `ghostExpiry` ref；页面级 arm 记录在 `blank-ghost.ts`），故只有「点击发生的 shell」渲染该非交互占位，其它 N-ctx shell 对同一投影行直接隐藏。同 shell 双击的位移保护完整；**跨来源双击**（click1 把可见 shell 切到另一 shell，`pending-click.ts` 的跨源双击契约）时新 shell 的列表可能已位移，350ms 窗口保护只对 arming shell 成立。修法方向 = 渲染门改读页面级单一源（client-core 的页面级 store + 订阅，一并覆盖所有 shell）；当前登记为已知残余，判据 = 页级 gate 落地后跨 shell 的 ghost 行集合一致。
 
-- **拖拽边缘滚动/搜索 reveal/快捷键桥已知边界**：拖拽边缘滚动不接 `prefers-reduced-motion`（与上游原生 DnD 一致，touch/键盘排序仍不支持）；搜索 reveal 的 attention floor 按账号单调（`raiseWatermarks` 语义），目标超过 200 行时窗口放大且不参与 `sessionRowWindowMotionKey`；目标行在 `scrollIntoView` 后立刻 ack；reveal 未消费时 `use-view-selection` 跳过 outgoing anchor 并取消在途 restore（该跳过只有源码锁，无行为测）；行只设 `tabIndex=-1` 供程序化聚焦，Tab 序与焦点归还留给会话行 Tab 可达；page shortcut 的 focusRequest 以 `focusRequestAcknowledged` 一次性消费，hidden/remount 不重放；shortcut bridge 只覆盖 `session.search`/`workspace.add`，`session.new`/archive 等的 page-level 输入门与 `openLocal` 消费无反馈仍归 TODO U3，vendor inject face 缺失/读失败时只隐藏键帽、不恢复命令；closeAdd 失败后 add 永久降级（直到 slot 重新 attach/壳重挂），且不会重放卡住的 addRequested。
+- **拖拽边缘滚动/搜索 reveal/快捷键桥已知边界**：拖拽边缘滚动不接 `prefers-reduced-motion`（与上游原生 DnD 一致，touch/键盘排序仍不支持）；搜索 reveal 的 attention floor 按账号单调（`raiseWatermarks` 语义），目标超过 200 行时窗口放大且不参与 `sessionRowWindowMotionKey`；目标行在 `scrollIntoView` 后立刻 ack；reveal 未消费时 `use-view-selection` 跳过 outgoing anchor 并取消在途 restore（该跳过只有源码锁，无行为测）；会话行统一设 `tabIndex=-1` 供程序化聚焦，Tab 序与焦点归还留给会话行 Tab 可达；page shortcut 的 focusRequest 以 `focusRequestAcknowledged` 一次性消费，hidden/remount 不重放；shortcut bridge 只覆盖 `session.search`/`workspace.add`，`session.new`/archive 等的 page-level 输入门与 `openLocal` 消费无反馈仍归 TODO U3，vendor inject face 缺失/读失败时只隐藏键帽、不恢复命令；closeAdd 失败后 add 永久降级（直到 vendor store 换代或壳重挂），且不会重放卡住的 addRequested。
 
 ## 6. 验证门
 
@@ -478,4 +478,4 @@
 6. **每个侧栏壳直接包一份 shortcut store/自己重注册 `session.search`/`workspace.add`**：重复 id 会被 `ShortcutRegistry.register` 拒绝；改为观察每个实例 winner registration 的 store 边沿，页面总线交给 painted 壳执行。
 7. **修页面级 shortcut 输入门（`TODO.md` U3）作为本项的前置**：会扩大本项到 N-ctx 输入路由；本项只把 search/add 的可见 UI 落到 painted 壳，`session.new`/archive 等的 page-level 门保留为独立后续项。
 8. **总线排队重放**：队列会在首个 painted 壳出现时重放 boot 前的按键；改为无队列、无订阅即丢弃，120ms 合并压 N 个实例重复边沿，也压 120ms 内真实双按。
-9. **把目标行改成 `tabIndex=0` 一并做会话行 Tab 可达**：会改变整个会话树的 Tab 序与焦点归还模型，超出本次 reveal 的键盘落点；本项只给目标行 `tabIndex=-1` 程序化聚焦，会话行 Tab 可达单独评审。
+9. **把目标行改成 `tabIndex=0` 一并做会话行 Tab 可达**：会改变整个会话树的 Tab 序与焦点归还模型，超出本次 reveal 的键盘落点；本项给会话行统一 `tabIndex=-1` 供程序化聚焦，目标行由 reveal 额外聚焦；会话行 Tab 可达单独评审。

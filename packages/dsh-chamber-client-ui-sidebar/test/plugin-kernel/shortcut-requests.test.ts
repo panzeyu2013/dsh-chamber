@@ -43,6 +43,7 @@ test('no subscriber is a drop, never a queued replay', () => {
 })
 
 test('coalesce truth table: same kind inside window drops; boundary/new kind/clock skew pass', () => {
+  assert.equal(SHORTCUT_COALESCE_MS, 120)
   const at = 1_000
   assert.equal(shouldHandleShortcut({ kind: '', at: 0 }, 'search', at), true)
   assert.equal(shouldHandleShortcut({ kind: 'search', at }, 'search', at + SHORTCUT_COALESCE_MS - 1), false)

@@ -5,6 +5,7 @@ import {
   asShortcutFace, createShortcutBridge, readShortcutFace,
   type ShortcutFace, type WorkspaceShortcutSnapshot, type WorkspaceShortcutStore,
 } from '../../src/client/shortcut-bridge.ts'
+import { decidePageShortcut } from '../../src/client/sidebar-shortcut-decision.ts'
 
 function createStore(initial: WorkspaceShortcutSnapshot): {
   store: WorkspaceShortcutStore
@@ -46,6 +47,8 @@ test('readShortcutFace uses only the winning entry, never shadowed raw entries',
   assert.equal(readShortcutFace({ entriesOfSlot: () => [{ inject: () => winner }] }), winner)
   assert.equal(readShortcutFace({ entriesOfSlot: () => [] }), undefined)
   assert.equal(readShortcutFace({ entriesOfSlot: () => [{ inject: () => ({}) }] }), undefined)
+  assert.equal(readShortcutFace({ entriesOfSlot: () => [{}, { inject: () => winner }] }), undefined,
+    'a shadowed later entry is never a fallback')
   assert.equal(asShortcutFace({ hooks: { workspaceShortcuts: store } }), undefined)
 })
 
@@ -237,4 +240,61 @@ test('dispose notifies ready=false before clearing listeners', () => {
   bridge.start()
   bridge.dispose()
   assert.deepEqual(snapshots, [true, false])
+})
+
+test('stop unsubscribes the store and the slot subscription', () => {
+  const { store, set, listeners } = createStore({ searchRequest: 0, addRequested: false })
+  const events: string[] = []
+  let slotOff = 0
+  const bridge = createShortcutBridge({
+    readFace: () => createFace(store),
+    subscribeSlots: () => () => { slotOff += 1 },
+    publish: kind => { events.push(kind) },
+    warn: () => {},
+  })
+  const stop = bridge.start()
+  assert.equal(listeners(), 1)
+  stop()
+  assert.equal(listeners(), 0, 'the vendor store listener must be released')
+  assert.equal(slotOff, 1, 'the slot subscription disposer must run')
+  set({ searchRequest: 1 })
+  assert.deepEqual(events, [], 'a disposed bridge must not publish')
+})
+
+test('two instance bridges publish the duplicate edge but the painted consumer acts once', () => {
+  const a = createStore({ searchRequest: 0, addRequested: false })
+  const b = createStore({ searchRequest: 0, addRequested: false })
+  const events: ('search' | 'add')[] = []
+  const bridgeA = createShortcutBridge({
+    readFace: () => createFace(a.store),
+    subscribeSlots: () => () => {},
+    publish: kind => { events.push(kind) },
+    warn: () => {},
+  })
+  const bridgeB = createShortcutBridge({
+    readFace: () => createFace(b.store),
+    subscribeSlots: () => () => {},
+    publish: kind => { events.push(kind) },
+    warn: () => {},
+  })
+  const stopA = bridgeA.start()
+  const stopB = bridgeB.start()
+  a.set({ searchRequest: 1 })
+  b.set({ searchRequest: 1 })
+  assert.deepEqual(events, ['search', 'search'])
+
+  let stamp: { kind: 'search' | 'add' | ''; at: number } = { kind: '', at: 0 }
+  const actions: string[] = []
+  for (const kind of events) {
+    const action = decidePageShortcut({
+      kind, paintedSource: 'a', instanceId: 'a', searchWired: true, addWired: true,
+      connected: true, aggregateError: false, searchExpanded: false, stamp, now: 1_000,
+    })
+    if (action === null) continue
+    actions.push(action)
+    stamp = { kind: action, at: 1_000 }
+  }
+  assert.deepEqual(actions, ['search'], 'the second native edge is coalesced by the painted consumer')
+  stopA()
+  stopB()
 })

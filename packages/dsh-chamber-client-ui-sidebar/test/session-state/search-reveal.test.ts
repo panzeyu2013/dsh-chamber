@@ -71,6 +71,12 @@ test('disconnect and source-fingerprint changes invalidate; an absent source doe
     phase: connected ? 'ready' : 'stopped', workspaces: [], updatedAt: 0,
   })
   try {
+    chamberBridge.publish([])
+    requestSearchReveal('reveal-gen', 's1')
+    assert.equal(getSearchReveal('reveal-gen')?.sessionId, 's1')
+    chamberBridge.publish([server(true, 'a'.repeat(64))] as never)
+    assert.equal(getSearchReveal('reveal-gen'), undefined, 'a reveal requested while absent cannot inherit the next generation')
+
     chamberBridge.publish([server(true, 'a'.repeat(64))] as never)
     requestSearchReveal('reveal-gen', 's1')
     chamberBridge.publish([])
