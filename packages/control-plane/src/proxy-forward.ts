@@ -552,8 +552,8 @@ export interface ProxyForwardDeps {
    */
   readonly agents?: ProxyAgentPair
   /**
-   * Request-body transfer presence: +1 when a buffered body starts flushing
-   * upstream and -1 when it stops (finish/close/error/abort), always paired.
+   * Upload presence: +1 when dispatch starts, -1 when response headers arrive
+   * or the request ends. Long RPCs release it at the end of the local write.
    * The instance proxy turns it into the "our own bulk upload owns the tunnel"
    * fact: a probe timeout inside that window is congestion, not link death
    * (design 27 §3.2).
@@ -1072,9 +1072,7 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
   let upstreamBodyFinished = false
   /** True once the upstream answered; a later request-side error must not write 502. */
   let upstreamAnswered = false
-  /** A streaming request whose response arrived before the body finished: the
-   *  request half must be destroyed after the response, or the socket stays
-   *  pinned with an incomplete content-length and never returns to the pool. */
+  // An early streaming response leaves an incomplete request on the socket.
   let earlyStreamingResponse = false
   const cleanupClientListeners = (): void => {
     req.removeListener('aborted', onClientClose)
@@ -1108,10 +1106,7 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     // uploading only AFTER the classified answer is queued.
     destroyClientLeg()
   }
-  // Headers must arrive within upstreamTimeoutMs; a non-SSE body must not idle
-  // longer (re-armed after headers). SSE/WS never re-arm. Long-RPC paths get the
-  // generous fuse instead (LONG_RPC_PATHS); one effective deps object drives every
-  // arm, and counters make exemption usage and fuse trips observable.
+  // The header and non-SSE body idle windows share a budget. Long RPCs use their own.
   const longRpc = matchesLongRpcPath(method, target.pathname, deps.longRpcPaths ?? LONG_RPC_PATHS)
   const longRpcWindowMs = deps.longRpcUpstreamTimeoutMs ?? LONG_RPC_UPSTREAM_TIMEOUT_MS
   const timeoutDeps = !longRpc || deps.upstreamTimeoutMs === longRpcWindowMs
@@ -1165,10 +1160,8 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
   // without an upstream response: do not leave the upstream deadline armed.
   res.once('finish', () => clearTimeoutGuards())
   let touchUpload = (): void => {}
-  // A streaming body arms its OWN transfer window (and the header window only
-  // after `upstream` 'finish') in the streaming block below: arming either one
-  // here would charge a slow upload the upstream's silence window — the historical
-  // 45s-header-timeout-during-upload failure.
+  // The streaming path arms its own windows below. Its header deadline starts
+  // after the local write, so slow inbound bytes use the transfer budget.
   if (requestHasBody && !streaming) {
     // The request body is already buffered; the remaining transfer is the upstream
     // socket flush. Give it a size-derived total budget instead of charging the
@@ -1241,10 +1234,13 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     bodyTransferOpen = true
     deps.onBodyTransfer?.(1, transferBytes)
   }
-  stopBodySource = (): void => {
+  const stopBodyWrites = (): void => {
     source?.stop(upstream)
     stopStream()
     releaseBodyReservation()
+  }
+  stopBodySource = (): void => {
+    stopBodyWrites()
     endBodyTransfer()
   }
   // 'finish' means all accepted request bytes have left ClientRequest's writable
@@ -1255,7 +1251,10 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     // keeps read requests from claiming details.phase='after-body'.
     upstreamBodyFinished = requestHasBody
     if (requestHasBody) Object.defineProperty(res, UPSTREAM_BODY_FINISHED, { value: true, configurable: true })
-    stopBodySource()
+    // SSH can still have these bytes queued. Keep the busy signal through the
+    // ordinary header deadline. Long RPCs can stay silent while the host works.
+    stopBodyWrites()
+    if (longRpc) endBodyTransfer()
     // All buffered request bytes left the writable queue: the upload budget is
     // done, and only now may the upstream header/idle window start.
     armHeadersTimeout()
@@ -1290,6 +1289,7 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
   upstream.on('response', upstreamRes => {
     clearTimeoutGuards()
     upstreamAnswered = true
+    endBodyTransfer()
     // An early response (auth/limit middleware, POST-SSE) ends the request body's
     // usefulness. Stop feeding it and release the byte reservation: the upload
     // timers were just cleared, so an SSE response would otherwise leave the

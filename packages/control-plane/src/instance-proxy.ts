@@ -181,7 +181,7 @@ export interface InstanceProxy {
    *  instance_unavailable 503; `suspect` still forwards. */
   setTransportHealth(connectionId: string, health: InstanceTransportHealth): boolean
   unregisterTransport(connectionId: string): void
-  /** True while OUR OWN traffic owns this connection: a bulk upload flushing
+  /** True while OUR OWN traffic owns this connection: a pending bulk upload
    *  (request body >= BULK_TRANSFER_BYTES) or a downstream body that delivered
    *  bytes inside the activity window. The transport manager treats a probe
    *  timeout in that window as congestion, never as link death. Takes the
@@ -517,9 +517,8 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
     }
   }
 
-  /** A body at or above this size is OUR bulk upload: while it flushes, a probe
-   *  timeout is congestion (the probe shares the tunnel's single TCP), never a
-   *  link-death verdict. Smaller RPC bodies are too brief to mislead. */
+  /** A body at or above this size can queue probes behind our upload. Track
+   *  it through the bounded wait for upstream headers, even after local flush. */
   const BULK_TRANSFER_BYTES = 256 * 1024
 
   /** A response that delivered bytes within this window means our OWN downlink is
@@ -1166,7 +1165,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       trackDownlink(connectionId, generationOf(connectionId), bytes)
     },
 
-    /** True while our own traffic owns this connection: a bulk upload flushing, or a
+    /** True while our own traffic owns this connection: a pending bulk upload, or a
      *  downstream body that delivered bytes inside the activity window. */
     isLinkBusy(connectionId: string): boolean {
       if ((bulkTransfers.get(connectionId) ?? 0) > 0) return true

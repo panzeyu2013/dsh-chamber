@@ -14,6 +14,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import type { ClientRequest } from 'node:http'
 import {
   parseInstanceId,
   parseInstancePath,
@@ -530,6 +531,43 @@ test('a bulk upload marks the link busy until its body transfer ends', async () 
   assert.equal(smallProxy.isLinkBusy('dsh:small'), false)
   proxy.closeAllStreams()
   smallProxy.closeAllStreams()
+})
+
+test('a locally flushed upload keeps the link busy until headers or request timeout', async () => {
+  const body = 'x'.repeat(300 * 1024)
+  const link = 'dsh:busy'
+  for (const outcome of ['headers', 'timeout', 'long-rpc']) {
+    const upstream = new EventEmitter()
+    const request = Object.assign(upstream, {
+      write: () => true,
+      end: () => { upstream.emit('finish') },
+    })
+    const proxy = proxyFor(() => request as unknown as ClientRequest, {
+      upstreamTimeoutMs: 30,
+      longRpcUpstreamTimeoutMs: 50,
+    })
+    proxy.registerTransport(link, 'http://127.0.0.1:22050')
+    const res = fakeResponse()
+    const path = outcome === 'long-rpc' ? '/api/commands/execute' : '/api/upload'
+    await proxy.handleHttp(fakeRequest('/api/i/dsh-busy' + path, 'POST', {
+      'content-length': String(body.length),
+    }, body), res)
+    assert.equal(proxy.getDiagnostics().bufferedRequestBytes, 0, 'local finish releases the buffer')
+    assert.equal(proxy.isLinkBusy(link), outcome !== 'long-rpc')
+    if (outcome === 'timeout') {
+      await sleep(65)
+      assert.equal(res.status, 504)
+      assert.equal(JSON.parse(res.body).details.phase, 'after-body')
+    } else {
+      const answer = Object.assign(new EventEmitter(), { statusCode: 204, headers: {} })
+      upstream.emit('response', answer)
+      assert.equal(proxy.isLinkBusy(link), false, 'headers release the upload before the response body completes')
+      answer.emit('end')
+      assert.equal(res.status, 204)
+    }
+    assert.equal(proxy.isLinkBusy(link), false)
+    proxy.closeAllStreams()
+  }
 })
 
 
