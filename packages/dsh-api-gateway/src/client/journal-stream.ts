@@ -120,6 +120,7 @@ export abstract class RemoteJournalStream<
 > {
   private readonly stream: RemoteStream<RemoteJournalFrame<Entry, Cursor, Page, Notification>>
   private initialRequest!: PageRequest
+  private firstRequest: PageRequest | undefined
   private resumeCursor: Cursor | undefined
   private hasResumeCursor = false
   private generation = 0
@@ -165,7 +166,7 @@ export abstract class RemoteJournalStream<
     this.lastProgressAt = elapsedClock()
     this.stream = remote.$stream<RemoteJournalFrame<Entry, Cursor, Page, Notification>>({
       name: options.name,
-      open: signal => this.follow(this.initialRequest, signal),
+      open: signal => this.follow(this.firstRequest ?? this.initialRequest, signal),
       ended: accepted => accepted
         ? new RemoteStreamCarrierError(`${options.name} ended without a terminal result`)
         : protocolViolation(
@@ -177,11 +178,11 @@ export abstract class RemoteJournalStream<
     })
   }
 
-  /** Open one physical journal generation with a complete current snapshot; the
-   *  request is retained for later repair. */
+  /** Open a journal generation or read its progress without activating it. */
   protected abstract follow(
     request: PageRequest,
     signal: AbortSignal,
+    passive?: true,
   ): AsyncIterable<RemoteJournalFrame<Entry, Cursor, Page, Notification>>
 
   /** Read one journal page through the addressed domain source; its tail equals
@@ -191,16 +192,22 @@ export abstract class RemoteJournalStream<
   /** Derive an unbounded-tail request from the initial page request. */
   protected abstract repairRequest(initial: PageRequest): PageRequest
 
+  /** Narrow a sibling follow that only checks for progress. Without a domain
+   * override, retain the request shape used to open the journal. */
+  protected stallProbeRequest(initial: PageRequest): PageRequest { return initial }
+
   /** Cancellation lifetime shared by follow and page calls. */
   get signal(): AbortSignal {
     return this.stream.signal
   }
 
-  /** Establish follow and publish the opening snapshot carried by its first frame. */
-  async open(request: PageRequest): Promise<void> {
+  /** Establish follow, optionally with a smaller first page. Later generations
+   * and journal repair use the normal request. */
+  async open(request: PageRequest, firstRequest?: PageRequest): Promise<void> {
     if (this.started) throw new Error(`${this.options.name} already opened`)
     this.started = true
     this.initialRequest = request
+    this.firstRequest = firstRequest
     const iterator = this.stream[Symbol.asyncIterator]()
     const firstFrame = this.takeNext(iterator)
     try {
@@ -383,7 +390,7 @@ export abstract class RemoteJournalStream<
   private async probeHostAdvance(): Promise<boolean> {
     const deadline = new AbortController()
     const signal = AbortSignal.any([this.stream.signal, deadline.signal])
-    const iterator = this.follow(this.initialRequest, signal)[Symbol.asyncIterator]()
+    const iterator = this.follow(this.stallProbeRequest(this.initialRequest), signal, true)[Symbol.asyncIterator]()
     try {
       // The deadline is the shared primitive: one handle, always cleared, so a probe
       // that answers in time leaves no timer; expiry aborts the sibling follow (the mux
@@ -503,6 +510,7 @@ export abstract class RemoteJournalStream<
     this.assertPageThrough(page, cursor)
     const entries = [...this.options.entries(page)]
     this.assertPage(entries)
+    this.firstRequest = undefined
     const first = entries[0]
     this.firstCursor = first === undefined ? undefined : this.options.first(first)
     this.lastCursor = cursor

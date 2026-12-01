@@ -28,7 +28,7 @@ function bodyOf(sourceText: string, start: string, end: string): string {
 
 const checkStall = bodyOf(journal, 'private async checkStall(): Promise<void> {', '  /** Open one sibling follow')
 const probe = bodyOf(journal, 'private async probeHostAdvance(): Promise<boolean> {', '  private async consume(')
-const open = bodyOf(journal, '  async open(request: PageRequest): Promise<void> {', '  async prepend(request: PageRequest): Promise<void> {')
+const open = bodyOf(journal, '  async open(request: PageRequest,', '  async prepend(request: PageRequest): Promise<void> {')
 const dispose = bodyOf(journal, '  dispose(): Promise<void> {', '  private publish(')
 
 test('the watchdog is armed only after the opening window is published and disarmed on dispose', () => {
@@ -101,7 +101,7 @@ test('the user-initiated page read carries its own deadline', () => {
 })
 
 test('the probe compares the Host opening cursor against the applied one', () => {
-  assert.match(probe, /this\.follow\(this\.initialRequest, signal\)/u)
+  assert.match(probe, /this\.follow\(this\.stallProbeRequest\(this\.initialRequest\), signal, true\)/u)
   // A sibling follow yields the FRAME (not a RemoteStreamItem): next.value is the
   // frame itself. Reading next.value.value would throw on every probe and kill the
   // restart arm silently — this lock plus the behavioral

@@ -49,9 +49,15 @@ export const VENDOR_PATCH_MARKERS = [
     present: /\.getAttribute\(["']hidden["']\)\s*!==\s*["']until-found["']|["']until-found["']\s*!==\s*[^;]{0,32}\.getAttribute\(["']hidden["']\)/u,
   },
   {
+    vendorFile: 'dsh-api-session-controller/src/client/transport.ts',
+    what: 'the Session journal sends a passive one-message progress probe',
+    present: /activate:\s*![A-Za-z_$][\w$]*,\s*assistantStream:\s*(?:true|!0)[\s\S]*?stallProbeRequest\(\)\s*\{\s*return\s*\{\s*maxMessages:\s*1\s*\}/u,
+  },
+  {
     vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts',
-    what: 'bounded initial session follow window',
-    present: /\.open\(\{\.\.\.[\w$]+,\s*maxMessages:\s*240\}\)/u,
+    what: 'bounded first remote session window and ordinary reopen window',
+    // Match both renamed constants and their positions in the actual open call.
+    present: /\b([A-Za-z_$][\w$]*)\s*=\s*\{\s*\.\.\.[\w$]+,\s*maxMessages:\s*240\s*\}[\s\S]{0,160}?([A-Za-z_$][\w$]*)\s*=\s*\{\s*maxMessages:\s*18,\s*turnWindow:\s*\{\s*minMessages:\s*14,\s*minTurns:\s*2\s*\}\s*\}[\s\S]{0,20000}?\bawait\s+[\w$]+\.open\(\s*\1,\s*[\w$]+\s*\?\s*\2\s*:\s*(?:void 0|undefined)\s*\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts',
@@ -78,13 +84,13 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatView.tsx',
-    what: 'ui-chat chat-view file images carry the per-entry base path',
+    what: 'ui-chat chat-view file images carry the per-entry base path and the transcript captures prepends',
     // Patched: the fileImages resolver inlines the same guarded ternary inside the
     // imported fileMediaUrl(...) helper. The helper name is minifier-renamed, so the
     // marker cannot bind the callee; disjointness from the AssistantMarkdown marker
     // (same package chunk) comes from the `"image.open"` labels block only the chat
     // view carries, which the guard must still precede.
-    present: /([A-Za-z_$][\w$]*)\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*document\.baseURI\s*:\s*new URL\(`\$\{\1\}\/`,?\s*document\.baseURI\)\.href[\s\S]{0,120}?"image\.open"/,
+    present: /([A-Za-z_$][\w$]*)\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*document\.baseURI\s*:\s*new URL\(`\$\{\1\}\/`,?\s*document\.baseURI\)\.href[\s\S]{0,120}?"image\.open"[\s\S]{0,10000}?beforePrepend:\s*[\w$]+\.beforePrepend/,
   },
   {
     vendorFile: 'dsh-client-file-upload/src/client/runtime.ts',
@@ -186,11 +192,13 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
-    what: 'the sampled settle re-pins the tail while the follow is still owned',
-    // Patched: the settle calls `this.followTail()` under the bare result of
-    // `this.follow.sample(...)`, where upstream guards it with
-    // `!scroll.movedByReader &&`. The backreference tolerates minified locals.
-    present: /this\.follow\.sample\([^)]*\)[\s\S]{0,200}?if\s*\(\s*([A-Za-z_$][\w$]*)\s*\)\s*this\.followTail\s*\(\)/,
+    what: 'the reader samples input before automatic follow can re-pin the tail',
+    present: /(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*this\.readerScrollStart\s*!==\s*null\s*&&[^;]*?Math\.min\(this\.readerScrollStart,[^)]*\.metrics\.floor\)[\s\S]{0,400}?this\.follow\.sample\([^)]*\)\s*&&\s*!\1\b[\s\S]{0,120}?if\s*\(\s*[A-Za-z_$][\w$]*\s*\)\s*this\.followTail\s*\(\)/,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
+    what: 'an open conversation owns its reader gesture and preserves prepends within the commit',
+    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?(?:\.current\.opened\s*&&\s*[$\w]+\.beginReaderScroll\([$\w]+\)|if\s*\(\s*[$\w]+\.current\.opened\s*\)\s*[$\w]+\.beginReaderScroll\([$\w]+\))/,
   },
   {
     what: 'layout fork publishes the chamberFileApiBase root standard prop',

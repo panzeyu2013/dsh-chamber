@@ -4,9 +4,8 @@
  * 合帧与 5 条候选（assembly.ts 分级上屏编辑组等）以准入记录随发布出货；2026-11-30 维护者裁决：
  * 其余 6 组编辑组（staged 回填预算 40k→20k、trajectory 订阅寿命、searchable 折叠属性写、
  * 首屏 follow 240 上限、scroll-bottom 度量复用、长流延迟解析）以组级准入随发布出货，并
- * 不设实机测试前置要求。本测试锁：registry 无 pending 标记；六条 entry 的 2026-11-30
- * 裁决文本齐全、无旧裁决 A/B 欠账文本；release 门禁仍会拦截合成 pending 条目；源侧仍按字面量
- * 匹配。
+ * 不设实机测试前置要求。240 条上限与同文件的 18 条首屏独立裁决。测试核对两项待裁决
+ * 的实际发布门结果，并验证既有裁决文本和发布门的字面量匹配。
  * Run directly: node packages/renderer/test/session-state/vendor-admission.test.ts
  */
 import { test } from 'node:test'
@@ -26,10 +25,13 @@ const run = (gate: string, env: Record<string, string>) => spawnSync(process.exe
 const ADMITTED_2026_11_30 = [
   'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
   'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
-  'dsh-api-session-controller/src/client/sessions/session.ts',
   'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
   'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
   'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
+]
+const PENDING = [
+  'dsh-api-session-controller/src/client/transport.ts',
+  'dsh-api-session-controller/src/client/sessions/session.ts',
 ]
 
 const ADMITTED_EARLIER = [
@@ -38,20 +40,22 @@ const ADMITTED_EARLIER = [
   'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
 ]
 
-test('the 2026-11-30 ruling leaves no pending vendor patch (behaviour)', () => {
-  // 行为锁：advisory 与 release 两档都放行，且门禁显式报「无 pending」。
+test('the branch builds with the two pending interaction edits while release names and blocks them', () => {
   const advisory = run(GATE, { DSH_CHAMBER_RELEASE: '' })
   assert.equal(advisory.status, 0, 'a branch build is advisory-only')
-  assert.match(advisory.stdout, /no ADMISSION PENDING patch registered/)
+  assert.match(advisory.stdout, /2 ADMISSION PENDING candidate/)
   const release = run(GATE, { DSH_CHAMBER_RELEASE: '1' })
-  assert.equal(release.status, 0, 'the 2026-11-30 ruling must clear the release gate')
-  assert.match(release.stdout, /no ADMISSION PENDING patch registered/)
-  // 源侧：门按字面量匹配（别的措辞等于放行），且只有 '1' 切 release 档；registry 真的没有 pending。
+  assert.equal(release.status, 1, 'a pending group blocks its whole entry in a release')
+  assert.match(release.stderr, /2 ADMISSION PENDING patch/)
+  for (const file of PENDING) {
+    assert.ok(advisory.stdout.includes(file))
+    assert.ok(release.stderr.includes(file))
+  }
   const gateSource = stripComments(readFileSync(GATE, 'utf8'))
   assert.match(gateSource, /\/ADMISSION PENDING\//, 'the gate greps the literal marker')
   assert.match(gateSource, /DSH_CHAMBER_RELEASE === '1'/, 'release mode is the exact string')
   const pending = VENDOR_PATCHES.filter(patch => /ADMISSION PENDING/.test(patch.reason))
-  assert.deepEqual(pending.map(patch => patch.vendorFile), [])
+  assert.deepEqual(pending.map(patch => patch.vendorFile), PENDING)
 })
 
 test('a pending entry still fails the release gate (armed, synthetic registry)', () => {
@@ -96,6 +100,9 @@ test('every edited entry carries the 2026-11-30 admission and no real-machine-te
     assert.match(reason, /ADMITTED \(2026-11-29 maintainer ruling: the candidate rides the release\)/)
     assert.doesNotMatch(reason, /ADMISSION PENDING/)
   }
+  const session = reasons.get('dsh-api-session-controller/src/client/sessions/session.ts') ?? ''
+  assert.match(session, /ADMITTED \(2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite\) applies to the 240-message cap/)
+  assert.match(session, /ADMISSION PENDING applies to the smaller first SSH or HTTP page/)
   const viewport = reasons.get('dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts') ?? ''
   assert.match(viewport, /ADMITTED 2026-11-16 by maintainer ruling \(no same-machine A\/B prerequisite\)/)
   const staged = reasons.get('dsh-client-ui-conversation/src/client/conversation/assembly.ts') ?? ''

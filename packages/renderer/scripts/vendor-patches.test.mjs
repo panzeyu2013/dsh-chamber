@@ -55,6 +55,7 @@ const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek
 const FILES = {
   trajectoryAssembler: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
   followOpen: VENDOR + 'dsh-api-session-controller/src/client/sessions/session.ts',
+  sessionTransport: VENDOR + 'dsh-api-session-controller/src/client/transport.ts',
   foldHidden: VENDOR + 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
   markdown: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
   account: VENDOR + 'dsh-client-ui-settings-account/src/client/index.ts',
@@ -72,6 +73,7 @@ const FILES = {
   exportIndex: VENDOR + 'dsh-session-log-export/src/client/index.ts',
   assembly: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
   reading: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
+  chatScroll: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
   workspaceNavigation: VENDOR + 'dsh-client-ui-workspace/src/client/navigation.ts',
   workspaceIndex: VENDOR + 'dsh-client-ui-workspace/src/client/index.ts',
   // ui-theme styles.ts is RETIRED at alpha.1 (upstream replaced the inline-import
@@ -91,6 +93,7 @@ const FILES = {
 const IDS = {
   trajectoryAssembler: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/conversation/assembler.ts',
   followOpen: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/session.ts',
+  sessionTransport: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/transport.ts',
   foldHidden: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/searchable-hidden.ts',
   markdown: '/x/node_modules/@deepseek-ai/dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
   // The renderer resolves vendor sources through realpathSync, so the id vite
@@ -113,6 +116,7 @@ const IDS = {
   workspaceNavigation: '/x/vendor/harness-checkout/packages/client/ui-workspace/src/client/navigation.ts',
   workspaceIndex: '/x/vendor/harness-checkout/packages/client/ui-workspace/src/client/index.ts',
   readingReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-reading.ts',
+  chatScroll: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-scroll.ts',
   iconSpriteReal: '/x/vendor/harness-checkout/packages/client/ui-theme/src/client/icon-sprite.ts',
   documentStylesReal: '/x/vendor/harness-checkout/packages/client/ui-renderer/src/client/styles/document-styles.ts',
   chatViewportReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-viewport.ts',
@@ -668,6 +672,8 @@ test('immediate publications bypass the scheduler and cancel the pending frame (
 function readingHarness(code, { movedByReader, top, floor }) {
   const metrics = { top, floor, height: 500 }
   const calls = { scrollToBottom: 0, states: [] }
+  let sampleTimer = null
+  const scroll = { metrics, movedByReader }
   const follow = {
     following: true,
     animating: false,
@@ -679,7 +685,8 @@ function readingHarness(code, { movedByReader, top, floor }) {
     setFollowing(value) { this.following = value },
   }
   const viewport = {
-    readScroll: () => ({ metrics, movedByReader }),
+    readScroll: () => scroll,
+    interruptFollow: () => { follow.animating = false },
     scrollToBottom: () => { calls.scrollToBottom += 1; return { metrics, turn: 1, position: null } },
     capturePosition: () => null,
     acknowledge: () => {},
@@ -691,11 +698,17 @@ function readingHarness(code, { movedByReader, top, floor }) {
     from: 'export class ChatReading {',
     to: 'export function useChatReading',
     binding: 'ChatReading',
-    params: { window: { setTimeout: () => 0, clearTimeout: () => {} } },
+    params: {
+      SCROLL_SAMPLE_INTERVAL_MS: 500,
+      window: {
+        setTimeout: (callback) => { sampleTimer = callback; return 1 },
+        clearTimeout: () => { sampleTimer = null },
+      },
+    },
   })
   const reading = new ChatReading(viewport, store, { initialized: true, followingTail: true }, (state) => { calls.states.push(state) }, follow)
   reading.sampleTimer = 1
-  return { reading, calls }
+  return { reading, calls, scroll, expireSample: () => sampleTimer() }
 }
 
 test('the follow sampler re-pins a residual offset inside the tolerance (executed patched class)', () => {
@@ -723,6 +736,87 @@ test('the follow sampler re-pins a residual offset inside the tolerance (execute
   released.reading.flushSample()
   assert.equal(released.calls.scrollToBottom, 0, 'a released follow must not re-pin')
   assert.equal(released.reading.followingTail, false, 'the reader position is kept')
+})
+
+test('reader input owns the first scroll through an opening resize and a stale scrollend', () => {
+  const source = readFileSync(FILES.reading, 'utf8')
+  const patched = applyVendorPatches(IDS.readingReal, source)
+  const { reading, calls, scroll, expireSample } = readingHarness(patched.code, { movedByReader: false, top: 1000, floor: 1000 })
+  reading.cancelPending()
+  const samples = []
+  reading.connect((sample) => samples.push(sample))
+  reading.beginReaderScroll()
+  reading.onScrollEnd(true)
+  assert.equal(reading.pending, true, 'the initial landing can finish before the gesture moves')
+  scroll.metrics.floor += 300
+  reading.onResize()
+  assert.equal(calls.scrollToBottom, 0, 'late opening geometry cannot take the scroll from the reader')
+  scroll.metrics.top -= 12
+  scroll.metrics.floor = 1000
+  const beforePrepend = scroll.metrics.top
+  scroll.metrics.top += 300
+  scroll.metrics.floor += 300
+  reading.acceptReaderPrepend({ metrics: scroll.metrics, position: null }, beforePrepend)
+  reading.onScroll(scroll)
+  reading.onScrollEnd(false)
+  assert.equal(reading.pending, true, 'a nested process body cannot settle the conversation gesture')
+  reading.onScrollEnd(true)
+  assert.equal(reading.pending, false)
+  assert.equal(reading.followingTail, false, 'genuine upward movement releases follow inside the tolerance')
+  assert.equal(samples.at(-1).movedByReader, true)
+  scroll.metrics.floor += 400
+  reading.onResize()
+  assert.equal(calls.scrollToBottom, 0, 'later history growth preserves the released position')
+
+  reading.beginReaderScroll()
+  scroll.metrics.top = scroll.metrics.floor
+  scroll.movedByReader = true
+  reading.onScroll(scroll)
+  assert.equal(calls.scrollToBottom, 1, 'scrolling to the physical floor resumes follow immediately')
+  assert.equal(reading.pending, false)
+  scroll.movedByReader = false
+  reading.pauseFollowing()
+  reading.followTail()
+  assert.equal(calls.scrollToBottom, 2, 'explicit return to the bottom still works')
+  assert.equal(reading.followingTail, true)
+  scroll.metrics.top = scroll.metrics.floor
+  reading.beginReaderScroll()
+  scroll.metrics.floor += 120
+  expireSample()
+  assert.equal(reading.pending, false)
+  assert.equal(calls.scrollToBottom, 3, 'an input without outer movement releases its hold and follows content')
+})
+
+test('a transcript prepend brackets DOM changes without capturing ordinary growth', () => {
+  const source = readFileSync(FILES.chatScroll, 'utf8')
+  const { code } = applyVendorPatches(IDS.chatScroll, source)
+  const ChatPrependAnchor = evaluateSlice(code, {
+    from: 'export class ChatPrependAnchor',
+    to: 'interface ChatScrollState',
+    binding: 'ChatPrependAnchor',
+    params: { Component: class { constructor(props) { this.props = props } } },
+  })
+  let visible = 10
+  const captures = []
+  const boundary = new ChatPrependAnchor({
+    sessionId: 'new-session',
+    firstSeq: 20,
+    beforePrepend: () => {
+      const saved = visible
+      captures.push(saved)
+      return () => { visible = saved }
+    },
+  })
+  assert.equal(boundary.getSnapshotBeforeUpdate({ sessionId: 'old-session', firstSeq: 25 }), null,
+    'a different session cannot inherit the old reading anchor')
+  assert.equal(boundary.getSnapshotBeforeUpdate({ sessionId: 'new-session', firstSeq: null }), null, 'first render has its own initial landing')
+  assert.equal(boundary.getSnapshotBeforeUpdate({ sessionId: 'new-session', firstSeq: 20 }), null, 'a tail append has the same head')
+  assert.equal(boundary.getSnapshotBeforeUpdate({ sessionId: 'new-session', firstSeq: 19 }), null, 'head eviction is not an older page')
+  const before = boundary.getSnapshotBeforeUpdate({ sessionId: 'new-session', firstSeq: 25 })
+  assert.deepEqual(captures, [10], 'read the old geometry before the DOM changes')
+  visible = 30
+  boundary.componentDidUpdate({}, null, before)
+  assert.equal(visible, 10, 'restore after the DOM was mutated within the same commit')
 })
 
 test('an id without a registered patch is left untouched', () => {
@@ -850,6 +944,16 @@ test('every registered vendor patch has exactly one artifact present marker', ()
     assert.equal(markers.length, 1, patch.vendorFile + ' must have exactly one artifact marker')
     assert.equal(markers[0].present instanceof RegExp, true, patch.vendorFile + ': present must be a RegExp')
   }
+})
+
+test('the session history artifact marker requires both limits to reach the open call', () => {
+  const what = 'bounded first remote session window and ordinary reopen window'
+  const missing = source => checkVendorPatchBundle([source]).some(failure => failure.what === what)
+  const requests = 'const a={...p,maxMessages:240},b={maxMessages:18,turnWindow:{minMessages:14,minTurns:2}};'
+  const opening = args => requests + 'async function f(){await e.open(' + args + ')}'
+  assert.equal(missing(opening('a,c?b:void 0')), false)
+  assert.equal(missing(opening('a')), true, 'an unused compact request does not prove it reached the artifact')
+  assert.equal(missing(opening('b,c?a:void 0')), true, 'the compact request must stay conditional')
 })
 
 test('a route-bound marker is judged inside the chunk declaring its route (cross-chunk negative control)', () => {
@@ -1434,12 +1538,14 @@ test('each patch artifact marker matches its own bundled source, and no other (f
   const sources = [
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts', key: 'foldHidden', real: IDS.foldHidden, loader: 'ts', route: '' },
     { vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts', key: 'followOpen', real: IDS.followOpen, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-api-session-controller/src/client/transport.ts', key: 'sessionTransport', real: IDS.sessionTransport, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembler.ts', key: 'trajectoryAssembler', real: IDS.trajectoryAssembler, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx', key: 'markdown', real: IDS.markdownReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts', key: 'account', real: IDS.accountReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx', key: 'nodeView', real: IDS.nodeView, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatView.tsx', key: 'chatView', real: IDS.chatViewReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts', key: 'reading', real: IDS.readingReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts', key: 'chatScroll', real: IDS.chatScroll, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-file-upload/src/client/runtime.ts', key: 'upload', real: IDS.uploadReal, loader: 'ts', route: 'api/session.uploadFileBinary' },
     { vendorFile: 'dsh-session-log-export/src/client/controller.ts', key: 'exportController', real: IDS.exportController, loader: 'ts', route: 'api/session.export' },
     { vendorFile: 'dsh-session-log-export/src/client/index.ts', key: 'exportIndex', real: IDS.exportIndex, loader: 'ts', route: '' },
@@ -2035,6 +2141,51 @@ function createViewportHarness(code, { animate = true, spacer = null } = {}) {
   }
   return { viewport, geometry, reads, frames, dispatches, flushFrame, scroller }
 }
+
+test('a small native upward wheel stays owned when the compositor moved before the JS event', () => {
+  const viewportSource = readFileSync(FILES.chatViewport, 'utf8')
+  const readingSource = readFileSync(FILES.reading, 'utf8')
+  const { viewport, geometry } = createViewportHarness(applyVendorPatches(IDS.chatViewportReal, viewportSource).code)
+  const { reading, calls } = readingHarness(applyVendorPatches(IDS.readingReal, readingSource).code,
+    { movedByReader: true, top: 1388, floor: 1400 })
+  reading.cancelPending()
+  viewport.acknowledge({ top: 1400, floor: 1400, height: 600 })
+  geometry.top = 1388
+  viewport.connect({ intent: (beforeWheel) => reading.beginReaderScroll(beforeWheel) })
+  viewport.onIntent({ type: 'wheel', deltaY: -12 })
+  reading.onScrollEnd(true)
+  assert.equal(reading.pending, false)
+  assert.equal(reading.followingTail, false)
+  assert.equal(calls.scrollToBottom, 0)
+})
+
+test('a staged prepend keeps the visible row and reports the shift to the pending reader', () => {
+  const source = readFileSync(FILES.chatViewport, 'utf8')
+  const { code } = applyVendorPatches(IDS.chatViewportReal, source)
+  const { viewport, geometry, scroller } = createViewportHarness(code)
+  geometry.top = 280
+  scroller.getBoundingClientRect = () => ({ top: 5 })
+  let rowContentTop = 272
+  const row = {
+    dataset: { chatAnchorKey: 'visible-transcript-row' },
+    getBoundingClientRect: () => ({ top: rowContentTop - geometry.top + 5 }),
+    closest: () => null,
+    matches: () => false,
+  }
+  viewport.anchor = (key) => key === row.dataset.chatAnchorKey ? row : null
+  viewport.capturePosition = () => ({ anchorKey: row.dataset.chatAnchorKey, anchorTop: -8, scrollTop: geometry.top })
+  viewport.historyPrepend = {}
+  assert.equal(viewport.captureReaderPrepend(), null, 'a pending navigation already owns the history write')
+  viewport.historyPrepend = null
+  const restore = viewport.captureReaderPrepend()
+  assert.notEqual(restore, null)
+  rowContentTop += 800
+  geometry.content += 800
+  const result = restore()
+  assert.equal(geometry.top, 1_080)
+  assert.equal(result.previousTop, 280)
+  assert.deepEqual(result.landing.position, { anchorKey: row.dataset.chatAnchorKey, anchorTop: -8, scrollTop: 1_080 })
+})
 
 test('chat scroll geometry is read once per frame instead of once per scroll event (executed patched handler)', () => {
   const source = readFileSync(FILES.chatViewport, 'utf8')
@@ -2802,17 +2953,19 @@ test('the transcript slot element is memoized on the slot factory only (executed
  * prepend with its entries - so partitioning, ordering and the failure
  * fallbacks are observed behaviour, not substrings.
  * @param {string} code - module source (patched or pinned upstream).
- * @param {{ initialEntries?: readonly object[], hasMore?: boolean, hooks?: { onRebuild?: Function, onPrepend?: Function } }} [options]
+ * @param {{ initialEntries?: readonly object[], hasMore?: boolean, queueFrames?: boolean, hooks?: { onRebuild?: Function, onPrepend?: Function } }} [options]
  */
 function stagedHarness(code, options = {}) {
-  const { initialEntries = [], hasMore = true, hooks = {} } = options
+  const { initialEntries = [], hasMore = true, queueFrames = false, hooks = {} } = options
   const start = code.indexOf('class BoundConversation')
   const end = code.indexOf('interface BindingRecord')
   assert.notEqual(start, -1)
   assert.notEqual(end, -1)
   const js = esbuild.transformSync(code.slice(start, end), { loader: 'ts' }).code
   const timers = new Map()
+  const frames = new Map()
   let nextTimer = 0
+  let nextFrame = 0
   const calls = []
   const errors = []
   class ConversationUpdateError extends Error {
@@ -2827,9 +2980,14 @@ function stagedHarness(code, options = {}) {
     js + NL + 'return BoundConversation',
   )(
     () => ({ getSnapshot: () => ({}), set: () => {}, update: (mutate) => mutate({}) }),
-    (callback) => { callback(); return 1 },
-    () => {},
-    (callback) => { nextTimer += 1; timers.set(nextTimer, callback); return nextTimer },
+    (callback) => {
+      nextFrame += 1
+      if (queueFrames) frames.set(nextFrame, callback)
+      else callback()
+      return nextFrame
+    },
+    (handle) => { frames.delete(handle) },
+    (callback, delay) => { nextTimer += 1; timers.set(nextTimer, { callback, delay }); return nextTimer },
     (handle) => { timers.delete(handle) },
     ConversationUpdateError,
   )
@@ -2865,20 +3023,30 @@ function stagedHarness(code, options = {}) {
     retained = false
     for (const listener of [...retentionListeners]) listener()
   }
-  const runAll = () => {
-    let guard = 0
-    while (timers.size > 0 && guard < 500) {
-      guard += 1
-      const [handle, callback] = timers.entries().next().value
-      timers.delete(handle)
-      try {
-        callback()
-      } catch (error) {
-        errors.push(error)
-      }
+  const runNext = () => {
+    const [handle, { callback }] = timers.entries().next().value
+    timers.delete(handle)
+    try {
+      callback()
+    } catch (error) {
+      errors.push(error)
     }
   }
-  return { binding, calls, errors, emit, dropFollow, runAll, pending: () => timers.size }
+  const runAll = () => {
+    for (let count = 0; timers.size > 0 && count < 500; count += 1) runNext()
+  }
+  const paint = () => {
+    for (const handle of [...frames.keys()]) {
+      const callback = frames.get(handle)
+      frames.delete(handle)
+      callback?.()
+    }
+  }
+  return {
+    binding, calls, errors, emit, dropFollow, runAll, runNext, paint,
+    pending: () => timers.size, pendingFrames: () => frames.size,
+    nextDelay: () => timers.values().next().value?.delay,
+  }
 }
 
 /** One window of `steps` steps, each with a step/start and one text-bearing message. */
@@ -2931,6 +3099,55 @@ test('the staged window publishes every entry exactly once, in order, cutting on
   for (const chunk of chunks) {
     assert.equal(chunk.entries[0].event.type, 'step/start', 'a prepended chunk starts at a step boundary')
   }
+})
+
+test('an older staged slice runs in a task after a paint opportunity, with progress if frames stop', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = stagedHarness(patched.code, { initialEntries: stagedEntries(8), queueFrames: true })
+  harness.binding.start()
+  assert.deepEqual(harness.calls.map(({ kind }) => kind), ['rebuild'])
+  assert.equal(harness.pendingFrames(), 1)
+  assert.equal(harness.nextDelay(), 80)
+
+  harness.paint()
+  assert.equal(harness.calls.length, 1, 'the frame callback itself does not publish')
+  assert.equal(harness.pending(), 1, 'the post-paint task replaces the watchdog')
+  assert.equal(harness.nextDelay(), 0)
+  harness.runNext()
+  assert.deepEqual(harness.calls.map(({ kind }) => kind), ['rebuild', 'prepend'])
+  assert.equal(harness.pendingFrames(), 1)
+  assert.equal(harness.nextDelay(), 80)
+
+  harness.runAll() // occluded windows can stop delivering frame callbacks
+  assert.deepEqual(harness.errors, [])
+  assert.ok(harness.calls.length > 2)
+  assert.equal(harness.pendingFrames(), 0, 'fallback cancels the unneeded frame')
+  assert.equal(harness.pending(), 0)
+})
+
+test('replacing the window cancels a queued after-paint slice and losing follow cancels its successor', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = stagedHarness(patched.code, { initialEntries: stagedEntries(8), queueFrames: true })
+  harness.binding.start()
+  harness.paint()
+  assert.equal(harness.nextDelay(), 0)
+
+  const replacement = stagedEntries(9).map(({ event }) => ({ event: { ...event, seq: event.seq + 500 } }))
+  harness.emit({ kind: 'replace' }, replacement, false)
+  assert.equal(harness.nextDelay(), 80, 'the old task was cleared before the new fallback was queued')
+  harness.paint()
+  harness.runNext()
+  const prepended = harness.calls.filter(({ kind }) => kind === 'prepend')
+  assert.equal(prepended.length, 1)
+  assert.ok(prepended[0].entries.every(({ event }) => event.seq >= 500))
+
+  harness.dropFollow()
+  assert.equal(harness.pending(), 0)
+  assert.equal(harness.pendingFrames(), 0)
+  harness.paint()
+  harness.runAll()
+  assert.equal(harness.calls.filter(({ kind }) => kind === 'prepend').length, 1)
+  assert.deepEqual(harness.errors, [])
 })
 
 test('chunks cut only on step boundaries when a step carries several messages (executed patched body)', () => {
@@ -3359,12 +3576,15 @@ function sessionOptionsSnapshot(code) {
     to: 'interface PendingHistory {',
     loader: 'ts',
     params: {},
-    binding: '({ PAGE_MESSAGES, HISTORY_PAGE_OPTIONS, JUMP_PAGE_MESSAGES, JUMP_PAGE_OPTIONS })',
+    binding: '({ PAGE_MESSAGES, HISTORY_PAGE_OPTIONS, JUMP_PAGE_MESSAGES, JUMP_PAGE_OPTIONS, '
+      + 'chamberOpenHistory: typeof chamberOpenHistory === "undefined" ? undefined : chamberOpenHistory, '
+      + 'chamberFirstRemoteHistory: typeof chamberFirstRemoteHistory === "undefined" ? undefined : chamberFirstRemoteHistory, '
+      + 'chamberOpenedRemoteSessions: typeof chamberOpenedRemoteSessions === "undefined" ? undefined : chamberOpenedRemoteSessions })',
   })
 }
 
 /** Execute the patched Session.doOpen body and record the follow request it opens. */
-function sessionOpenHarness(code) {
+function sessionOpenHarness(code, transport) {
   const start = code.indexOf('  private async doOpen(generation: number): Promise<void> {')
   const end = code.indexOf('  /** Apply one contiguous journal update')
   assert.notEqual(start, -1, 'doOpen slice start marker not found')
@@ -3392,14 +3612,22 @@ function sessionOpenHarness(code) {
       this.openOptions = null
       streams.push(this)
     }
-    async open(options) { this.openOptions = options }
+    async open(options, firstOptions) { this.openOptions = options; this.firstOptions = firstOptions }
   }
-  const options = sessionOptionsSnapshot(code).HISTORY_PAGE_OPTIONS
+  const { HISTORY_PAGE_OPTIONS, chamberOpenHistory, chamberFirstRemoteHistory, chamberOpenedRemoteSessions } = sessionOptionsSnapshot(code)
   const Probe = new Function(
-    'SessionEventStream', 'isRemoteFailure', 'HISTORY_PAGE_OPTIONS', js + NL + 'return SessionOpenProbe',
-  )(FakeSessionEventStream, () => true, options)
-  const probe = new Probe(null, { markDirty: () => {} }, () => 'session-address')
-  return { probe, streams }
+    'SessionEventStream', 'isRemoteFailure', 'HISTORY_PAGE_OPTIONS',
+    'chamberOpenHistory', 'chamberFirstRemoteHistory', 'chamberOpenedRemoteSessions', js + NL + 'return SessionOpenProbe',
+  )(FakeSessionEventStream, () => true, HISTORY_PAGE_OPTIONS, chamberOpenHistory,
+    chamberFirstRemoteHistory, chamberOpenedRemoteSessions)
+  const remotes = {}
+  const makeSession = () => {
+    const probe = new Probe(remotes, { markDirty: () => {} }, () => 'session-address')
+    probe.actx = { chamberTransport: transport }
+    probe.sessionId = 'session'
+    return probe
+  }
+  return { probe: makeSession(), makeSession, streams }
 }
 
 /** Execute the patched Session.prepareOlder body and record the page request it prepends. */
@@ -3434,7 +3662,39 @@ function sessionOlderHarness(code) {
   return { probe, prepends }
 }
 
-test('the first session follow opens a 240-message window while history paging keeps 500 (executed patched body)', async () => {
+test('the patched Session follow activates ordinary opens and keeps progress probes passive', async () => {
+  const source = readFileSync(FILES.sessionTransport, 'utf8')
+  const patched = applyVendorPatches(IDS.sessionTransport, source)
+  assert.notEqual(patched, undefined)
+  const start = patched.code.indexOf('  protected override async * follow(')
+  const end = patched.code.indexOf('  /** @inheritdoc */\n  protected override async readPage(', start)
+  assert.ok(start >= 0 && end > start)
+  const body = 'class FollowProbe {'
+    + '  constructor(remote) { this.remote = remote; this.address = { kind: "session", sessionId: "s1" }; }'
+    + '  repairRequest(request) { return request; }'
+    + patched.code.slice(start, end) + '}'
+  const Probe = evaluateSlice(body, {
+    from: 'class FollowProbe',
+    binding: 'FollowProbe',
+    params: { assertSessionWireEvent() {} },
+  })
+  const calls = []
+  const stream = new Probe({ session: { async *follow(request, signal) {
+    calls.push({ request, signal })
+    yield { type: 'snapshot', records: [], cursor: 23, assistantStream: { revision: 7 } }
+  } } })
+  const signal = new AbortController().signal
+  for (const [args, activate] of [[[], true], [[true], false]]) {
+    const frames = []
+    for await (const frame of stream.follow({ maxMessages: activate ? 18 : 1 }, signal, ...args)) frames.push(frame)
+    assert.equal(calls.at(-1).request.activate, activate)
+    assert.equal(calls.at(-1).request.assistantStream, true)
+    assert.equal(calls.at(-1).signal, signal)
+    assert.deepEqual(frames.map(frame => [frame.cursor, frame.page.assistantStream.revision]), [[23, 7]])
+  }
+})
+
+test('only the first remote open uses the compact page; ordinary follow and history keep their budgets', async () => {
   const source = readFileSync(FILES.followOpen, 'utf8')
   const patched = applyVendorPatches(IDS.followOpen, source)
   assert.notEqual(patched, undefined, 'the session follow patch applies')
@@ -3447,6 +3707,18 @@ test('the first session follow opens a 240-message window while history paging k
   assert.equal(open.probe.openState, 'open')
   assert.deepEqual(open.streams[0].openOptions, expectedFollow,
     'the first follow asks for 240 messages while keeping turnWindow:{minMessages:50,minTurns:2}')
+
+  assert.equal(open.streams[0].firstOptions, undefined)
+  for (const transport of ['ssh', 'http']) {
+    const remote = sessionOpenHarness(patched.code, transport)
+    await remote.probe.doOpen(0)
+    assert.deepEqual(remote.streams[0].firstOptions,
+      { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } })
+    assert.deepEqual(remote.streams[0].openOptions, expectedFollow)
+    // A fresh object with the same remotes models a Session whose object was pruned.
+    await remote.makeSession().doOpen(0)
+    assert.equal(remote.streams[1].firstOptions, undefined)
+  }
 
   // 2) The shared history constant keeps 500, so loadOlder prepends and turn jumps are unchanged.
   const constants = sessionOptionsSnapshot(patched.code)

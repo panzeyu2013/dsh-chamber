@@ -45,6 +45,8 @@ class ScriptedJournal extends RemoteJournalStream<unknown, { readonly seq: numbe
   readonly #cursors: number[]
   readonly #fail: boolean
   probeCount = 0
+  readonly requests: unknown[] = []
+  readonly passiveFollows: (true | undefined)[] = []
   published: string[] = []
 
   constructor(remote: unknown, options: unknown, cursors: number[], fail = false) {
@@ -53,7 +55,9 @@ class ScriptedJournal extends RemoteJournalStream<unknown, { readonly seq: numbe
     this.#fail = fail
   }
 
-  async *follow(_request: unknown, signal: AbortSignal): AsyncIterable<OpenedFrame> {
+  async *follow(request: unknown, signal: AbortSignal, passive?: true): AsyncIterable<OpenedFrame> {
+    this.requests.push(request)
+    this.passiveFollows.push(passive)
     this.probeCount += 1
     // A broken probe path (a transport that rejects the sibling follow, a vendor
     // shape drift) must widen the cadence exactly like a clean "no advance".
@@ -234,6 +238,49 @@ test('opening publishes the window and arms the watchdog', async () => {
   assert.deepEqual(published, ['replace'])
   assert.ok(await pollUntil(() => journalStream.probeCount >= 1, 1_000), 'a silent opened journal must start probing the Host')
   await journalStream.dispose()
+})
+
+test('the watchdog uses the domain probe request after a compact opening', async () => {
+  class CompactProbeJournal extends ScriptedJournal {
+    protected override stallProbeRequest(): unknown { return { maxMessages: 1 } }
+  }
+  const stream = fakeLogicalStream([{ type: 'opened', cursor: 5, page: { entries: [{ seq: 5 }] } }])
+  const journalStream = new CompactProbeJournal({ $stream: () => stream }, journalOptions([]), [5])
+  await journalStream.open({ maxMessages: 50 }, { maxMessages: 18 })
+  assert.ok(await pollUntil(() => journalStream.probeCount >= 1, 1_000))
+  assert.deepEqual(journalStream.requests[0], { maxMessages: 1 })
+  assert.equal(journalStream.passiveFollows[0], true)
+  assert.equal(stream.calls.restarts, 0)
+  await journalStream.dispose()
+})
+
+test('a physical reopen uses the normal request after the compact page has published', async () => {
+  const stream = fakeLogicalStream([{ type: 'opened', cursor: 5, page: { entries: [{ seq: 5 }] } }])
+  const transport: { follow?: (signal: AbortSignal) => AsyncIterable<OpenedFrame> } = {}
+  const journalStream = new ScriptedJournal({
+    $stream(options: { open: NonNullable<typeof transport.follow> }) {
+      transport.follow = options.open
+      return stream
+    },
+  }, { ...journalOptions([]), stall: { ...TIMING, tickMs: 1_000 } }, [5, 5])
+  const { follow } = transport
+  assert.ok(follow)
+  const opening = journalStream.open({ maxMessages: 240 }, { maxMessages: 18 })
+  try {
+    for await (const frame of follow(stream.signal)) {
+      assert.equal(frame.cursor, 5)
+      break
+    }
+    await opening
+    for await (const frame of follow(stream.signal)) {
+      assert.equal(frame.cursor, 5)
+      break
+    }
+    assert.deepEqual(journalStream.requests, [{ maxMessages: 18 }, { maxMessages: 240 }])
+    assert.deepEqual(journalStream.passiveFollows, [undefined, undefined])
+  } finally {
+    await journalStream.dispose()
+  }
 })
 
 test('a logical open with no opening frame fails at its total deadline and disposes', async () => {
