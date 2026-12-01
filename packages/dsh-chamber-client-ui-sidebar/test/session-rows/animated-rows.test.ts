@@ -148,7 +148,7 @@ test('the wrapper carries the vendor gates', () => {
   // so THIS caller must pin the tree semantics: dropping them silently strips role/aria-label.
   assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,420}?role="tree" label=\{t\('section\.sessions'\)\}/u,
     'the browse tree must keep role="tree" AND its accessible name (the primitive no longer hardcodes either)')
-  assert.match(SECTION, /ready=\{server\.aggregateReady === true && workspaceDrag === null && sessionDrag === null\}/u,
+  assert.match(SECTION, /ready=\{painted && server\.aggregateReady === true && workspaceDrag === null && sessionDrag === null\}/u,
     'a drag in flight or an unloaded aggregate must stand the motion down')
   assert.match(SECTION, /resetKey=\{JSON\.stringify\(\[orderBy, groupByMode, archivedFilter, sessionRowsExpanded, sessionRowWindowMotionKey\(/u,
     'order, the per-group disclosure and the CLAMPED auto-window signature replace the view: they settle instead of gliding')

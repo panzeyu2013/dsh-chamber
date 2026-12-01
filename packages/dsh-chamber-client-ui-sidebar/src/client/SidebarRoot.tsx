@@ -128,8 +128,12 @@ export function SidebarRoot({
     owner: { sessionId: string },
   ) => ReactNode
   // 跨切面状态由各主题 hook 持有；每个 hook 无条件按固定顺序调用，effect 顺序稳定。
+  const {
+    servers, viewPrefs, painted, orderedServers, toggleWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
+    sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
+  } = useSidebarProjection(chamberInstanceId)
   const { wide, column, lastWideWidth, pointerInside, setPointerInside, cancelLinger, armLinger } =
-    useSidebarCollapse(collapsed, width)
+    useSidebarCollapse(collapsed, width, painted, drawer)
   // 0.2.2-alpha.3 drawer semantics (vendor ui-sidebar): a narrow frame presents the
   // retained sidebar as a modal layer; Escape / outside press closes it, and focus
   // returns to the opener (or the rail toggle) after a drawer collapse.
@@ -145,10 +149,6 @@ export function SidebarRoot({
       : column.current?.querySelector<HTMLElement>('[data-sidebar-toggle]')
     if (opener != null && !isBehindModal(opener)) focusWithoutRing(opener, { preventScroll: true })
   }, [drawer, collapsed])
-  const {
-    servers, viewPrefs, painted, orderedServers, toggleWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
-    sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
-  } = useSidebarProjection(chamberInstanceId)
   const { rowErrors, setRowErrors, runAction, runActionWithOutcome } = useSidebarActions(t)
   // 来源级普通警示（点击归档行不可打开，upstream RowActionToast 的 N-ctx 实例化）：
   // per-shell 瞬态。servers 参与：断连来源的警示与其计时器一并清除（TTL 内重连不得弹回）。

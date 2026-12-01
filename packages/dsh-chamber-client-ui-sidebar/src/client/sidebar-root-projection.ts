@@ -5,32 +5,20 @@
  * presentational.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { nextUpdatedOrder, orderServersForDisplay, type ArchivedFilter, type SessionGroupBy, type SessionOrderBy } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import {
   clearSourceBookkeeping, flushScheduledActivityWrites, getViewPrefs, peekScheduledActivityWrites, scheduleUpdatedOrderWrite,
-  subscribeViewPrefs, updateViewPrefs, type ChamberSidebarViewPrefs,
+  subscribeViewPrefs, updateViewPrefs,
 } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
-import { usePaintedGitFlagsVersion } from './sidebar-painted.ts'
-import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
+import { usePaintedExternalStore, usePaintedGitFlagsVersion } from './sidebar-painted.ts'
 import { isCheckoutRow, sessionFullOrder } from './checkout-row.ts'
 
 export function useSidebarProjection(chamberInstanceId?: string) {
-  // chamber: the multi-source projection, published by the App layer on its
-  // poll cycle; this shell subscribes and re-renders. The bridge's own publish gate
-  // already suppresses unchanged content, so the snapshot is the live array (or the
-  // frozen last-visible one while hidden).
-  // 隐藏壳冻结（N-ctx 渲染放大器，design 06 §2.5）：投影是页面级的，一次 publish 会通知
-  // 每个常驻壳；只有屏上（painted）那个壳的侧栏需要立刻渲染。
-  // 实现 = read-through 快照（paintedSnapshot）：可见壳读实时 store；隐藏壳保持最后一次可见
-  // 快照，publish 因此不会重渲它；reveal 时**同一次 render** 就读到实时值——不需要 deferred
-  // 的 layout flush，也就没有「先渲冻结旧快照再 setState 一次」的额外 render。
-  // painted 事实由 renderer 的 view store 经 client-core 的页面级 store 发布。三条 fail-open：
-  // 本壳 id 未知（undefined / ''，宿主还没把来源 id 传下来）、页面事实尚未发布（boot 首帧，
-  // getPaintedSource() === undefined）——都视为可见，绝不冻结无法证明隐藏的东西。
+  // Renderer 的 painted 来源是页面级权威（design 06 §2.5）。壳 id 或页面事实未知时按可见处理。
   const isHidden = useCallback((): boolean => {
     if (chamberInstanceId === undefined || chamberInstanceId === '') return false
     const visible = getPaintedSource()
@@ -41,38 +29,10 @@ export function useSidebarProjection(chamberInstanceId?: string) {
     () => !isHidden(),
     () => true,
   )
-  const lastVisibleServersRef = useRef<PaintedSnapshotBox<ChamberServerAggregate[]> | undefined>(undefined)
-  const readServers = (): ChamberServerAggregate[] => paintedSnapshot(painted, lastVisibleServersRef, () => chamberBridge.getServers())
-  const servers = useSyncExternalStore(chamberBridge.subscribe, readServers, () => chamberBridge.getServers())
-  // Re-render when the git plugin publishes per-workspace flags (worktree
-  // fold-button swap / create-from-main gating). The flags store's MONOTONIC
-  // VERSION is the snapshot: a constant snapshot would never trigger React.
-  // 隐藏壳读一个冻结版本（-1）：后台 flags 变化不重渲染；reveal 时 painted 换真、
-  // 快照读到当前版本自然补一次——闸的单源是 sidebar-painted.ts（与 section 同一 hook）。
+  const servers = usePaintedExternalStore(chamberBridge.subscribe, chamberBridge.getServers, painted)
+  // 共享折叠、排序与投影同时读取当前快照，揭示时无需额外的 layout setState。
+  const viewPrefs = usePaintedExternalStore(subscribeViewPrefs, getViewPrefs, painted)
   usePaintedGitFlagsVersion(painted)
-
-  // View preferences (folded groups + ungrouped session order) live in ONE
-  // shared in-memory store backed by localStorage; every ctx's sidebar reads
-  // the same instance, so a fold toggle in ANY source propagates live to all
-  // of them. Writes persist + notify; this component mirrors the store.
-  // 隐藏壳同样冻结：通知只记 latest，reveal 时在 layout 阶段一次落定（paint 前）。
-  const [viewPrefs, setViewPrefs] = useState<ChamberSidebarViewPrefs>(() => getViewPrefs())
-  const pendingViewPrefsRef = useRef<ChamberSidebarViewPrefs | null>(null)
-  useEffect(() => subscribeViewPrefs(() => {
-    const next = getViewPrefs()
-    if (isHidden()) {
-      pendingViewPrefsRef.current = next
-      return
-    }
-    setViewPrefs(next)
-  }), [isHidden])
-  useLayoutEffect(() => {
-    if (!painted) return
-    const pending = pendingViewPrefsRef.current
-    pendingViewPrefsRef.current = null
-    if (pending === null) return
-    setViewPrefs(prev => (prev === pending ? prev : pending))
-  }, [painted])
 
   const toggleWorkspaceFold = (serverId: string, workspaceId: string): void => {
     const key = `${serverId}/${workspaceId}`

@@ -24,11 +24,14 @@ import { captureSidebarScrollAnchor, restoreSidebarScroll, type SidebarScrollAnc
 
 const INSTANCE_VIEW_SELECTOR = '.instance-view'
 const SCROLL_CONTAINER_SELECTOR = '[data-chamber-sidebar-scroll]'
-const ROW_SELECTOR = '[data-chamber-row]'
+const LIVE_ROW = ':not([inert])'
+const ROW_SELECTOR = `[data-chamber-row]${LIVE_ROW}`
 const FRAME_MS = 16
 
 interface FakeRow {
   dataset: Record<string, string | undefined>
+  inert?: boolean
+  matches(selector: string): boolean
   getBoundingClientRect(): { top: number; bottom: number }
 }
 
@@ -43,6 +46,7 @@ interface FakeContainer {
   querySelector(selector: string): FakeRow | null
   /** How many single-lookup row resolutions ran (proves the O(1) path). */
   attributeLookups: number
+  getAnimations?(): { effect: { target: FakeRow } }[]
   getBoundingClientRect(): { top: number; bottom: number; left?: number; width?: number }
   checkVisibility(): boolean
   contains(row: FakeRow): boolean
@@ -63,6 +67,9 @@ function makeRow(id: string | null, top: number, height = 40, ghost = false): Fa
       ...(id === null ? {} : { chamberRow: id }),
       ...(ghost ? { chamberGhost: '' } : {}),
     },
+    matches(selector: string): boolean {
+      return selector === ROW_SELECTOR && this.dataset.chamberRow !== undefined && this.inert !== true
+    },
     getBoundingClientRect: () => ({ top, bottom: top + height }),
   }
 }
@@ -77,16 +84,18 @@ function makeContainer(rows: FakeRow[], visible: boolean): FakeContainer {
     visible,
     dataset: {},
     querySelectorAll(selector: string): FakeRow[] {
-      return selector === ROW_SELECTOR ? this.rows : []
+      return this.rows.filter(row => row.matches(selector))
     },
     querySelector(selector: string): FakeRow | null {
       const prefix = '[data-chamber-row="'
-      if (!selector.startsWith(prefix) || !selector.endsWith('"]')) return null
+      const suffix = `"]${LIVE_ROW}`
+      if (!selector.startsWith(prefix) || !selector.endsWith(suffix)) return null
       this.attributeLookups += 1
-      const wanted = selector.slice(prefix.length, -2)
-      return this.rows.find(row => row.dataset.chamberRow === wanted) ?? null
+      const wanted = selector.slice(prefix.length, -suffix.length)
+      return this.rows.find(row => row.dataset.chamberRow === wanted && row.inert !== true) ?? null
     },
     attributeLookups: 0,
+    getAnimations: () => [],
     getBoundingClientRect: () => ({ top: 0, bottom: 400, left: 0, width: 240 }),
     contains: row => rows.includes(row),
     addEventListener: events.addEventListener.bind(events),
@@ -360,6 +369,58 @@ test('deep capture uses the row hit at the viewport edge without a prefix geomet
   fakeDocument.elementFromPoint = () => ({ closest: () => hit })
 
   assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'anchor', offset: -12, scrollTop: 1512 })
+})
+
+test('a deep gap uses logarithmic geometry reads and skips the first ghost', (t) => {
+  installFakeDom(t)
+  let rectReads = 0
+  const rows = Array.from({ length: 1024 }, (_, index) => {
+    const top = (index - 900) * 28 + 7
+    const row = makeRow(`row-${index}`, top, 20, index === 900)
+    row.getBoundingClientRect = () => {
+      rectReads += 1
+      return { top, bottom: top + 20 }
+    }
+    return row
+  })
+  const container = makeContainer(rows, true)
+  container.scrollTop = 25_000
+  views.push(makeView('x', container))
+
+  assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'row-901', offset: 35, scrollTop: 25_000 })
+  assert.ok(rectReads <= 12, `a deep gap must not measure its row prefix (measured ${rectReads})`)
+})
+
+test('FLIP capture preserves document order when a transformed row crosses later rows', (t) => {
+  installFakeDom(t)
+  const moved = makeRow('moved', -6)
+  const rows = Array.from({ length: 1024 }, (_, index) => makeRow(`row-${index}`, (index - 900) * 28 + 7, 20))
+  rows[410] = moved
+  let rectReads = 0
+  for (const row of rows) {
+    const read = row.getBoundingClientRect
+    row.getBoundingClientRect = () => { rectReads += 1; return read() }
+  }
+  const container = makeContainer(rows, true)
+  container.scrollTop = 100
+  container.getAnimations = () => [{ effect: { target: moved } }]
+  views.push(makeView('x', container))
+
+  assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'moved', offset: -6, scrollTop: 100 })
+  assert.ok(rectReads <= 12, `only moving rows and the stationary binary path need geometry (measured ${rectReads})`)
+})
+
+test('a FLIP exit clone cannot capture or restore a live row anchor', (t) => {
+  installFakeDom(t)
+  const clone = { ...makeRow('a', -5), inert: true }
+  const live = makeRow('a', 100)
+  const container = makeContainer([clone, live], true)
+  container.scrollTop = 500
+  views.push(makeView('x', container))
+
+  assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'a', offset: 100, scrollTop: 500 })
+  restoreSidebarScroll('x', anchor(), 60_000)
+  assert.equal(container.scrollTop, 570)
 })
 
 test('capture falls back to a raw scroll when no row is visible', (t) => {

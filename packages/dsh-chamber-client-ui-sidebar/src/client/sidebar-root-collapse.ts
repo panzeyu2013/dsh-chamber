@@ -12,7 +12,7 @@ const COLLAPSE_SETTLE_MS = 150
  */
 const SCROLLBAR_LINGER_MS = 2000
 
-export function useSidebarCollapse(collapsed: boolean, width: number) {
+export function useSidebarCollapse(collapsed: boolean, width: number, painted: boolean, drawer: boolean) {
   // Wide content stays mounted while the collapse settles (class-driven fade), then unmounts; it remounts right away on expand.
   const [settled, setSettled] = useState(collapsed)
   useEffect(() => {
@@ -49,23 +49,33 @@ export function useSidebarCollapse(collapsed: boolean, width: number) {
   // DESCENDANT of this column, so moving onto it fires no `pointerleave` here and
   // the bars would stay drawn over a column nobody points at; the element's own
   // leave stays the one signal geometry cannot give (a pointer leaving the window
-  // emits no further moves). The box is measured into a CACHED ref, never per
-  // pointermove: each getBoundingClientRect() forces a synchronous layout read, and
-  // the rect only changes on collapse/expand (the effect re-runs) and window resize
-  // (rAF-throttled, at most one frame stale — invisible to a 2s linger).
-  const columnRect = useRef<DOMRect | null>(null)
+  // emits no further moves). Docked geometry comes from size changes and the viewport.
+  // A drawer translates without changing size, so its move path can still ask for a
+  // frame-coalesced measurement during the reveal/close animation.
   useEffect(() => {
     if (!pointerInside) return
+    // A source switch can hide the sidebar before pointerleave is dispatched.
+    // Let the thumb settle without measuring the outgoing column on later moves.
+    if (!painted) {
+      armLinger()
+      return cancelLinger
+    }
+    const element = column.current
+    if (element === null) return
+    let rect = element.getBoundingClientRect()
+    let raf = 0
     const measure = (): void => {
       raf = 0
-      columnRect.current = column.current?.getBoundingClientRect() ?? null
+      rect = element.getBoundingClientRect()
     }
-    let raf = 0
-    measure()
-    const onMove = (event: PointerEvent): void => {
+    const scheduleMeasure = (): void => {
       if (raf === 0) raf = requestAnimationFrame(measure)
-      const rect = columnRect.current
-      if (rect === null) return
+    }
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleMeasure) : undefined
+    resize?.observe(element)
+    window.addEventListener('resize', scheduleMeasure)
+    const onMove = (event: PointerEvent): void => {
+      if (drawer || resize === undefined) scheduleMeasure()
       const inside = event.clientX >= rect.left && event.clientX < rect.right
         && event.clientY >= rect.top && event.clientY < rect.bottom
       if (inside) cancelLinger()
@@ -74,9 +84,11 @@ export function useSidebarCollapse(collapsed: boolean, width: number) {
     document.addEventListener('pointermove', onMove)
     return () => {
       if (raf !== 0) cancelAnimationFrame(raf)
+      resize?.disconnect()
+      window.removeEventListener('resize', scheduleMeasure)
       document.removeEventListener('pointermove', onMove)
       cancelLinger()
     }
-  }, [pointerInside, width, collapsed])
+  }, [pointerInside, width, collapsed, painted, drawer])
   return { wide, column, lastWideWidth, pointerInside, setPointerInside, cancelLinger, armLinger }
 }

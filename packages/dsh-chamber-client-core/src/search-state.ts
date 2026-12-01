@@ -47,6 +47,7 @@ export function setSearchFetcher(fetcher: SearchFetcher): void {
 
 type SearchListener = () => void
 const listeners = new Set<SearchListener>()
+const sourceListeners = new Map<string, Set<SearchListener>>()
 const states = new Map<string, SourceSearchState>()
 
 interface Job {
@@ -87,14 +88,37 @@ function searchFailureCategory(error: unknown, aborted: boolean): string {
 /** Snapshot cache: a fresh Map only when the state changed (identity-preserving for React). */
 let snapshot: ReadonlyMap<string, SourceSearchState> | null = null
 
-function notify(): void {
+function notify(sourceIds: readonly string[]): void {
   snapshot = null
+  for (const sourceId of sourceIds) {
+    const source = sourceListeners.get(sourceId)
+    if (source !== undefined) for (const listener of [...source]) listener()
+  }
   for (const listener of [...listeners]) listener()
 }
 
 export function getSearchStates(): ReadonlyMap<string, SourceSearchState> {
   if (snapshot === null) snapshot = new Map(states)
   return snapshot
+}
+
+/** Identity of one source's latest search state, stable through unrelated changes. */
+export function getSourceSearch(sourceId: string): SourceSearchState | undefined {
+  return states.get(sourceId)
+}
+
+/** Subscribe only to the state of the source the consumer renders. */
+export function subscribeSourceSearch(sourceId: string, listener: SearchListener): () => void {
+  let source = sourceListeners.get(sourceId)
+  if (source === undefined) {
+    source = new Set()
+    sourceListeners.set(sourceId, source)
+  }
+  source.add(listener)
+  return () => {
+    source.delete(listener)
+    if (source.size === 0 && sourceListeners.get(sourceId) === source) sourceListeners.delete(sourceId)
+  }
 }
 
 /** Subscribe to search-state changes (any ctx's interaction); returns the unsubscribe. */
@@ -107,7 +131,7 @@ export function subscribeSearch(listener: SearchListener): () => void {
 
 function setState(sourceId: string, next: SourceSearchState): void {
   states.set(sourceId, next)
-  notify()
+  notify([sourceId])
 }
 
 export function expandSearch(sourceId: string, options?: { readonly focus?: boolean }): void {
@@ -139,7 +163,7 @@ export function acknowledgeSearchFocus(sourceId: string, focusRequest: number): 
 
 /** Close the capsule for a source (idempotent; drops its query/results). */
 export function collapseSearch(sourceId: string): void {
-  if (forgetSearch(sourceId)) notify()
+  if (forgetSearch(sourceId)) notify([sourceId])
 }
 
 function forgetSearch(sourceId: string): boolean {
@@ -205,7 +229,7 @@ function startJob(sourceId: string, query: string): void {
 chamberBridge.subscribe(() => {
   if (states.size === 0) return
   const servers = chamberBridge.getServers()
-  let changed = false
+  const changed: string[] = []
   for (const sourceId of states.keys()) {
     const live = servers.find(server => server.id === sourceId && server.connected)
     const owner = openFingerprints.get(sourceId)
@@ -213,7 +237,7 @@ chamberBridge.subscribe(() => {
       if (owner === undefined) openFingerprints.set(sourceId, live.sourceFingerprint)
       continue
     }
-    changed = forgetSearch(sourceId) || changed
+    if (forgetSearch(sourceId)) changed.push(sourceId)
   }
-  if (changed) notify()
+  if (changed.length > 0) notify(changed)
 })

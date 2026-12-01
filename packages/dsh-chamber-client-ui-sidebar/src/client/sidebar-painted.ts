@@ -2,12 +2,13 @@
  * Painted-shell gate for the sidebar's page-level subscriptions (design 06 §2.5).
  *
  * The projection itself defers behind `painted-source`; every OTHER page-level store the
- * sidebar reads (git flags, search state, panel axis, todo prefs, reading seats) is notified
- * for every mounted shell too. A hidden shell cannot prove its DOM unfocused, so this gate
- * freezes those snapshots: they keep their last visible value and resume on reveal.
+ * sidebar reads (git flags, search state, panel axis, todo prefs, reading seats) can also
+ * publish independently. Hidden shells detach and keep their last visible value. A reveal
+ * reads the live snapshot in the same render and reattaches its subscription.
  * Fail-open like the projection: unknown painted fact = visible.
  */
-import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
+import { createContext, useCallback, useContext, useRef, useSyncExternalStore } from 'react'
+import { getSourceSearch, subscribeSourceSearch, type SourceSearchState } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { getWorkspaceGitFlagsVersion, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
 
@@ -16,6 +17,7 @@ import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
  * never collide, and the hidden snapshot stays identity-stable (no re-render on publish).
  */
 export const HIDDEN_GIT_FLAGS_VERSION = -1
+const skipSubscription = (): (() => void) => () => {}
 
 /** Provided by SidebarRoot: whether THIS shell is the on-screen one. */
 export const SidebarPaintedContext = createContext(true)
@@ -35,7 +37,7 @@ export function usePaintedGitFlagsVersion(paintedOverride?: boolean): number {
   const contextPainted = useSidebarPainted()
   const painted = paintedOverride ?? contextPainted
   return useSyncExternalStore(
-    subscribeWorkspaceGitFlags,
+    painted ? subscribeWorkspaceGitFlags : skipSubscription,
     () => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION),
     () => getWorkspaceGitFlagsVersion(),
   )
@@ -43,8 +45,8 @@ export function usePaintedGitFlagsVersion(paintedOverride?: boolean): number {
 
 /**
  * Subscribe to a page-level store with a painted gate.
- * While hidden the snapshot stays at its last visible value (so a publish cannot re-render
- * the hidden shell); while painted every store publish re-renders this consumer.
+ * While hidden the snapshot stays at its last visible value and the listener detaches.
+ * While painted the selected snapshot is compared after each store publish.
  * The snapshot rule is `paintedSnapshot` — the SAME pure read-through the projection uses.
  * getSnapshot must perform the live read: React's subscription handler compares its stored
  * snapshot against getSnapshot(), so a captured constant would swallow every publish (the
@@ -69,6 +71,18 @@ export function usePaintedExternalStore<T>(
   const painted = paintedOverride ?? contextPainted
   const lastVisibleRef = useRef<PaintedSnapshotBox<T> | undefined>(undefined)
   const getSnapshot = (): T => paintedSnapshot(painted, lastVisibleRef, read)
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  return useSyncExternalStore(painted ? subscribe : skipSubscription, getSnapshot, getSnapshot)
+}
+
+/** Read one source's search state. A null source means the consumer needs no search updates. */
+export function usePaintedSourceSearch<T>(
+  sourceId: string | null,
+  select: (search: SourceSearchState | undefined) => T,
+  painted?: boolean,
+): T {
+  const subscribe = useCallback((listener: () => void) => (
+    sourceId === null ? skipSubscription() : subscribeSourceSearch(sourceId, listener)
+  ), [sourceId])
+  return usePaintedExternalStore(subscribe, () => select(sourceId === null ? undefined : getSourceSearch(sourceId)), painted)
 }
 

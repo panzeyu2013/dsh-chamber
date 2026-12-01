@@ -13,9 +13,11 @@ import {
   collapseSearch,
   expandSearch,
   getSearchStates,
+  getSourceSearch,
   setSearchFetcher,
   setSearchQuery,
   subscribeSearch,
+  subscribeSourceSearch,
 } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { InstanceRpcError } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
@@ -68,6 +70,34 @@ test('search-state: expand/collapse/clear transitions notify and are idempotent'
   assert.equal(getSearchStates().get('s1'), undefined)
 
   unsubscribe()
+})
+
+test('search notifies only the changed source and disconnect drops each affected snapshot', (t) => {
+  chamberBridge.publish([server('a', true), server('b', true)])
+  expandSearch('a')
+  expandSearch('b')
+  const beforeB = getSourceSearch('b')
+  const notifications: string[] = []
+  const offA = subscribeSourceSearch('a', () => { notifications.push('a') })
+  const offB = subscribeSourceSearch('b', () => { notifications.push('b') })
+  const offPage = subscribeSearch(() => { notifications.push('page') })
+  t.after(() => { offA(); offB(); offPage(); clearSearch('a'); clearSearch('b') })
+
+  setSearchQuery('a', 'one')
+  assert.deepEqual(notifications, ['a', 'page'])
+  assert.equal(getSourceSearch('a')?.query, 'one')
+  assert.equal(getSourceSearch('b'), beforeB)
+  notifications.length = 0
+
+  chamberBridge.publish([server('a', false), server('b', false)])
+  assert.deepEqual(notifications, ['a', 'b', 'page'])
+  assert.equal(getSourceSearch('a'), undefined)
+  assert.equal(getSourceSearch('b'), undefined)
+
+  offB()
+  notifications.length = 0
+  expandSearch('b')
+  assert.deepEqual(notifications, ['page'])
 })
 
 test('search-state: focus request is one-shot and the ack is monotonic', () => {

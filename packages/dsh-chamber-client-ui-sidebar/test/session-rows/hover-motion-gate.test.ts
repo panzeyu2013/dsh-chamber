@@ -21,6 +21,7 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 import {
   HOVER_GATE_ATTR,
   HOVER_GATE_SELECTOR,
+  createHoverMotionGate,
   needsHoverGate,
 } from '../../src/client/hover-motion-gate.ts'
 
@@ -144,6 +145,71 @@ test('the machine stays React-free and releases only on real pointer input', () 
   assert.match(GATE, /row\.matches\(':hover'\)/u, '解除时只对仍在指针下的行补 over')
   assert.match(GATE, /new PointerEvent\('pointerover', \{/u, 'React 的 enter 由 pointerover/out 合成')
   assert.match(GATE, /relatedTarget: null/u)
+})
+
+test('animated sections share one pointer tracker until the last gate is disposed', (t) => {
+  type PointerListener = (event: { type: string; clientX: number; clientY: number }) => void
+  const listeners = new Map<string, PointerListener>()
+  let subscriptions = 0
+  const pointerDocument = {
+    addEventListener(type: string, listener: PointerListener) {
+      subscriptions += 1
+      listeners.set(type, listener)
+    },
+    removeEventListener(type: string, listener: PointerListener) {
+      if (listeners.get(type) === listener) listeners.delete(type)
+    },
+  }
+  class Row {
+    isConnected = true
+    gated = false
+    dataset = { rowKey: 'row' }
+    matches() { return false }
+    setAttribute() { this.gated = true }
+    removeAttribute() { this.gated = false }
+    getAnimations() { return [{ effect: new Effect(this) }] }
+  }
+  class Effect {
+    readonly target: Row
+    constructor(target: Row) { this.target = target }
+  }
+  const testGlobals = { document: pointerDocument, HTMLElement: Row, KeyframeEffect: Effect }
+  for (const [key, value] of Object.entries(testGlobals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => {
+      if (original === undefined) Reflect.deleteProperty(globalThis, key)
+      else Object.defineProperty(globalThis, key, original)
+    })
+  }
+  const emit = (type: string, clientX: number): void => {
+    listeners.get(type)?.({ type, clientX, clientY: 0 })
+  }
+
+  const first = createHoverMotionGate()
+  const second = createHoverMotionGate()
+  try {
+    assert.equal(subscriptions, 2, 'one document registration for each pointer event')
+    emit('pointermove', 10)
+    const a = new Row()
+    const b = new Row()
+    first.scan(a as unknown as Element)
+    second.scan(b as unknown as Element)
+    emit('pointermove', 10)
+    assert.equal(a.gated && b.gated, true, 'same-coordinate input does not release either gate')
+    emit('pointermove', 11)
+    assert.equal(a.gated || b.gated, false)
+
+    first.dispose()
+    second.scan(b as unknown as Element)
+    assert.equal(b.gated, true)
+    emit('pointerdown', 11)
+    assert.equal(b.gated, false, 'the remaining gate still handles pointerdown in place')
+  } finally {
+    first.dispose()
+    second.dispose()
+  }
+  assert.equal(listeners.size, 0)
 })
 
 test('the section root, the marquee and the hover card all honour the gate', () => {

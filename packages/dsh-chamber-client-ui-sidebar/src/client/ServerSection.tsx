@@ -24,16 +24,14 @@ import {
   sanitizeSearchQuery, workspaceAccentStyle,
 } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { type SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
-import {
-  collapseSearch, getSearchStates, subscribeSearch,
-} from '@dsh-chamber/dsh-chamber-client-core/search-state'
+import { collapseSearch, getSourceSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { FLAT_ACCOUNT_KEY, flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import { partitionPinnedSessions } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
 import { createPrewarmIntent, type PrewarmIntent } from '@dsh-chamber/dsh-chamber-client-core/prewarm-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
-import { usePaintedExternalStore } from './sidebar-painted.ts'
+import { usePaintedSourceSearch, useSidebarPainted } from './sidebar-painted.ts'
 import { resolveWorkspaceDrop } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
 import {
   checkoutFamilyMainOf, checkoutPathOf, checkoutRowFacts, isCheckoutRow, isRealWorkspaceRow, workspaceFlagOf,
@@ -47,6 +45,7 @@ import { ServerSectionHeader } from './ServerSectionHeader.tsx'
 import { ServerSectionSearchCapsule, ServerSectionSearchResults } from './ServerSectionSearch.tsx'
 import { useServerSectionReveal } from './use-server-section-reveal.ts'
 import { ServerSectionSessionRows } from './ServerSectionRows.tsx'
+import { useReadingReady } from './use-reading-seat.ts'
 // Row motion is upstream's own animator, ported verbatim into ./rows (the vendor
 // file is an `export class`, so registry C16's vendor-source pass-through — which
 // only admits a relative import of an `export function` — cannot register it).
@@ -112,12 +111,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     server, groupByMode, chamberInstanceId, viewPrefs,
   )
 
-  // Per-source search state (capsule/query/results) and its debounced fetch
-  // jobs live in ONE shared controller, so a search survives view switches and
-  // shells never duplicate fetches. This section only mirrors the state for
-  // rendering and owns the capsule DOM refs (containment + focus).
-  // 搜索态同样过 painted 闸：隐藏壳不再随每次击键/搜索通知重渲（reveal 读实时快照）。
-  const searchState = usePaintedExternalStore(subscribeSearch, getSearchStates)
+  const painted = useSidebarPainted()
+  const search = usePaintedSourceSearch(server.id, state => state)
+  const readingReady = useReadingReady(server.id)
   const searchRoot = useRef<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement | null>(null)
   /** 展开搜索时聚焦输入框；必须在胶囊挂载后（见下方 effect）。 */
@@ -198,28 +194,19 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   // 会话行渲染窗口的"已展开"标记：每工作区一个本地浏览态布尔（不持久化、不跨 ctx 同步）。
   const [sessionRowsExpanded, setSessionRowsExpanded] = useState<Record<string, boolean>>({})
 
-  // Outside-click closes an expanded capsule only while its query is empty — a
-  // non-empty query must not silently drop the filter. The header's search button
-  // is containment-checked too, or clicking it would expand then collapse.
+  const dismissEmptySearch = painted && wide && search?.expanded === true && search.query === ''
   useEffect(() => {
-    if (!wide) return
+    if (!dismissEmptySearch) return
     const onClick = (event: MouseEvent): void => {
       if (!(event.target instanceof Node)) return
-      const state = searchState.get(server.id)
-      if (state === undefined || state.expanded !== true) return
-      const root = searchRoot.current
-      if (root !== null && root.contains(event.target)) return
-      const button = searchButton.current
-      if (button !== null && button.contains(event.target)) return
-      if (sanitizeSearchQuery(state.query) !== '') return
-      collapseSearch(server.id)
+      if (searchRoot.current?.contains(event.target) || searchButton.current?.contains(event.target)) return
+      if (getSourceSearch(server.id)?.query === '') collapseSearch(server.id)
     }
     document.addEventListener('click', onClick)
     return () => { document.removeEventListener('click', onClick) }
-  }, [wide, server.id, searchState])
+  }, [dismissEmptySearch, server.id])
 
               // The query is sanitized by construction; the loading fallback covers expand-without-query.
-              const search = searchState.get(server.id)
               const query = sanitizeSearchQuery(search?.query ?? '')
               // 胶囊卸载（托管 dsh 停机）会让焦点掉到 body（键盘用户迷路）：把焦点
               // 交还给折叠按钮——该头部唯一恒在的键盘入口。
@@ -598,10 +585,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                       // branch replaces with its own named tree (upstream: caller props).
                       role="tree" label={t('section.sessions')}
                       rowKeys={rowKeys}
-                      // Motion only while the list is the interaction target: a drag
-                      // in flight moves rows by hand, not by data (upstream gates on
-                      // its native-drag flag the same way).
-                      ready={server.aggregateReady === true && workspaceDrag === null && sessionDrag === null}
+                      // A hidden/revealing list settles its rows without FLIP measurement.
+                      // A drag in flight moves rows by hand, not by data.
+                      ready={painted && server.aggregateReady === true && workspaceDrag === null && sessionDrag === null}
                       // View keys only: the order, the per-group session disclosure,
                       // and the auto window of groups it actually CLAMPS
                       // (sessionRowWindowMotionKey — a >visibleFirst group whose
@@ -1299,6 +1285,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                             <>
                               <ServerSectionSessionRows
                                 server={server}
+                                readingReady={readingReady}
                                 workspace={workspace}
                                 sessions={visibleSessions}
                                 currentId={currentId}

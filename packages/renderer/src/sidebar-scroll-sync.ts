@@ -24,9 +24,10 @@ export interface SidebarScrollAnchor {
 
 const INSTANCE_VIEW_SELECTOR = '.instance-view'
 const SCROLL_CONTAINER_SELECTOR = '[data-chamber-sidebar-scroll]'
-const ROW_SELECTOR = '[data-chamber-row]'
-/** Attribute name behind {@link ROW_SELECTOR} (single-lookup row resolution). */
 const ROW_ATTRIBUTE = 'data-chamber-row'
+// FLIP exit clones keep the row id but are inert, outside the live list order.
+const LIVE_ROW = ':not([inert])'
+const ROW_SELECTOR = `[${ROW_ATTRIBUTE}]${LIVE_ROW}`
 /** Timer fallback cadence when rAF is unavailable or the document is hidden. */
 const RETRY_MS = 80
 /**
@@ -64,12 +65,66 @@ function findRow(container: HTMLElement, id: string): HTMLElement | null {
   // One lookup avoids a per-frame scan during the boot window; the plain scan
   // stays as the fallback (identical semantics: first match, dataset compare).
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-    return container.querySelector<HTMLElement>(`[${ROW_ATTRIBUTE}="${CSS.escape(id)}"]`)
+    return container.querySelector<HTMLElement>(`[${ROW_ATTRIBUTE}="${CSS.escape(id)}"]${LIVE_ROW}`)
   }
   for (const row of container.querySelectorAll<HTMLElement>(ROW_SELECTOR)) {
     if (row.dataset.chamberRow === id) return row
   }
   return null
+}
+
+/** Lower bound by row bottom; keep the exact edge where bottom equals visibleTop. */
+function firstRowAtEdge(rows: ArrayLike<HTMLElement>, visibleTop: number): number {
+  let start = 0
+  let end = rows.length
+  while (start < end) {
+    const middle = start + Math.floor((end - start) / 2)
+    if (rows[middle]!.getBoundingClientRect().bottom < visibleTop) start = middle + 1
+    else end = middle
+  }
+  return start
+}
+
+type MeasuredRow = Pick<SidebarScrollAnchor, 'id' | 'offset'>
+
+function measureRowAtEdge(row: HTMLElement, visibleTop: number): MeasuredRow | undefined {
+  // Ghosts have full geometry but only the arming shell renders them.
+  if (row.dataset.chamberGhost !== undefined) return undefined
+  const rect = row.getBoundingClientRect()
+  if (rect.bottom >= visibleTop) return { id: row.dataset.chamberRow ?? null, offset: rect.top - visibleTop }
+}
+
+/** A gap/header miss finds the first live row touching or below the edge in DOM order. */
+function firstAnchorAtEdge(container: HTMLElement, visibleTop: number): MeasuredRow | undefined {
+  const rows = container.querySelectorAll<HTMLElement>(ROW_SELECTOR)
+  if (rows.length === 0) return undefined
+  const animations = container.getAnimations?.({ subtree: true })
+  const moving = new Set<Element>()
+  for (const { effect } of animations ?? []) {
+    const target = (effect as KeyframeEffect | null)?.target
+    if (target?.matches(ROW_SELECTOR) === true) moving.add(target)
+  }
+  let ordered: ArrayLike<HTMLElement> = rows
+  let movingAnchor: MeasuredRow | undefined
+  if (moving.size > 0) {
+    // FLIP transforms can cross row bottoms. Measure those few rows outright
+    // and binary-search live stationary rows preceding the first moving hit.
+    const stationary: HTMLElement[] = []
+    for (const row of rows) {
+      if (!moving.has(row)) stationary.push(row)
+      else {
+        movingAnchor = measureRowAtEdge(row, visibleTop)
+        if (movingAnchor !== undefined) break
+      }
+    }
+    ordered = stationary
+  }
+  const first = animations === undefined ? 0 : firstRowAtEdge(ordered, visibleTop)
+  for (let index = first; index < ordered.length; index += 1) {
+    const measured = measureRowAtEdge(ordered[index]!, visibleTop)
+    if (measured !== undefined) return measured
+  }
+  return movingAnchor
 }
 
 /**
@@ -99,20 +154,8 @@ export function captureSidebarScrollAnchor(instanceId: string): SidebarScrollAnc
       }
     }
   }
-  // First row (document order) whose bottom reaches the visible top.
-  for (const row of container.querySelectorAll<HTMLElement>(ROW_SELECTOR)) {
-    // Skip GHOST rows (data-chamber-ghost — the departed blank "New Session" slot
-    // kept as a visibility:hidden placeholder during the 450ms grace): they carry
-    // full geometry but only the ARMING shell renders them, so anchoring on one
-    // would make restoreSidebarScroll retry to the deadline with a stale scroll.
-    if (row.dataset.chamberGhost !== undefined) continue
-    const rect = row.getBoundingClientRect()
-    if (rect.bottom >= visibleTop) {
-      // offset = the row's viewport top relative to the container's viewport top.
-      return { id: row.dataset.chamberRow ?? null, offset: rect.top - containerRect.top, scrollTop }
-    }
-  }
-  return { id: null, offset: 0, scrollTop }
+  const measured = firstAnchorAtEdge(container, visibleTop) ?? { id: null, offset: 0 }
+  return { ...measured, scrollTop }
 }
 
 /** Only the latest cross-source selection may still refine its scroll anchor. */

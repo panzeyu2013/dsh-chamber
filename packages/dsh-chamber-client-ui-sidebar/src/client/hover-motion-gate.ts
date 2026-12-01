@@ -42,12 +42,27 @@ export interface HoverMotionGate {
   dispose(): void
 }
 
+// Track the pointer once for the page. Only sections with gated rows need a
+// release, even when many resident sidebars have previously animated.
+const pendingReleases = new Set<() => void>()
+let owners = 0
+let lastX = Number.NaN
+let lastY = Number.NaN
+
+function onPointer(event: PointerEvent): void {
+  if (event.type === 'pointermove' && event.clientX === lastX && event.clientY === lastY) return
+  lastX = event.clientX
+  lastY = event.clientY
+  if (pendingReleases.size === 0) return
+  for (const release of [...pendingReleases]) release()
+}
+
 /** Each animated section owns its gated rows until the next pointer input. */
 export function createHoverMotionGate(): HoverMotionGate {
   const gated = new Set<HTMLElement>()
-  let lastX = Number.NaN
-  let lastY = Number.NaN
+  let disposed = false
   const release = (): void => {
+    pendingReleases.delete(release)
     if (gated.size === 0) return
     for (const row of gated) {
       row.removeAttribute(HOVER_GATE_ATTR)
@@ -64,20 +79,14 @@ export function createHoverMotionGate(): HoverMotionGate {
     gated.clear()
   }
 
-  const onPointer = (event: PointerEvent): void => {
-    // 只认"真的动了"：pointermove 坐标不变（合成或重复帧）不解除门控。
-    if (event.type === 'pointermove' && event.clientX === lastX && event.clientY === lastY) return
-    lastX = event.clientX
-    lastY = event.clientY
-    release()
+  if (++owners === 1) {
+    document.addEventListener('pointermove', onPointer, { capture: true, passive: true })
+    document.addEventListener('pointerdown', onPointer, { capture: true, passive: true })
   }
-
-  document.addEventListener('pointermove', onPointer, { capture: true, passive: true })
-  document.addEventListener('pointerdown', onPointer, { capture: true, passive: true })
 
   return {
     scan(root) {
-      if (!(root instanceof HTMLElement) || !root.isConnected) return
+      if (disposed || !(root instanceof HTMLElement) || !root.isConnected) return
       // 只有 keyed 行会被 FLIP 位移；退出克隆体没有 data-row-key，天然排除；行内常驻控件的
       // CSS 过渡/转圈也不是 keyed 行，一并排除。
       for (const animation of root.getAnimations({ subtree: true })) {
@@ -89,11 +98,18 @@ export function createHoverMotionGate(): HoverMotionGate {
         target.setAttribute(HOVER_GATE_ATTR, '')
         gated.add(target)
       }
+      if (gated.size > 0) pendingReleases.add(release)
     },
     dispose() {
+      if (disposed) return
+      disposed = true
       release()
-      document.removeEventListener('pointermove', onPointer, { capture: true })
-      document.removeEventListener('pointerdown', onPointer, { capture: true })
+      if (--owners === 0) {
+        document.removeEventListener('pointermove', onPointer, { capture: true })
+        document.removeEventListener('pointerdown', onPointer, { capture: true })
+        lastX = Number.NaN
+        lastY = Number.NaN
+      }
     },
   }
 }

@@ -180,7 +180,7 @@ test('each source header subscribes to the page-level axis per source (no shared
   assert.match(normalize(painted),
     /const getSnapshot = \(\): T => paintedSnapshot\(painted, lastVisibleRef, read\)/,
     'the gate snapshot must be the live read-through rule')
-  assert.match(normalize(painted), /useSyncExternalStore\(subscribe, getSnapshot, getSnapshot\)/,
+  assert.match(normalize(painted), /useSyncExternalStore\(painted \? subscribe : skipSubscription, getSnapshot, getSnapshot\)/,
     'both snapshot slots must be the live getSnapshot')
   const axisImport = packageImports(header, '@dsh-chamber/dsh-chamber-client-core')
     .find(names => names.includes('getPanelAxesSnapshot'))

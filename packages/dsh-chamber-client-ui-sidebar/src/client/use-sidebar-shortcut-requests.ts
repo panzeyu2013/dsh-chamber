@@ -10,7 +10,7 @@
 import { useEffect, useRef } from 'react'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
-import { expandSearch, getSearchStates } from '@dsh-chamber/dsh-chamber-client-core/search-state'
+import { expandSearch, getSourceSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { subscribeShortcutRequests, type ShortcutRequestStamp } from '@dsh-chamber/dsh-chamber-client-core/shortcut-requests'
 import { getViewPrefs, updateViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { decidePageShortcut } from './sidebar-shortcut-decision.ts'
@@ -68,7 +68,7 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
         addWired: current.addWired,
         connected: server?.connected === true,
         aggregateError: server?.aggregateError !== undefined,
-        searchExpanded: getSearchStates().get(id)?.expanded === true,
+        searchExpanded: getSourceSearch(id)?.expanded === true,
         stamp: last.current,
         now,
       })

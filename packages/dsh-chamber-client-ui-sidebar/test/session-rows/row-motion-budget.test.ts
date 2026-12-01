@@ -74,7 +74,7 @@ test('the browse tree renders the budgeted shell and keeps every caller gate', (
   assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,800}?rowKeys=\{rowKeys\}/u)
   assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,800}?role="tree" label=\{t\('section\.sessions'\)\}/u,
     'tree semantics / 可访问名仍由调用方 pin 住')
-  assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,900}?ready=\{server\.aggregateReady === true/u,
+  assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,900}?ready=\{painted && server\.aggregateReady === true/u,
     '拖拽在飞 / 数据未就绪时动效仍整体停用')
   assert.equal(SECTION.split('</AnimatedRowsMotion>').length - 1, 1, '恰好一处关闭标签')
 })

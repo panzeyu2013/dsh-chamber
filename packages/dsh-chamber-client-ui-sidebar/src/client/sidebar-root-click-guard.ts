@@ -4,6 +4,14 @@
 import { useEffect } from 'react'
 import { clearPendingClick, isClickInsidePendingRow } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 
+let owners = 0
+
+function onDocumentClick(event: MouseEvent): void {
+  if (!(event.target instanceof Node)) return
+  if (isClickInsidePendingRow(event.target)) return
+  clearPendingClick()
+}
+
 export function useSidebarClickGuard(): void {
   // Single click opens IMMEDIATELY (zero delay); double-click-to-rename is detected by click
   // timestamps on the SAME session id, so no timer delays an open. DOUBLE_CLICK_WINDOW_MS is
@@ -13,15 +21,12 @@ export function useSidebarClickGuard(): void {
   // tree, so click1 can switch shells between clicks and click2 would land in a different
   // one. Rows render `data-session-id`, matched via closest() on outside clicks, so
   // cancellation works even when the pending row lives in another shell's DOM. Only outside
-  // clicks reach the listener (the row's onClick replaces the pending first); a button that
-  // stopPropagation must clear the pending itself, and `suppressClickRef` is honored too.
+  // clicks reach the guard (the row's onClick replaces the pending first); a button that
+  // stops propagation must clear the pending itself. The mounted sidebars share one guard.
   useEffect(() => {
-    const onDocumentClick = (event: MouseEvent): void => {
-      if (!(event.target instanceof Node)) return
-      if (isClickInsidePendingRow(event.target)) return
-      clearPendingClick()
+    if (++owners === 1) document.addEventListener('click', onDocumentClick)
+    return () => {
+      if (--owners === 0) document.removeEventListener('click', onDocumentClick)
     }
-    document.addEventListener('click', onDocumentClick)
-    return () => { document.removeEventListener('click', onDocumentClick) }
   }, [])
 }

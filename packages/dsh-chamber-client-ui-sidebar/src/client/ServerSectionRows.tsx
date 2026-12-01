@@ -34,11 +34,11 @@ import { useTitleMarquee } from './session-title-marquee.ts'
 import { useServerSectionSessionState } from './server-section-session-state.tsx'
 import { useSidebarGhostTick, useSidebarSection } from './sidebar-context.ts'
 import { ghostSlotKey } from './ghost-expiry.ts'
-import { useReadingReady } from './use-reading-seat.ts'
 import cc from './sidebar-chamber.module.css'
 
 export interface ServerSectionSessionRowsProps {
   server: ChamberServerAggregate
+  readingReady: boolean
   workspace: ChamberServerWorkspace
   sessions: readonly ChamberServerWorkspace['sessions'][number][]
   currentId: string | undefined
@@ -69,6 +69,7 @@ type SidebarSession = ChamberServerWorkspace['sessions'][number]
  */
 interface SessionRowProps {
   server: ChamberServerAggregate
+  readingReady: boolean
   session: SidebarSession
   current: boolean
   ghost: boolean
@@ -98,7 +99,7 @@ interface SessionRowProps {
 }
 
 const SessionRow = memo(function SessionRow({
-  server, session, current, ghost, marker, activeSessionDrag, menuOpenRow, renamingRow,
+  server, readingReady, session, current, ghost, marker, activeSessionDrag, menuOpenRow, renamingRow,
   sessionDragError, sessionActionError, accountKey, placementId, checkoutPath, synthetic, ungrouped,
   flat, reveal, revealFocus,
 }: SessionRowProps) {
@@ -142,11 +143,6 @@ const SessionRow = memo(function SessionRow({
     if (revealFocus) row.focus({ preventScroll: true })
     acknowledgeSearchReveal(server.id, session.id)
   }, [reveal, revealFocus, ghost, server.id, session.id])
-  // alpha.1 reading marks: the row menu offers "mark read/unread" only through the row's OWN
-  // source seat (a mounted shell whose status service received the Host reading baseline).
-  // No seat (source not mounted) reads as not ready, so the item stays visible-but-disabled —
-  // the same shape upstream gives a not-yet-ready reading service (no silent disappearing verb).
-  const readingReady = useReadingReady(server.id)
   // The channel's own completion-unread bit decides the DIRECTION (mark read vs unread);
   // facts/derived reminders never enter it (the Host reading record is the only authority).
   const unread = server.runtime?.sessions[session.id]?.completed === true
@@ -580,7 +576,7 @@ const SessionRow = memo(function SessionRow({
 })
 
 export function ServerSectionSessionRows({
-  server, workspace, sessions, currentId, sessionMarker, activeSessionDrag, isGhostSession, flat,
+  server, readingReady, workspace, sessions, currentId, sessionMarker, activeSessionDrag, isGhostSession, flat,
   dragAccountKey, dragPlacementId, dragCheckoutPath, revealSessionId, revealFocus,
 }: ServerSectionSessionRowsProps) {
   const { rowErrors, menuOpen, renaming, ghostExpiry } = useSidebarSection()
@@ -614,6 +610,7 @@ export function ServerSectionSessionRows({
           <SessionRow
             key={session.id}
             server={server}
+            readingReady={readingReady}
             session={session}
             current={session.id === currentId}
             ghost={ghost}

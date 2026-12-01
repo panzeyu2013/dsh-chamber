@@ -134,13 +134,17 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   assert.match(PROJ, /if \(chamberInstanceId === undefined \|\| chamberInstanceId === ''\) return false/)
   assert.match(PROJ, /const visible = getPaintedSource\(\)/)
   assert.match(PROJ, /return visible !== undefined && visible !== chamberInstanceId/)
-  // read-through 快照：没有 deferred ref、没有 servers store 的额外 setState。
-  assert.match(PROJ, /paintedSnapshot\(painted, lastVisibleServersRef, \(\) => chamberBridge\.getServers\(\)\)/,
+  // 投影与偏好共用 live read-through，隐藏期间的折叠等更新在 reveal 的同一次 render 读到。
+  assert.match(PROJ, /usePaintedExternalStore\(chamberBridge\.subscribe, chamberBridge\.getServers, painted\)/,
     'the projection snapshot must be the painted-gated read-through value')
+  assert.match(PROJ, /usePaintedExternalStore\(subscribeViewPrefs, getViewPrefs, painted\)/,
+    'preferences must use the same live read-through on reveal')
   assert.doesNotMatch(PROJ, /deferredRef/, 'no deferred snapshot may exist (single render on reveal)')
   assert.doesNotMatch(PROJ, /serversStore\.set/, 'the projection must not schedule a second render on reveal')
   assert.doesNotMatch(PROJ, /const \[serversStore\]/, 'the frozen store is replaced by the snapshot rule')
   assert.match(ROOT, /useSidebarProjection\(chamberInstanceId\)/, 'the shell must hand its own instance id to the gate')
+  assert.match(ROOT, /useSidebarCollapse\(collapsed, width, painted, drawer\)/,
+    'the outgoing shell must detach its scrollbar pointer tracking')
   assert.match(APP, /useLayoutEffect\(\(\) => \{\s*setPaintedSource\(paintedView\)[\s\S]{0,230}?\}, \[paintedView\]\)/,
     'the painted fact must be published before paint on a reveal commit')
   // git flags 与 viewPrefs 的共享订阅走同一道闸：隐藏壳冻结快照，reveal 时补一次。
@@ -150,9 +154,8 @@ test('the sidebar projection freezes behind the page-level painted source (read-
     'the projection reads the version through the shared painted gate')
   assert.match(SIDEBAR_PAINTED, /painted \? getWorkspaceGitFlagsVersion\(\) : HIDDEN_GIT_FLAGS_VERSION/,
     'the single gate freezes the version while hidden')
-  assert.match(PROJ, /const pendingViewPrefsRef = useRef<ChamberSidebarViewPrefs \| null>\(null\)/)
-  assert.match(PROJ, /setViewPrefs\(prev => \(prev === pending \? prev : pending\)\)/,
-    'the deferred view prefs must land in a layout effect before paint')
+  assert.doesNotMatch(PROJ, /pendingViewPrefsRef|setViewPrefs/,
+    'preferences must not schedule a second render on reveal')
 })
 test('every page-level store the sidebar reads also rides the painted gate', () => {
   // C1b 扩面：投影之外，section/header 仍直接订阅页面级 store（git flags / search / panel
@@ -164,13 +167,15 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.match(PAINTED, /export function usePaintedExternalStore<T>/)
   assert.match(PAINTED, /export const HIDDEN_GIT_FLAGS_VERSION = -1/)
   const SECTION = stripComments(read('../../src/client/ServerSection.tsx'))
-  assert.match(SECTION, /usePaintedExternalStore\(subscribeSearch, getSearchStates\)/,
-    'the section search snapshot must defer behind the painted gate')
+  assert.match(SECTION, /usePaintedSourceSearch\(server\.id, state => state\)/,
+    'the painted section listens only to its own source search')
+  assert.match(SECTION, /const dismissEmptySearch = painted && wide && search\?\.expanded === true && search\.query === ''/,
+    'outside clicks are handled only for a visible empty capsule')
   assert.match(REVEAL, /const gitFlagsVersion = usePaintedGitFlagsVersion\(\)/,
     'the section git-flags version must ride the same shared gate')
   const MENUS = stripComments(read('../../src/client/sidebar-root-menus.ts'))
-  assert.match(MENUS, /usePaintedExternalStore\(subscribeSearch, getSearchStates, painted\)/,
-    'the menus snapshot rides the explicit gate (it runs above the provider)')
+  assert.match(MENUS, /usePaintedSourceSearch\(sortMenuOpen, search => search\?\.expanded === true, painted\)/,
+    'the shell-level menu only observes the open anchor source and its capsule visibility')
   const HEADER = stripComments(read('../../src/client/ServerSectionHeader.tsx'))
   assert.match(HEADER, /usePaintedExternalStore\(subscribePanelAxes/)
   const TODO = stripComments(read('../../src/client/SessionTodoArea.tsx'))
@@ -184,8 +189,8 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   // 比对，渲染期捕获的常量闭包会吞掉每一次 publish——连 painted 壳都会冻结（回归）。
   assert.match(PAINTED, /const getSnapshot = \(\): T => paintedSnapshot\(painted, lastVisibleRef, read\)/,
     'the gate snapshot must be the live read-through rule (never a render-captured constant)')
-  assert.match(PAINTED, /useSyncExternalStore\(subscribe, getSnapshot, getSnapshot\)/,
-    'the subscription must compare against the live getSnapshot in both slots')
+  assert.match(PAINTED, /useSyncExternalStore\(painted \? subscribe : skipSubscription, getSnapshot, getSnapshot\)/,
+    'hidden sections detach their listeners and reveal compares the live getSnapshot')
   assert.doesNotMatch(PAINTED, /const snapshot = lastVisibleRef\.current\.value/,
     'a captured constant would swallow every publish')
   // provider 必须罩住待办区（它在列表上方、同一壳），否则 todo prefs 闸恒真。
@@ -194,8 +199,6 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   // 壳级 hook 在 provider 之上：painted 必须显式传入（不能靠 context 默认 true）。
   assert.match(ROOT, /useSidebarMenus\(\{ servers, runAction, painted \}\)/,
     'the shell-level menus hook receives the gate explicitly')
-  assert.match(MENUS, /usePaintedExternalStore\(subscribeSearch, getSearchStates, painted\)/,
-    'the menus search snapshot must ride the explicit gate')
 })
 import { paintedSnapshot } from '../../src/client/painted-snapshot.ts'
 

@@ -54,8 +54,14 @@ test("reading seats are per-source: one source readiness never lends another its
   }
 })
 
-test("wiring: the row hook reads the seat of the row own source only", () => {
+test('a section reads its own seat once and passes readiness to its memoized rows', () => {
   const hook = stripComments(readFileSync(new URL('../../src/client/use-reading-seat.ts', import.meta.url), 'utf8'))
+  const section = stripComments(readFileSync(new URL('../../src/client/ServerSection.tsx', import.meta.url), 'utf8'))
+  const rows = stripComments(readFileSync(new URL('../../src/client/ServerSectionRows.tsx', import.meta.url), 'utf8'))
   assert.match(hook, /readingReadyOf\(sourceId\)/u, 'one seat lookup per rendered source id')
   assert.match(hook, /subscribeReadingSeats/u, 'seat publication/retirement drives the external store')
+  assert.match(section, /const readingReady = useReadingReady\(server\.id\)/u)
+  assert.match(section, /<ServerSectionSessionRows\s+server=\{server\}\s+readingReady=\{readingReady\}/u)
+  assert.match(rows, /<SessionRow\s+key=\{session\.id\}\s+server=\{server\}\s+readingReady=\{readingReady\}/u)
+  assert.doesNotMatch(rows, /useReadingReady|useSidebarPainted/u, 'a paint-only change must not reach every row through reading readiness')
 })

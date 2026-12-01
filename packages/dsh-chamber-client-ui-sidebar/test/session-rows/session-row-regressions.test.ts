@@ -45,7 +45,8 @@ test('git flags reach the tree memo reactively (subscription + exact dep, painte
   // 订阅位：flags 通道不产生新 server 身份，不订阅就冻结到下一次无关渲染。订阅与快照现在
   // 都在 sidebar-painted.ts 的同一个 hook 里（单闸单源）。
   const PAINTED = read('../../src/client/sidebar-painted.ts')
-  assert.ok(PAINTED.includes('subscribeWorkspaceGitFlags,'), 'the git-flags channel stays subscribed inside the shared gate')
+  assert.ok(PAINTED.includes('painted ? subscribeWorkspaceGitFlags : skipSubscription,'),
+    'the shared gate subscribes to the git-flags channel while painted')
   // 快照：可见壳读实时版本，隐藏壳读冻结版本 -1；闸的单源是 sidebar-painted.ts 的
   // usePaintedGitFlagsVersion（design 06 §2.5；闸的行为与扩面锁在 row-render-cost.test.ts）。
   assert.ok(REVEAL.includes('const gitFlagsVersion = usePaintedGitFlagsVersion()'),
