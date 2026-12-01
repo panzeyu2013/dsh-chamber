@@ -15,6 +15,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
   projectInstanceSnapshot,
   projectRuntimeFacts,
@@ -22,6 +23,50 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { indexSubagentDescendants } from '@dsh-chamber/dsh-chamber-client-core/subagent-lineage'
 import { resolveSessionRunning } from '@dsh-chamber/dsh-chamber-client-core/session-row-state'
+import { currentAfterRetentionUpdate } from '../../src/client/instance-list-face.ts'
+
+const retainedList: SessionListState = {
+  phase: 'ready',
+  ids: ['a', 'b'],
+  projectionsBySession: { a: { values: { title: 'A' } } },
+  byId: {
+    a: { id: 'a', displayTitle: 'A', running: false, blank: false, updatedAt: 1, retainedBy: { mainView: 1 } },
+    b: { id: 'b', displayTitle: 'B', running: false, blank: false, updatedAt: 2, retainedBy: {} },
+  },
+}
+
+test('a reference change preserves catalog rows and follows the official selection', () => {
+  const { a, b } = retainedList.byId
+  assert.ok(a && b)
+  const overlap = { ...retainedList, byId: { a, b: { ...b, retainedBy: { mainView: 1 } } } }
+  const release = { ...retainedList, byId: { a: { ...a, retainedBy: {} }, b } }
+  const selected = { ...release, byId: { ...release.byId, b: overlap.byId.b } }
+
+  assert.equal(currentAfterRetentionUpdate(retainedList, overlap), projectRuntimeFacts(overlap).current)
+  assert.equal(currentAfterRetentionUpdate(retainedList, release), undefined)
+  assert.equal(currentAfterRetentionUpdate(release, selected), 'b')
+  assert.equal(currentAfterRetentionUpdate(selected, {
+    ...selected, byId: { ...selected.byId, b: { ...selected.byId.b, retainedBy: { mainView: 1, background: 1 } } },
+  }), 'b')
+})
+
+test('list phase, row membership and non-retention fields invalidate the selection fast path', () => {
+  const { a, b } = retainedList.byId
+  assert.ok(a && b)
+  const invalidations: SessionListState[] = [
+    { ...retainedList, phase: 'pending' },
+    { ...retainedList, ids: ['b', 'a'] },
+    { ...retainedList, projectionsBySession: { a: { values: { title: 'Renamed' } } } },
+    { ...retainedList, byId: { a, c: b } },
+    { ...retainedList, byId: { a, b, c: b } },
+    { ...retainedList, byId: { a, b: { ...b, displayTitle: 'Renamed', retainedBy: { mainView: 1 } } } },
+    { ...retainedList, byId: { a, b: { ...b, running: true } } },
+    { ...retainedList, byId: { a, b: { ...b, projectionValues: { goal: null } } } },
+  ]
+  for (const next of invalidations) {
+    assert.equal(currentAfterRetentionUpdate(retainedList, next), false)
+  }
+})
 
 test('resolveSessionRunning: only an UNKNOWN status observation falls back to the row', () => {
   const status = new Map<string, boolean | undefined>([

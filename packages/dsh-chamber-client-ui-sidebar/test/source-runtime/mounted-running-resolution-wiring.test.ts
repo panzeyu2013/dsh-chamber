@@ -54,6 +54,14 @@ test('store repair stays on the store claim (status resolution must not leak int
   assert.ok(!officialFace.includes('resolveSessionRunning'), '官方读数面不得引用运行位解析器')
 })
 
+test('selection-only publications reuse rows and fall back for changing status or reconciliation', () => {
+  assert.match(SOURCE, /sessionsList\.subscribe\(\(\) => \{\s*syncSessionList\(\)/)
+  const sync = sliceFunctionBody(SOURCE, 'const syncSessionList')
+  assert.match(sync, /projected\.status === sessionStatus\.getSnapshot\(\)\s*&& correctionMarks\.size\(\) === 0 && purgedRows\.suppressed\(\)\.size === 0/)
+  assert.match(sync, /if \(current !== false\) \{\s*projected\.list = next\s*if \(current !== projected\.report\.current\) \{[\s\S]*?runtimeProducer\.report\(report\)\s*\}\s*return/)
+  assert.match(sync, /\}\s*sync\(\)\s*\}$/)
+})
+
 test('divergence forensics land in the bounded authority log, budget-guarded', () => {
   assert.match(SOURCE, /kind: 'status-divergence'/,
     'status 与 store 行的分歧必须能被机内回读（跨重载），否则下次「状态没反应」仍无从取证')

@@ -24,7 +24,7 @@ import {
 import type { SidebarRootInjected, SidebarWorkspaceGitContext } from './contract/slots.ts'
 import { SidebarRoot } from './SidebarRoot.tsx'
 import { SidebarLeadingControls } from './SidebarLeadingControls.tsx'
-import { resolveInstanceListFace } from './instance-list-face.ts'
+import { currentAfterRetentionUpdate, resolveInstanceListFace } from './instance-list-face.ts'
 import {
   getOpenIntent,
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
@@ -737,8 +737,14 @@ export function apply(ctx: ClientContext): void {
       snapshotQueued = true
       queueMicrotask(syncSnapshot)
     }
+    let lastProjection: {
+      list: SessionListState
+      status: ReturnType<SessionStatusFace['getSnapshot']>
+      report: ReturnType<typeof projectRuntimeFacts>
+    } | undefined
     const sync = (): void => {
       const snapshot = sessionsList.getSnapshot()
+      const statusSnapshot = sessionStatus.getSnapshot()
       // per-parent RUNNING 子代理后代计数（稀疏：只出现至少一个运行中后代的父）。
       const statusRunning = readStatusRunning()
       recordRunningDivergence(statusRunning, snapshot.byId ?? {})
@@ -772,7 +778,7 @@ export function apply(ctx: ClientContext): void {
       const runIds = new Map<string, string>()
       for (const [id, observed] of runIdentities) runIds.set(id, observed.runId)
       const pendingBySession = new Map<string, { kind?: string }>()
-      for (const [sessionId, status] of sessionStatus.getSnapshot()) {
+      for (const [sessionId, status] of statusSnapshot) {
         if (status.pendingInteraction !== undefined) pendingBySession.set(sessionId, status.pendingInteraction)
       }
       const baseReport = projectRuntimeFacts(
@@ -808,14 +814,40 @@ export function apply(ctx: ClientContext): void {
       // I3 correction provenance: 只在行真正以非 running 落到报告时打标并消费——官方
       // manager 走微任务投影，写回后的第一拍可能仍读 running=true，提早消费会把标记
       // 浪费在错误的拍上、下一拍的 false 边沿反而失去 provenance。
-      if (correctionMarks.size() > 0) {
+      const hadCorrections = correctionMarks.size() > 0
+      if (hadCorrections) {
         for (const id of correctionMarks.consume(report.sessions, Date.now())) {
           const row = report.sessions[id]
           if (row !== undefined) report.sessions[id] = { ...row, corrected: true }
         }
       }
+      // A corrected row is an edge marker and must not be reused on the next report.
+      lastProjection = hadCorrections || suppressed.size > 0
+        ? undefined
+        : { list: snapshot, status: statusSnapshot, report }
       runtimeProducer.report(report)
       queueSnapshot()
+    }
+    const syncSessionList = (): void => {
+      const projected = lastProjection
+      if (projected !== undefined
+        && projected.status === sessionStatus.getSnapshot()
+        && correctionMarks.size() === 0 && purgedRows.suppressed().size === 0) {
+        const next = sessionsList.getSnapshot()
+        const current = currentAfterRetentionUpdate(projected.list, next)
+        if (current !== false) {
+          projected.list = next
+          if (current !== projected.report.current) {
+            const report = { ...projected.report }
+            if (current === undefined) delete report.current
+            else report.current = current
+            projected.report = report
+            runtimeProducer.report(report)
+          }
+          return
+        }
+      }
+      sync()
     }
     // 宿主描述生产者有意缺席：连接句柄不暴露 `hostDescription`（上游已删 host.describe），
     // chamberBridge 也无该通道；本地实例的 dsh 版本走桌面桥，远程版本在控制面事实落地前保持隐藏。
@@ -992,7 +1024,7 @@ export function apply(ctx: ClientContext): void {
     sync()
     queueSnapshot()
     const unsubscribeSessions = sessionsList.subscribe(() => {
-      sync()
+      syncSessionList()
       if (verifiedSessionBaseline) scheduleLegacyGraceRecheck()
       else verifySessionBaseline()
     })

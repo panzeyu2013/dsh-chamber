@@ -8,6 +8,7 @@
  * must never be silent.
  */
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 
 /** The ctx services whose `.list` observable the producer reads. */
 export type InstanceListServiceName = 'sessions' | 'workspaces'
@@ -32,6 +33,36 @@ export function resolveInstanceListFace<T>(
     return undefined
   }
   return list as ObservableSnapshot<T>
+}
+
+/**
+ * The upstream list also publishes client-only reference counts. Return the new
+ * main-view selection when these are the only changed fields, or false when the
+ * catalog and runtime rows need to be projected again.
+ */
+export function currentAfterRetentionUpdate(
+  previous: SessionListState,
+  next: SessionListState,
+): string | undefined | false {
+  if (previous.phase !== next.phase || previous.ids !== next.ids
+    || previous.projectionsBySession !== next.projectionsBySession) return false
+  const ids = Object.keys(next.byId)
+  if (ids.length !== Object.keys(previous.byId).length) return false
+  let current: string | undefined
+  for (const id of ids) {
+    const before = previous.byId[id]
+    const after = next.byId[id]
+    if (before === undefined || after === undefined) return false
+    if (before !== after) {
+      const fields = Object.keys(after) as (keyof typeof after)[]
+      if (fields.length !== Object.keys(before).length
+        || fields.some(field => !Object.hasOwn(before, field)
+          || (field !== 'retainedBy' && !Object.is(before[field], after[field])))) return false
+    }
+    // Match projectRuntimeFacts when main-view references briefly overlap.
+    if (current === undefined && (after.retainedBy?.mainView ?? 0) > 0) current = id
+  }
+  return current
 }
 
 /** One loud line: the producer registration is skipped, and why. */

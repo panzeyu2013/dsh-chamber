@@ -167,6 +167,8 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
   }
   export interface SessionListState {
     ids: readonly string[]; byId: Readonly<Record<string, SessionSummary>>; phase: 'pending' | 'ready'
+    /** Shared client projection table, retained by identity on reference-only updates. */
+    projectionsBySession?: Readonly<Record<string, unknown>>
   }
   /** Wire search-result page bound (sidebar search copy). */
   export const SESSION_SEARCH_RESULT_LIMIT: number
