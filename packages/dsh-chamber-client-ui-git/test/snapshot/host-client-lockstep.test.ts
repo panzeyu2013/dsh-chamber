@@ -130,6 +130,7 @@ class FakeHost {
   readonly calls: GitCommandRequest[] = []
 
   readonly fs: WorktreeFileSystem = {
+    async *readDirectory() {},
     realpath: async path => {
       if (!this.existing.has(path)) throw new MissingPathError(path)
       return path

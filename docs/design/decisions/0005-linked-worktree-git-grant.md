@@ -1,6 +1,6 @@
 # ADR-0005：默认本地 linked-checkout Git 授权
 
-- 状态：accepted
+- 状态：deprecated（现行规则见 [design 08 §1](../plugins/08-git-worktree-plugin.md#1-边界与部署形态)）
 - 日期：2026-11-30
 
 ## 背景

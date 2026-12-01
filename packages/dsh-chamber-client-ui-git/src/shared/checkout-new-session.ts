@@ -3,8 +3,8 @@
  *
  * The official New Session policy (upstream `connectWorkspace` /
  * `createInWorkspace`): the "+" reopens the Workspace's existing provisional
- * blank instead of minting a second one, so that blank's UNSENT composer draft
- * (persisted per session id) is returned to. A blank row is listed only while
+ * blank through session.create, so its unsent composer draft follows the same
+ * session id when the host accepts it. A blank row is listed only while
  * it is the source's CURRENT session (upstream `(!blank || current)`); without
  * the reuse the draft of a blank the user switched away from has no entry.
  *
@@ -20,6 +20,22 @@ export type CheckoutBlankSessionFacts = Pick<
   SessionRow,
   'sessionId' | 'blank' | 'cwd' | 'workingDirectory' | 'origin' | 'parentSessionId' | 'updatedAt'
 >
+
+type SessionClaim = { sessionId: string; reuseSessionId?: never } | { sessionId?: never; reuseSessionId: string }
+
+/** A matched id can be an existing draft or a recreation. Only a fresh identity may be moved. */
+export async function resolveCheckoutSession({ candidate, path, allocate, claim, readDirectory }: {
+  candidate: string | undefined
+  path: string
+  allocate: () => string
+  claim: (identity: SessionClaim) => Promise<string>
+  readDirectory: (sessionId: string) => Promise<string | undefined>
+}): Promise<{ sessionId: string; needsEnter: boolean }> {
+  const sessionId = await claim(candidate === undefined ? { sessionId: allocate() } : { reuseSessionId: candidate })
+  if (sessionId !== candidate) return { sessionId, needsEnter: true }
+  if (await readDirectory(sessionId) === path) return { sessionId, needsEnter: false }
+  return { sessionId: await claim({ sessionId: allocate() }), needsEnter: true }
+}
 
 /**
  * The aggregate's authoritative archive set, or undefined when unknown.
@@ -43,9 +59,11 @@ export function authoritativeArchivedSessionIds(
 function isReusableCheckoutBlank(
   session: CheckoutBlankSessionFacts,
   checkoutPath: string,
+  sourcePath: string,
   archived: ReadonlySet<string>,
 ): boolean {
   return session.blank === true
+    && session.cwd === sourcePath
     && (session.workingDirectory ?? session.cwd) === checkoutPath
     && session.origin === undefined
     && session.parentSessionId === undefined
@@ -55,10 +73,9 @@ function isReusableCheckoutBlank(
 /**
  * The checkout's reusable provisional blank, or undefined.
  *
- * Predicate: blank, effective directory (`workingDirectory ?? cwd`) equals the
- * checkout path, hidden-origin rows (subagent/side) and fork children excluded,
- * not archived. `archived === undefined` (unknown set) degrades to create — the
- * same rule as the workspace row's `reusableBlankSessionId`.
+ * Candidate: blank, header cwd matches the source workspace, effective cwd
+ * matches the checkout, visible origin, no fork parent, and not archived.
+ * The host makes the final decision through session.create.
  *
  * Candidate ORDER: the EARLIEST `updatedAt` wins. For a provisional blank
  * `updatedAt` is normally its creation time (no prompt), while the host lists
@@ -73,16 +90,18 @@ function isReusableCheckoutBlank(
  *
  * @param sessions - the source's session rows (a fresh unary `session.list`).
  * @param checkoutPath - the derived row's canonical checkout path.
+ * @param sourcePath - the source workspace path the host will validate.
  * @param archived - the authoritative archive set, or undefined when unknown.
  * @returns the earliest-`updatedAt` reusable row's id, or undefined.
  */
 export function findReusableCheckoutBlankSession(
   sessions: readonly CheckoutBlankSessionFacts[],
   checkoutPath: string,
+  sourcePath: string,
   archived: ReadonlySet<string> | undefined,
 ): string | undefined {
   if (archived === undefined) return undefined
-  const candidates = sessions.filter(session => isReusableCheckoutBlank(session, checkoutPath, archived))
+  const candidates = sessions.filter(session => isReusableCheckoutBlank(session, checkoutPath, sourcePath, archived))
   if (candidates.length === 0) return undefined
   const timestamped = candidates.filter(candidate => typeof candidate.updatedAt === 'number')
   if (timestamped.length === 0) return candidates[candidates.length - 1]!.sessionId
@@ -112,6 +131,7 @@ export interface CheckoutBlankProbeDeps {
 export async function probeReusableCheckoutBlankSession(
   sourceId: string,
   checkoutPath: string,
+  sourcePath: string,
   deps: CheckoutBlankProbeDeps,
 ): Promise<string | undefined> {
   const server = deps.getServers().find(candidate => candidate.id === sourceId)
@@ -119,7 +139,7 @@ export async function probeReusableCheckoutBlankSession(
   if (archived === undefined) return undefined
   try {
     const sessions = await deps.readSessions(sourceId)
-    return findReusableCheckoutBlankSession(sessions, checkoutPath, archived)
+    return findReusableCheckoutBlankSession(sessions, checkoutPath, sourcePath, archived)
   } catch (error) {
     deps.warn('[dsh-chamber] checkout new-session reuse read failed; creating a new session:', error)
     return undefined

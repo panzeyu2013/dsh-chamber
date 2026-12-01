@@ -83,7 +83,7 @@ seeIt('sandbox-policy-git contract: name, inject, registerWritableRoot, win32 no
   assert.match(linked, /within\(common, checkout\) \|\| within\(checkout, common\)/u,
     'a common dir containing or inside the checkout must never be granted')
   const index = worktree('index.ts')
-  assert.match(index, /ctx\.plugin\(sandboxPolicyGit\)/u, 'the worktree service mounts the same plugin; P0 must skip when the service is present')
+  assert.match(index, /ctx\.plugin\(sandboxPolicyGit\)/u, 'the opted-in worktree service owns the grant')
 })
 
 test('runtime lock still carries the grant package and the worktree dependency edge', { skip: LOCK_PRESENT ? false : 'generated runtime tree absent (bundle:dsh not run)' }, () => {

@@ -102,6 +102,7 @@ export class FakeRepository {
   readonly gitDirStateFiles = new Map<string, Set<string>>()
 
   readonly fs: WorktreeFileSystem = {
+    async *readDirectory() {},
     realpath: async path => {
       this.realpathCalls.set(path, (this.realpathCalls.get(path) ?? 0) + 1)
       const aliased = this.aliases.get(path)
@@ -470,6 +471,7 @@ export function refuses(code: string, message?: RegExp) {
 /** Minimal filesystem over a path set: only registered paths exist, .git never reads. */
 export function pathSetFs(paths: ReadonlySet<string>): WorktreeFileSystem {
   return {
+    async *readDirectory() {},
     realpath: async path => {
       if (!paths.has(path)) throw new MissingPathError(path)
       return path

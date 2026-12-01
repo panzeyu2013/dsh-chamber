@@ -220,7 +220,8 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
   // The create saga sends only the correlated host create.
   assert.match(coordinator, /hostCreate: input => gitWorktreeApi\.create\(sourceId, input, preview\), isAmbiguousHostFailure: isAmbiguousGitRpcFailure,/)
   // The checkout session is rooted in the SOURCE (main) workspace, then entered.
-  assert.match(coordinator, /createSessionForSource\(sourceId, mainWorkspaceId, \{ sessionId, origin: 'user', workingDirectory: path \}\)/)
+  assert.match(coordinator, /const \{ workspaceId \} = main;? const session = await resolveCheckoutSession/)
+  assert.match(coordinator, /createSessionForSource\(sourceId, workspaceId, \{ \.\.\.identity, origin: 'user', workingDirectory: path \}\)/)
   assert.match(coordinator, /gitWorktreeApi\.enter\(sourceId, \{ sessionId, path \}\)/)
   // Exactly one labelled session-creation site remains (the sidebar ledger lock).
   assert.equal((coordinator.match(/origin: 'user'/gu) ?? []).length, 1,
@@ -237,18 +238,16 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
   assert.match(coordinator, /chamberBridge\.requestSessionListRefresh\(sourceId, 'enter'\)/)
   assert.doesNotMatch(coordinator, /requestSessionListRefresh\(sourceId\)/,
     'the enter arm always carries its reason; the reason-less tick path lives in the App')
-  // The checkout "+" is reuse-or-create like the workspace "+" (design 05 §2.1 /
-  // design 08 §4.2): reopen the checkout's provisional blank — whose unsent draft
-  // is unreachable once the blank stops being current — BEFORE minting a new one.
-  // The WHOLE decision block is locked: a dropped `return reusable` (or a changed
-  // condition) would open the blank and then mint a second one — the reported bug.
-  assert.match(coordinator, /const reusable = await reusableCheckoutBlankSession\(sourceId, path\) if \(reusable !== undefined\) \{ requestOpenSession\(sourceId, reusable\) return reusable \}/)
+  assert.match(coordinator, /readDirectory: sessionId => readSessionWorkingDirectory\(getInstanceClient\(sourceId\), sessionId\)/)
+  assert.match(coordinator, /if \(!session\.needsEnter\) \{ requestOpenSession\(sourceId, session\.sessionId\) finishMutation\(sourceId\) return session\.sessionId \}/)
+  assert.match(coordinator, /created = session\.sessionId requestOpenSession\(sourceId, created\) await enterCheckout\(sourceId, created, path\)/)
+  assert.doesNotMatch(coordinator, /requestOpenSession\(sourceId, candidate\)/)
   // The fail-closed decision lives in one probe (checkout-new-session.ts): the
   // archive gate is read BEFORE the unary read (unknown => NO read at all) and a
   // failed read degrades to undefined so the "+" can still create. The behavior
   // tests cover gate/read/degrade; this pins the one implementation's ordering.
   const probe = probeSource()
-  assert.match(probe, /const archived = authoritativeArchivedSessionIds\(server\) if \(archived === undefined\) return undefined try \{ const sessions = await deps\.readSessions\(sourceId\) return findReusableCheckoutBlankSession\(sessions, checkoutPath, archived\) \}/)
+  assert.match(probe, /const archived = authoritativeArchivedSessionIds\(server\) if \(archived === undefined\) return undefined try \{ const sessions = await deps\.readSessions\(sourceId\) return findReusableCheckoutBlankSession\(sessions, checkoutPath, sourcePath, archived\) \}/)
   assert.match(probe, /const server = deps\.getServers\(\)\.find\(candidate => candidate\.id === sourceId\)/)
   assert.match(probe, /catch \(error\) \{ deps\.warn\([^)]*\) return undefined \}/)
   // Coordinator wiring: the probe reads THIS source's session list, and the
@@ -260,18 +259,15 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
     coordinator.indexOf('type RemoveRecoveryInput'),
   )
   const refreshAt = createBody.indexOf('refreshSource(sourceId, true)')
-  const probeAt = createBody.indexOf('reusableCheckoutBlankSession(sourceId, path)')
+  const probeAt = createBody.indexOf('reusableCheckoutBlankSession(sourceId, path, main.path)')
   assert.ok(refreshAt >= 0 && probeAt >= 0 && refreshAt < probeAt,
     'the reuse lookup must stay after the forced fresh git refresh')
   assert.ok(probeAt > createBody.indexOf('canTargetSession(known)'),
     'the reuse lookup must stay after the target-health gate')
   assert.ok(probeAt > createBody.indexOf('source-workspace-missing'),
     'the reuse lookup must stay after the source-workspace gate')
-  const reuseAt = coordinator.indexOf('reusableCheckoutBlankSession(sourceId, path)')
-  assert.ok(reuseAt >= 0, 'the blank reuse lookup must exist')
-  assert.ok(reuseAt < coordinator.indexOf('createSessionForSource(sourceId, mainWorkspaceId'),
-    'the blank reuse lookup must precede the create call',
-  )
+  assert.ok(probeAt < createBody.indexOf('createSessionForSource(sourceId, workspaceId'),
+    'the blank candidate must be selected before the host claim')
 })
 
 test('wiring lock: removal is the path-based host leg with the bounded refusal rule', () => {

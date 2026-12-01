@@ -595,13 +595,10 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
     // open-in 是 localOnly 行：只喂本地播种（远端 seed 表永不携带它）。
     ...(args.hostOpenInDir !== null ? { hostOpenInPackageSourceDir: args.hostOpenInDir } : {}),
     // Swift 本地启动装配：payload 与 office-skills 是 sidecar 目录的 sibling（打包态），
-    // dev 态取 packages/desktop/resources；各行独立门控，缺失只诊断不阻塞 spawn。
+    // dev 态取 packages/desktop/resources；两行各自门控，缺失只诊断不阻塞 spawn。
     startupPluginCapabilities: {
       primaryRuntimeDir: path.join(sidecarResourceDir, 'primary-runtime'),
       officeSkillsDir: path.join(sidecarResourceDir, 'office-skills'),
-      // Local default: mount the upstream sandbox-policy-git grant row. Remote/gateway/CLI
-      // never pass capabilities, so they never receive this grant.
-      linkedWorktreeGitGrant: true,
     },
     getDshWorkspacePath: () => spawnGates.getDshWorkspacePath(),
     canStartLocal: () => spawnGates.canStartLocal(),

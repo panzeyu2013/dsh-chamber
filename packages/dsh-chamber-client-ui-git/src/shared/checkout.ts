@@ -101,14 +101,14 @@ export type CheckoutRemoveBlockReason =
  * @param worktree - the checkout's fresh snapshot row.
  * @param currentSessionId - the source's current (on-screen) session id; absent
  *   when the runtime channel is unavailable.
- * @param siblings - the same repository's fresh worktree rows; a live worktree
+ * @param worktrees - all worktree rows in the source's fresh snapshot; a live worktree
  *   nested inside this one hard-blocks removal (Git would delete it with the parent).
  * @returns the block reason, or undefined when the removal may proceed.
  */
 export function checkoutRemoveBlockReason(
   worktree: GitWorktreeInfo,
   currentSessionId?: string,
-  siblings?: readonly GitWorktreeInfo[],
+  worktrees?: readonly GitWorktreeInfo[],
 ): CheckoutRemoveBlockReason {
   // Defensive only: the layout never derives a row for the main checkout, but a
   // stale layout must never turn the main checkout into a removable row.
@@ -126,9 +126,9 @@ export function checkoutRemoveBlockReason(
   // Git's plain remove deletes a nested live checkout with the parent (the pool's
   // self-ignore hides it from the parent's status), so this is a hard block before
   // the dirty-discard dialog can authorize it.
-  if (siblings?.some(sibling => sibling.path !== worktree.path
-    && sibling.status !== 'missing'
-    && pathIsWithin(sibling.path, worktree.path)) === true) return 'nested'
+  if (worktrees?.some(candidate => candidate.path !== worktree.path
+    && candidate.status !== 'missing'
+    && pathIsWithin(candidate.path, worktree.path)) === true) return 'nested'
   if (worktree.dirty === true) return 'dirty'
   if (worktree.dirty === null) return 'status-unknown'
   return undefined

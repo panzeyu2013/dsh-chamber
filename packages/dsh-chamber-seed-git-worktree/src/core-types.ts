@@ -80,6 +80,7 @@ export type GitSpawner = (
 export interface WorktreeFileSystem {
   realpath(path: string): Promise<string>
   lstat(path: string): Promise<{ isDirectory(): boolean }>
+  readDirectory(path: string): AsyncIterable<{ name: string; isDirectory(): boolean; isFile(): boolean }>
   /** Recursive directory creation (the in-repo worktree pool). */
   mkdir(path: string): Promise<void>
   /** True when `path` exists as a file or directory (git-dir state probes). */

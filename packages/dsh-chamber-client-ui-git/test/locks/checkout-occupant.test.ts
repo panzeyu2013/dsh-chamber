@@ -61,8 +61,8 @@ test('the occurrence context consumes the frozen checkout fields without touchin
 test('checkout facts resolve by path and stay scoped to the row repository', () => {
   assert.match(flat(checkoutBranch), /findCheckout\(snapshot, checkout\.path, context\.repoKey\)/,
     'the checkout row resolves its snapshot row by canonical path')
-  assert.match(flat(checkoutBranch), /checkoutRemoveBlockReason\(worktree, currentSessionId, target\?\.repo\.worktrees\)/,
-    'the removal affordance reads the checkout-specific guard, never the registered one')
+  assert.match(flat(checkoutBranch), /checkoutRemoveBlockReason\(worktree, currentSessionId, snapshot\?\.repos\.flatMap\(repo => repo\.worktrees\)\)/,
+    'the checkout-specific guard sees nested rows from any repository in the source snapshot')
 })
 
 test('the checkout row offers exactly its three actions behind the host reveal hooks', () => {

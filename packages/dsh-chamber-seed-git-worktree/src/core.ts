@@ -56,6 +56,7 @@ import {
 import { createLocalGitRunner } from './core-git-runner.ts'
 import { createWorktreeCreateOps } from './core-ops-create.ts'
 import { KeyedMutex } from './core-internals.ts'
+import { assertNoNestedCheckout } from './core-nested-checkout.ts'
 import type {
   AgentRowDrift,
   CreateOperationRecord,
@@ -1462,6 +1463,7 @@ export class GitWorktreeCore {
     if (boundDiff !== null) {
       fail('operation-conflict', 'missing worktree record changed immediately before removal')
     }
+    await this.assertPathAbsent(intent.path)
     operation.attemptedRemove = true
     try {
       await this.gitChecked(finalTopology.mainPath, ['worktree', 'remove', '--', intent.path], true)
@@ -1530,6 +1532,8 @@ export class GitWorktreeCore {
       && await this.worktreeHasSubmodules(finalTarget.path)) {
       throw new GitWorktreeError('worktree-submodules', SUBMODULE_REFUSAL_MESSAGE, { retryable: false })
     }
+    if (finalTarget.missing === true) await this.assertPathAbsent(intent.path)
+    else await assertNoNestedCheckout(this.fs, finalTarget.path)
     operation.attemptedRemove = true
     // `--force` is used ONLY under explicit user authorization (input.discardChanges); it
     // discards working-tree files but never touches branch/commits/HEAD (re-cloneable gitlink).
