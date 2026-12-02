@@ -46,7 +46,8 @@ export interface OpenInInjected {
    *  catalog is re-probed here and by each entry’s boot.) */
   refresh(): Promise<void>
   /** Launch one entry through its channel; rejects on failure. */
-  launch(entry: OpenInViewEntry, path: string): Promise<OpenInResult>
+  launch(entry: OpenInViewEntry, path: string, target?: 'file', sessionId?: string): Promise<OpenInResult>
+  target?: 'file'
   /** The persisted app choice for THIS source ('' before the first pick). */
   getChoice(): string
   /** Remember a picked app id for THIS source. */
@@ -175,6 +176,7 @@ export function OpenInButton({
   useWorkspaces,
   useSessions,
   absolutePath,
+  target,
   getViewModel,
   subscribe,
   refresh,
@@ -223,7 +225,7 @@ export function OpenInButton({
   // session's CURRENT directory (checkout-aware projection), falling back to the
   // session's workspace only when no directory is projected yet. Either way the
   // launch channel decides ssh-remote vs local/instance semantics.
-  const path = resolveOpenInPath(absolutePath, workspaces, sessionId, sessionDirectory)
+  const path = target === 'file' ? absolutePath : resolveOpenInPath(absolutePath, workspaces, sessionId, sessionDirectory)
   if (path === undefined || path === '') return null
 
   // Remembered selection when still usable, else the view-model default (first VS Code entry, else first).
@@ -238,7 +240,7 @@ export function OpenInButton({
     clearTimeout(errorTimer.current)
     clearTimeout(busyTimer.current)
     busyTimer.current = setTimeout(() => { setPhase('busy') }, BUSY_DRESS_DELAY_MS)
-    void launch(entry, path).then((result) => {
+    void launch(entry, path, target, sessionId).then((result) => {
       inFlight.current = false
       clearTimeout(busyTimer.current)
       if (result.ok) {
@@ -266,11 +268,11 @@ export function OpenInButton({
   }
 
 /** The button’s accessible name: the action in the remembered app, or the failure state. */
-  const title = phase === 'error' ? t('openError') : t('openTitle', { app: appLabel(activeEntry, t, platform) })
+  const title = phase === 'error' ? t('openError') : t(target === 'file' ? 'openFileTitle' : 'openTitle', { app: appLabel(activeEntry, t, platform) })
 /** The tooltip carries a failed launch’s reason, and the neutral "opens locally" hint otherwise. */
   const tooltip = phase === 'error' && failureReason !== null
     ? `${t('openFailed')}${failureReason}`
-    : phase === 'error' ? t('openError') : t('openTooltip')
+    : phase === 'error' ? t('openError') : t(source.transport === 'ssh' ? 'openRemoteTooltip' : 'openTooltip')
 
   // ≥1 usable entry → the official split button (main icon button + chevron
   // menu), the same form upstream renders for one app as for ten.

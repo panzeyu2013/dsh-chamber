@@ -685,7 +685,7 @@ export interface OpenInSurface {
   /** Registry capability negotiation (fixed order); availability re-probed in the main process on every call. */
   apps(): Promise<OpenInAppInfo[]>
   /** The renderer trigger — the same runOpenInLaunch pipeline every entry point shares. */
-  open(appId: string, instanceId: string, path: string, sourceFingerprint: string): Promise<{ ok: true } | { ok: false; error: string }>
+  open(appId: string, instanceId: string, path: string, sourceFingerprint: string, target?: 'file'): Promise<{ ok: true } | { ok: false; error: string }>
 }
 
 /**
@@ -916,6 +916,17 @@ export interface RendererStallSurface {
   onEvidence(callback: (observation: { scheduleStrikes: number; inputBlockStrikes: number; at: number }) => void): () => void
 }
 
+export interface ArtifactTransferSurface {
+  save(request: { url: string; name?: string; mode: 'download' | 'saveAs' }): Promise<
+    { status: 'cancelled' } | { status: 'saved'; path: string }
+  >
+  reveal(path: string): Promise<void>
+  dragPrepare(request: { request: string; url: string; name?: string }): Promise<string>
+  dragCancel(request: string): Promise<void>
+  dragStart(handle: string): Promise<boolean>
+  dragRelease(handle: string): Promise<void>
+}
+
 export interface DshChamberBridge {
   controlPlaneUrl: string | null
   dshVersion: string | null
@@ -937,6 +948,7 @@ export interface DshChamberBridge {
   forward: ForwardSurface
   /** Swift 原生 guest 载体（design 28 v3）：缺失即不注册 Browser 行。 */
   browser?: BrowserSurface
+  artifactTransfer?: ArtifactTransferSurface
 }
 
 /** rc.2 官方 desktop carrier（window.dshDesktop）：preload.cts 的

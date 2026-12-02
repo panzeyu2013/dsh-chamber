@@ -328,6 +328,16 @@ composer 的拖入/回形针入稿有两条分支（上游 `apps/desktop/src/pre
 
 右栏 Browser 的面板内容 = 每 tab 一个子 `WKWebView` guest；载体契约（lease/分区/几何与遮挡协议/键盘输入转发/崩溃重建/安全门）以 [28-remote-browser.md](../client/28-remote-browser.md) §4/§5 为单源，本文只记录壳侧装配面：`BrowserGuestLayerView`（contentView 子视图、isFlipped、命中穿透）/ `KeyboardBridge` / zoom 按 `focusedGuestWebView()` 分流。载体决策 = [ADR-0004](../decisions/0004-swift-guest-per-tab.md)。
 
+### 5.9 会话产物另存为与拖出
+
+产物卡操作和预览文件菜单复用来源上下文的 `workspaceFiles` 原始读路径。Swift 的 `dshDesktop.fileActions` 与 `fileDrag` 接收同一可信文档的 Blob URL，或按实例路由限定的同源文件响应。二进制经 WebKit 下载交付，A 桥只传 URL、名称和句柄。HTTP 重定向留在同一实例与路由内，跨域原图读取沿用浏览器的 CORS 和无凭据请求。工作区读取大小沿用宿主的单文件上限。
+
+另存为通过 `NSSavePanel` 选择路径。WebKit 写入目的卷的私有暂存文件，下载完整后才进行原子移动或替换。目的地在写入期间出现或变化时，保留该文件并报告失败。取消无成功通知。Finder 定位使用当前文档的成功保存回执。普通导航下载仍由 WebKit 的 Downloads 目录规则处理。
+
+拖出以真实的左键按下和拖动事件开启 AppKit 文件复制会话。准备中的文件不会补发已结束的手势。文件暂存采用每窗口 64 MiB 合计上限，取消或卸载释放未交付文件，已交付文件保留 60 秒供接收方读取。文档换代、崩溃和正常退出撤销未完成的交付。暂存文件只能来自该文档提供的授权内容和当前窗口创建的句柄。
+
+**被否方案**：从 Swift 根据远程文件名读取文件会绕开原来源的授权载体。通过 A 桥传原文件会把受桥信封限制的大数据复制和编码。持续借用本地文件路径还会增加覆盖、链接及生存期判定。保留原始读取与 WebKit 文件写入，用同一种暂存交付覆盖本地和 SSH。
+
 ## 6. 数据、状态兼容与共存
 
 ### 6.1 userData 目录
@@ -469,7 +479,6 @@ CI 构建 Release XCTest 时保存本次 SwiftPM 发现的用例清单。执行�
 | G02 客户端元数据注入 | `client-metadata.ts`（构建期内联 `DSH_CLIENT_VERSION`，缺值即抛） | **已闭合**：构建期 define 注入同一键，值从已提交的运行时锁文件派生（`packages/renderer/scripts/dsh-client-version.mjs`） | 已注入（§4.5 client-metadata 行） |
 | G03 诊断报告导出/取回 | `crash-report.ts`、`fatal-recovery.ts`（报告文件 + 10 份轮转 + Finder reveal + 恢复框取报告键） | 只有 `shell-crash.log` + marker；恢复框三键、无取报告 | GAP |
 | G04 插件操作取证链 | `operation-{journal,history,report,report-job,report-worker}.ts`、`desktop-host/operation-diagnostics.ts` | 零实现（无插件操作 journal 消费者） | GAP |
-| G05 fileActions / fileDrag 原生臂 | `preload-app.ts`、`file-actions.ts`、`file-drag{,-files}.ts`、`desktop-host/file-drag.ts` | dshDesktop 缺两成员；页面降级（另存为不可达、拖出 = 下载式） | GAP |
 | P01 安装前任务检查 | `update-error.ts`（preparationFailure 家族）、`desktop-host/update-tasks.ts` | 无安装前检查；`fullscreen-timeout` 是唯一 preparation 失败 | PARTIAL（§4.5 update-error 行） |
 | P04 下载百分比 / verifying | `update-coordinator.ts`、`update-presentation.ts` | Sparkle 不逐条上报百分比，相位表无 verifying | PARTIAL（§4.5 update-presentation 行） |
 | P09 Cmd+W / Cmd+R | `keyboard.ts`（File > Close Page → `page.close`） | AppKit 菜单：Cmd+W = 关窗（hide-to-tray 下表现为 hide）、Cmd+R = 整页重载 | PARTIAL（S-54、14 §D1） |

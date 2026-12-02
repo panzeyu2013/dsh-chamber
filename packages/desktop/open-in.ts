@@ -1,23 +1,22 @@
 /**
  * open-in registry — the generic "open this source's path in an app" launch
- * surface of the desktop main process. The provider set is deliberately
- * vscode-only: the local file manager and every other local application are
- * launched by the INSTANCE's own chamber host domain over that instance's
- * generic RPC, so the main process carries no finder/stat/openPath/reveal IPC
- * and keeps only what the instance cannot do — constructing the VS Code remote
- * URL for SSH sources from the chamber registry facts. Unknown appId is a loud
- * `unknown open-in app` error, never a guess or fallback. Electron-free by
- * construction: every host capability is injected via OpenInLaunchContext.
+ * surface of the desktop sidecar. The instance domain handles local application
+ * launches. This registry handles VS Code protocol URLs, including SSH targets,
+ * using an allowlisted editor and the instance's trusted connection metadata.
  */
 
 import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
-import { describeUnknownError, runVscodeLaunch, validateLocalPath, validateRemotePath } from './deep-link.ts'
+import {
+  describeUnknownError, detectVscodeInsidersAvailability, runVscodeLaunch,
+  validateLocalPath, validateRemotePath,
+} from './deep-link.ts'
 
 /** A normalized open-in launch request (renderer IPC payload, untrusted). */
 export interface OpenInRequest {
   appId: string
   instanceId: string
   path: string
+  target?: 'file'
   /** IPC producer's exact non-secret source identity (validated by main). */
   sourceFingerprint?: string
 }
@@ -36,6 +35,7 @@ export interface OpenInLaunchContext {
    *  vscodeAvailable; absent/undefined → bare URL (VS Code's own reuse/replace
    *  default), passed through to runVscodeLaunch. */
   vscodeOpenInNewWindow?(): boolean
+  insiders?: { available(): boolean; openUrl(url: string): Promise<OpenInResult> }
 }
 
 /** The open-in execution result — loud {error} on failure, never a silent success. */
@@ -47,6 +47,27 @@ export interface OpenInAppInfo {
   displayKind: string
   remoteCapable: boolean
   available: boolean
+  remoteOnly?: true
+}
+
+/** Insiders uses the same SSH address grammar and its own OS URL scheme. */
+export function createVscodeInsidersCarrier(
+  openExternal: (url: string) => Promise<void>,
+): NonNullable<OpenInLaunchContext['insiders']> {
+  return {
+    available: detectVscodeInsidersAvailability,
+    async openUrl(url) {
+      if (!url.startsWith('vscode-insiders://vscode-remote/ssh-remote+')) {
+        return { ok: false, error: 'refused to open a non-Insiders remote URL' }
+      }
+      try {
+        await openExternal(url)
+        return { ok: true }
+      } catch (error) {
+        return { ok: false, error: describeUnknownError(error) }
+      }
+    },
+  }
 }
 
 export type OpenInProbeErrorReporter = (appId: string, error: string) => void
@@ -57,10 +78,10 @@ export interface OpenInApp {
   readonly id: string
   /** Renderer presentation category (intentionally extensible, unlike id). */
   readonly displayKind: string
-  /** Whether remote-instance (ssh-source) paths can be opened; vscode only. */
+  /** Whether remote-instance (ssh-source) paths can be opened. */
   readonly remoteCapable: boolean
   available(ctx: OpenInLaunchContext): boolean
-  open(req: { instanceId: string; path: string }, ctx: OpenInLaunchContext): Promise<OpenInResult>
+  open(req: Pick<OpenInRequest, 'instanceId' | 'path' | 'target'>, ctx: OpenInLaunchContext): Promise<OpenInResult>
 }
 
 /**
@@ -77,9 +98,26 @@ const vscodeApp = Object.freeze<OpenInApp>({
   open: (req, ctx) => runVscodeLaunch(req, ctx),
 })
 
-/** The fixed-order registry: vscode only — the main process never regains a
- *  local-execution surface (local launches stay the instance's job). */
-const openInApps: readonly OpenInApp[] = Object.freeze([vscodeApp])
+const insidersApp = Object.freeze<OpenInApp>({
+  id: 'vscodeinsiders',
+  displayKind: 'vscode',
+  remoteCapable: true,
+  available: ctx => ctx.insiders?.available() === true,
+  open: (req, ctx) => {
+    const insiders = ctx.insiders
+    if (insiders === undefined || req.instanceId === 'local') {
+      return Promise.resolve({ ok: false, error: 'VS Code Insiders requires an SSH source' })
+    }
+    return runVscodeLaunch(req, {
+      lookupInstance: ctx.lookupInstance,
+      vscodeAvailable: insiders.available,
+      ...(ctx.vscodeOpenInNewWindow === undefined ? {} : { vscodeOpenInNewWindow: ctx.vscodeOpenInNewWindow }),
+      openVscodeUrl: url => insiders.openUrl(url.replace(/^vscode:/, 'vscode-insiders:')),
+    })
+  },
+})
+
+const openInApps: readonly OpenInApp[] = Object.freeze([vscodeApp, insidersApp])
 
 /** Whitelist lookup by id; a non-string appId (untrusted IPC) resolves to null like any unknown id — never guessed. */
 export function getOpenInApp(appId: string): OpenInApp | null {
@@ -96,10 +134,12 @@ export function listOpenInApps(
   ctx: OpenInLaunchContext,
   reportProbeError: OpenInProbeErrorReporter = () => {},
 ): OpenInAppInfo[] {
-  return openInApps.map(app => ({
+  const providers = ctx.insiders === undefined ? [vscodeApp] : openInApps
+  return providers.map(app => ({
     id: app.id,
     displayKind: app.displayKind,
     remoteCapable: app.remoteCapable,
+    ...(app === insidersApp ? { remoteOnly: true as const } : {}),
     // A broken probe fails closed for that app only — one provider never erases the list.
     available: (() => {
       try {
@@ -138,6 +178,9 @@ export async function runOpenInLaunch(
   if (typeof req.instanceId !== 'string' || (req.instanceId !== 'local' && !INSTANCE_ID_PATTERN.test(req.instanceId))) {
     return { ok: false, error: 'invalid instance id' }
   }
+  if (req.target !== undefined && req.target !== 'file') {
+    return { ok: false, error: 'invalid open-in target' }
+  }
   // Local workspaces may be Windows drive/UNC paths; remote session paths are POSIX.
   const validatedPath = req.instanceId === 'local'
     ? validateLocalPath(req.path)
@@ -156,7 +199,8 @@ export async function runOpenInLaunch(
     return { ok: false, error: `${app.id} not detected` }
   }
   try {
-    return await app.open({ instanceId: req.instanceId, path: validatedPath.path }, ctx)
+    return await app.open({ instanceId: req.instanceId, path: validatedPath.path,
+      ...(req.target === undefined ? {} : { target: req.target }) }, ctx)
   } catch (error) {
     return { ok: false, error: `${app.id} open failed: ${describeUnknownError(error)}` }
   }

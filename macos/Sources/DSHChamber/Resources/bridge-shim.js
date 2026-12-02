@@ -570,8 +570,11 @@
         return payload.apps
       })
     },
-    open: function (appId, instanceId, path, sourceFingerprint) {
-      return invoke('dsh-chamber:open-in', { appId: appId, instanceId: instanceId, path: path, sourceFingerprint: sourceFingerprint })
+    open: function (appId, instanceId, path, sourceFingerprint, target = undefined) {
+      if (target === undefined) {
+        return invoke('dsh-chamber:open-in', { appId: appId, instanceId: instanceId, path: path, sourceFingerprint: sourceFingerprint })
+      }
+      return invoke('dsh-chamber:open-in', { appId: appId, instanceId: instanceId, path: path, sourceFingerprint: sourceFingerprint, target: target })
     }
   }
 
@@ -1207,11 +1210,74 @@
     else mark()
   }
 
+  // Keep large file bytes out of the JSON bridge. WKDownload consumes a
+  // document Blob or a scoped original whose per-instance proxy is already authenticated.
+  var artifactTransfer = {
+    save: function (request) { return invoke('dsh-chamber:artifact-save', request) },
+    reveal: function (path) { return invoke('dsh-chamber:artifact-reveal', { path: path }) },
+    dragPrepare: function (request) { return invoke('dsh-chamber:artifact-drag-prepare', request) },
+    dragCancel: function (request) { return invoke('dsh-chamber:artifact-drag-cancel', { request: request }) },
+    dragStart: function (handle) { return invoke('dsh-chamber:artifact-drag-start', { handle: handle }) },
+    dragRelease: function (handle) { return invoke('dsh-chamber:artifact-drag-release', { handle: handle }) }
+  }
+
+  async function readArtifactResponse(url) {
+    if (!/^(https?:|data:|blob:)$/.test(url.protocol)) throw new Error('Unsupported file source')
+    var response = await fetch(url.href, {
+      credentials: url.origin === location.origin ? 'same-origin' : 'omit',
+      referrerPolicy: 'no-referrer'
+    })
+    if (!response.ok) throw new Error('Original file unavailable')
+    return response
+  }
+
+  var desktopFileActions = {
+    save: async function (request) {
+      var url = new URL(request.url, location.href)
+      if (url.origin === location.origin && (url.protocol === 'blob:' ||
+          /^\/api\/i\/[A-Za-z0-9_-]{1,64}\/api\//.test(url.pathname))) {
+        return artifactTransfer.save({ url: url.href, name: request.name, mode: request.mode })
+      }
+      var response = await readArtifactResponse(url)
+      var objectUrl = URL.createObjectURL(await response.blob())
+      try {
+        return await artifactTransfer.save({ url: objectUrl, name: request.name, mode: request.mode })
+      } finally {
+        URL.revokeObjectURL(objectUrl)
+      }
+    },
+    readClipboardImage: async function (raw) {
+      var response = await readArtifactResponse(new URL(raw))
+      return { bytes: new Uint8Array(await response.arrayBuffer()), mediaType: response.headers.get('Content-Type') || '' }
+    },
+    reveal: artifactTransfer.reveal
+  }
+
+  var desktopFileDrag = {
+    prepare: async function (source, request) {
+      // The upstream resource-borrow optimization is optional. Its caller reads
+      // the authorized original before retrying with bytes.
+      if (source.kind !== 'bytes') return undefined
+      if (source.bytes.byteLength > 64 * 1024 * 1024) throw new Error('File drag exceeds the temporary transfer limit')
+      var url = URL.createObjectURL(new Blob([source.bytes], { type: source.mediaType }))
+      try {
+        return await artifactTransfer.dragPrepare({ request: request, url: url, name: source.name })
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    },
+    cancel: function (request) { void artifactTransfer.dragCancel(request).catch(function () {}) },
+    start: artifactTransfer.dragStart,
+    release: function (handle) { void artifactTransfer.dragRelease(handle).catch(function () {}) }
+  }
+
   var dshDesktopApi = {
     protocolVersion: 1,
     updates: desktopUpdates,
     keyboard: desktopKeyboard,
     shortcuts: desktopShortcuts,
+    fileActions: desktopFileActions,
+    fileDrag: desktopFileDrag,
     // Official feedback questionnaire: the machine description (computed by the
     // Node sidecar) rides the existing info payload, read on demand.
     deviceInfo: function () {
@@ -1238,7 +1304,8 @@
     notifications: notifications,
     badge: badge,
     forward: forward,
-    browser: browser
+    browser: browser,
+    artifactTransfer: artifactTransfer
   }
 
   // ---- info hydration ----------------------------------------------------

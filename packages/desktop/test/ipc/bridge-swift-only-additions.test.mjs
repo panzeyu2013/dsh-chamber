@@ -107,7 +107,7 @@ function manifestWithProbe() {
 }
 
 test('the committed whitelist carries the Swift-only browser bridge surface (10 entries)', () => {
-  const entries = loadSwiftOnlyAdditions()
+  const entries = loadSwiftOnlyAdditions().filter(entry => entry.namespace === 'browser')
   const raw = JSON.parse(readFileSync(COMMITTED_SWIFT_ONLY, 'utf8'))
   assert.equal(raw.version, 1)
   assert.equal(typeof raw.policy, 'string')
@@ -124,6 +124,18 @@ test('the committed whitelist carries the Swift-only browser bridge surface (10 
     'dsh-chamber:browser-state', 'dsh-chamber:browser-open-requested',
     'dsh-chamber:browser-input', 'dsh-chamber:browser-forward-needed',
   ]) assert.ok(channels.has(channel), channel)
+})
+
+test('the committed artifact transfer namespace exposes only Swift invoke channels', () => {
+  const entries = loadSwiftOnlyAdditions().filter(entry => entry.namespace === 'artifactTransfer')
+  assert.deepEqual(entries.map(({ channel, direction }) => [channel, direction]), [
+    ['dsh-chamber:artifact-save', 'invoke'],
+    ['dsh-chamber:artifact-reveal', 'invoke'],
+    ['dsh-chamber:artifact-drag-prepare', 'invoke'],
+    ['dsh-chamber:artifact-drag-cancel', 'invoke'],
+    ['dsh-chamber:artifact-drag-start', 'invoke'],
+    ['dsh-chamber:artifact-drag-release', 'invoke'],
+  ])
 })
 
 test('loadSwiftOnlyAdditions fails loudly on a missing file, bad JSON or a wrong shape', () => {
@@ -274,17 +286,17 @@ test('parseDshDesktopCarrierDomains accepts double-quoted rows but rejects a par
 // ③ verify-shim-payload-shape：白名单豁免（空表逐字不变 / 正例放行 / 负例仍红）
 // ---------------------------------------------------------------------------
 
-test('the shape gate agrees on the committed browser bridge surface (75 members, 12 namespaces)', () => {
+test('the shape gate agrees on the committed Swift-only surfaces', () => {
   const swiftOnly = loadSwiftOnlyAdditions()
-  assert.equal(swiftOnly.length, 10)
+  assert.equal(swiftOnly.length, 16)
   const verdict = comparePayloadShapes({
     preloadText: REAL_PRELOAD, shimText: REAL_SHIM, manifest: REAL_MANIFEST, swiftOnly,
   })
   assert.deepEqual(verdict.mismatches, [])
   assert.deepEqual(verdict.missingFromManifest, [])
   assert.deepEqual(verdict.unexposedManifestChannels, [])
-  assert.equal(verdict.checked, 75, '65 个 preload 双侧成员 + 10 个 Swift-only browser 成员')
-  assert.equal(verdict.namespaces, 12)
+  assert.equal(verdict.checked, 81)
+  assert.equal(verdict.namespaces, 13)
 })
 
 test('the shape gate exempts a whitelisted shim-only member but still fails without it', () => {
@@ -296,7 +308,7 @@ test('the shape gate exempts a whitelisted shim-only member but still fails with
   })
   assert.deepEqual(exempted.mismatches, [])
   assert.deepEqual(exempted.unexposedManifestChannels, [], '白名单通道计入已暴露集')
-  assert.equal(exempted.checked, 75, '白名单成员不计入 preload 双侧计数（65 + 10 browser）')
+  assert.equal(exempted.checked, 81, 'the extra fixture member extends a shared namespace without changing the pin')
   // 同一源不给白名单 = 旧的严格行为，必须红（豁免不是普遍放宽）。
   const strict = comparePayloadShapes({ preloadText: REAL_PRELOAD, shimText: shim, manifest })
   assert.ok(strict.unexposedManifestChannels.length >= 6, 'stricter arm sees the unexempted browser channels')
@@ -331,10 +343,10 @@ test('the runtime arm skips whitelisted shim-only members without shifting the p
     swiftOnly: [...loadSwiftOnlyAdditions(), SWIFT_ONLY_PROBE],
   })
   assert.deepEqual(runtime.mismatches, [])
-  assert.equal(runtime.checked, 75)
-  assert.equal(runtime.invoked, 62)
+  assert.equal(runtime.checked, 81)
+  assert.equal(runtime.invoked, 68)
   assert.equal(runtime.subscribed, 13)
-  assert.equal(runtime.namespaces, 12)
+  assert.equal(runtime.namespaces, 13)
   assert.equal(runtime.perNamespace.badge, 1, '白名单成员不计入命名空间行数钉子')
   // 不给白名单 = 旧的严格行为，必须红。
   const strict = await compareRuntimePayloads({ preloadText: REAL_PRELOAD, shimText: shimWithProbe() })

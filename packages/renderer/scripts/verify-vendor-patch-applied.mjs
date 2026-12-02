@@ -229,13 +229,18 @@ export const VENDOR_PATCH_MARKERS = [
     present: /props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
   },
   {
+    vendorFile: 'dsh-client-ui-file-actions/src/client/context-menus.tsx',
+    what: 'the saved-file feedback reveals the native receipt before consulting the host',
+    present: /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)/,
+  },
+  {
     vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx',
     what: 'ui-deliverables delivery-card file actions carry the per-entry base path',
     // Patched: the call site hands the consumer a prefixed owner route; an absent
     // base stays upstream. The base is a destructured local (the minifier renames
     // it), so the marker binds the prop name to the SAME local the prefix ternary
     // reads, then the slot-name literal that owns this call site.
-    present: /chamberFileApiBase\s*:\s*([A-Za-z_$][\w$]*)[\s\S]{0,4000}?["']deliverables\.file\.actions["'],\s*\{\s*actionUrl:\s*\(\s*\1\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*(?:"{2}|'{2})\s*:\s*`\$\{\1\}\/`\s*\)\s*\+\s*[A-Za-z_$][\w$]*\(/,
+    present: /chamberFileApiBase\s*:\s*([A-Za-z_$][\w$]*)[\s\S]{0,4000}?["']deliverables\.file\.actions["'],\s*\{\s*actionUrl:\s*\(\s*\1\s*===\s*void 0\s*\|\|\s*\1\s*===\s*(?:"{2}|'{2})\s*\?\s*(?:"{2}|'{2})\s*:\s*`\$\{\1\}\/`\s*\)\s*\+\s*[A-Za-z_$][\w$]*\([^)]{0,100}\),\s*(?:\.\.\.\{\s*)?artifactPath:\s*[\w$]+\.path/,
     route: '/api/present.open',
   },
   {

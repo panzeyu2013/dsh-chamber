@@ -70,6 +70,7 @@ const FILES = {
   upload: VENDOR + 'dsh-client-file-upload/src/client/runtime.ts',
   presentOpen: VENDOR + 'dsh-client-ui-deliverables/src/client/present-open.ts',
   deliverablesIndex: VENDOR + 'dsh-client-ui-deliverables/src/client/index.ts',
+  fileMenus: VENDOR + 'dsh-client-ui-file-actions/src/client/context-menus.tsx',
   deliverables: VENDOR + 'dsh-client-ui-deliverables/src/client/Deliverables.tsx',
   reviewTab: VENDOR + 'dsh-client-ui-deliverables/src/client/ReviewTab.tsx',
   hostReadStore: VENDOR + 'dsh-client-ui-deliverables/src/client/host-read-store.ts',
@@ -116,6 +117,7 @@ const IDS = {
   uploadReal: '/x/vendor/harness-checkout/packages/client/file-upload/src/client/runtime.ts',
   presentOpen: '/x/vendor/harness-checkout/packages/client/ui-deliverables/src/client/present-open.ts',
   deliverablesIndex: '/x/vendor/harness-checkout/packages/client/ui-deliverables/src/client/index.ts',
+  fileMenus: '/x/vendor/harness-checkout/packages/client/ui-file-actions/src/client/context-menus.tsx',
   deliverablesReal: '/x/vendor/harness-checkout/packages/client/ui-deliverables/src/client/Deliverables.tsx',
   reviewTabReal: '/x/vendor/harness-checkout/packages/client/ui-deliverables/src/client/ReviewTab.tsx',
   hostReadStoreReal: '/x/vendor/harness-checkout/packages/client/ui-deliverables/src/client/host-read-store.ts',
@@ -1524,6 +1526,7 @@ test('the delivery-card file actions carry the per-entry base path (executed pat
 
   const chamber = render(patched.code, '/api/i/local')
   assert.equal(chamber[0].name, 'deliverables.file.actions')
+  assert.equal(chamber[0].owner.artifactPath, '/w/a.txt')
   assert.equal(chamber[0].owner.actionUrl, '/api/i/local/api/present.open?sessionId=local&seq=1&index=0')
   // An official-layout caller without the prop keeps the upstream relative route.
   assert.equal(render(patched.code, undefined)[0].owner.actionUrl, 'api/present.open?sessionId=local&seq=1&index=0')
@@ -1807,6 +1810,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-deliverables/src/client/present-open.ts', key: 'presentOpen', real: IDS.presentOpen, loader: 'ts', route: 'api/present.host' },
     { vendorFile: 'dsh-client-ui-deliverables/src/client/index.ts', key: 'deliverablesIndex', real: IDS.deliverablesIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-deliverables/src/client/host-read-store.ts', key: 'hostReadStore', real: IDS.hostReadStoreReal, loader: 'ts', route: 'api/changes.summary' },
+    { vendorFile: 'dsh-client-ui-file-actions/src/client/context-menus.tsx', key: 'fileMenus', real: IDS.fileMenus, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx', key: 'deliverables', real: IDS.deliverablesReal, loader: 'tsx', route: 'api/present.open' },
     { vendorFile: 'dsh-client-ui-deliverables/src/client/ReviewTab.tsx', key: 'reviewTab', real: IDS.reviewTabReal, loader: 'tsx', route: 'api/changes.open' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts', key: 'assembly', real: IDS.assembly, loader: 'ts', route: '' },

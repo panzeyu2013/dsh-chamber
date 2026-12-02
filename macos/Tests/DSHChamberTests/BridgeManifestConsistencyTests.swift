@@ -25,7 +25,7 @@ final class BridgeManifestConsistencyTests: XCTestCase {
     func testCountsInvokeAndPush() {
         // 当前仓库事实（与 bridge-manifest.json 的 counts 及
         // bridge-manifest.test.ts ③ 同一批数字）；通道增删须同步更新。
-        XCTAssertEqual(BridgeManifest.invokeChannels.count, 64, "invoke 通道数应 == 提交物 counts.invoke（64）")
+        XCTAssertEqual(BridgeManifest.invokeChannels.count, 70, "invoke 通道数应 == 提交物 counts.invoke（70）")
         XCTAssertEqual(BridgeManifest.pushChannels.count, 13, "push 通道数应 == 提交物 counts.push（13）")
     }
 

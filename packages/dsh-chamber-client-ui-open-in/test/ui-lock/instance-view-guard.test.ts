@@ -177,8 +177,8 @@ test('T5: the main button uses the design-system Tooltip and the existing dictio
   assert.equal([...button.matchAll(/\btitle=/gu)].length, 0, 'no native title bubble remains on the split control')
 
   // The copy rides the keys the dictionaries already carry.
-  assert.match(button, /const title = phase === 'error' \? t\('openError'\) : t\('openTitle', \{ app: appLabel\(activeEntry, t, platform\) \}\)/u)
-  assert.match(button, /phase === 'error' \? t\('openError'\) : t\('openTooltip'\)/u)
+  assert.match(button, /const title = phase === 'error' \? t\('openError'\) : t\(target === 'file' \? 'openFileTitle' : 'openTitle', \{ app: appLabel\(activeEntry, t, platform\) \}\)/u)
+  assert.match(button, /phase === 'error' \? t\('openError'\) : t\(source.transport === 'ssh' \? 'openRemoteTooltip' : 'openTooltip'\)/u)
   assert.match(button, /`\$\{t\('openFailed'\)\}\$\{failureReason\}`/u)
   for (const key of ['openTitle', 'openTooltip', 'openError', 'openFailed', 'menuToggle'] as const) {
     assert.ok(key in zh && key in en, `${key} must exist in both dictionaries`)

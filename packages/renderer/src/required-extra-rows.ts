@@ -178,6 +178,7 @@ export const DEFERRED_EXTRA_ROW_IDS: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-trajectory',
   '@deepseek-ai/dsh-client-ui-workflow-run',
   '@deepseek-ai/dsh-client-ui-deliverables',
+  '@deepseek-ai/dsh-client-ui-file-actions',
   '@deepseek-ai/dsh-client-ui-subagent',
   '@deepseek-ai/dsh-session-log-export',
   // Covered so the account vendor patch (overlay gate, design 09 §3.5) has a loaded row.

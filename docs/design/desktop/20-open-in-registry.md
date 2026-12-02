@@ -11,7 +11,7 @@
 
 - **单一入口、全来源**：一个 header 条目（`conversation.session.header.utilities`，id `open-in`、order `-10`——order 取**官方那一行的原值**，id 保持自有：slot registry 对同 priority 的重复 `list` id **直接抛错**，自有 id 在官方行万一被装载时只多一条目、不致整体加载失败）按 per-source 视图模型决定可用集，不是每个来源一套按钮。
 - **local = 上游等价的全量本机目录**：Finder / 资源管理器 / 文件管理器 / Terminal / iTerm / Cursor / JetBrains … 全量拾取器 + **真实 bundle 图标** + 官方同款 `app.*` 标签 + 选择持久化，由**实例进程内的 chamber host 包**执行（官方宿主半等价物，fork 自上游，见 §6）。
-- **ssh / gateway = VS Code Remote**：主进程构造 `vscode://vscode-remote/ssh-remote+<host><path>`，经 trusted IPC 落地；远程路径**绝不**进入本地文件系统面。
+- **SSH 来源**：macOS 把工作目录或文件交给本机 VS Code Remote-SSH。主进程据登记的主机信息生成 VS Code 或 VS Code Insiders URL，经 trusted IPC 交给系统处理。
 - **N-ctx 正确性**：每个 `AppWebEntry` 的私有 cordis Context 提供 `chamberInstanceId` / `chamberBasePath` / `chamberTransport` / `chamberSourceFingerprint`（声明与读取/校验在 `chamber-entry.ts`，安装与 `chamberMachineCatalog` 注入在 `packages/renderer/src/shell.ts` 的 `machineCatalogForPage()`，§4.2），入口只读自己 ctx 上的事实，不读页面级可变全局值；`chamberBootGeneration` / `chamberReportBootDegraded` 沿用消费方宽松 cast，未进那份声明。design 28 的远端浏览器 forward 复用同一组事实（`chamberSourceFingerprint` 做来源代 proof、source id 前缀派生 kind），**不新增 boot fact**、不引入 `chamberTargetKind`。
 - **官方超集**：官方那份能做的都能做，且**不依赖**上游运行时行为（§7）。
 
@@ -20,7 +20,7 @@
 - 不依赖官方的 SSH 启动休眠（`launchedThroughSsh`）——本地目录可用性与启动标记解耦，故 `spawn` 环境变量、`webProfileArgs`、picker pin overlay 均不改。
 - 不为目录打开拉进官方客户端半（不需要其 covered 能力、vendor 补丁或 subpath seam；它随官方行加载只为文件级席位）。
 - 控制面零执行面（逐字代理 + cookie 注入），主进程不持有本地启动面（无 `stat` / `openPath` / `showItemInFolder` / `shell.openPath`）。
-- 不做远端宿主侧打开、远程 provider 家族与远程文件级打开；非启动出口收窄为「复制路径」（侧栏，零新 IPC）；不做多入口（侧栏入口/快捷键）。
+- 远程编辑器启动发生在桌面端。侧栏保留复制路径，编辑器工作目录入口在会话头部和 Files 页签，文件入口在上下文菜单和文档预览。
 
 ## 2. fork & supersede 的依据与既有 pin 的关系
 
@@ -42,10 +42,10 @@
 
 ```text
 客户端插件（复合首屏）：open-in 头部入口（order -10）→ OpenInButton（机器目录 × main 池视图模型；local 全量机器目录、ssh 仅 remoteCapable、≥1 才渲染，fail-closed）
-IPC（trustedIpc ×2）：local 通道 = 页级机器目录（实例内 host 包 openInApp/*），main 通道 = 桌面主进程 open-in 注册表（仅 vscode；runVscodeLaunch 复用深链管线）
+IPC（trustedIpc ×2）：local 通道 = 页级机器目录（实例内 host 包 openInApp/*），main 通道 = 桌面主进程 open-in 注册表（VS Code 与 Insiders；runVscodeLaunch 复用深链管线）
 ```
 
-- **无 vendor 补丁、无 controlled factory 变更、无控制面代码改动**：本地动作在实例进程内由 chamber host 包执行，主进程只保留 VS Code 面（[16-vscode-deeplink.md](./16-vscode-deeplink.md) 形态纪律）。
+- 本地目录动作由实例内 host 包执行。SSH 打开由桌面注册表构造并交接 URL。文档预览和文件菜单贡献配置在原有座席。
 - `deep-link.ts` 的 URI 构造/执行管线仍由 vscode provider 复用；共享 path 校验、异常描述器、有界 intent 队列保持 electron-free、可独立单测。
 
 ## 4. 契约
@@ -76,15 +76,15 @@ IPC（trustedIpc ×2）：local 通道 = 页级机器目录（实例内 host 包
 ### 4.3 桌面主进程面
 
 ```text
-dsh-chamber:open-in-apps () → { apps: [{id, displayKind, remoteCapable, available}] }；dsh-chamber:open-in {appId, instanceId, path, sourceFingerprint} → { ok: true } | { ok: false, error }；platform = process.platform（非秘密）
+dsh-chamber:open-in-apps () → { apps: [{id, displayKind, remoteCapable, available, remoteOnly?}] }；dsh-chamber:open-in {appId, instanceId, path, sourceFingerprint, target?: "file"} → { ok: true } | { ok: false, error }
 ```
 
-IPC 形状、载荷守卫、`sourceFingerprint` 来源代 proof、vscode delivery/ACK 与有界重放队列、`runOpenInLaunch` 六步管线（[16-vscode-deeplink.md](./16-vscode-deeplink.md) §4.2）全部不变；注册表**依然**只有 `vscode` provider（本地目录由实例内 host 包负责，不是主进程或官方宿主行的事）。
+Swift 的 SSH 文件入口先通过所属会话的 `workspaceFiles.stat` 解析真实绝对路径，再用同一份来源指纹交给桌面注册表。桌面侧在交接前复核来源代际、SSH 传输、路径形状和应用可用性。VS Code Stable 的既有工作目录调用保留意图队列；显式文件目标和 Insiders 调用只交给操作系统。Insiders 的 main 条目标记为 `remoteOnly`，因此本地目录继续使用实例内的本机目录。
 
 ## 5. 客户端插件（`@dsh-chamber/dsh-chamber-client-ui-open-in`）
 
 - **来源解析**：只接受精确 `local`、`dsh-<id>`、`gateway-<id>` 或迁移期 legacy `ssh-<id>`，显式拒绝 `ssh-local`/`dsh-local`/`gateway-local`、空/越界/非法字符，且 ctx 的 `chamberTransport` 须匹配 `local|ssh|http` 契约（`src/client/index.ts`）。
-- **视图模型**（`shared/open-in-view-model.ts`）：`{source, 机器池, main}` 三输入合一——同 id 冲突时**可用的 main 项胜出**（保留 `vscodeOpenInNewWindow`、来源代 proof 与深链 intent 推送），main 不可用时机器条目兜底（已装应用不隐藏）。机器池每个来源读同一份页级目录（§4.2），能否使用由来源决定：非本地来源只留 main 池声明 `remoteCapable` 的条目（`source-not-local` / `app-not-remote-capable` 两条既有抑制）⇒ 远程来源渲染集合与改动前逐条一致，只换图标来源。
+- **视图模型**（`shared/open-in-view-model.ts`）：`{source, 机器池, main}` 三输入合一——同 id 冲突时**可用的 main 项胜出**（保留 `vscodeOpenInNewWindow`、来源代 proof 与深链 intent 推送），main 不可用时机器条目兜底（已装应用不隐藏）。机器池每个来源读同一份页级目录（§4.2），能否使用由来源决定：非本地来源只留 main 池声明 `remoteCapable` 的条目（`source-not-local` / `app-not-remote-capable` 两条既有抑制），本地来源过滤标记 `remoteOnly` 的 main 条目。
 - **门控三进**（任一不满足 → 渲染 null）：① 桥就绪且过滤后可用集非空；② 本 header 的 `sessionId` 能解析出目录：优先会话 effective `workingDirectory`（checkout-aware，经 `useSessions` 标准 kit 注入），回退其 workspace 根；③ hooks 无条件先执行（`open-in-gates.ts`）。
 - **交互**：可用集 ≥1 → 官方那条分体按钮（主图标按钮 + chevron + **官方 `ui-primitives` `Menu`**）：`autoFocus` 焦点转移、方向键/Home/End 导航、`compact` 行（官方默认 34px → `compact` 24px/11px，随 design 06 §7 的「菜单密度 = primitives `compact` 档」全仓口径）、`selection="fill"` 填充、项 `icon` 真图标（`OpenInButton.tsx#OpenInButton`；props 面与 pin 的 `Menu.tsx`/`Tooltip.tsx` 对齐见 `types/vendor-modules.d.ts` open-in 段）。呈现规格逐条等于官方 open-in 分体按钮（对照 [16-vscode-deeplink.md](./16-vscode-deeplink.md) §6.1 与 `OpenInButton.module.css`、`IconChevronDownOutlineRegular`）。提示用同一 pin 的设计系统 `Tooltip`（不用原生 `title`）；chevron 带 `aria-haspopup="menu"` / `aria-expanded`，每次打开重探目录（bespoke `onOpening` 语义搬到 trigger，`OpenInButton.tsx#OpenInButton` 内的 owner 守卫）。菜单用官方 `ui-primitives` `Menu` 的 `portal` 本仓未传（其余能力已用上）——已登记的呈现偏差。**插件内唯一的菜单逻辑是 N-ctx 归属** `instance-view-guard.ts`：打开期间观察 trigger 祖先链，`.instance-view` 带 `instance-hidden`/`instance-pending`/`hidden`/`aria-hidden` 或断开即关闭菜单——隐藏视图的残留打开态不得随视图复活，击键不得落到隐藏视图。
 - **失败呈现**：拉起失败原因随 error 装饰**就地可见**——按钮可访问名切成「打开失败」，`Tooltip` 显示「{openFailed}{原因}」（域载体 error 或传输层异常消息），随 error 装饰 2 s 后清除。
@@ -135,7 +135,7 @@ IPC 形状、载荷守卫、`sourceFingerprint` 来源代 proof、vscode deliver
 | # | 官方没有、我们有的 | 契约 |
 |---|---|---|
 | 1–4 | 远程 ssh 来源 VS Code Remote URL（主进程构造 + 来源代 proof）；每来源独立记忆 + 可用性降级；官方 `ui-primitives` `Menu` + `Tooltip`；与启动标记解耦（任何 runtime 版本/形态本地目录都可用） | 可 |
-| 5–10 | 远程 provider 家族与远程文件级打开 = 不做（候选见 [TODO.md](../../progress/TODO.md) C§3）；无应用来源的诚实出口只保留「复制路径」；多入口共用管线不做；拉起失败原因就地 Tooltip；官方 Files 页签座席由本插件以自有 id 占座 | 部分/不可 |
+| 5–10 | SSH 工作目录与文件通过 macOS 的 VS Code Stable 或 Insiders 打开。文件入口绑定会话与来源，失败原因就地呈现。 | 部分/不可 |
 
 ### 7.3 明确不做
 
@@ -159,9 +159,15 @@ IPC 形状、载荷守卫、`sourceFingerprint` 来源代 proof、vscode deliver
 - **Windows 盘符路径**（[23-windows-support.md](../archive/23-windows-support.md)）：本地工作区为盘符/UNC 时 host 侧 `isAbsolute`/`isDirectory` 口径需实机确认；远端会话路径仍 POSIX。
 - **权限模式**：本地托管实例以 `DSH_PERMISSION_MODE=workspace-write` 启动（`spawn-dsh.ts`）——该模式面向 agent 工具调用、不改变宿主插件拉起应用的既有行为（官方宿主半同），首次拉起不弹权限门需实机确认。worktree 会话的 `workspaceRoot` 随 effective working directory 移动，链接 checkout 的 Git 目录在边界之外，checkout 内 `git add/commit` 的授权见 [08 §1.9](../plugins/08-git-worktree-plugin.md)。
 - **runtime 依赖面**：本 fork 需要 `@deepseek-ai/dsh-native-command`（`canOpenNativePath` / `openNativePath` / `runNativeCommand` / `NativeCommandRunner`；0.1.7-rc.2 起还包括 Linux desktop-entry/icon helper `desktopEntryFields`/`desktopDataDirectories`/`desktopApplicationIcon`）与 `@deepseek-ai/dsh-subprocess`（`scrubbedParentEnv`）；`runNativeCommand` 是模块导入而非注入服务，故只需 `subprocess` 一个注入（供 `resolveExecutable`）。**最低 runtime = 0.2.0-rc.1**：旧内置 runtime 不再声明兼容（0.1.7-rc.2 起的新导出在更旧 runtime 不存在，seed 装载期会 loud 失败——刻意不跳过）。
-- **实机验收归属**：macOS Finder/VS Code 实际拉起、按钮 + 下拉在 vendor 头部 utilities 行的定位/层叠、N-ctx 混合渲染、OS 深链冷/热启动与打包态回归、远程来源仅 VS Code（新窗口/复用两态）、真实 bundle 图标在四种前端（Finder/Terminal/iTerm/Cursor）的一致性、无应用环境（Linux headless/容器）下的空目录表现——按 [gui-acceptance-checklist.md](../../checklists/acceptance/gui-acceptance-checklist.md) 执行，不登记在本文。
+- **实机验收归属**：macOS Finder/VS Code 实际拉起、按钮 + 下拉在 vendor 头部 utilities 行的定位/层叠、N-ctx 混合渲染、OS 深链冷/热启动与打包态回归、SSH 来源的 VS Code Stable / Insiders（工作目录、扩展名缺省文件、新窗口/复用）、真实 bundle 图标在四种前端（Finder/Terminal/iTerm/Cursor）的一致性、无应用环境（Linux headless/容器）下的空目录表现——按 [gui-acceptance-checklist.md](../../checklists/acceptance/gui-acceptance-checklist.md) 执行，不登记在本文。
+
+- **远程编辑器边界**：VS Code 系列需要自己的 Remote-SSH 扩展和 SSH 配置。路径按段编码，文件 URL 追加 `:1:1` 显式选择文件；带有 VS Code 会解析为行列选择的数字冒号段的文件名拒绝交接。显式非默认 SSH 端口沿用 OpenSSH 配置别名。操作系统接受 URL 只确认交接，最终 SSH 连接及文件打开结果由编辑器报告。
 
 ## 被否方案
+
+### SSH 文件交接
+
+既有目录 URL 会被 VS Code 按目录解析。启动编辑器 CLI 或在远端运行文件打开命令会引入额外执行边界。当前使用系统协议的文件选择语义，来源使用已经授权的会话文件路径。
 
 ### Files 座席
 

@@ -153,11 +153,11 @@ test('adapter / remote ssh: the machine catalog still supplies the mark for the 
 test('adapter: local launches call the host domain, main launches ride the IPC proof', async () => {
   const main = mainPool([VSCODE])
   const { machine, calls } = fakeMachine([FINDER])
-  const opened: Array<{ args: string[] }> = []
+  const opened: Array<{ args: Array<string | undefined> }> = []
   const adapter = localAdapter({
     machineCatalog: machine,
     mainPool: main.pool,
-    bridge: () => bridge(async (...args: string[]) => { opened.push({ args }); return { ok: true } }),
+    bridge: () => bridge(async (...args: Array<string | undefined>) => { opened.push({ args }); return { ok: true } }),
   })
   await settle()
   const [finder, vscode] = adapter.getViewModel().entries

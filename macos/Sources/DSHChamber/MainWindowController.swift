@@ -124,7 +124,7 @@ struct ShellVisibilityDispatchPlan: Equatable {
     }
 }
 
-final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSWindowDelegate {
+final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
 
     // MARK: - 常量
 
@@ -301,6 +301,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     private var browserDocuments = BrowserGuestDocumentGeneration()
     private var browserGuests: BrowserGuestRegistry?
     private var browserIPC: BrowserIPCRouter?
+    private var artifactTransfer: ArtifactTransfer?
     private var keyboardBridge: KeyboardBridge?
     /// 侧栏材质视图（建窗时唯一一次 install；最小化/隐藏兜底要切它的 isHidden）。
     private var windowMaterial: NSVisualEffectView?
@@ -336,8 +337,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     private var didSnapshot = false
     /// 在途下载占用的目标路径（静默落盘：WebKit 要求目标文件在决策时
     /// 不存在，同一批并发下载因此必须相互避让；完成/失败即释放）。
-    private var reservedDownloadPaths: Set<String> = []
-    private var downloadDestinations: [ObjectIdentifier: String] = [:]
+    private let webDownloads = WebDownloads()
     private var navRetries = 0
     /// The sidecar can answer `/health` while its asynchronously-started managed dsh is still
     /// starting. Keep the first document behind that second readiness fact.
@@ -768,6 +768,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
 #endif
         self.webView = webView
+        artifactTransfer = ArtifactTransfer(view: webView)
         // 宿主路径面（上游 __DSH_HOST_PATHS__）：拖拽开始/面板回执时的目录快照
         // 经 __dshChamberHostPaths(token, payload) 推给 documentStart 的 shim 载体。
         // 页面侧门控在 shim 里（只有屏上为本地实例才返回路径），Swift 端只给事实。
@@ -1588,6 +1589,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     @objc private func hostFactsWindowWillClose(_ notification: Notification) {
         applicationHide.cancelRestore()
         mainWindowDeliverable = false
+        artifactTransfer?.invalidatePage()
         pushHostFacts(["mainWindowAlive": false])
         // willClose 时窗口对象仍在且 isVisible 可能还是 true：按「即将不在屏」强制派发。
         dispatchShellVisibility(.hidden, force: true)
@@ -1717,19 +1719,31 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     private func handleInvoke(documentId: String, id: Int, method: String, payload: AnyCodable?) {
         browserDocuments.noteInvoke(documentId: documentId)
+        if ArtifactTransfer.handles(method) {
+            Task { @MainActor in
+                let result: Result<AnyCodable, ArtifactTransferFailure>
+                if let transfer = artifactTransfer, sidecarReady, !quitting,
+                   browserDocuments.isAlive(documentId), browserDocuments.pendingRetireDocumentId != documentId {
+                    result = await transfer.dispatch(method: method, payload: payload, documentId: documentId, origin: cpOrigin)
+                } else {
+                    result = .failure(.unavailable)
+                }
+                switch result {
+                case .success(let value): replyToNativeInvoke(documentId: documentId, id: id, result: value)
+                case .failure(let error): replyToNativeInvoke(documentId: documentId, id: id, error: error.rawValue)
+                }
+            }
+            return
+        }
         // Swift-only browser 命名空间：不进 sidecar，由 BrowserIPCRouter 本地分派
         // （design 28 v3 §3；通道名常量见 BrowserIPC.swift，E1 生成 manifest 同批锁步）。
         if let router = browserIPC, router.handles(method) {
             Task { @MainActor in
                 switch await router.dispatch(method: method, payload: payload, documentId: documentId) {
                 case .success(let result):
-                    self.evaluateJS("__dshChamberResolve(\(self.nativeTokenLiteral), "
-                        + "\(Self.jsonLiteral(of: .string(documentId))), \(id), "
-                        + "\(Self.jsonLiteral(of: result)), null)")
+                    self.replyToNativeInvoke(documentId: documentId, id: id, result: result)
                 case .failure(let error):
-                    self.evaluateJS("__dshChamberResolve(\(self.nativeTokenLiteral), "
-                        + "\(Self.jsonLiteral(of: .string(documentId))), \(id), null, "
-                        + "\(Self.jsonLiteral(of: .string(error.code))))")
+                    self.replyToNativeInvoke(documentId: documentId, id: id, error: error.code)
                 }
             }
             return
@@ -1773,6 +1787,12 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 evaluateJS("__dshChamberResolve(\(nativeTokenLiteral), \(Self.jsonLiteral(of: .string(documentId))), \(id), null, \(errorJSON))")
             }
         }
+    }
+
+    private func replyToNativeInvoke(documentId: String, id: Int, result: AnyCodable = .null,
+                                     error: String? = nil) {
+        evaluateJS("__dshChamberResolve(\(nativeTokenLiteral), \(Self.jsonLiteral(of: .string(documentId))), "
+            + "\(id), \(Self.jsonLiteral(of: result)), \(Self.jsonLiteral(of: error.map(AnyCodable.string) ?? .null)))")
     }
 
     /// 页面事件在主线程序列化后经已注入的桥交付。
@@ -2409,69 +2429,15 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     func webView(_ webView: WKWebView,
                  navigationAction: WKNavigationAction,
                  didBecome download: WKDownload) {
-        download.delegate = self
+        download.delegate = webDownloads
         shellLog("[shell] 导航已转为下载（action 级）")
     }
 
     func webView(_ webView: WKWebView,
                  navigationResponse: WKNavigationResponse,
                  didBecome download: WKDownload) {
-        download.delegate = self
+        download.delegate = webDownloads
         shellLog("[shell] 导航已转为下载（response 级）")
-    }
-
-    // MARK: - WKDownloadDelegate（对齐 Electron 默认下载）
-
-    /// 保存目标：**静默落盘到下载目录**，与 Electron 默认下载例程等价——Electron
-    /// 全仓无 will-download/setSavePath = Chromium 默认静默写
-    /// app.getPath('downloads')，无保存面板、无下载 UI、无用户同意。
-    /// 保存面板是单向多出的确认，不是 Electron 默认下载例程的对偶；
-    /// 目标路径规则见 DownloadDestination.swift 头注释。
-    ///
-    /// WebKit 契约（WKDownloadDelegate.h）：目标必须是**已存在且可写目录里不存在
-    /// 的文件** → 按 Chromium 的 " (n)" 规则去重（DownloadDestination），目录缺失
-    /// 则创建。解析/创建失败 → completionHandler(nil)（WebKit 取消下载）+ 落盘
-    /// 日志诚实上报；在途下载的文件名同时记入预留集合，防同批并发撞名。
-    func download(_ download: WKDownload,
-                  decideDestinationUsing response: URLResponse,
-                  suggestedFilename: String,
-                  completionHandler: @escaping (URL?) -> Void) {
-        let directory = DownloadDestination.defaultDirectory()
-        let destination = DownloadDestination.destination(
-            directory: directory,
-            suggestedFilename: suggestedFilename,
-            exists: { [weak self] path in
-                self?.reservedDownloadPaths.contains(path) ?? false
-                    || FileManager.default.fileExists(atPath: path)
-            })
-        guard let destination else {
-            shellLog("[shell] 下载失败：无法解析/创建下载目录（\(directory?.path ?? "<未知>")）"
-                + "——取消下载（诚实失败，绝不静默换路径）")
-            completionHandler(nil)
-            return
-        }
-        reservedDownloadPaths.insert(destination.path)
-        downloadDestinations[ObjectIdentifier(download)] = destination.path
-        shellLog("[shell] 下载静默落盘（建议文件名 \(suggestedFilename)）→ \(destination.path)")
-        completionHandler(destination)
-    }
-
-    func downloadDidFinish(_ download: WKDownload) {
-        releaseDownloadReservation(download)
-        shellLog("[shell] 下载完成")
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        releaseDownloadReservation(download)
-        shellLog("[shell] 下载失败：\(error.localizedDescription)")
-    }
-
-    /// 释放下载预留（完成/失败共用；预留只为同一批并发下载不撞名，与真实文件
-    /// 存在性判定并联——绝不影响磁盘上的既有文件）。
-    private func releaseDownloadReservation(_ download: WKDownload) {
-        if let path = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) {
-            reservedDownloadPaths.remove(path)
-        }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -2513,6 +2479,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // documentId（新文档 shim 的 documentStart invoke 可能在 commit 前到达并把
         // currentDocumentId 改成新 id，commit 时不能再按 current 退役）。
         browserDocuments.noteNavigationStarted()
+        artifactTransfer?.invalidatePage()
         hangWatchdog.reset()
         // provisional 导航开始（首载 / 退避重试 / 重载统一入口）→
         // webViewLoading:true（electron-edges webViewLoading = isLoading 的
@@ -2647,6 +2614,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// beginTerminationCleanup 调用）。置位后 late invoke 一律回 app_quitting。
     func noteQuitting() {
         quitting = true
+        artifactTransfer?.invalidatePage()
         browserGuests?.closeAll()
     }
 
@@ -3013,6 +2981,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         browserGuests?.releaseAllDocuments()
         browserLayer?.removeAll()
         browserDocuments.resetAfterShellCrash()
+        artifactTransfer?.invalidatePage()
 
         // 重载走共享的有界恢复策略（不置永久放弃位：滚动窗口自身限制 60s 内 ≤3 次）。
         // 卡死腿同用这一份预算。

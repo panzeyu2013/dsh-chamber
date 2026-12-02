@@ -21,6 +21,8 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import { registerRemoteFileOpen } from './remote-file-open.ts'
+import { registerArtifactExport } from './ArtifactExport.tsx'
 import { OpenInButton, type OpenInInjected } from './OpenInButton.tsx'
 import { createOpenInSourceAdapter } from './source-adapter.ts'
 import { registerSessionStreamHealthSeat } from './session-stream-health-seat.ts'
@@ -83,6 +85,7 @@ export function apply(ctx: ClientContext): void {
   // Session stream-health seat (the recovery arm for the ui-chat freeze),
   // registered BEFORE the open-in gates so an unparseable source still gets it.
   registerSessionStreamHealthSeat(ctx, t)
+  registerArtifactExport(ctx, t)
 
   // Per-boot instance id provided by chamber-entry; loose cast (the vendor cordis
   // face stays loose). Bail on an absent id: the gate-2 local check would
@@ -138,6 +141,8 @@ export function apply(ctx: ClientContext): void {
     // platform 已填；让共享插件用 getter 补偿 shim 的早暴露不是它的职责。
     platform: bridgePlatform(),
   })
+
+  registerRemoteFileOpen(ctx, adapter, injected, t)
 
   ctx.slots.inject(OPEN_IN_HEADER_SLOT, () => ctx.slots.register({
     name: OPEN_IN_HEADER_SLOT,

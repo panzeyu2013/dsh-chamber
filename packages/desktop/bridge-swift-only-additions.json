@@ -91,6 +91,60 @@
       "method": "onForwardNeeded",
       "reason": "guest main-frame loopback navigation asks the renderer for a forward lease; Swift-only.",
       "design": "design 28 v3 §3"
+    },
+    {
+      "channel": "dsh-chamber:artifact-save",
+      "key": "ARTIFACT_SAVE",
+      "direction": "invoke",
+      "namespace": "artifactTransfer",
+      "method": "save",
+      "reason": "AppKit/WebKit artifact delivery on the Swift shell.",
+      "design": "design 25 §5.9"
+    },
+    {
+      "channel": "dsh-chamber:artifact-reveal",
+      "key": "ARTIFACT_REVEAL",
+      "direction": "invoke",
+      "namespace": "artifactTransfer",
+      "method": "reveal",
+      "reason": "AppKit/WebKit artifact delivery on the Swift shell.",
+      "design": "design 25 §5.9"
+    },
+    {
+      "channel": "dsh-chamber:artifact-drag-prepare",
+      "key": "ARTIFACT_DRAG_PREPARE",
+      "direction": "invoke",
+      "namespace": "artifactTransfer",
+      "method": "dragPrepare",
+      "reason": "AppKit/WebKit artifact delivery on the Swift shell.",
+      "design": "design 25 §5.9"
+    },
+    {
+      "channel": "dsh-chamber:artifact-drag-cancel",
+      "key": "ARTIFACT_DRAG_CANCEL",
+      "direction": "invoke",
+      "namespace": "artifactTransfer",
+      "method": "dragCancel",
+      "reason": "AppKit/WebKit artifact delivery on the Swift shell.",
+      "design": "design 25 §5.9"
+    },
+    {
+      "channel": "dsh-chamber:artifact-drag-start",
+      "key": "ARTIFACT_DRAG_START",
+      "direction": "invoke",
+      "namespace": "artifactTransfer",
+      "method": "dragStart",
+      "reason": "AppKit/WebKit artifact delivery on the Swift shell.",
+      "design": "design 25 §5.9"
+    },
+    {
+      "channel": "dsh-chamber:artifact-drag-release",
+      "key": "ARTIFACT_DRAG_RELEASE",
+      "direction": "invoke",
+      "namespace": "artifactTransfer",
+      "method": "dragRelease",
+      "reason": "AppKit/WebKit artifact delivery on the Swift shell.",
+      "design": "design 25 §5.9"
     }
   ]
 }

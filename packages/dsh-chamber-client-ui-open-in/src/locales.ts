@@ -9,6 +9,11 @@
  */
 export const zh = {
   /** Neutral entry label (slot registrant diagnostics — not user-facing). */
+  'artifact.export': '点击另存为，或拖出文件',
+  'artifact.preparing': '正在准备文件，准备好后可再次拖出',
+  'artifact.dragError': '无法拖出原文件，请重试',
+  'artifact.saveError': '无法另存原文件',
+  'artifact.saved': '已保存文件',
   titleOpen: '在应用中打开当前工作区',
   /** Session stream-health chip (diagnostics label — not user-facing). */
   'streamHealth.label': '对话通道状态',
@@ -32,6 +37,9 @@ export const zh = {
   catalogUnavailable: '实例内打开目录服务不可用',
   /** Split-button copy: main-button tooltip / title template. */
   openTitle: '在 {app} 中打开工作目录',
+  openFileTitle: '在 {app} 中打开远程文件',
+  openRemoteTooltip: '在本机编辑器中通过 SSH 打开',
+  fileUnavailable: '当前来源无法读取该文件',
   openTooltip: '在本地打开',
   openError: '打开失败',
   menuToggle: '选择打开方式',
@@ -73,6 +81,11 @@ export const zh = {
 }
 
 export const en: Record<OpenInKey, string> = {
+  'artifact.export': 'Save as or drag out the file',
+  'artifact.preparing': 'Preparing the file. Try dragging again when ready.',
+  'artifact.dragError': 'Could not drag out the original file. Try again.',
+  'artifact.saveError': 'Could not save the original file',
+  'artifact.saved': 'File saved',
   titleOpen: 'Open current workspace in an app',
   'streamHealth.label': 'Conversation stream status',
   'streamHealth.healing': 'Recovering the conversation…',
@@ -89,6 +102,9 @@ export const en: Record<OpenInKey, string> = {
   invalidResponse: 'desktop bridge returned an invalid result',
   catalogUnavailable: 'the in-instance open catalog is unavailable',
   openTitle: 'Open workspace in {app}',
+  openFileTitle: 'Open remote file in {app}',
+  openRemoteTooltip: 'Open over SSH in an editor on this Mac',
+  fileUnavailable: 'This source could not resolve the file',
   openTooltip: 'Open locally',
   openError: 'Failed to open',
   menuToggle: 'Choose an app to open in',
