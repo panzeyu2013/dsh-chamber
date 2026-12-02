@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   BUILD_MANIFEST_FILE,
@@ -303,11 +303,13 @@ test('host package manifest: inputs are the copied seed tree; a rebuilt seed dis
   }
 })
 
-test('lockstep: every chamber alias target in vite.config.mjs is a declared dist/web input package', () => {
-  const config = readFileSync(join(REPO_ROOT, 'packages', 'renderer', 'vite.config.mjs'), 'utf8')
-  const aliased = new Set()
-  for (const match of config.matchAll(/src\('\.\.\/([a-z0-9-]+)\//gu)) aliased.add('packages/' + match[1])
-  assert.ok(aliased.size >= 7, 'the alias scan must find the chamber package aliases (measured ' + aliased.size + ')')
+test('lockstep: every Vite chamber alias target belongs to a declared dist/web input package', async () => {
+  const { default: config } = await import('../../renderer/vite.config.mjs')
+  const aliased = new Set(config.resolve.alias.flatMap(({ replacement }) => {
+    const [directory, packageName] = relative(REPO_ROOT, replacement).split(sep)
+    return directory === 'packages' && packageName !== undefined ? ['packages/' + packageName] : []
+  }))
+  assert.ok(aliased.size >= 7, 'the Vite config must provide the chamber package aliases')
   for (const packageDir of aliased) {
     assert.ok(WEB_DIST_INPUT_PACKAGE_DIRS.includes(packageDir), packageDir + ' is aliased into dist/web but not declared as a manifest input package')
   }

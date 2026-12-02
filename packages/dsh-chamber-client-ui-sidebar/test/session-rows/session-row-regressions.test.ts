@@ -56,21 +56,21 @@ test('git flags reach the tree memo reactively (subscription + exact dep, painte
     'the tree memo must still depend on the git-flags version')
 })
 
-test('pinned rows never take part in a drag commit, and blank targets normalize to after', () => {
+test('drag commits stay in their pinned section and blank targets normalize to after', () => {
   assert.ok(ROWS.includes('pinned: session.pinned === true'))
-  assert.ok(ROWS.includes('sessionDrag?.pinned === true || session.pinned === true'), 'dragover gate')
+  assert.ok(ROWS.includes('sessionDrag.pinned !== (session.pinned === true)'), 'dragover gate')
   assert.equal((ROWS.match(/session\.blank === true \? 'after' : rowHalf\(event\)/g) ?? []).length, 2,
     'both half sites normalize a blank target to after')
-  assert.ok(DRAG.includes('if (activeDrag.pinned || sourceSession?.pinned === true || targetSession?.pinned === true) return'),
+  assert.ok(DRAG.includes('(sourceSession.pinned === true) !== activeDrag.pinned'),
     'the source row is re-read too (a mid-drag pin flip no-ops)')
-  assert.ok(DRAG.includes("const half: 'before' | 'after' = targetSession?.blank === true ? 'after' : over.half"))
+  assert.ok(DRAG.includes("const half: 'before' | 'after' = targetSession.blank === true ? 'after' : over.half"))
 })
 
 test('a rejected session drop also clears drag state before checking the final target', () => {
   const commit = DRAG.slice(DRAG.indexOf('const commitSessionDrag ='), DRAG.indexOf('const commitWorkspaceDrag ='))
   assert.match(commit, /if \(sessionDropCommitted\.current\) return\s+sessionDropCommitted\.current = true\s+setSessionDrag\(null\)/)
   assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (activeDrag.pinned'))
-  assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (rowOfSession(over.id)'))
+  assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (!activeDrag.flat && (rowOfSession(over.id)'))
 })
 
 test('a lost dragend cannot leave the click-suppress flag stuck', () => {
@@ -134,12 +134,12 @@ test('the flat drag baseline is the rendered (override-aware) order, not raw wir
   // (orderWorkspaceRows: override-aware real rows + family-anchored checkout rows),
   // so the flat account and the flat list cannot drift apart.
   assert.ok(DRAG.includes('orderWorkspaceRows(') && DRAG.includes('workspaceOrderOverride[server.id]'))
-  assert.ok(DRAG.includes('const flatWorkspaces = ['))
+  assert.ok(DRAG.includes('const flatWorkspaces = orderWorkspaceRows('))
 })
 
 test('a mid-drag pin flip of the SOURCE row is re-read at commit time', () => {
   assert.ok(DRAG.includes('const sourceSession = allSessions.find(candidate => candidate.id === activeDrag.sessionId)'))
-  assert.ok(DRAG.includes('if (activeDrag.pinned || sourceSession?.pinned === true || targetSession?.pinned === true) return'))
+  assert.ok(DRAG.includes('(sourceSession.pinned === true) !== activeDrag.pinned'))
 })
 
 test('deleted workspaces drop their accounts from persisted prefs', () => {

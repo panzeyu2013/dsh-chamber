@@ -1,0 +1,16 @@
+[
+  {
+    "id": "historic",
+    "label": "Older SSH connection",
+    "kind": "dsh",
+    "transport": "ssh",
+    "host": "historic.example.test",
+    "remotePort": 17510
+  },
+  {
+    "id": "pre-v2",
+    "label": "Connection without transport metadata",
+    "host": "old.example.test",
+    "remotePort": 17510
+  }
+]

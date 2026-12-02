@@ -13,12 +13,12 @@
 
 import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { OPEN_IN_APP_CATALOG, type OpenInAppApp } from './catalog.ts'
-import { extractAppIcon, type OpenInAppIcon } from './icons.ts'
+import { OPEN_IN_APP_CATALOG, type OpenInAppApp } from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/catalog.ts'
+import { extractAppIcon, type OpenInAppIcon } from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/icons.ts'
 import {
   launchResolved, resolveLaunch, resolveOpenInAppApps,
   type OpenInAppInternals, type OpenInAppResolvedLaunch,
-} from './resolver.ts'
+} from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/resolver.ts'
 import {
   type OpenInAppAppsValue,
   type OpenInAppDomainResult,

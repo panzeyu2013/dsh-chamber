@@ -199,7 +199,12 @@ export function ServerSectionSearchResults({ server, merged, currentRemote, curr
                             )
                           })}
                           {currentRemote.status === 'loading' && (
-                            <div className={cc.searchStatus} role="status">{t('search.pending')}</div>
+                            <div className={cc.searchStatus} role="status">
+                              {t('search.pending')}
+                              {merged.items.length === 0 && (
+                                <div className={cc.searchSkeleton} aria-hidden="true"><span /><span /></div>
+                              )}
+                            </div>
                           )}
                           {currentRemote.status === 'error' && (
                             <div className={cc.searchWarning} role="status">{t('search.unavailable')}</div>

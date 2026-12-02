@@ -212,6 +212,7 @@ export type SidebarRootInjected = {
  *  shares, this package's injected callbacks and the locale seat. */
 export type SidebarRootComponentProps =
   PropsRuntime<'sidebar'>
+  & { useRemoteAccess: (action: 'session/create') => boolean }
   & PropsRenderSlots<
     | 'sidebar.brand.mark'
     | 'sidebar.brand.name'

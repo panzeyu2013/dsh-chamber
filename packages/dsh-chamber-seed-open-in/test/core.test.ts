@@ -23,9 +23,9 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { OPEN_IN_APP_CATALOG } from '../src/catalog.ts'
+import { OPEN_IN_APP_CATALOG } from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/catalog.ts'
 import { OpenInAppCore, OpenInAppError, domainResult } from '../src/core.ts'
-import type { OpenInAppInternals } from '../src/resolver.ts'
+import type { OpenInAppInternals } from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/resolver.ts'
 
 /** One 1×1 PNG: the smallest thing `readIconFile` accepts as an icon. */
 const PNG_BYTES = Buffer.from(

@@ -104,7 +104,7 @@ IPC 形状、载荷守卫、`sourceFingerprint` 来源代 proof、vscode deliver
 
 - **保留（本包价值）**：平台解析与目录常量、可执行/应用包探测、绝对路径与存在性校验、真实 bundle 图标抽取（macOS `plutil`/`sips`、Windows PowerShell、Linux 主题目录）、per-app 解析缓存与失败后重解析。
 - **分歧（写在包首页注释里）**：① 删除 SSH 休眠门——不 import `@deepseek-ai/dsh-launch-environment`，无 `ssh` 事实、无 `resolveOpenInAppApps` 恒空分支；② HTTP 路由 → typert Remote——不注入 `webServer`、不 import `dsh-host-webserver`、不复制 `requestRejection` 栅栏与 `MAX_BODY_BYTES` 解析，改为 §4.1 的四方法域载体；③ Config 形状——上游三个超时旋钮改为本包常量/可选 config，不依赖 `schemastery` 必填形状；④ 协议常量归本包——路由常量不再镜像，wire 即 §4.1 的方法名与域载体，本包与客户端共用一份类型（跨包契约测试见 §9）；⑤ 标签所有权——`app.*` 文案改由客户端包维护（§5），不再逐字锁步上游。
-- **包结构**（模板同 `dsh-chamber-seed-git-worktree`，并照搬上游文件布局以挂进 fork 保鲜门）：上游 6 文件逐个分类（C3）——`src/{catalog,resolver,icons}.ts` 未改则逐字节一致（`pure`）；`src/shared.ts` 与 `src/index.ts` 登记 `patched`（前者为本包 wire 契约家：方法名 + 载荷/结果类型，客户端镜像由契约测试钉住；后者换 typert 门面）；`src/internals.ts` 不需要则 `dropped`；上游没有的（`scripts/build.mjs`、`test/`、own 模块）登记 `own`。`scripts/build.mjs` 用 esbuild bundle（`external: ['@deepseek-ai/*']`，产物 `dist/index.js` 为构建期生成、不提交；clean checkout 由 `pnpm run build:artifacts` 自举，取舍见 [05-connection-manager.md](../control-plane/05-connection-manager.md) §6）。
+- **包结构**。种子构建期内联上游 `catalog.ts`、`resolver.ts` 与 `icons.ts`。登记在 `registry.vendorSourceConsumers`，源消费用 C16 校验，构建产物用 C8 校验。Chamber 的 `shared.ts`、`index.ts` 与 `core.ts` 持有 Typert 契约、实例边界和目录使用状态。
 
 ### 6.2 seed 接线（锁步点）
 

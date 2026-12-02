@@ -35,12 +35,14 @@
  *   6. no manifest patch — the ledger may not carry patch-ish keys: chamber never edits
  *                          the pinned vendor manifests.
  *
- * Usage: node scripts/upstream/verify/verify-opt-in-bundles.mjs [--json]
+ * Usage: node scripts/upstream/verify/verify-opt-in-bundles.mjs [--app <path>] [--json]
  * Exit: 0 clean, 1 violations, 2 unusable input.
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const SHIPPED_TEMPLATE = 'web'
@@ -259,8 +261,116 @@ export function judge(input) {
   return violations
 }
 
-/** Production wiring: real files under the repo root. */
-export function checkRepository(root = ROOT) {
+/** Check the installed closure and the bundle metadata that controls visibility. */
+export function judgePackagedBundles(ledger, vendorBundles, installedBundles) {
+  const violations = []
+  const available = new Map()
+  for (const bundle of installedBundles) {
+    if (available.has(bundle.package)) {
+      violations.push({ rule: 'app-duplicate-bundle', message: bundle.package })
+    }
+    available.set(bundle.package, bundle)
+  }
+  const upstream = new Map(vendorBundles.map(bundle => [bundle.package, bundle]))
+  for (const entry of ledger.bundles) {
+    const installed = available.get(entry.package)
+    available.delete(entry.package)
+    const expected = entry.scope === 'shipped-closure' && entry.disposition !== 'upstream-unreleased'
+    if (expected !== (installed !== undefined)) {
+      violations.push({
+        rule: 'app-bundle-closure',
+        message: entry.package + (expected ? ' missing from Swift .app' : ' unexpectedly present in Swift .app'),
+      })
+    }
+    if (installed === undefined || !expected) continue
+    const source = upstream.get(entry.package)
+    if (source === undefined || source.listedByDefault !== installed.listedByDefault
+      || !isDeepStrictEqual(source.platforms, installed.platforms)) {
+      violations.push({ rule: 'app-bundle-visibility', message: entry.package + ' manifest differs from pinned vendor' })
+    }
+  }
+  for (const name of available.keys()) {
+    violations.push({ rule: 'app-unclassified-bundle', message: name })
+  }
+  return violations
+}
+
+function within(root, path) {
+  const suffix = relative(root, path)
+  return !isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith('..' + sep)
+}
+
+/** Inspect the package locations visible to the installed dsh, including earlier shadowing roots. */
+export function verifyInstalledBundles(ledger, vendorBundles, runtimeDir) {
+  const root = realpathSync(runtimeDir)
+  const anchor = realpathSync(join(root, 'node_modules/@deepseek-ai/dsh/package.json'))
+  if (!within(root, anchor) || !statSync(anchor).isFile()) throw new Error('dsh installation anchor is outside the app or is not a file')
+  const installed = []
+  const selectedManifests = new Map()
+  const violations = []
+  const fail = (rule, message) => violations.push({ rule, message })
+  const searchPaths = createRequire(anchor).resolve.paths('@deepseek-ai/dsh') ?? []
+  for (const nodeModules of searchPaths) {
+    if (!within(root, nodeModules)) continue
+    const scope = join(nodeModules, '@deepseek-ai')
+    if (!existsSync(scope)) continue
+    for (const entry of readdirSync(scope, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+      const expectedName = '@deepseek-ai/' + entry.name
+      const path = join(scope, entry.name, 'package.json')
+      let manifest
+      let packageDir
+      try {
+        const realManifest = realpathSync(path)
+        // dsh stops at the first manifest for a name, before reading its bundle metadata.
+        if (!selectedManifests.has(expectedName)) selectedManifests.set(expectedName, path)
+        if (!within(root, realManifest)) throw new Error('manifest resolves outside the packaged runtime')
+        packageDir = realpathSync(join(scope, entry.name))
+        if (!within(root, packageDir)) throw new Error('package resolves outside the packaged runtime')
+        manifest = JSON.parse(readFileSync(realManifest, 'utf8'))
+      } catch (error) {
+        if (error.code !== 'ENOENT') fail('app-package-manifest', expectedName + ': ' + error.message)
+        continue
+      }
+
+      const bundle = manifest?.dsh?.bundle
+      if (bundle === undefined) continue
+      const selected = selectedManifests.get(expectedName)
+      if (selected !== path) {
+        fail('app-duplicate-bundle', expectedName + ' is shadowed by ' + relative(root, selected))
+        continue
+      }
+      if (manifest.name !== expectedName) {
+        fail('app-bundle-identity', expectedName + ' contains the manifest of ' + String(manifest.name))
+        continue
+      }
+      const declared = typeof bundle?.patch === 'string' ? [bundle.patch] : bundle?.patch
+      if (!Array.isArray(declared) || declared.length === 0
+        || declared.some(file => typeof file !== 'string' || file.trim() === '' || isAbsolute(file))) {
+        fail('app-bundle-patch', expectedName + ' has no valid relative dsh.bundle.patch entry')
+      } else {
+        for (const file of declared) {
+          try {
+            const patch = realpathSync(resolve(packageDir, file))
+            if (!within(packageDir, patch) || !statSync(patch).isFile()) throw new Error('not a file inside the bundle')
+            accessSync(patch, constants.R_OK)
+          } catch (error) {
+            fail('app-bundle-patch', expectedName + ' cannot read ' + file + ': ' + error.message)
+          }
+        }
+      }
+      installed.push({
+        package: expectedName,
+        listedByDefault: bundle?.listedByDefault,
+        platforms: bundle?.platforms,
+      })
+    }
+  }
+  return [...violations, ...judgePackagedBundles(ledger, vendorBundles, installed)]
+}
+
+/** Production wiring: real files under the repo root and, when given, the assembled Swift app. */
+export function checkRepository(root = ROOT, app) {
   const vendor = join(root, 'vendor/harness-checkout')
   const readFile = (path) => readFileSync(path, 'utf8')
   const ledger = JSON.parse(readFile(join(root, 'scripts/upstream/registry/opt-in-bundles.json')))
@@ -271,20 +381,25 @@ export function checkRepository(root = ROOT) {
   const rowDisablesText = existsSync(join(root, 'packages/control-plane/src/bundle-row-disables.ts'))
     ? readFile(join(root, 'packages/control-plane/src/bundle-row-disables.ts'))
     : ''
-  return judge({ ledger, official, vendorBundles, cliDeps, rowDisablesText, readFile, evidenceRoot: root })
+  const violations = judge({ ledger, official, vendorBundles, cliDeps, rowDisablesText, readFile, evidenceRoot: root })
+  if (app === undefined || violations.length > 0) return violations
+  return verifyInstalledBundles(ledger, vendorBundles, join(app, 'Contents/Resources/sidecar/vendor/dsh'))
 }
 
 function main() {
-  const json = process.argv.includes('--json')
+  let args
   let violations
   try {
-    violations = checkRepository()
+    args = parseArgs({ options: { json: { type: 'boolean' }, app: { type: 'string' } } })
+    violations = checkRepository(ROOT, args.values.app)
   } catch (error) {
     console.error('verify-opt-in-bundles: cannot read its inputs — ' + String(error))
     process.exit(2)
   }
-  if (json) console.log(JSON.stringify({ violations }, null, 2))
-  else if (violations.length === 0) console.log('verify-opt-in-bundles: ledger covers every official bundle with a provable disposition')
+  if (args.values.json) console.log(JSON.stringify({ violations }, null, 2))
+  else if (violations.length === 0) console.log(args.values.app === undefined
+    ? 'verify-opt-in-bundles: ledger covers every official bundle with a provable disposition'
+    : 'verify-opt-in-bundles: Swift .app bundle locations, patch entries and visibility match the ledger')
   else {
     for (const violation of violations) console.error(`FAIL [${violation.rule}] ${violation.message}`)
   }

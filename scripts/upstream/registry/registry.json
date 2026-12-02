@@ -36,6 +36,65 @@
   ],
   "vendorSourceConsumers": [
     {
+      "consumer": "packages/dsh-chamber-seed-open-in/src/core.ts",
+      "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/catalog.ts",
+      "symbols": [
+        "OPEN_IN_APP_CATALOG",
+        "OpenInAppApp"
+      ],
+      "exportKinds": {
+        "OPEN_IN_APP_CATALOG": "const",
+        "OpenInAppApp": "interface"
+      },
+      "reason": "The seed bundles the pinned leaf with its Typert entry and local instance scope.",
+      "retiresWhen": "Upstream publishes the leaf independently of its HTTP plugin."
+    },
+    {
+      "consumer": "packages/dsh-chamber-seed-open-in/src/core.ts",
+      "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/icons.ts",
+      "symbols": [
+        "OpenInAppIcon",
+        "extractAppIcon"
+      ],
+      "exportKinds": {
+        "OpenInAppIcon": "interface"
+      },
+      "reason": "The seed bundles the pinned leaf with its Typert entry and local instance scope.",
+      "retiresWhen": "Upstream publishes the leaf independently of its HTTP plugin."
+    },
+    {
+      "consumer": "packages/dsh-chamber-seed-open-in/src/core.ts",
+      "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/resolver.ts",
+      "symbols": [
+        "OpenInAppInternals",
+        "OpenInAppResolvedLaunch",
+        "launchResolved",
+        "resolveLaunch",
+        "resolveOpenInAppApps"
+      ],
+      "exportKinds": {
+        "OpenInAppInternals": "interface",
+        "OpenInAppResolvedLaunch": "interface"
+      },
+      "reason": "The seed bundles the pinned leaf with its Typert entry and local instance scope.",
+      "retiresWhen": "Upstream publishes the leaf independently of its HTTP plugin."
+    },
+    {
+      "consumer": "packages/dsh-client-connection/src/client/rpc.ts",
+      "vendorFile": "vendor/harness-checkout/packages/client/connection/src/client/rpc.ts",
+      "symbols": [
+        "RpcFetch",
+        "RpcStreamOpen",
+        "createWebConnectionRpc"
+      ],
+      "exportKinds": {
+        "RpcFetch": "type",
+        "RpcStreamOpen": "type"
+      },
+      "reason": "The connection fork delegates unary envelope handling and worker-local streams to the upstream source.",
+      "retiresWhen": "Upstream exposes a distinct unary RPC entry alongside the connection fork."
+    },
+    {
       "consumer": "packages/renderer/src/host-graph.ts",
       "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts",
       "symbols": [
@@ -53,7 +112,7 @@
       "spec": "@botiverse/oar@0.67.0",
       "file": "patches/@botiverse__oar@0.67.0.patch",
       "runtimeClosure": false,
-      "note": "oar 委派（experimental subagent-oar）依赖；上游 build/dev 图依赖，不在运行期闭包（allowUnusedPatches 豁免；运行期锁只登记补丁、无该包快照）；补丁随上游 pin 重锚"
+      "note": "oar 委派（experimental subagent-oar）依赖；上游 build/dev 图依赖，不在运行期闭包（运行期安装不登记该补丁）；补丁随上游 pin 重锚"
     },
     {
       "spec": "@earendil-works/pi-ai@1.3.0",
@@ -65,55 +124,55 @@
       "spec": "@electron/osx-sign@1.3.3",
       "file": "patches/@electron__osx-sign@1.3.3.patch",
       "runtimeClosure": false,
-      "note": "打包签名工具面；不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "打包签名工具面；不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "@fortune-sheet/core@1.0.4",
       "file": "patches/@fortune-sheet__core@1.0.4.patch",
       "runtimeClosure": false,
-      "note": "excel 预览依赖；不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "excel 预览依赖；不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "@fortune-sheet/react@1.0.4",
       "file": "patches/@fortune-sheet__react@1.0.4.patch",
       "runtimeClosure": false,
-      "note": "excel 预览依赖；不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "excel 预览依赖；不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "@yao-pkg/pkg@6.21.0",
       "file": "patches/@yao-pkg__pkg@6.21.0.patch",
       "runtimeClosure": false,
-      "note": "打包工具面；不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "打包工具面；不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "app-builder-lib@26.17.0",
       "file": "patches/app-builder-lib@26.17.0.patch",
       "runtimeClosure": false,
-      "note": "打包工具面（DMG ULMO 格式校验，build host 执行）；不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "打包工具面（DMG ULMO 格式校验，build host 执行）；不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "exceljs@4.4.0",
       "file": "patches/exceljs@4.4.0.patch",
       "runtimeClosure": false,
-      "note": "excel 载荷依赖；不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "excel 载荷依赖；不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "lexical@0.49.0",
       "file": "patches/lexical@0.49.0.patch",
       "runtimeClosure": false,
-      "note": "ui-conversation 编辑器（Lexical）依赖，上游 devDependencies；随上游 pin 补丁集进入本仓，不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "ui-conversation 编辑器（Lexical）依赖，上游 devDependencies；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "mdast-util-gfm-autolink-literal@2.0.1",
       "file": "patches/mdast-util-gfm-autolink-literal@2.0.1.patch",
       "runtimeClosure": false,
-      "note": "Markdown GFM 自动链接解析（client 面）；随上游 pin 补丁集进入本仓，不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "Markdown GFM 自动链接解析（client 面）；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "micromark-extension-gfm-autolink-literal@2.1.0",
       "file": "patches/micromark-extension-gfm-autolink-literal@2.1.0.patch",
       "runtimeClosure": false,
-      "note": "Markdown GFM 自动链接扩展（client 面）；随上游 pin 补丁集进入本仓，不在运行期闭包（allowUnusedPatches 豁免）"
+      "note": "Markdown GFM 自动链接扩展（client 面）；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
       "spec": "node-pty@1.2.0-beta.15",
@@ -148,9 +207,9 @@
           "src/api-path.ts": "[patch-mod] 追加 resolveInstanceBasePath + 头部 chamber 说明（basePath 语义，design 05 §6）",
           "src/client/connection.ts": "[patch-mod] erasableSyntaxOnly 显式字段改写（两个构造参数属性）+ 顶部 chamber 说明 + 若干上游 JSDoc 压缩删除；追加 TRANSPORT_RECOVERED 与 retryIfWaiting，只唤醒当前退避并重置重试档（design 27 §3.1）；loopEpoch 守卫与 CONNECTION_BACKOFF_MAX_MS 导出退役，改由原生 reconnect/setNetworkAvailable",
           "src/client/index.ts": "[patch-mod] 当前代重锚：apply(ctx, config: SyncedConfig<ConnectionConfig>) 从第二参取 recovery 时序（上游本代签名；已退役的 __DSH_CONNECTION_RECOVERY__ 页面全局不再读取，ClientTransportGlobal 的该全局声明随上游删除）→ 读 entry Context 的 chamberBasePath → installConnection({basePath, recovery}) → 载波装配（design 05 §6）+ chamberTransport → carrier 分类（local 载体不装 navigator.onLine 网络门：浏览器离线时首连照发、offline 不停泊；远程保持上游门，design 14 §D4）+ SYSTEM_RESUME_EVENT/liveness 触发 + recovery-policy 转出 + ConnectionHandle.retryIfWaiting 转给当前控制器（design 27 §3.1）；上游的 installConnection/ConnectionInstallOptions/transport.rpc 原样保留（ConnectionInstallOptions 加可选 carrier，省略 = remote = 上游行为；isLoopback 语义不变，仅注明它不判载体）",
-          "src/client/rpc.ts": "[patch-mod] 当前代重锚：WebConnectionRpcOptions + basePath 前缀拼装（stock 保持上游 document-relative 路由；上游二进制响应/uplink 原样保留）+ 502/504 带 details.phase=after-body 时抛出「可能已生效」文案（普通 Error + 稳定 message；design 27 §3.5；有界 fail-soft 读取，未知形态保持原 transport 文案）",
+          "src/client/rpc.ts": "[patch-mod] 复用上游 unary RPC 源模块，适配实例 base path 与代理 after-body 错误（design 27 §3.5）。",
           "tsconfig.client.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（与上游 files 增量同步维护）",
-          "tsconfig.host.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（src/peer.ts、src/client/rpc.ts、src/client/random-uuid.ts、src/authentication.ts、src/types.ts；上游删除的 browser-auth.ts 不再列入）"
+          "tsconfig.host.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（src/peer.ts、src/client/rpc.ts、src/authentication.ts、src/types.ts；上游删除的 browser-auth.ts 不再列入）"
         },
         "own": {
           "scripts/test.mjs": "chamber 自有测试清单（按域分组的显式 manifest；verify:test-wiring 校验可达性）",
@@ -172,11 +231,13 @@
         },
         "dropped": [
           "locale/",
+          "src/client/random-uuid.ts",
           "tests/",
           "tsdown.config.ts"
         ],
         "droppedNotes": {
           "locale/": "上游 fork 文案目录整体不镜像（chamber 侧文案与多来源界面自有实现，该 fork 无 locale 消费面）——按目录前缀登记，免逐语言追加；该目录只承载发布面文案数据，若上游把代码/类型放进此目录需重裁。",
+          "src/client/random-uuid.ts": "上游 RPC 源模块内部调用其同层实现。",
           "tests/": "chamber 无 tsdown / 不镜像上游测试",
           "tsdown.config.ts": "chamber 无 tsdown / 不镜像上游测试"
         }
@@ -393,14 +454,20 @@
           "README.i18n.yaml",
           "README.zh.md",
           "locale/",
+          "src/catalog.ts",
+          "src/icons.ts",
           "src/internals.ts",
+          "src/resolver.ts",
           "tests/",
           "tsdown.config.ts"
         ],
         "droppedNotes": {
           "README*": "上游 README 不携带上游镜像；chamber 自有 README.md 以 [own-divergent] 登记，域语义见 design 20 §6",
           "locale/": "上游 fork 文案目录整体不镜像（chamber 侧文案与多来源界面自有实现，该 fork 无 locale 消费面）——按目录前缀登记，免逐语言追加；该目录只承载发布面文案数据，若上游把代码/类型放进此目录需重裁。",
+          "src/catalog.ts": "构建期直接内联已登记的上游源文件。",
+          "src/icons.ts": "构建期直接内联已登记的上游源文件。",
           "src/internals.ts": "上游测试接缝（本包的接缝走 OpenInAppCore 构造注入，不需要它）",
+          "src/resolver.ts": "构建期直接内联已登记的上游源文件。",
           "tests/": "上游测试不镜像（本包 test/ 覆盖域契约）",
           "tsdown.config.ts": "上游打包配置（本包走 scripts/build.mjs）"
         }
@@ -414,12 +481,12 @@
       ],
       "deviations": [],
       "relatedGates": [
-        "packages/dsh-chamber-seed-open-in/test/pure-copies-lockstep.test.ts"
+        "packages/dsh-chamber-seed-open-in/test/core.test.ts"
       ],
       "symbols": [
         "src/core.ts#OpenInAppError"
       ],
-      "evidence": "node scripts/upstream/verify/verify-upstream-touchpoints.mjs；本代 pin：src/icons.ts、src/resolver.ts 逐字节重放（pure 面；icons plist 解析重构、resolver 过滤继承 ELECTRON_RUN_AS_NODE），src/index.ts 的 webServer 路由 auth 变化按 design 20 §4.1/§6.1 不抄（本 seed 是 typert Remote 网关、不注册 webServer 路由）",
+      "evidence": "seed 核心测试经过 pin 的 catalog、icons、resolver；C16 校验源入口，C8 校验 seed 构建产物。",
       "status": "aligned"
     },
     {

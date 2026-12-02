@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  bindPaintedSource,
   getPaintedSource, resetPaintedSourceForTests, setPaintedSource, subscribePaintedSource,
 } from '../src/painted-source.ts'
 
@@ -58,4 +59,21 @@ test('one throwing subscriber cannot starve the others (per-listener isolation)'
     console.error = originalError
     resetPaintedSourceForTests()
   }
+})
+
+test('input owner hands off adapters and tears down once on disposal', () => {
+  resetPaintedSourceForTests()
+  const events: string[] = []
+  const bind = (id: string) => bindPaintedSource(id, () => {
+    events.push('attach:' + id)
+    return () => { events.push('detach:' + id) }
+  })
+  const first = bind('first')
+  const second = bind('second')
+  assert.deepEqual(events, [])
+  setPaintedSource('first')
+  setPaintedSource('second')
+  second()
+  first()
+  assert.deepEqual(events, ['attach:first', 'detach:first', 'attach:second', 'detach:second'])
 })

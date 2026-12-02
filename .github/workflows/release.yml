@@ -1228,7 +1228,7 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
 
-      - name: Verify primary-runtime payload + office assets inside the native app (mac-arm64)
+      - name: Verify payload, office assets and installed bundles inside the native app (mac-arm64)
         # C5：payload（python/node/pnpm）与 office-skills 随 sidecar 装配进 Contents/Resources/sidecar。
         env:
           BUILT_APP: ${{ steps.assemble-native.outputs.app_path }}
@@ -1238,6 +1238,7 @@ jobs:
             "$BUILT_APP/Contents/Resources/sidecar/primary-runtime"
           node packages/desktop/scripts/prepare-office-assets.mjs --verify \
             "$BUILT_APP/Contents/Resources/sidecar/office-skills"
+          node scripts/upstream/verify/verify-opt-in-bundles.mjs --app "$BUILT_APP"
       - name: Notarize signed DMG and staple both tickets (release only)
         if: ${{ github.event.inputs.dry_run != 'true' }}
         env:

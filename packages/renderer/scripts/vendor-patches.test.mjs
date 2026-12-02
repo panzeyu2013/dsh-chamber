@@ -21,11 +21,13 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { API } from 'typescript/unstable/sync'
 import {
   applyVendorPatches, checkRetiredPatches, checkVendorPatchSources, countSourcemapSegments,
   decodeSourcemapMappings, probeVendorPatchRetirement, RETIRED_PATCHES, VENDOR_PATCHES,
@@ -36,6 +38,8 @@ import {
   checkVendorPatchBundle,
   checkVendorPatchSourcemaps,
 } from './verify-vendor-patch-applied.mjs'
+import { collectVendorDiagnostics } from './verify-vendor-types.mjs'
+import { resolveVendorSource, vendorTypePaths } from './vendor-source-resolution.mjs'
 // The composite transforms only what its graph imports; the patch registry asserts
 // every patched package is covered here before the build can fail on a dead patch.
 import { CHAMBER_COVERED_IDS } from '../src/chamber-covered.ts'
@@ -90,6 +94,7 @@ const FILES = {
   conversationMainPanel: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
   markdownText: VENDOR + 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDom: VENDOR + 'dsh-client-shortcuts/src/client/dom.ts',
+  shortcutsIndex: VENDOR + 'dsh-client-shortcuts/src/client/index.ts',
 }
 
 /** Module ids in both forms: the symlinked vendor path and the realpath'd submodule path. */
@@ -130,6 +135,7 @@ const IDS = {
   conversationMainPanelReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
   markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDomReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/dom.ts',
+  shortcutsIndexReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/index.ts',
 }
 
 test('all roots share an observed document viewport without reading during render', () => {
@@ -588,7 +594,7 @@ test('the session-log-export controller concatenates the prefixed route (execute
   assert.notEqual(patched, undefined)
   assert.deepEqual(patched.applied, ['dsh-session-log-export/src/client/controller.ts'])
 
-  const makeController = (code) => {
+  const makeController = (code, base) => {
     const fetches = []
     const saves = []
     const Controller = evaluateSlice(code, {
@@ -606,34 +612,23 @@ test('the session-log-export controller concatenates the prefixed route (execute
         return { ok: true, status: 200, text: async () => '' }
       },
       (url, filename) => saves.push({ url, filename }),
+      base,
     )
     return { controller, fetches, saves }
   }
-  const EXPECTED_ROUTE = '/api/i/local/api/session.export?sessionId=s1&includeDescendants=true'
-
-  // What the patched index hands the controller: the canonical trailing slash.
-  const prefixed = makeController(patched.code)
-  prefixed.controller.chamberFileApiBase = '/api/i/local/'
-  await prefixed.controller.download('s1')
-  assert.deepEqual(prefixed.fetches, [{ url: EXPECTED_ROUTE, method: 'HEAD' }])
-  assert.deepEqual(prefixed.saves, [{ url: EXPECTED_ROUTE, filename: 'dsh-session-s1.zip' }])
-
-  // Upstream fallback: the default field value keeps the document-relative route.
+  const route = 'api/session.export?sessionId=s1&includeDescendants=true'
+  const local = makeController(patched.code, '/api/i/local/')
+  const remote = makeController(patched.code, '/api/i/remote/')
   const plain = makeController(patched.code)
-  await plain.controller.download('s1')
-  assert.equal(plain.fetches[0].url, 'api/session.export?sessionId=s1&includeDescendants=true')
+  await Promise.all([local, remote, plain].map(({ controller }) => controller.download('s1')))
+  for (const [result, prefix] of [[local, '/api/i/local/'], [remote, '/api/i/remote/'], [plain, '']]) {
+    assert.deepEqual(result.fetches, [{ url: prefix + route, method: 'HEAD' }])
+    assert.deepEqual(result.saves, [{ url: prefix + route, filename: 'dsh-session-s1.zip' }])
+  }
 
-  // Negative control: the unpatched body concatenates the UNPREFIXED route even
-  // with the field planted, so the behaviour assertion must go red.
-  const upstream = makeController(source)
-  upstream.controller.chamberFileApiBase = '/api/i/local/'
+  const upstream = makeController(source, '/api/i/local/')
   await upstream.controller.download('s1')
-  assert.equal(upstream.fetches[0].url, 'api/session.export?sessionId=s1&includeDescendants=true')
-  assert.throws(
-    () => assert.equal(upstream.fetches[0].url, EXPECTED_ROUTE),
-    /Expected values to be strictly equal/,
-    'the unpatched controller must not satisfy the prefixed-route behaviour',
-  )
+  assert.equal(upstream.fetches[0].url, route)
 })
 
 test('the patched index expressions hand the ctx fact to the controllers (executed statements)', () => {
@@ -660,22 +655,25 @@ test('the patched index expressions hand the ctx fact to the controllers (execut
   assert.equal(makeOpener(undefined), '', 'an absent chamber fact degrades to the official layout')
   assert.equal(makeOpener(''), '', 'an empty chamber fact stays document-relative, not origin-root')
 
-  // session-log-export: the two inserted statements read and normalize the fact.
+  // session-log-export: apply binds the normalized prefix at construction.
   const exportIndex = applyVendorPatches(IDS.exportIndex, readFileSync(FILES.exportIndex, 'utf8'))
   assert.notEqual(exportIndex, undefined)
   const statements = exportIndex.code.split(NL)
-    .filter((line) => line.includes("ctx.get('chamberBasePath')") || line.includes('controller.chamberFileApiBase ='))
-  assert.equal(statements.length, 2, 'the patch inserts the read and the normalized assignment')
-  const assignJs = esbuild.transformSync(statements.join(NL), { loader: 'ts' }).code
-  const assignBase = (basePath) => {
-    const controller = { chamberFileApiBase: '' }
+    .filter((line) => line.includes("ctx.get('chamberBasePath')") || line.includes('new SessionLogDownloadController('))
+  assert.equal(statements.length, 2)
+  const constructJs = esbuild.transformSync(statements.join(NL), { loader: 'ts' }).code
+  const exportArguments = (basePath) => {
+    let argumentsSeen
+    class Controller {
+      constructor(...args) { argumentsSeen = args }
+    }
     const ctx = { get: (key) => key === 'chamberBasePath' ? basePath : undefined }
-    new Function('ctx', 'controller', assignJs)(ctx, controller)
-    return controller.chamberFileApiBase
+    new Function('ctx', 'SessionLogDownloadController', constructJs)(ctx, Controller)
+    return argumentsSeen
   }
-  assert.equal(assignBase('/api/i/local'), '/api/i/local/')
-  assert.equal(assignBase(undefined), '', 'an absent chamber fact degrades to the official layout')
-  assert.equal(assignBase(''), '', 'an empty chamber fact stays document-relative, not origin-root')
+  assert.deepEqual(exportArguments('/api/i/local'), [undefined, undefined, '/api/i/local/'])
+  assert.deepEqual(exportArguments(undefined), [undefined, undefined, ''])
+  assert.deepEqual(exportArguments(''), [undefined, undefined, ''])
 
   // ui-deliverables stores: the inserted statements read and normalize the fact
   // for BOTH read stores (the wire URL only; the state key stays unprefixed).
@@ -1190,12 +1188,11 @@ test('the ui-workspace selection persist key is scoped to the entry base path (I
   assert.ok(patched.code.includes('chamberSelectionScope(this.ctx)'), 'the store call must read the per-entry scope')
   assert.ok(!patched.code.includes("{ persist: { name: 'dsh.sessions.current' } }"),
     'the page-global persist key must be gone')
-  // The injected helper is plain JS: evaluate exactly the emitted function and
-  // prove the scope semantics, including the official-layout fallback.
   const start = patched.code.indexOf('function chamberSelectionScope')
   const end = patched.code.indexOf(NL + '}', start)
   assert.ok(start !== -1 && end !== -1, 'the helper must be injected')
-  const scopeOf = new Function('return (' + patched.code.slice(start, end + 2) + ')')()
+  const helper = esbuild.transformSync(patched.code.slice(start, end + 2), { loader: 'ts' }).code
+  const scopeOf = new Function(helper + '\nreturn chamberSelectionScope')()
   assert.equal(scopeOf({ get: () => '/api/i/remote-a' }), './api/i/remote-a')
   assert.equal(scopeOf({ get: () => '/api/i/local' }), './api/i/local')
   assert.equal(scopeOf({ get: () => undefined }), '', 'no chamberBasePath keeps upstream behaviour')
@@ -1288,11 +1285,16 @@ test('the artifact sourcemap gate rejects a patched module without mappings or c
  * A throwaway vendor root for the retirement verdicts. The real tree exercises
  * the happy path above; these fixtures drive the two failure branches.
  */
-function retireFixtureRoot() {
+function retireFixtureRoot(context) {
   const dir = mkdtempSync(join(tmpdir(), 'vendor-retire-'))
+  context.after(() => rmSync(dir, { recursive: true, force: true }))
   return {
     root: dir + '/',
-    write: (file, text) => writeFileSync(join(dir, file), text),
+    write: (file, text) => {
+      const path = join(dir, file)
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, text)
+    },
   }
 }
 
@@ -1307,8 +1309,8 @@ const FIXTURE_PATCH = {
   },
 }
 
-test('C9 verdicts separate a retired upstream fix from a construction drift (I-7)', () => {
-  const fixture = retireFixtureRoot()
+test('C9 verdicts separate a retired upstream fix from a construction drift (I-7)', (context) => {
+  const fixture = retireFixtureRoot(context)
   fixture.write('fixture.ts', 'ORIGINAL;' + NL)
   const ok = checkVendorPatchSources(fixture.root, [FIXTURE_PATCH])[0]
   assert.equal(ok.verdict, 'ok')
@@ -1357,51 +1359,35 @@ test('live retire probes miss the current pin (a hit is C9 retire-candidate, not
   assert.ok(probed > 0, 'the live fence must cover at least one retireCheck entry')
 })
 
-test('the viewport retire probe anchors to the onScroll handler, not a 900-char window (P2-3)', () => {
-  // The pre-tightening regex (`/onScroll[\s\S]{0,900}?(?:rAF|flushScroll|queueMicrotask)/`)
-  // started at ANY `onScroll` occurrence - including the addEventListener
-  // registration - so unrelated frame code moving into that window turned a pure
-  // anchor drift into a release-blocking retire-candidate with the wrong
-  // remediation. These decoys PASS on the old shape and fail on the tightened one.
-  const entry = VENDOR_PATCHES.find((patch) => patch.vendorFile === 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts')
-  assert.notEqual(entry, undefined, 'the use-chat-viewport entry exists')
-  assert.notEqual(entry.retireCheck, undefined, 'the viewport entry declares a retireCheck')
-  const patterns = entry.retireCheck.probes.flatMap((probe) => probe.match ?? [])
-  const misses = (text) => patterns.every((pattern) => {
-    pattern.lastIndex = 0
-    return !pattern.test(text)
-  })
-
-  // Decoy 1: rAF right after the listener registration (inside the old window).
-  assert.equal(misses(
-    "    scroller.addEventListener('scroll', this.onScroll, { passive: true })\n"
-    + '    const closingFrame = requestAnimationFrame(() => {})\n',
-  ), true, 'unrelated frame code after the registration is not the upstream fix')
-
-  // Decoy 2: the NEXT method coalesces while the handler still reads per event
-  // (the old declaration + fixed window crossed the handler boundary).
-  assert.equal(misses(
-    '  private readonly onScroll = (event: Event): void => {\n'
-    + '    const scroll = this.readScroll()\n'
-    + '  }\n'
-    + '  private readonly onScrollEnd = (event: Event): void => {\n'
-    + '    const frame = requestAnimationFrame(() => {})\n'
-    + '  }\n',
-  ), true, 'the probe must stop at the handler boundary')
-
-  // Positive control: the handler coalescing inside its own body IS the fix.
-  for (const body of [
-    '    this.scrollFrame = requestAnimationFrame(() => this.flushScroll())\n',
-    '    queueMicrotask(() => this.flush())\n',
-    '    this.flushScroll()\n',
+test('C9 reports drift when a multi-behavior patch gets a scheduler-shaped comment', (context) => {
+  const fixture = retireFixtureRoot(context)
+  const assembly = VENDOR_PATCHES.find(patch => patch.vendorFile.endsWith('/conversation/assembly.ts'))
+  const viewport = VENDOR_PATCHES.find(patch => patch.vendorFile.endsWith('/chat/use-chat-viewport.ts'))
+  for (const [patch, decoy] of [
+    [
+      assembly,
+      readFileSync(FILES.assembly, 'utf8').replace(
+        '// Cross three paint opportunities before publishing high-frequency stream updates.',
+        '// Record stream budget with performance.now().',
+      ),
+    ],
+    [
+      viewport,
+      readFileSync(FILES.chatViewport, 'utf8').replace(
+        "    const scroll = this.readScroll()\n    if (scroll !== null) this.events?.scroll(scroll)",
+        "    // requestAnimationFrame is one option for later.\n    const scroll = this.readScroll()\n    if (scroll !== null) this.events?.scroll(scroll)",
+      ),
+    ],
   ]) {
-    assert.equal(misses('  private readonly onScroll = (event: Event): void => {\n' + body + '  }\n'), false,
-      'an upstream onScroll that coalesces in its own body must match')
+    fixture.write(patch.vendorFile, decoy)
+    const [result] = checkVendorPatchSources(fixture.root, [patch])
+    assert.equal(result.verdict, 'drift', patch.vendorFile)
+    assert.match(result.detail, /independently/u, 'report the separate retirement conditions')
   }
 })
 
-test('retired patches are fenced by their ensure assertion', () => {
-  const fixture = retireFixtureRoot()
+test('retired patches are fenced by their ensure assertion', (context) => {
+  const fixture = retireFixtureRoot(context)
   fixture.write('fixed.ts', 'const engineIndependent = true;' + NL)
   const entry = { vendorFile: 'fixed.ts', reason: 'fixture fix', ensure: 'const engineIndependent = true;' }
   assert.equal(checkRetiredPatches(fixture.root, [entry])[0].ok, true)
@@ -1837,6 +1823,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx', key: 'conversationMainPanel', real: IDS.conversationMainPanelReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-shortcuts/src/client/index.ts', key: 'shortcutsIndex', real: IDS.shortcutsIndexReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/dom.ts', key: 'shortcutsDom', real: IDS.shortcutsDomReal, loader: 'ts', route: '' },
   ]
   assert.deepEqual(
@@ -2226,16 +2213,30 @@ function createSpritePage() {
       return { documentElement: { attributes: [], childNodes: [{ kind: 'path', markup }] } }
     }
   }
-  return { document: documentStub, DOMParser: FakeDomParser, body, createdSymbols }
+  let painted
+  const paintedListeners = new Set()
+  return { document: documentStub, DOMParser: FakeDomParser, body, createdSymbols,
+    getPaintedSource: () => painted,
+    subscribePaintedSource: listener => {
+      paintedListeners.add(listener)
+      return () => paintedListeners.delete(listener)
+    },
+    paint(source) {
+      painted = source
+      for (const listener of paintedListeners) listener()
+    },
+  }
 }
 
 /** Evaluate the patched (or upstream) sprite module against one fake page. */
 function loadIconSprite(code, page, iconSymbols) {
   const start = code.indexOf('const SVG_NS =')
   assert.notEqual(start, -1, 'icon sprite slice start marker not found')
-  const js = esbuild.transformSync(unexport(code.slice(start)), { loader: 'ts' }).code
-  return new Function('document', 'DOMParser', 'ICON_SYMBOLS', js + NL + 'return installIconSprite')(
-    page.document, page.DOMParser, iconSymbols,
+  const js = esbuild.transformSync(unexport(code.slice(start).replace(/^import .*painted-source'$/mu, '')),
+    { loader: 'ts' }).code
+  return new Function('document', 'DOMParser', 'ICON_SYMBOLS', 'getPaintedSource', 'subscribePaintedSource',
+    js + NL + 'return installIconSprite')(
+    page.document, page.DOMParser, iconSymbols, page.getPaintedSource, page.subscribePaintedSource,
   )
 }
 
@@ -2301,6 +2302,37 @@ test('the icon sprite is a page-global singleton with a shared markup map (execu
   loadIconSprite(source, rawPage, iconSymbols)(createThemeCtx())
   assert.equal(rawPage.body.length, 2, 'negative control: one sprite per bundle instance')
   assert.equal(rawPage.createdSymbols.length, 4, 'negative control: every symbol rendered twice')
+})
+
+test('a hidden source queues icon changes until it becomes the painted owner', () => {
+  const patched = applyVendorPatches(IDS.iconSpriteReal, readFileSync(FILES.iconSprite, 'utf8'))
+  assert.ok(patched)
+  const page = createSpritePage()
+  const install = loadIconSprite(patched.code, page, { alpha: '<svg data-color="default"/>' })
+  function source(id, markup) {
+    let change
+    let dispose
+    install({
+      chamberInstanceId: id,
+      effect(run) { dispose = run() },
+      on(_event, listener) { change = listener },
+    }, { alpha: markup })
+    return { change, dispose }
+  }
+  const color = () => page.body[0].children[0].children[0].markup
+  page.paint('local')
+  const local = source('local', '<svg data-color="local"/>')
+  const peer = source('peer', '<svg data-color="peer"/>')
+  assert.match(color(), /local/u)
+  peer.change({ active: { icons: { alpha: '<svg data-color="edited-peer"/>' } } })
+  assert.match(color(), /local/u)
+  page.paint('peer')
+  assert.match(color(), /edited-peer/u)
+  peer.dispose()
+  page.paint('local')
+  assert.match(color(), /local/u)
+  local.dispose()
+  assert.deepEqual(page.body, [])
 })
 
 test('a detached shared sprite is re-attached by the next acquire (external all-document sweep)', () => {
@@ -2978,6 +3010,84 @@ test('an owner refresh re-attaches detached sheets and a full withdraw/re-add re
   assert.equal(document.head.childNodes.length, 0)
 })
 
+test('the patched staged history planner type-checks with TypeScript', (context) => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const start = patched.code.indexOf('  private stagedPlan(')
+  const end = patched.code.indexOf('  /** chamber patch: publish staged chunks', start)
+  assert.ok(start >= 0 && end > start, 'locate the emitted planner')
+  const work = mkdtempSync(join(tmpdir(), 'vendor-staged-types-'))
+  context.after(() => rmSync(work, { recursive: true, force: true }))
+  const input = join(work, 'planner.ts')
+  writeFileSync(input, [
+    'interface SessionEventWindow { entries: { event: { type: string } }[] }',
+    'class ConversationPublisher {',
+    '  private stagedEntryChars(_entry: SessionEventWindow["entries"][number]): number { return 0 }',
+    patched.code.slice(start, end),
+    '}',
+  ].join('\n'))
+  const tsc = fileURLToPath(new URL('../../../node_modules/typescript/bin/tsc', import.meta.url))
+  execFileSync(process.execPath, [
+    tsc, '--noEmit', '--strict', '--noUncheckedIndexedAccess', input,
+  ], { cwd: work, stdio: 'pipe' })
+})
+
+test('vendor compiler diagnostics include an unpatched consumer of a changed export', t => {
+  const root = mkdtempSync(join(tmpdir(), 'vendor-diagnostic-consumer-'))
+  const config = join(root, 'tsconfig.json')
+  const entry = join(root, 'entry.ts')
+  const producer = join(root, 'producer.ts')
+  const consumer = join(root, 'consumer.ts')
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  writeFileSync(config, JSON.stringify({ compilerOptions: { strict: true, noEmit: true }, files: [entry] }))
+  writeFileSync(entry, "import './consumer'\n")
+  writeFileSync(consumer, "import { order } from './producer'\nexport const delta = order({}) - 1\n")
+  writeFileSync(producer, 'export const order = (_input: object) => 1\n')
+  let transformed = false
+  const compiler = new API({
+    cwd: root,
+    fs: {
+      readFile: file => transformed && file === producer
+        ? 'export const order = (_input: object) => ({ value: 1 })\n' : undefined,
+    },
+  })
+  try {
+    const before = collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [producer])
+    assert.deepEqual(before.diagnostics, [])
+    transformed = true
+    const after = collectVendorDiagnostics(compiler.updateSnapshot({ fileChanges: { changed: [producer] } }), config, [producer])
+    assert.deepEqual(after.diagnostics.map(({ code, fileName }) => [code, fileName]), [[2362, consumer]])
+  } finally {
+    compiler.close()
+  }
+})
+
+test('vendor type paths check the same ThemePresenter source that Vite bundles', t => {
+  const root = mkdtempSync(join(tmpdir(), 'vendor-layout-type-consumer-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const config = join(root, 'tsconfig.json')
+  const consumer = join(root, 'consumer.ts')
+  const specifier = '@deepseek-ai/dsh-client-ui-layout/src/client/theme-presenter.ts'
+  const presenter = resolveVendorSource(specifier)
+  assert.ok(presenter, 'the pinned presenter must resolve to source')
+  writeFileSync(consumer, `import { ThemePresenter } from '${specifier}'\nnew ThemePresenter().apply(42)\n`)
+  writeFileSync(config, JSON.stringify({
+    compilerOptions: {
+      module: 'ESNext', moduleResolution: 'Bundler', allowImportingTsExtensions: true,
+      strict: true, noEmit: true, skipLibCheck: true, paths: vendorTypePaths({}),
+    },
+    files: [consumer],
+  }))
+  const compiler = new API({ cwd: root })
+  try {
+    const result = collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [presenter])
+    const errors = result.diagnostics.filter(item => item.fileName === consumer)
+    assert.deepEqual(errors.map(item => item.code), [2345])
+    assert.match(errors[0].text, /ThemeSnapshot/u)
+  } finally {
+    compiler.close()
+  }
+})
+
 test('the settled markdown parse cache reuses identical text and evicts by bound (executed patched cache)', () => {
   const source = readFileSync(FILES.markdownText, 'utf8')
   const patched = applyVendorPatches(IDS.markdownTextReal, source)
@@ -2988,7 +3098,7 @@ test('the settled markdown parse cache reuses identical text and evicts by bound
     to: '\n\n/** One settled full render',
     loader: 'ts',
     params: { parseGfmWithMath: (text) => { parses += 1; return { text } } },
-    binding: '({ parseSettledMemoized, size: () => settledParseCache.size })',
+    binding: '({ parseSettledMemoized, size: () => settledParseCache.size, chars: () => settledParseChars })',
   })
   const first = cache.parseSettledMemoized('same text')
   const second = cache.parseSettledMemoized('same text')
@@ -3001,6 +3111,18 @@ test('the settled markdown parse cache reuses identical text and evicts by bound
   const beforeReuse = parses
   cache.parseSettledMemoized('same text')
   assert.equal(parses, beforeReuse + 1, 'the oldest entry was evicted (the first text re-parses)')
+
+  const oversized = 'x'.repeat(1_100_000)
+  const beforeOversized = parses
+  const charsBeforeOversized = cache.chars()
+  cache.parseSettledMemoized(oversized)
+  cache.parseSettledMemoized(oversized)
+  assert.equal(parses, beforeOversized + 2, 'an oversized text is parsed without caching')
+  assert.equal(cache.chars(), charsBeforeOversized, 'an oversized text leaves the cache intact')
+
+  cache.parseSettledMemoized('a'.repeat(600_000))
+  cache.parseSettledMemoized('b'.repeat(600_000))
+  assert.equal(cache.chars(), 600_000, 'ordinary inserts evict until the character budget holds')
 })
 
 /** Evaluate the patched deferred-text predicate from the real patched MarkdownText body. */
@@ -3175,34 +3297,36 @@ test('the searchable hidden fold writes only when the hidden attribute actually 
     'the mutant removes the absent attribute: the no-op assertion above would be red')
 })
 
-test('the streaming reasoning summary scans at most once per gate window (executed patched gate)', () => {
+test('incremental reasoning summaries match the upstream result at every append boundary and after rewrites', () => {
   const source = readFileSync(FILES.reasoningRow, 'utf8')
   const patched = applyVendorPatches(IDS.reasoningRowReal, source)
-  assert.notEqual(patched, undefined, 'the ReasoningRow patch applies')
-  let scans = 0
-  let firstLines = 0
-  const gateRef = { current: { text: '', at: 0, value: '' } }
-  const run = (running, text) => evaluateSlice(patched.code, {
-    from: '  // chamber patch: the running summary scans the WHOLE reasoning text;',
-    to: '  const summary = useMemo',
+  assert.ok(patched)
+  const scan = evaluateSlice(patched.code, {
+    from: 'interface ReasoningSummary {',
+    to: ';(globalThis as { __dshChamberReasoningSummaryGateMs',
     loader: 'tsx',
-    params: {
-      useRef: () => gateRef,
-      running,
-      text,
-      firstLine: () => { firstLines += 1; return 'first-line' },
-      latestCompletedParagraphFirstLine: () => { scans += 1; return 'scan-' + scans },
-    },
-    binding: 'summaryText',
+    params: {},
+    binding: 'scanReasoningSummary',
   })
-  const firstValue = run(true, 'long reasoning alpha')
-  assert.equal(scans, 1, 'the first running render scans once')
-  assert.equal(firstValue, 'scan-1')
-  for (let index = 0; index < 8; index += 1) run(true, 'long reasoning alpha ' + index)
-  assert.equal(scans, 1, 'a burst inside the gate window reuses the previous value')
-  const settled = run(false, 'settled text')
-  assert.equal(settled, 'first-line', 'a settled row takes the exact first line')
-  assert.equal(firstLines, 1)
+  const stock = evaluateSlice(source, {
+    from: 'function latestCompletedParagraphFirstLine',
+    to: '/**\n * Render one assistant',
+    loader: 'tsx',
+    params: {},
+    binding: 'latestCompletedParagraphFirstLine',
+  })
+  for (const text of ['\nTitle\n line\n\nNext\n', 'A\r\n\t \r\n\r\nB\nrest', 'First\n\n 😺 \n\r\r\nZ\n', '']) {
+    let prior
+    for (let stop = 0; stop <= text.length; stop += 1) {
+      const prefix = text.slice(0, stop)
+      prior = scan(prefix, prior)
+      assert.equal(prior.value, stock(prefix), JSON.stringify(prefix))
+    }
+    const rewritten = 'Replace\n\nNew summary\n'
+    assert.equal(scan(rewritten, prior).value, stock(rewritten))
+  }
+  assert.match(patched.code, /now - previous.at < 120/u)
+  assert.match(patched.code, /return firstLine\(text\)/u)
 })
 
 test('the modal-cache invalidation ignores non-modal mutations but catches role=menu removal (executed patched predicate)', () => {

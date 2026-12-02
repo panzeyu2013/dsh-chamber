@@ -1,0 +1,8 @@
+{
+  "keepAwake": true,
+  "quitConfirmation": false,
+  "notifications": {
+    "enabled": true
+  },
+  "shortcutsDocument": "{\"schemaVersion\":1,\"profiles\":{\"desktop:macos\":{\"test.open\":{\"code\":\"KeyK\",\"modifiers\":[\"meta\"]}}}}"
+}

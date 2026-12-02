@@ -12,6 +12,7 @@ import css from './SidebarLeadingControls.module.css'
 export type SidebarLeadingControlsProps =
   PropsRuntime<'shell.leading'>
   & InjectFace<SidebarRootInjected>
+  & { useRemoteAccess: (action: 'session/create') => boolean }
   & PropsLocale<'sidebar'>
 
 /**
@@ -27,8 +28,9 @@ export type SidebarLeadingControlsProps =
  * @param props - Injected sidebar actions, the shortcut catalog hook and the sidebar locale seat.
  * @returns the two window-chrome controls.
  */
-export function SidebarLeadingControls({ toggleSidebar, startSession, useShortcuts, t }: SidebarLeadingControlsProps) {
+export function SidebarLeadingControls({ toggleSidebar, startSession, useShortcuts, useRemoteAccess, t }: SidebarLeadingControlsProps) {
   const shortcut = (useShortcuts as ShortcutsHook)(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
+  const canStartSession = useRemoteAccess('session/create')
   const newShortcut = (useShortcuts as ShortcutsHook)(rows => rows.find(row => row.id === 'session.new'))
   return (
     <div className={css.controls}>
@@ -44,7 +46,7 @@ export function SidebarLeadingControls({ toggleSidebar, startSession, useShortcu
           <IconPanelLeftOutlineRegular size={16} />
         </button>
       </Tooltip>
-      <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500}>
+      {canStartSession && <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500}>
         <button
           type="button"
           className={css.iconButton}
@@ -54,7 +56,7 @@ export function SidebarLeadingControls({ toggleSidebar, startSession, useShortcu
         >
           <IconNewChatOutlineRegular size={16} />
         </button>
-      </Tooltip>
+      </Tooltip>}
     </div>
   )
 }

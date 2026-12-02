@@ -186,7 +186,6 @@ export function webProfileArgs(port: number, patchPath?: string): string[] {
   return ['--profile', 'web', '--patch', patchPath, '--host', '127.0.0.1', '--port', String(port), '--trusted-host', `127.0.0.1:${port}`]
 }
 
-
 /** How the dsh CLI entry was resolved for one spawn (see resolveDshEntry). */
 export type DshEntryLayout = 'installed' | 'source'
 
@@ -214,8 +213,7 @@ export function resolveSpawnCwd(input: {
  * workspaces run the ref-dsh source tree — the tsx fallback is dev-only). The
  * resolved layout also selects the child cwd (see resolveSpawnCwd).
  */
-function resolveDshEntry(dshWorkspacePath: string, port: number, patchPath?: string | null): { args: string[]; binary: string; layout: DshEntryLayout } {
-  const profileFlags = webProfileArgs(port, patchPath ?? undefined)
+export function resolveDshEntry(dshWorkspacePath: string, profileFlags: readonly string[]): { args: string[]; binary: string; layout: DshEntryLayout } | null {
   const installed = join(dshWorkspacePath, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   if (existsSync(installed)) {
     return { args: [installed, ...profileFlags], binary: installed, layout: 'installed' }
@@ -225,7 +223,7 @@ function resolveDshEntry(dshWorkspacePath: string, port: number, patchPath?: str
     // Absolute source entry in argv as well as in the pid record, so the reaper can re-verify one exact token.
     return { args: ['--import', 'tsx/esm', source, ...profileFlags], binary: source, layout: 'source' }
   }
-  throw new Error(`no dsh CLI entry found in ${dshWorkspacePath} (neither node_modules/@deepseek-ai/dsh/lib/bin.js nor apps/cli/src/bin.ts)`)
+  return null
 }
 
 /**
@@ -644,9 +642,11 @@ async function spawnAttempt({
     // reports the first failure of each episode on the live stdio logger.
     warn: message => logger.warn(message),
   })
-  const entry = resolveDshEntry(dshWorkspacePath, port, patchPath)
-  // The cwd is never the installed runtime tree (see resolveSpawnCwd): an in-place
-  // update would leave the host with an unlinked working directory.
+  const entry = resolveDshEntry(dshWorkspacePath, webProfileArgs(port, patchPath ?? undefined))
+  if (entry === null) {
+    throw new Error(`no dsh CLI entry found in ${dshWorkspacePath} (neither node_modules/@deepseek-ai/dsh/lib/bin.js nor apps/cli/src/bin.ts)`)
+  }
+  // resolveSpawnCwd keeps the host's working directory alive across runtime replacement.
   const spawnCwd = resolveSpawnCwd({ layout: entry.layout, dshWorkspacePath, dshHome })
   if (entry.layout === 'installed') {
     // The stable cwd must exist before the spawn (direct spawnDsh callers may not have created it).

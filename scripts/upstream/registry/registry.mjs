@@ -37,7 +37,7 @@ const TOP_KEYS = ['schema', 'pins', 'authorityEnum', 'chamberNamedForks', 'exclu
 const ENTRY_KEYS = ['id', 'type', 'name', 'ours', 'upstream', 'upstreamFormer', 'versionAnchor', 'classify', 'authority', 'retireWhen', 'criteria', 'deviations', 'relatedGates', 'symbols', 'evidence', 'status', 'rationale']
 const CLASSIFY_KEYS = ['patched', 'own', 'ownPrefix', 'ownNotes', 'dropped', 'droppedNotes']
 /** `vendorSourceConsumers[]` 的字段集（C16：登记一条 vendor 源直穿的最小机械事实）。 */
-const VENDOR_CONSUMER_KEYS = ['consumer', 'vendorFile', 'symbols', 'reason', 'retiresWhen']
+const VENDOR_CONSUMER_KEYS = ['consumer', 'vendorFile', 'symbols', 'exportKinds', 'reason', 'retiresWhen']
 /** `patches[]` 的字段集（§17-C：上游 pnpm patch 集合的登记面）。 */
 const PATCH_KEYS = ['spec', 'file', 'runtimeClosure', 'note']
 /** `name@version`（scoped 或裸名）。 */
@@ -88,6 +88,7 @@ function canonicalizeVendorConsumers(consumers) {
       consumer: entry.consumer,
       vendorFile: entry.vendorFile,
       symbols: sortedStrings(entry.symbols ?? []),
+      ...(entry.exportKinds === undefined ? {} : { exportKinds: sortMap(entry.exportKinds) }),
       reason: entry.reason,
       retiresWhen: entry.retiresWhen,
     }))
@@ -221,6 +222,13 @@ export function validateRegistry(registry) {
             if (typeof symbol !== 'string' || !VENDOR_SYMBOL_PATTERN.test(symbol)) push(`${at}.symbols 非法符号: ${JSON.stringify(symbol)}`)
           }
           if (new Set(item.symbols).size !== item.symbols.length) push(`${at}.symbols 有重复`)
+        }
+        if (item.exportKinds !== undefined) {
+          if (!isPlainObject(item.exportKinds)) push(`${at}.exportKinds 必须是对象`)
+          else for (const [symbol, kind] of Object.entries(item.exportKinds)) {
+            if (!Array.isArray(item.symbols) || !item.symbols.includes(symbol)
+              || !['const', 'interface', 'type'].includes(kind)) push(`${at}.exportKinds 非法: ${symbol}`)
+          }
         }
         if (typeof item.consumer === 'string' && typeof item.vendorFile === 'string') {
           const pair = item.consumer + ' -> ' + item.vendorFile

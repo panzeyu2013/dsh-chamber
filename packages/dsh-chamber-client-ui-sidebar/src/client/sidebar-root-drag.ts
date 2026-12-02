@@ -7,6 +7,7 @@ import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-cha
 import { nextServerOrder, orderServersForDisplay, reconciledSessionOrder } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { checkoutOrderKey } from '@dsh-chamber/dsh-chamber-client-core/checkout-placement'
 import { getInstanceClient, insertSessionBefore, insertWorkspaceBefore } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { resolvePinnedOrder, savedPinOrder } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
 import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import { flushScheduledActivityWrites, getViewPrefs, updateViewPrefs, type ChamberSidebarViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { resolveWorkspaceDrop } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
@@ -28,6 +29,7 @@ function useNativeDragAcceptance(active: boolean): void {
   useEffect(() => {
     if (!active) return
     const acceptDrag = (event: DragEvent): void => {
+      if (event.defaultPrevented) return
       event.preventDefault()
       if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
     }
@@ -39,6 +41,27 @@ function useNativeDragAcceptance(active: boolean): void {
       document.removeEventListener('drop', acceptDrop)
     }
   }, [active])
+}
+
+/** Persist the new order only for the rendered placement targeted by the drop. */
+export function movePinnedSessionInPlacement(
+  prefs: ChamberSidebarViewPrefs,
+  server: Pick<ChamberServerAggregate, 'id' | 'pinnedSessionIds'>,
+  drag: Pick<SessionDragState, 'flat' | 'placementId' | 'accountKey' | 'sessionId'>,
+  over: NonNullable<SessionDragState['over']>,
+  memberIds: readonly string[],
+): ChamberSidebarViewPrefs {
+  const placementKey = drag.flat ? flatAccountKey(server.id) : `${server.id}/${drag.placementId}`
+  const accountKey = drag.flat ? placementKey : `${server.id}/${drag.accountKey}`
+  const members = new Set(memberIds)
+  const hostOrder = (server.pinnedSessionIds ?? []).filter(id => members.has(id))
+  const saved = savedPinOrder(prefs.pinnedOrder, server.id, placementKey)
+  const pins = new Set(hostOrder)
+  const order = prefs.orderBy?.[server.id] === 'updated' && saved === undefined
+    ? reconciledSessionOrder(prefs.updatedOrder?.[accountKey] ?? [], memberIds).filter(id => pins.has(id))
+    : resolvePinnedOrder(hostOrder, saved)
+  const next = nextServerOrder(order, drag.sessionId, over)
+  return next === null ? prefs : { ...prefs, pinnedOrder: { ...prefs.pinnedOrder, [placementKey]: next } }
 }
 
 export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride, runAction }: {
@@ -140,16 +163,16 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
     if (sessionDropCommitted.current) return
     sessionDropCommitted.current = true
     setSessionDrag(null)
-    // 置顶门（选项1，提交侧防御）：置顶块内拖拽/跨块守卫未实现，任何涉及置顶行的提交都
-    // 必须落空——显示序是分区后的，未分区的锚点会算出反向位置并写进账号/wire。
+    if (activeDrag.sourceId !== server.id) return
     const allSessions = server.workspaces.flatMap(workspace => workspace.sessions)
     const targetSession = allSessions.find(candidate => candidate.id === over.id)
     const sourceSession = allSessions.find(candidate => candidate.id === activeDrag.sessionId)
-    // 源与目标的**当前** pinned 都重读（拖拽中途被别的 shell 置顶时同样落空；上游 Rows/WorkspaceBrowser
-    // 同规则），dragstart 快照只作兜底。
-    if (activeDrag.pinned || sourceSession?.pinned === true || targetSession?.pinned === true) return
+    if (sourceSession === undefined || targetSession === undefined
+      || sourceSession.archived === true || sourceSession.blank === true
+      || (sourceSession.pinned === true) !== activeDrag.pinned
+      || (targetSession.pinned === true) !== activeDrag.pinned) return
     // blank 落点半边归一（上游：blank 目标一律 after）。
-    const half: 'before' | 'after' = targetSession?.blank === true ? 'after' : over.half
+    const half: 'before' | 'after' = targetSession.blank === true ? 'after' : over.half
     const overTarget = { id: over.id, half }
     // 放置门（派生 checkout 行）：一个账号可以渲染成两行（源行 + 它的 checkout 行），
     // checkout 行只持有**已放置**的子序列。跨行 drop 若按渲染序换算锚点，会把会话
@@ -161,27 +184,31 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
       }
       return undefined
     }
-    if (rowOfSession(over.id) !== activeDrag.placementId) return
+    if (!activeDrag.flat && (rowOfSession(over.id) !== activeDrag.placementId
+      || rowOfSession(activeDrag.sessionId) !== activeDrag.placementId)) return
+    const flatMemberIds = (checkoutOrder: ChamberSidebarViewPrefs['checkoutOrder']): string[] => {
+      // Same composition as ServerSection: displayed family order, then the ungrouped bucket.
+      const realWorkspaces = server.workspaces.filter(workspace => workspace.ungrouped !== true)
+      const ungroupedWorkspace = server.workspaces.find(workspace => workspace.ungrouped === true)
+      const flatWorkspaces = orderWorkspaceRows(server.id, realWorkspaces, workspaceOrderOverride[server.id], checkoutOrder)
+      if (ungroupedWorkspace !== undefined) flatWorkspaces.push(ungroupedWorkspace)
+      return flatWorkspaces.flatMap(workspace => workspace.sessions.map(session => session.id))
+    }
+    if (activeDrag.pinned) {
+      if (server.pinSetKnown !== true) return
+      if (viewPrefs.orderBy?.[server.id] === 'updated') flushScheduledActivityWrites()
+      updateViewPrefs(prev => {
+        const memberIds = activeDrag.flat ? flatMemberIds(prev.checkoutOrder)
+          : server.workspaces.find(workspace => workspace.id === activeDrag.placementId)?.sessions.map(row => row.id) ?? []
+        return movePinnedSessionInPlacement(prev, server, activeDrag, overTarget, memberIds)
+      })
+      return
+    }
     // 单列表账号：没有 workspace 行可解析；顺序只落本地账号（manual → flatOrder，
     // updated → flatAccountKey(sourceId) 哨兵账号），不发 wire（上游 flat 账号同规则）。
     if (activeDrag.flat) {
       const orderBy = viewPrefs.orderBy?.[server.id] ?? 'manual'
-      // 成员序与渲染侧同一规则（override-aware orderedWorkspaces + 未分组桶尾）：否则有
-      // 工作区序 override 时锚点会算在不同列表上，持久化错误的平铺序（第四轮 F3）。
-      const realWorkspaces = server.workspaces.filter(workspace => workspace.ungrouped !== true)
-      const ungroupedWorkspace = server.workspaces.find(workspace => workspace.ungrouped === true)
-      // 与渲染侧同一成员序（override-aware，派生 checkout 行随家族块）：否则平铺账号
-      // 与 flat 列表各按一套序算锚点，拖完落盘的就是错的基线。
-      const flatWorkspaces = [
-        ...orderWorkspaceRows(
-          server.id,
-          realWorkspaces,
-          workspaceOrderOverride[server.id],
-          viewPrefs.checkoutOrder,
-        ),
-        ...(ungroupedWorkspace === undefined ? [] : [ungroupedWorkspace]),
-      ]
-      const memberIds = flatWorkspaces.flatMap(workspace => workspace.sessions.map(session => session.id))
+      const memberIds = flatMemberIds(viewPrefs.checkoutOrder)
       const accountKey = flatAccountKey(server.id)
       if (orderBy === 'updated') flushScheduledActivityWrites()
       const renderedOrder = orderBy === 'updated'

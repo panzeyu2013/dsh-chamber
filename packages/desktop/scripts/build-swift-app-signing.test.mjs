@@ -33,7 +33,7 @@ import {
 } from '../../../macos/scripts/build-swift-app.mjs'
 import { reuseSignedLeaf } from '../../../macos/scripts/signed-leaf-reuse.mjs'
 import { NATIVE_BETA_ROLLING_TAG } from '../../../scripts/release/preflight/release-artifacts.mjs'
-import { macosDir, script, tempOut, runFixtureBuildSwiftApp, writeFakeSidecar, removeSwiftAppTestOutput } from '../test/support/build-swift-app-fixtures.mjs'
+import { macosDir, script, tempOut, runFixtureBuildSwiftApp, writeFakeSidecar, removeSwiftAppTestOutput, fakeMachO } from '../test/support/build-swift-app-fixtures.mjs'
 
 let signedOut
 let signedApp
@@ -240,16 +240,24 @@ test('⑮ Sparkle 装配面：plist 注入 + 计划文本 + 框架定位（S-01 
   assert.match(plan, /\[2b\] 嵌入 Sparkle\.framework/)
   assert.doesNotMatch(assemblePlan(parseBuildSwiftAppArgs([])).join('\n'), /\[2b\]/, '未配置时计划里没有 Sparkle 步')
 
-  // findSparkleFramework：SwiftPM 二进制制品的路径形态（用假树验证定位逻辑）。
+  // The candidates are real Mach-O files. Directory labels can disagree with their slices.
   const root = mkdtempSync(path.join(tmpdir(), 'dsh-sparkle-'))
   try {
     assert.equal(findSparkleFramework(root), null, '没有 artifacts 目录 → null')
-    const slice = path.join(root, '.build', 'artifacts', 'sparkle', 'Sparkle', 'Sparkle.xcframework', 'macos-arm64_x86_64', 'Sparkle.framework')
+    const product = path.join(root, '.build', 'release', 'Sparkle.framework')
+    const wrongArch = fakeMachO(product, 'Sparkle', 'x86_64')
+    const xcframework = path.join(root, '.build', 'artifacts', 'sparkle', 'Sparkle', 'Sparkle.xcframework')
+    const mislabeled = path.join(xcframework, 'macos-arm64', 'Sparkle.framework')
+    fakeMachO(mislabeled, 'Sparkle', 'x86_64')
+    assert.equal(findSparkleFramework(root, ['arm64']), null, '没有兼容的候选')
+    const slice = path.join(xcframework, 'macos-arm64_x86_64', 'Sparkle.framework')
     mkdirSync(slice, { recursive: true })
-    assert.equal(findSparkleFramework(root, 'arm64'), slice)
-    const other = path.join(root, '.build', 'artifacts', 'sparkle', 'Sparkle', 'Sparkle.xcframework', 'macos-x86_64', 'Sparkle.framework')
-    mkdirSync(other, { recursive: true })
-    assert.equal(findSparkleFramework(root, 'x64'), other, '宿主架构 slice 优先')
+    const arm = fakeMachO(root, 'arm', 'arm64')
+    execFileSync('lipo', ['-create', arm, wrongArch, '-output', path.join(slice, 'Sparkle')])
+    assert.equal(findSparkleFramework(root, ['arm64']), slice, '旧产品应回落到兼容制品')
+    assert.equal(findSparkleFramework(root, ['arm64', 'x86_64']), slice, '通用壳需要两个 slices')
+    assert.equal(findSparkleFramework(root, ['x86_64']), product, '兼容的同配置产品优先')
+    assert.equal(findSparkleFramework(root, ['arm64'], 'debug'), slice, 'debug 不复用 release 同批产品')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

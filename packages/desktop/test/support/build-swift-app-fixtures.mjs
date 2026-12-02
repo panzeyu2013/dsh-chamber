@@ -27,9 +27,21 @@ export function tempOut() {
   return mkdtempSync(path.join(tmpdir(), OUT_PREFIX))
 }
 
-/** Exercise assembly operations that neither embed Sparkle nor launch the app. */
+const unlinkedConfig = `fixture-without-sparkle-${process.pid}`
+let unlinkedOutput
+
+/** Use a real Mach-O without a Sparkle dependency for assembly-only fixtures. */
 export function runFixtureBuildSwiftApp(options, io, deps) {
-  return runBuildSwiftApp(options, io, { ...deps, findSparkleFramework: () => null })
+  if (options.config === 'release' && unlinkedOutput === undefined) {
+    const { outputDir } = writeFakeSwiftBuild(unlinkedConfig, {
+      en: '"common.ok" = "OK";\n',
+      'zh-Hans': '"common.ok" = "确定";\n',
+    })
+    unlinkedOutput = outputDir
+    fakeMachO(unlinkedOutput, MODULE_NAME)
+  }
+  const config = options.config === 'release' ? unlinkedConfig : options.config
+  return runBuildSwiftApp({ ...options, config }, io, { ...deps, findSparkleFramework: () => null })
 }
 
 /**
@@ -40,9 +52,10 @@ const compiledFixtures = new Map()
 let compilerOutput
 after(() => {
   if (compilerOutput !== undefined) rmSync(compilerOutput, { recursive: true, force: true })
+  if (unlinkedOutput !== undefined) rmSync(unlinkedOutput, { recursive: true, force: true })
 })
 
-function fakeMachO(dir, name, arch) {
+export function fakeMachO(dir, name, arch) {
   const target = path.join(dir, name)
   mkdirSync(path.dirname(target), { recursive: true })
   if (!compiledFixtures.has(arch)) {

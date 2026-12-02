@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { parseShortcutEnvelope } from '../../shortcut-document.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
@@ -141,6 +142,13 @@ function key(code: string, keyValue: string, modifiers: { meta?: boolean } = {})
   }
 }
 
+test('the document-start bridge embeds the sidecar shortcut envelope reader byte for byte', () => {
+  const definition = parseShortcutEnvelope.toString().split('\n').map(line => '  ' + line).join('\n')
+  const shim = readFileSync(new URL('../../../../macos/Sources/DSHChamber/Resources/bridge-shim.js', import.meta.url), 'utf8')
+  assert.ok(shim.includes('  // BEGIN GENERATED SHORTCUT ENVELOPE\n'
+    + definition + '\n  // END GENERATED SHORTCUT ENVELOPE'))
+})
+
 test('a late reply from a prior document cannot settle a reused request id', async () => {
   const old = document('eaf2edfe-7318-46c8-96b9-e9ff421e63d9')
   const fresh = document('f93f9692-6b76-4dd7-b84d-2d42513199d6')
@@ -234,6 +242,37 @@ test('dshDesktop.keyboard delivers normalized DOM keydown with the shortcuts rev
 /** 合法持久文档：一个 profile 覆盖（试探 hydrate 装入 + 编辑候选合并）。 */
 const PERSISTED_DOCUMENT = { schemaVersion: 2, profiles: { 'desktop:macos': { 'test.open': { code: 'KeyK', modifiers: ['meta'] } } } }
 const PERSISTED_TEXT = JSON.stringify(PERSISTED_DOCUMENT)
+
+test('a historical version-1 shortcut preference upgrades on edit and survives rehydration', async () => {
+  const { shortcutsDocument } = JSON.parse(readFileSync(
+    new URL('../fixtures/historical/chamber-settings.json', import.meta.url), 'utf8',
+  ))
+  const page = document('6f1f6a01-1010-4a10-9c10-000000000010')
+  await boot(page, { shortcutsDocument })
+  const carrier = carrierOf(page)
+  const previous = await carrier.shortcuts.get([])
+  assert.equal(previous.status, 'ready')
+  assert.deepEqual(plain(previous.document), JSON.parse(shortcutsDocument))
+  assert.equal(requests(page, 'dsh-chamber:settings-set').length, 0)
+
+  const chord = { code: 'KeyJ', secondCode: 'KeyL', modifiers: ['meta'] }
+  const saved = carrier.shortcuts.edit({ type: 'set', id: 'test.close', binding: chord }, previous.revision)
+  const write = await waitFor(() => lastRequest(page, 'dsh-chamber:settings-set'))
+  const migrated = (write.payload as { patch: { shortcutsDocument: string } }).patch.shortcutsDocument
+  const expected = {
+    schemaVersion: 2,
+    profiles: { 'desktop:macos': { ...PERSISTED_DOCUMENT.profiles['desktop:macos'], 'test.close': chord } },
+  }
+  assert.deepEqual(JSON.parse(migrated), expected)
+  reply(page, write, { settings: {} })
+  assert.equal((await saved).status, 'saved')
+
+  const relaunched = document('6f1f6a01-1011-4a11-9c11-000000000011')
+  await boot(relaunched, { shortcutsDocument: migrated })
+  const restored = await carrierOf(relaunched).shortcuts.get([])
+  assert.equal(restored.status, 'ready')
+  assert.deepEqual(plain(restored.document), expected)
+})
 
 test('hydrate 只在就绪后开始：ready 事件之后才 settings-get；未就绪时 get() 如实 loading 且 posted[0] 仍是 info', async () => {
   const page = document('6f1f6a01-1111-4a01-9c01-000000000001')

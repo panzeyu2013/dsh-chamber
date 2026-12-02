@@ -78,8 +78,6 @@ export const GROUPS = {
     // P1-3 搜索 reveal：纯 fold target + painted/owning/window/click 接线锁。
     'test/session-rows/search-reveal.test.ts',
     'test/session-rows/search-reveal-wiring.test.ts',
-    // 上游 useTitleMarquee 的移植：placeTitle/restTitle 的两个渐隐钩子 + 常数下限。
-    'test/session-rows/session-title-marquee.test.ts',
     // 官方「创建于 {time}」悬停行：zh/en 日期模板 + createdLabel 组合（无时钟行为测）。
     'test/session-rows/hover-created-label.test.ts',
     'test/session-rows/todo-attention.test.ts',
@@ -234,12 +232,11 @@ export const GROUPS = {
     // 按钮与 rail 两态的伸缩，以及「不得出现裸 `.newSessionRow > *`/入场动画/冻结 Windows
     // 规则」的负向锁。不读 vendor 树（故按组纪律留在 vendor 成员之前）。
     'test/visual-lock/new-session-row.test.ts',
-    // B6 FLIP 预算（渲染 P0）：两次 FLIP 起始批的最小间隔 + 只委托不复制 verbatim port。
+    // 行动效两批之间的最小间隔，以及委托上游前的预算门。
     'test/session-rows/row-motion-budget.test.ts',
     // blank-row GHOST 本地过期时钟：重臂/旧 timer 迟到/到期三态。
     'test/session-rows/ghost-expiry.test.ts',
-    // Row motion (the ported AnimatedRows + its key wiring, design 06 §7): the
-    // byte-fidelity lock compares against the pinned vendor source.
+    // 浏览树的行键、可访问名和动画门控。
     'test/session-rows/animated-rows.test.ts',
     // 行位移期间的指针门控（design 06 §7）：纯判定行为测 + 机器/接线/样式条款漂移锁。
     'test/session-rows/hover-motion-gate.test.ts',

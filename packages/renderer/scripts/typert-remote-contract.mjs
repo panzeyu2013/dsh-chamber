@@ -84,6 +84,10 @@ export const EXPECTED_GENERATED_REMOTES = Object.freeze([
   ...EXPECTED_MOUNT_PACKAGES, ...EXPECTED_SELF_MOUNTED_REMOTES,
 ])
 
+export const REMOTE_CLIENT_ARTIFACTS = Object.freeze({
+  runtime: 'typert.remote-client.js',
+  declaration: 'typert.remote-client.d.ts',
+})
 
 const REMOTE_SPECIFIER = '@deepseek-ai/(dsh-[a-z0-9]+(?:-[a-z0-9]+)*)/remote'
 const REMOTE_SUFFIX = /@deepseek-ai\/(dsh-[a-z0-9]+(?:-[a-z0-9]+)*)\/remote/g
@@ -110,13 +114,10 @@ function isTypeOnlyClause(clause) {
 }
 
 const REMOTE_EXPORT = Object.freeze({
-  types: './lib/typert.remote-client.d.ts',
-  default: './lib/typert.remote-client.js',
+  types: './lib/' + REMOTE_CLIENT_ARTIFACTS.declaration,
+  default: './lib/' + REMOTE_CLIENT_ARTIFACTS.runtime,
 })
-const REMOTE_FILES = Object.freeze([
-  'lib/typert.remote-client.js',
-  'lib/typert.remote-client.d.ts',
-])
+const REMOTE_FILES = Object.freeze(Object.values(REMOTE_CLIENT_ARTIFACTS).map(file => 'lib/' + file))
 
 /**
  * Return package names in their assembly order, de-duplicated.

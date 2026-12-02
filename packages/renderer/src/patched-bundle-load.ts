@@ -14,7 +14,7 @@
  *
  * ANCHOR-MISS POLICY (per entry, design 09 §4). A registered bundle whose anchors no
  * longer match is handled by the entry's `anchorMiss` policy: `refuse` keeps the
- * original fail-closed contract above (a plain rejection, so the instance boot fails);
+ * fail-closed contract above (a typed refusal, so the boot can omit a known optional row);
  * `degrade-unpatched` (CORE official rows only) reports the miss through the optional
  * `deps.onAnchorMiss` and delegates to `deps.loadUnpatched(url)` — the untouched
  * script-element path of the shell, carried by the same 30s/BundleLoadTimeoutError
@@ -47,6 +47,17 @@
  */
 import { httpBudgetLeaseFor, runWithHttpBudget } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import { sanitizeSourceUrl } from './client-plugin-patches.ts'
+
+/** A registered rewrite refused the served text before any bundle code ran. */
+export class BundlePatchRefusal extends Error {
+  readonly packageId: string
+
+  constructor(packageId: string, message: string) {
+    super(message)
+    this.name = 'BundlePatchRefusal'
+    this.packageId = packageId
+  }
+}
 
 /** Text cap for one served plugin bundle read (a plugin bundle, not an asset dump). */
 export const BUNDLE_TEXT_MAX_BYTES = 4 * 1024 * 1024
@@ -164,8 +175,7 @@ export interface PatchedBundleLoadDeps {
 /**
  * Load one registered bundle through its patch: read the SERVED text, rewrite it, and
  * execute the result; when the anchors no longer match, apply the entry's policy —
- * `refuse` rejects (a kept-row failure makes the instance's whole shell boot fail, with
- * a `bundle-load-failed` diagnostic carrying the patch's reason and anchor count),
+ * `refuse` rejects with the patch's reason and anchor count,
  * `degrade-unpatched` reports through `deps.onAnchorMiss` and loads the served text
  * through the untouched script path (`deps.loadUnpatched`); `degrade-unpatched-optional`
  * also absorbs read/rewrite/compile failures the same way (optional rows never fail the
@@ -244,7 +254,7 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
         // fail-closed (official optional rows): a served bundle whose anchors no longer
         // match must not run unpatched (it would send the owner-only upload to the
         // control-plane root). The refusal names the patch's reason and anchor count.
-        throw new Error(
+        throw new BundlePatchRefusal(patch.packageId,
           'dsh-chamber: runtime patch for ' + patch.packageId + ' matched no unique anchor (anchors: '
           + String(patch.anchors) + ') in ' + url
           + '; refusing to load the unpatched bundle — ' + patch.reason,

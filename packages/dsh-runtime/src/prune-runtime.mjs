@@ -72,6 +72,11 @@ const PRUNE_DIR_NAMES = new Set([
  */
 const RUNTIME_MARKDOWN_DIRS = new Set(['docs', 'skills', 'references'])
 
+/** The bundled Office provider reads this package's Markdown under assets/. */
+function isOfficeAssetDirectory(path) {
+  return ('/' + path.replaceAll('\\', '/')).endsWith('/node_modules/@deepseek-ai/dsh-skill-office/assets')
+}
+
 /** @param name - 目录名。 */
 const isRuntimeMarkdownDir = (name) => RUNTIME_MARKDOWN_DIRS.has(name.toLowerCase())
 
@@ -88,9 +93,9 @@ const isSkillFaceDir = (name) => SKILL_FACE_DIRS.has(name.toLowerCase())
  * 裁剪规则集版本：保留面或删除面一变就递增。`bundle-dsh` 把它写进封装
  * manifest 的 `dsh.pruneRevision`，幂等跳过据此判定——否则同版本同平台的旧
  * 树会被直接复用，规则变更永远进不了安装包。v2 = `docs/` 之外的运行期
- * Markdown（`skills/`、`references/`）纳入保留面，v1 = 只有 `docs/` 的例外。
+ * Markdown（`skills/`、`references/`）纳入保留面，v3 加入 Office 包内技能资产。
  */
-export const PRUNE_RULES_REVISION = 2
+export const PRUNE_RULES_REVISION = 3
 
 /** Markdown 文件：默认按「运行期零使用」裁剪；`docs/`、`skills/`、`references/`
  * 是保留面，其它目录（如 `assets/`）仍走默认裁剪——已知限制见 design 18 §4.1。 */
@@ -180,7 +185,7 @@ export function pruneRuntimeArtifacts(root) {
           rmSync(full, { recursive: true, force: true })
           continue
         }
-        walk(full, inRuntimeDir || isRuntimeMarkdownDir(entry.name))
+        walk(full, inRuntimeDir || isRuntimeMarkdownDir(entry.name) || isOfficeAssetDirectory(full))
       } else if (
         !(inRuntimeDir && MARKDOWN_FILE.test(entry.name))
         && (
@@ -274,7 +279,7 @@ export function collectRuntimeSkillFiles(root) {
       const full = join(dir, entry.name)
       if (entry.isDirectory()) {
         if (PRUNE_DIR_NAMES.has(entry.name)) continue
-        walk(full, inSkillFace || isSkillFaceDir(entry.name))
+        walk(full, inSkillFace || isSkillFaceDir(entry.name) || isOfficeAssetDirectory(full))
         continue
       }
       if (inSkillFace && MARKDOWN_FILE.test(entry.name)) found.add(full)

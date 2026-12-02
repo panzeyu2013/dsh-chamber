@@ -17,6 +17,31 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { SHELL_DOCUMENT_HEADERS, configuredSourceIds, registryPath, resolveRegistryFile } from './probe.mjs'
+import { instrumentStagedHistory, stagedHistoryGate } from '../fixtures/staged-history-replay.mjs'
+
+test('the native replay holds the actual step until release, retaining the batch guard', () => {
+  const input = 'this.staged===batch&&(this.cancelStagedSchedule(),this.stepStaged())'
+  assert.throws(() => instrumentStagedHistory('no guarded step'), /cannot locate/)
+  assert.throws(() => instrumentStagedHistory(input + ';' + input), /cannot locate/)
+  const instrumented = new Function('globalThis', 'batch', instrumentStagedHistory(input))
+  const gate = stagedHistoryGate()
+  let steps = 0
+  const batch = {}
+  const state = { staged: batch, cancelStagedSchedule() {}, stepStaged() { steps += 1 } }
+  const window = { __chamberHistoryReplay: gate }
+  gate.arm()
+  instrumented.call(state, window, batch)
+  assert.equal(steps, 0)
+  assert.equal(gate.held, true)
+  gate.release()
+  assert.equal(steps, 1)
+  assert.equal(gate.held, false)
+  gate.arm()
+  instrumented.call(state, window, batch)
+  state.staged = {}
+  gate.release()
+  assert.equal(steps, 1)
+})
 
 test('resolveRegistryFile prefers the explicit path and falls back to the desktop convention', () => {
   assert.equal(

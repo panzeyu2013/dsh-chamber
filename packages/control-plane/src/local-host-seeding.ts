@@ -4,7 +4,9 @@
  * package entry, and keeping them here keeps the entry a wiring surface.
  */
 
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parsePluginManifest } from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'
 import {
@@ -20,6 +22,7 @@ import {
 } from './host-graph-seed.ts'
 import {
   WEB_APP_BUNDLE_PACKAGE_NAME,
+  WEB_APP_SKILL_OFFICE_ROW,
   bundleRowDisableTargetsForSpawn,
   profileBundlePatchReader,
   resolveBundleRowDisables,
@@ -28,8 +31,10 @@ import {
 import { parsePatchRows } from './cordis-inserts.ts'
 import { planHostLogBridge } from './host-log-bridge.ts'
 import { isSafeModeEnabled } from './safe-mode.ts'
+import { resolveDshEntry, resolveNodeExecutable, resolveSpawnCwd, sanitizeManagedDshEnv } from './spawn-dsh.ts'
 import {
   STARTUP_PLUGIN_ROWS,
+  hasInstalledOfficeSkills,
   planStartupPluginRows,
   profileOwnsStartupRow,
   renderStartupPluginInserts,
@@ -139,11 +144,11 @@ export interface LocalHostGraphOverlayInput {
  */
 function profileBundleLayer(dshHome: string): string[] | null {
   const manifestPath = join(dshHome, 'profiles', 'web', 'package.json')
-  if (!existsSync(manifestPath)) return null
   let text: string
   try {
     text = readFileSync(manifestPath, 'utf8')
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw new Error(`bundle enablement: cannot read ${manifestPath} (${error instanceof Error ? error.message : String(error)}); refusing to start with an unknown bundle layer`)
   }
   const parsed = parsePluginManifest(text)
@@ -153,6 +158,34 @@ function profileBundleLayer(dshHome: string): string[] | null {
   return parsed.bundles
 }
 
+/**
+ * Ask the selected CLI to initialize its web template in a private scratch home.
+ * Config dumps exit before mounting plugins. The real profile remains dsh-owned.
+ */
+function readDefaultWebBundles(dshWorkspacePath: LocalHostGraphOverlayInput['dshWorkspacePath']): string[] {
+  if (!dshWorkspacePath) return []
+  const entry = resolveDshEntry(dshWorkspacePath, ['--profile', 'web', '--dump-config'])
+  if (entry === null) return []
+  const dshHome = mkdtempSync(join(tmpdir(), 'chamber-web-template-'))
+  try {
+    const node = resolveNodeExecutable()
+    const { status, error } = spawnSync(node.file, [...node.args, ...entry.args], {
+      cwd: resolveSpawnCwd({ layout: entry.layout, dshWorkspacePath, dshHome }),
+      env: sanitizeManagedDshEnv({ ...process.env, ...node.env, DSH_HOME: dshHome, DSH_TELEMETRY_DISABLED: '1' }),
+      stdio: 'ignore',
+      timeout: 10_000,
+      killSignal: 'SIGKILL',
+      windowsHide: true,
+    })
+    if (status !== 0) throw new Error(`cannot resolve the selected dsh web template (${error?.message ?? `exit ${status}`})`)
+    const bundles = profileBundleLayer(dshHome)
+    if (bundles === null) throw new Error('the selected dsh CLI did not initialize its web template')
+    return bundles
+  } finally {
+    rmSync(dshHome, { recursive: true, force: true })
+  }
+}
+
 const clientHmrId = 'client-hmr'
 const clientHmrName = '@deepseek-ai/dsh-client-hmr'
 const packagedHmrPollIntervalMs = 15_000
@@ -160,12 +193,12 @@ const packagedHmrPollIntervalMs = 15_000
 function packagedHmrOverlay(
   input: LocalHostGraphOverlayInput,
   profilePatch: string | null,
-  bundles: readonly string[] | null,
+  bundles: readonly string[],
   readBundle: ReturnType<typeof profileBundlePatchReader>,
 ): string {
   const packaged = input.startupPluginCapabilities?.packagedDshWorkspace
   if (packaged === undefined || input.dshWorkspacePath !== packaged) return ''
-  if (bundles !== null && !bundles.includes(WEB_APP_BUNDLE_PACKAGE_NAME)) return ''
+  if (!bundles.includes(WEB_APP_BUNDLE_PACKAGE_NAME)) return ''
   if (profilePatch !== null && parsePatchRows(profilePatch).some(row => row.id === clientHmrId)) return ''
   const bundle = readBundle(WEB_APP_BUNDLE_PACKAGE_NAME)
   if (!bundle.ok) return ''
@@ -315,11 +348,11 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   // resolution when every chamber seed row is absent would leave a forge-enabled
   // GitHub provider enabled. An enabled bundle whose row identity cannot be proven
   // is fail-closed here, so a misspelled id never leaves a half-refreshed profile.
-  const enabledBundles = profileBundleLayer(dshHome)
+  const enabledBundles = profileBundleLayer(dshHome) ?? readDefaultWebBundles(input.dshWorkspacePath)
   const readBundlePatches = profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath })
   const hmrOverlay = packagedHmrOverlay(input, profilePatch, enabledBundles, readBundlePatches)
   const bundleDisables = resolveBundleRowDisables({
-    enabledBundles: enabledBundles ?? [],
+    enabledBundles,
     readBundlePatches,
     // Tests pin their own list; the production default adds the web-app office-row
     // disable exactly when this spawn mounts a local office row (rc.2 double mount would
@@ -327,7 +360,19 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
     targets: input.bundleRowDisables ?? bundleRowDisableTargetsForSpawn({ mountsLocalOfficeSkills }),
     log,
   })
-  if (available.length === 0 && bundleDisables.length === 0 && startupRows.length === 0 && hmrOverlay === '') {
+  const office = WEB_APP_SKILL_OFFICE_ROW
+  const officeDisable = bundleDisables.findIndex(row => row.id === office.id && row.name === office.name)
+  let officeOverlay = ''
+  if (officeDisable !== -1 && startupRows.some(row => row.id === STARTUP_PLUGIN_ROWS.officeSkills.id)
+    && input.dshWorkspacePath != null && hasInstalledOfficeSkills(input.dshWorkspacePath)) {
+    startupRows = startupRows.filter(row => row.id !== STARTUP_PLUGIN_ROWS.officeSkills.id)
+    bundleDisables.splice(officeDisable, 1)
+    // Point the official provider at the bundled Python environment. Its package
+    // serves the skills from the assets that survived pruning.
+    officeOverlay = `- id: ${office.id}\n  name: '${office.name}'\n  config:\n    pythonEnvironment: workspace-dependencies\n`
+  }
+  const startupOverlay = renderStartupPluginInserts(startupRows) + officeOverlay + hmrOverlay
+  if (available.length === 0 && bundleDisables.length === 0 && startupOverlay === '') {
     clearHostGraphPatchOverlay(stateDir)
     return null
   }
@@ -362,11 +407,11 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
     ...(available.some(entry => entry.insert.id === HOST_OPEN_IN_INSERT_ID) ? [OFFICIAL_OPEN_IN_DISABLE] : []),
     ...bundleDisables,
   ]
-  if (overlayInserts.length === 0 && disables.length === 0 && startupRows.length === 0 && hmrOverlay === '') {
+  if (overlayInserts.length === 0 && disables.length === 0 && startupOverlay === '') {
     clearHostGraphPatchOverlay(stateDir)
     return null
   }
   // The startup block is the overlay's second top-level `- insert:` object, appended after
   // the chamber rows and their id-targeted disables; zero rows render as '' (legacy bytes).
-  return buildPatchOverlay(stateDir, overlayInserts, disables, renderStartupPluginInserts(startupRows) + hmrOverlay)
+  return buildPatchOverlay(stateDir, overlayInserts, disables, startupOverlay)
 }

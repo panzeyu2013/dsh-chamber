@@ -79,6 +79,33 @@
   border-color: var(--dsw-alias-brand-primary);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .searchCapsule {
+    animation: searchExpand 180ms ease-out;
+  }
+}
+
+@keyframes searchExpand {
+  from { max-inline-size: 56%; }
+  to { max-inline-size: 100%; }
+}
+
+.searchSkeleton {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.searchSkeleton > span {
+  height: 12px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.searchSkeleton > span:last-child {
+  inline-size: 72%;
+}
+
 .searchInput {
   flex: 1;
   min-width: 0;
@@ -386,6 +413,13 @@
   justify-content: center;
   width: 10px;
   height: 10px;
+}
+
+.sessionTime {
+  flex: none;
+  color: var(--dsw-alias-label-caption);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 静息置顶标记（上游 Rows.module.css 的 .pinIndicator）：居中的 14px 实心针、caption 墨色，
@@ -1016,6 +1050,10 @@
   cursor: pointer;
 }
 
+.rowDragPreview {
+  background: var(--dsw-specific-sidebar-fill);
+}
+
 /* Programmatic search-reveal focus (tabIndex=-1); P1-5 later makes rows a Tab
    stop. The ring follows the shared icon-button language, inset so the 26px
    row box does not grow. */
@@ -1047,10 +1085,6 @@
 
 .sessionTitle {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   /* 13/18: official rows run 14px, but chamber multi-source density is a
      deliberate compromise — 13px keeps rows traceable in one shared list. */
   font-size: 13px;
@@ -1067,33 +1101,6 @@
 
 .sessionRow:hover:not([data-hover-gate]) .sessionTitle {
   color: var(--dsw-alias-label-primary);
-}
-
-/* Title marquee (official rows/Rows.tsx useTitleMarquee): the title clips its
-   own text, so while the row is hovered it crawls and publishes the two fade
-   masks; at rest the ellipsis stands alone. The hover rule drops the ellipsis
-   so the crawled text is not doubly clipped; the menu-open variant keeps it
-   dropped while a kebab menu is open. */
-.sessionRow .sessionTitle[data-scrolled] {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);
-  mask-image: linear-gradient(to right, transparent, #000 12px);
-}
-
-.sessionRow .sessionTitle[data-clipped] {
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);
-  mask-image: linear-gradient(to left, transparent, #000 12px);
-}
-
-.sessionRow .sessionTitle[data-scrolled][data-clipped] {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
-}
-
-@media (hover: hover) {
-  .sessionRow:hover:not([data-hover-gate]) .sessionTitle,
-  .sessionRow.sessionMenuOpen .sessionTitle {
-    text-overflow: clip;
-  }
 }
 
 /* The current ctx's current session (05 §2.2): the official dsh
@@ -1215,6 +1222,8 @@
    `.rowActionsVisible`). */
 .sessionRow:hover:not([data-hover-gate]) .sessionStateSlot,
 .sessionRow:has(.rowActionsVisible) .sessionStateSlot,
+.sessionRow:hover:not([data-hover-gate]) .sessionTime,
+.sessionRow:has(.rowActionsVisible) .sessionTime,
 .sessionRow:hover:not([data-hover-gate]) .pinSlot,
 .sessionRow:has(.rowActionsVisible) .pinSlot {
   display: none;

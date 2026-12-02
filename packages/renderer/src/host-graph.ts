@@ -15,6 +15,8 @@
 import { CHAMBER_COVERED_FACTORY_IDS, CHAMBER_COVERED_IDS, SEED_PLATFORM_IDS } from './chamber-covered.ts'
 import { graphGapKindFor, type GraphGapKind } from './source-readiness.ts'
 import type { SyncedConfigValues } from './synced-config.ts'
+import { CHAT_IMPORT_PACKAGE_ID } from './client-plugin-patches.ts'
+import { BundlePatchRefusal } from './patched-bundle-load.ts'
 // Boot-graph wire validators are UPSTREAM's own — never hand-rolled — imported
 // by real-source relative path because the renderer has no install-tree copy
 // and plain-node tests must resolve the real module without a bundler.
@@ -1012,10 +1014,9 @@ export async function collectExtraRows(
   // One bounded recovery cycle: a bundle rebuilt/replaced between fetch and load
   // (its fetched URL still names the old metadata rev) — or a transient 404 —
   // fails its row. Re-fetch the graph and reload at fresh URLs; only still-failing
-  // rows fail the boot.
+  // Blocking failures after recovery fail the boot. Known optional anchor refusals omit the row.
   let deferredLoadFailure: { row: ExtraModuleRow; error: unknown } | undefined
-  /** Set when the ONE merged boot-failure diagnostic was written (deferred recovery only:
-   *  the throw path never reaches the projection). The projection must never overwrite it. */
+  /** Set when the ONE merged boot-failure diagnostic was written (the throw path never reaches the projection). The projection must never overwrite it. */
   let mergedBootFailureReported = false
   if (failedRows.length > 0) {
     const secondFetch = await fetchWithRetry()
@@ -1090,6 +1091,9 @@ export async function collectExtraRows(
       // A page-budget refusal is "never dispatched", not a load verdict: it is deferred
       // (below) WITHOUT a source diagnostic; only real load failures report.
       const realKeptFailures = keptFailures.filter(failure => !(failure.error instanceof HttpBudgetUnscheduledError))
+      const blockingFailure = realKeptFailures.find(({ row, error }) =>
+        !(row.id === CHAT_IMPORT_PACKAGE_ID && error instanceof BundlePatchRefusal
+          && error.packageId === CHAT_IMPORT_PACKAGE_ID))
       for (const failure of keptFailures) {
         if (failure.error instanceof HttpBudgetUnscheduledError) budgetDeferredRows.push(failure)
       }
@@ -1107,7 +1111,7 @@ export async function collectExtraRows(
         const conflictSummary = conflict === undefined
           ? ''
           : versionConflict === conflict
-            ? `；同时 rev 冲突 ${conflict.id}（${versionConflictReason}）—— 该行按复用策略启动，本 boot 因上面的装载失败终止`
+            ? `；同时 rev 冲突 ${conflict.id}（${versionConflictReason}）—— 该行沿用页面已加载的构建`
             : `；同时同实例重建 ${conflict.id}（restart-required，本 boot 已丢弃该行）`
         mergedBootFailureReported = true
         mergedFailureMessage = `bundle 装载失败：${failureSummary}${conflictSummary}`
@@ -1120,21 +1124,21 @@ export async function collectExtraRows(
             + 'the merged boot-failure diagnostic carries both facts')
         }
       }
-      if (recoveryDeferred) {
-        // Drop the un-recovered rows for THIS boot. When real load failures exist the merged
-        // diagnostic above already carries the loud fact (a second write would duplicate it);
+      if (recoveryDeferred || blockingFailure === undefined) {
+        // Drop unrecovered rows for this boot. The diagnostic above carries real refusals;
         // page-budget-only deferrals keep their neutral log, never a source verdict.
         deferredLoadFailure = keptFailures[0]
         const droppedIds = new Set(keptFailures.map(failure => failure.row.id))
-        console.error(`[shell] instance ${instanceId} rows dropped (recovery fetch deferred by page budget): `
+        const reason = recoveryDeferred ? 'recovery fetch deferred by page budget' : 'optional bundle patch refused'
+        console.error(`[shell] instance ${instanceId} rows dropped (${reason}): `
           + [...droppedIds].join(', '))
         for (let index = rows.length - 1; index >= 0; index -= 1) {
           if (droppedIds.has(rows[index]!.id)) rows.splice(index, 1)
         }
-      } else if (realKeptFailures.length > 0) {
+      } else {
         // The shell's failure overlay cannot read the live loader (AppWebEntry was never
         // constructed: this throw lands BEFORE it), so the error itself carries the ids.
-        throw new BootLoadError(failedIdList, realKeptFailures[0]!.error, mergedFailureMessage!)
+        throw new BootLoadError(failedIdList, blockingFailure.error, mergedFailureMessage!)
       }
     }
   }

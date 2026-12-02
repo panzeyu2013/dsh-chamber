@@ -125,8 +125,8 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-session-log-export/src/client/index.ts',
     what: 'session-log export plugin hands the controller its base path',
-    // Patched: `controller.chamberFileApiBase = basePath === undefined ? '' : `\${basePath}/``.
-    present: /chamberFileApiBase\s*=\s*([A-Za-z_$][\w$]*)\s*===\s*void 0\s*\|\|\s*\1\s*===\s*""\s*\?\s*""\s*:\s*\`/,
+    // The entry binds the normalized prefix as the third constructor argument.
+    present: /([\w$]+)=[\w$]+\.get\("chamberBasePath"\)\?\?"",[\w$]+=new [\w$]+\(void 0,void 0,\1===""\?"":`\$\{\1\}\/`\)/,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/present-open.ts',
@@ -180,6 +180,11 @@ export const VENDOR_PATCH_MARKERS = [
     what: 'settled Markdown parse trees are cached in a bounded LRU',
     // Patched: the module-scope marker assignment is the only place this property name exists.
     present: /__dshChamberSettledParseCache\s*=\s*128/,
+  },
+  {
+    vendorFile: 'dsh-client-shortcuts/src/client/index.ts',
+    what: 'only the painted source owns keyboard input',
+    present: /shortcuts: painted keyboard owner/u,
   },
   {
     vendorFile: 'dsh-client-shortcuts/src/client/dom.ts',

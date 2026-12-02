@@ -415,6 +415,28 @@ test('V5-A: row-level drops mark the roster incomplete while every valid row sta
   })
 })
 
+test('historical roster loads supported rows and preserves older unsupported rows on disk', async t => {
+  const dir = tempDir(t)
+  const file = join(dir, 'ssh-instances.json')
+  const snapshot = readFileSync(new URL('../fixtures/historical/ssh-instances.json', import.meta.url))
+  writeFileSync(file, snapshot)
+  const manager = makeHealthManager(dir)
+  const [supported] = manager.loadInstances()
+  assert.equal(supported?.id, 'historic')
+  assert.equal(supported.user, null)
+  assert.equal(supported.sshPort, null)
+  assert.equal(supported.remoteDshHome, null)
+  assert.deepEqual(await installHealthChannel(manager).invokeHealth(), {
+    degraded: false, rosterIncomplete: true, droppedCount: 1,
+  })
+  assert.deepEqual(readFileSync(file), snapshot)
+
+  const saved = manager.saveInstances([supported])
+  const restarted = makeHealthManager(dir)
+  assert.deepEqual(restarted.loadInstances(), saved)
+  assert.equal(restarted.registryIncomplete(), false)
+})
+
 test('V5-A: a drop-free load and an authoritative save both clear rosterIncomplete', async t => {
   const dir = tempDir(t)
   const file = join(dir, 'ssh-instances.json')

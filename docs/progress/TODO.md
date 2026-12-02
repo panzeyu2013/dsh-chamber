@@ -154,27 +154,10 @@
 
 #### 15.1 候选（未定稿）
 
-**U1 pinned（残余：块内拖拽 + 跨块守卫 + 账号写入）**
-
-- 现行形态：写入口、三行面、置顶渲染分区（blank → pinned → 其余；manual 取宿主 pinned 序最近置顶在前，updated 用本仓
-  account 序，搜索不分区；`pinSetKnown` 门不变）。
-- 缺：①块内拖拽/跨块守卫（上游 `sessionDragOrder` 同分区门）；②写进本地账号（上游 `pinSessionOrder` 领先槽；本仓
-  unpin 回自然位 = B2）；③半开 follow 的陈旧标记（归档成功时本地清 id）与未挂载源「发送即忘」。
-- 候选：A 完整对齐（引入第三条持久账号，碰 manual=wire）；B 现分区（不写账号/不动拖拽）；C 不做（已否）。证据：
-  `pin-partition.test.ts`、`session-row-actions.test.ts`、`vendor-session-fact-contract.test.ts`。
-
-**U2 会话行时间列**：上游行尾静息 `trailingLabel ?? timeLabel(updatedAt)`，hover 换出；本仓行尾是状态槽（10px/14px）， 时间只在卡片。候选 A 状态槽静息分支/B 双尾随/C 不落。
-
-**U3 快捷键回调接线**：四活键 = new/fork/archive 调共享服务、rename 走 `shell.overlay`（官方模态真出现）；search/add 已由每实例 shortcut bridge 观察官方 store → 页面总线 → painted 壳执行（见 design 06 §7，键帽仅在 bridge ready 时显示）。剩余 = page-level shortcut gate 让隐藏壳不再先消费 `session.new`/archive 等命令，以及 `openLocal` 的消费无反馈；注册表 `register` 对重复 id / 默认键冲突抛错 ⇒ 不能覆盖同名 id、不能沿用同键。归档走官方两段式，`RowActionToast` 同座席可见。
-
 **U4 重命名**：本仓行内 `ServerSectionRenameForm`（双击，拖拽/pending-click 围着它写）vs 上游 `shell.overlay`
 `SessionRenameDialog`；换模态属交互层重写。
 
-**U5 search**：本仓胶囊常驻（展开即挂载）vs 上游 inline `max-width .18s` + `search-skeleton`；动画/骨架会改 design 06 §1。
-
 **U6 侧栏 More**：上游 entry-customization 向 `sidebar.panellist.actions` 注册面板 More（只有 Browse/Create 两项；折叠视图行只属上游 conversation region 分支）；本壳未声明该洞、不渲染，registry 对上游 `panel-pins.ts` 登记 `dropped`。候选 A 采纳（声明洞 + 渲染 More + 消费面板 pin；侧栏新增内容须先交用户裁决）；B 维持不采纳（当前；gateway 官方侧栏仍显示）。证据：`packages/dsh-chamber-client-ui-sidebar/src/client/index.ts` 子洞表、registry `dropped`。
-
-**U9 New Session 的 access 门**：上游侧栏以 `useRemoteAccess('session/create')` 作为 New Session 的渲染门（`SidebarRoot` 与 `HeaderLeadingControls` 各一处），本仓三处入口（`SidebarRoot` 行、字标快捷按钮、`shell.leading` 单席）均无该门 ⇒ 无权限 Peer 仍看到入口。候选 A 与上游同门（三处共用一条 access 快照，需接入 `remoteAccess` 注入面）；B 维持现状（当前）。证据：上游 `useRemoteAccess('session/create')` 两处 vs 本仓 `packages/dsh-chamber-client-ui-sidebar/src/client/` 三入口。
 
 #### 15.2 维持的差异与裁决
 
@@ -191,7 +174,7 @@
 #### 15.4 复用准则
 
 1. 上游有源码路径导出 → 经 `types/vendor-modules.d.ts` + registry `vendorSourceConsumers` 消费；
-2. 非导出纯函数 → 逐字拷入 + 出处注 + 语义锁（先例 `session-title-marquee.ts`）；
+2. 非导出纯函数 → 逐字拷入 + 出处注 + 语义锁。有公开导出后改为直接消费。
 3. 结构不同可见面 → 只复用片段（CSS/JSX/字典键），逐值对照。
 
 #### 15.5 同步采纳的上游扩展点

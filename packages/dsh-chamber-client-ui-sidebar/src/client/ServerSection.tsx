@@ -27,7 +27,7 @@ import { type SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-ap
 import { collapseSearch, getSourceSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { FLAT_ACCOUNT_KEY, flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
-import { partitionPinnedSessions } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
+import { partitionPinnedSessions, resolvePinnedOrder, savedPinOrder } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
 import { createPrewarmIntent, type PrewarmIntent } from '@dsh-chamber/dsh-chamber-client-core/prewarm-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
@@ -44,7 +44,7 @@ import { orderWorkspaceRows, useSidebarSection, workspaceDropEnv } from './sideb
 import { ServerSectionHeader } from './ServerSectionHeader.tsx'
 import { ServerSectionSearchCapsule, ServerSectionSearchResults } from './ServerSectionSearch.tsx'
 import { useServerSectionReveal } from './use-server-section-reveal.ts'
-import { ServerSectionSessionRows } from './ServerSectionRows.tsx'
+import { ServerSectionSessionRows, WorkspaceDragRow } from './ServerSectionRows.tsx'
 import { useReadingReady } from './use-reading-seat.ts'
 // Row motion is upstream's own animator, ported verbatim into ./rows (the vendor
 // file is an `export class`, so registry C16's vendor-source pass-through — which
@@ -387,20 +387,17 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                 if (!checkoutDropHere(workspace)) return null
                 return checkoutDrag.over.half
               }
-              // Ordering is a view key too: the motion resetKey below settles an
-              // order swap instead of gliding every row (hoisted out of sessionsOf
-              // for that reason).
+              // Ordering is part of the motion reset key so mode changes settle without animating every row.
               const orderBy = viewPrefs.orderBy?.[server.id] ?? 'manual'
-              // 置顶分区（Phase 4，纯渲染；选项1：不写账号）：集合未知（pinSetKnown !== true）
-              // 时 pinnedOrder/pinnedIds 都为 undefined ⇒ 无置顶块（blank 占位行仍按上游无条件
-              // 提前）、行也不宣称标记。
-              const pinnedOrder = server.pinSetKnown === true ? server.pinnedSessionIds : undefined
-              const pinnedIds = pinnedOrder === undefined ? undefined : new Set(pinnedOrder)
-              // 置顶分区选项（上游 sectionMembers 的位置）：manual 的块内序取宿主「最近置顶在前」，
-              // updated 保留该模式自己的 account 序；sessionsOf 与 flat 两个消费点共用这一份。
-              const pinOptions = {
-                ...(pinnedIds === undefined ? {} : { pinnedIds }),
-                ...(pinnedOrder === undefined || orderBy === 'updated' ? {} : { pinOrder: pinnedOrder }),
+              const hostPins = server.pinSetKnown === true ? server.pinnedSessionIds : undefined
+              const pinnedIds = hostPins === undefined ? undefined : new Set(hostPins)
+              const sourcePins = viewPrefs.pinnedOrder?.[server.id]
+              const baselinePinOrder = hostPins === undefined || (orderBy === 'updated' && sourcePins === undefined)
+                ? undefined : resolvePinnedOrder(hostPins, sourcePins)
+              const pinOptions = (placementKey: string) => {
+                const saved = savedPinOrder(viewPrefs.pinnedOrder, server.id, placementKey)
+                return { pinnedIds, pinOrder: hostPins === undefined || saved === sourcePins
+                  ? baselinePinOrder : resolvePinnedOrder(hostPins, saved) }
               }
               const sessionsInOrder = (workspace: ChamberServerWorkspace): ChamberServerWorkspace['sessions'] => {
                 const wire = workspace.sessions
@@ -422,15 +419,12 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                 const override = sessionOrderOverride[`${server.id}/${accountId}`]
                 return override === undefined ? wire : orderUngroupedSessions(wire, override)
               }
-              // 置顶分区叠加在模式自身的序之上（上游 sectionMembers 的位置）：manual 的块内
-              // 序取宿主「最近置顶在前」，updated 保留该模式自己的 account 序。
-              // 每渲染每工作区只算一次：resetKey 与 walk 共用同一结果（pin-partition 锁锚在
-              // 下面这行 partition 调用上）。缓存存活在本渲染的闭包里，随下一渲染整体丢弃。
+              // Each workspace partition is shared by the reset key and row render.
               const sessionsCache = new Map<string, ChamberServerWorkspace['sessions']>()
               const sessionsOf = (workspace: ChamberServerWorkspace): ChamberServerWorkspace['sessions'] => {
                 const cached = sessionsCache.get(workspace.id)
                 if (cached !== undefined) return cached
-                const next = partitionPinnedSessions(sessionsInOrder(workspace), pinOptions)
+                const next = partitionPinnedSessions(sessionsInOrder(workspace), pinOptions(`${server.id}/${workspace.id}`))
                 sessionsCache.set(workspace.id, next)
                 return next
               }
@@ -450,7 +444,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                   : viewPrefs.flatOrder?.[server.id]
                 const ordered = stored === undefined ? flatMemberSessions : orderUngroupedSessions(flatMemberSessions, stored)
                 // flat 列表同样叠加置顶分区（上游 flat 账号 + sectionMembers 同规则）。
-                return partitionPinnedSessions(ordered, pinOptions)
+                return partitionPinnedSessions(ordered, pinOptions(flatUpdatedAccountKey))
               })()
               // 空态种子键与空态门同一条表达式（flat 下工作区可能都在、可见行却为零）。
               const rowKeys: string[] = (flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0)
@@ -789,7 +783,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           // trigger it, and single clicks need no delay — the header itself
                           // is not clickable (fold is on the chevron).
                           const workspaceHeader = (
-                            <div
+                            <WorkspaceDragRow
                               className={clsx(cc.workspaceHeader, renamingThisWorkspace && cc.workspaceRenaming)}
                               // Per-workspace icon accent: deterministic and
                               // selection-independent (the current-session row carries its
@@ -867,10 +861,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                   dragPressOnButtonRef.current = false
                                   event.dataTransfer.effectAllowed = 'move'
                                   event.dataTransfer.setData('text/plain', workspace.id)
-                                  // Suppress the trailing click like session rows do: a drop
-                                  // ending over the guarded controls (fold/+/kebab) must not
-                                  // fire a spurious toggle/menu.
-                                  suppressClickRef.current = true
+                                  // Guard the trailing click after the drag is armed.
                                   // 派生 checkout 行：族内子序拖拽（view-prefs），不走族 resolver。
                                   if (checkout) {
                                     const checkoutTarget = checkoutPathOf(workspace)
@@ -879,6 +870,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                       event.preventDefault()
                                       return
                                     }
+                                    suppressClickRef.current = true
                                     checkoutDropCommitted.current = false
                                     setCheckoutDrag({
                                       sourceId: server.id,
@@ -889,21 +881,22 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                     })
                                     return
                                   }
+                                  suppressClickRef.current = true
                                   workspaceDropCommitted.current = false
                                   setWorkspaceDrag({ sourceId: server.id, workspaceId: workspace.id, over: null })
                                 }}
                               onDragEnd={workspace.ungrouped === true
                                 ? undefined
-                                : () => {
+                                : (event) => {
                                   if (checkout) {
-                                    if (checkoutDrag !== null && checkoutDrag.over !== null) {
+                                    if (event.dataTransfer.dropEffect === 'move' && checkoutDrag !== null && checkoutDrag.over !== null) {
                                       commitCheckoutDrag(server, checkoutDrag, checkoutDrag.over)
                                     } else {
                                       setCheckoutDrag(null)
                                     }
                                     checkoutDropCommitted.current = false
                                   } else {
-                                    if (workspaceDrag !== null && workspaceDrag.over !== null) {
+                                    if (event.dataTransfer.dropEffect === 'move' && workspaceDrag !== null && workspaceDrag.over !== null) {
                                       commitWorkspaceDrag(server, workspaceDrag, workspaceDrag.over)
                                     } else {
                                       setWorkspaceDrag(null)
@@ -1174,7 +1167,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                   )}
                                 </>
                               )}
-                            </div>
+                            </WorkspaceDragRow>
                             )
                             return (
                             <Fragment key={workspace.id}>

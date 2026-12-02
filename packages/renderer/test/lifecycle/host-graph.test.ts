@@ -1,4 +1,6 @@
 import { test, type TestContext } from 'node:test'
+import { CHAT_IMPORT_PACKAGE_ID } from '../../src/client-plugin-patches.ts'
+import { BundlePatchRefusal } from '../../src/patched-bundle-load.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -1064,6 +1066,26 @@ test('collectExtraRows: a bundle load failing BOTH attempts rejects loud (never 
     '/api/i/local/plugins/??@scope/bad-plugin&rev=abc123',
   ])
   assert.equal(diagnostic?.state, 'bundle-load-failed')
+})
+
+test('an optional Chat Import patch refusal keeps the sibling row and the diagnostic', async (t) => {
+  const id = CHAT_IMPORT_PACKAGE_ID
+  const sibling = '@scope/healthy-plugin'
+  stubFetch(t, 200, envelope([row(id), row(sibling)]))
+  const diagnostics: { state: string; pluginId?: string }[] = []
+  let attempts = 0
+  const rows = await collectExtraRows('local', '/api/i/local', {
+    loadModuleBundle: async url => {
+      if (!url.includes(id)) return
+      attempts += 1
+      throw new BundlePatchRefusal(id, 'required upload anchor changed')
+    },
+    reportDiagnostic: (_sourceId, diagnostic) => diagnostics.push(diagnostic),
+  })
+  assert.deepEqual(rows, [extra(sibling)])
+  assert.equal(attempts, 2)
+  assert.equal(diagnostics.at(-1)?.state, 'bundle-load-failed')
+  assert.equal(diagnostics.at(-1)?.pluginId, id)
 })
 
 test('collectExtraRows: a bundle rewritten between fetch and load recovers — stale-rev failures reload at the fresh graph rev', async (t) => {

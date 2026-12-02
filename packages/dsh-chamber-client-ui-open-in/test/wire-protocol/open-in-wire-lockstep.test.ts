@@ -28,7 +28,7 @@ import {
 const SEED = join(import.meta.dirname, '..', '..', '..', 'dsh-chamber-seed-open-in', 'src')
 const seedShared = readFileSync(join(SEED, 'shared.ts'), 'utf8')
 const seedIndex = readFileSync(join(SEED, 'index.ts'), 'utf8')
-const seedIcons = readFileSync(join(SEED, 'icons.ts'), 'utf8')
+const seedIcons = readFileSync(join(import.meta.dirname, '../../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/icons.ts'), 'utf8')
 
 /** Every quoted literal of a `const NAME = [ … ] as const` array. */
 function stringArray(source: string, name: string): string[] {

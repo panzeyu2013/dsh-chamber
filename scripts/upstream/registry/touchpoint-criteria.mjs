@@ -33,7 +33,7 @@ export const CRITERIA = Object.freeze({
   C13: '播种注册表结构：HOST_*_PACKAGE_NAME ↔ HOST_*_INSERT ↔ CHAMBER_HOST_PACKAGES',
   C14: 'plugin-row 单源（wire ./plugin-row 唯一声明；control-plane/client-core/preload/renderer/settings-connections 只引用不重声明）+ manifest 三方字段集镜像',
   C15: '悬停卡自持移植的上游退役门：竞态两侧形状仍在 + 时间常数锁步',
-  C16: 'vendor 源消费者清单与真实相对 import 双向一致：符号集合相等 + 导出仍是 export function',
+  C16: 'vendor 源消费者清单与真实相对 import 双向一致：符号集合与声明类型逐条一致',
 })
 
 export const CRITERIA_IDS = Object.freeze(Object.keys(CRITERIA))

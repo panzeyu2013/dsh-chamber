@@ -138,6 +138,8 @@ test('directNodeInvocation resolves plain node root scripts and refuses flags/ot
       'verify:x': 'node scripts/gates/x.mjs',
       'test:scripts': 'node scripts/gates/runners/run-script-tests.mjs --group gates',
       'verify:flag': 'node --experimental-strip-types scripts/y.mjs',
+      'verify:chain': 'node scripts/generate.mjs && node scripts/verify.mjs',
+      'verify:quoted': 'node scripts/y.mjs --file "with space.json"',
       typecheck: 'tsc -p packages/x/tsconfig.json --noEmit',
       'verify:y': 'pnpm run verify:i18n',
     },
@@ -147,6 +149,9 @@ test('directNodeInvocation resolves plain node root scripts and refuses flags/ot
   assert.deepEqual(directNodeInvocation('test:scripts', facts),
     { command: process.execPath, args: ['scripts/gates/runners/run-script-tests.mjs', '--group', 'gates'], cwd: REPO_ROOT })
   assert.equal(directNodeInvocation('verify:flag', facts), null, 'a node flag is not a script path')
+  assert.equal(directNodeInvocation('verify:chain', facts), null, 'both stages of a chain must run through the shell')
+  assert.equal(directNodeInvocation('verify:quoted', facts), null, 'quoted arguments must retain their boundaries')
+  assert.equal(directNodeInvocation('typecheck:vendor'), null, 'the actual gate must execute the compiler after generating remotes')
   assert.equal(directNodeInvocation('typecheck', facts), null)
   assert.equal(directNodeInvocation('verify:y', facts), null)
   assert.equal(directNodeInvocation('unknown', facts), null)
@@ -155,6 +160,7 @@ test('directTscInvocation maps tsc steps to the pinned local compiler and refuse
   const facts = {
     scripts: {
       typecheck: 'tsc -p packages/x/tsconfig.json --noEmit',
+      'verify:chain': 'tsc -p tsconfig.json && node scripts/verify.mjs',
       'verify:x': 'node scripts/gates/x.mjs',
       'verify:y': 'pnpm run verify:i18n',
     },
@@ -166,6 +172,7 @@ test('directTscInvocation maps tsc steps to the pinned local compiler and refuse
     cwd: REPO_ROOT,
   })
   assert.equal(directTscInvocation('verify:x', facts), null)
+  assert.equal(directTscInvocation('verify:chain', facts), null)
   assert.equal(directTscInvocation('verify:y', facts), null)
   assert.equal(directTscInvocation('typecheck', { ...facts, binPath: resolve(REPO_ROOT, 'missing', 'tsc') }), null,
     'a missing compiler falls back to the declared pnpm step')

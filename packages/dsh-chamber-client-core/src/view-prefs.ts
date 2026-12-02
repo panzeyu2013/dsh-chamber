@@ -83,6 +83,8 @@ export interface ChamberSidebarViewPrefs {
    * see flat-account.ts; a real workspace id can never contain NUL).
    */
   flatOrder?: Record<string, string[]>
+  /** Source/placement or flatAccountKey → reordered pins. Old source-only keys are fallbacks. */
+  pinnedOrder?: Record<string, string[]>
   /**
    * Updated-mode activity bookkeeping (official sessionUpdatedAtByAccount
    * mirror): account key → sessionId → last observed updatedAt. The promotion
@@ -236,6 +238,7 @@ function sanitizePrefs(raw: unknown): ChamberSidebarViewPrefs {
   const updatedOrder = stringArrayRecord(raw.updatedOrder)
   // flatOrder：sourceId 键 → string[]，逐条校验同 ungroupedOrder。
   const flatOrder = stringArrayRecord(raw.flatOrder)
+  const pinnedOrder = stringArrayRecord(raw.pinnedOrder)
   // checkoutOrder：嵌套键（checkoutOrderKey）→ canonical path[]；字段缺失时不产出该键。
   const hasCheckoutOrder = isRecord(raw.checkoutOrder)
   const checkoutOrder = checkoutOrderRecord(raw.checkoutOrder)
@@ -280,6 +283,7 @@ function sanitizePrefs(raw: unknown): ChamberSidebarViewPrefs {
     archivedFilter,
     updatedOrder,
     flatOrder,
+    ...(Object.keys(pinnedOrder).length === 0 ? {} : { pinnedOrder }),
     sessionUpdatedAtByAccount,
     ...(hasCheckoutOrder ? { checkoutOrder } : {}),
     ...(hasSourceFolded ? { sourceFolded } : {}),
@@ -387,6 +391,7 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
   const archivedFilter = { ...prefs.archivedFilter }
   const updatedOrder = { ...prefs.updatedOrder }
   const flatOrder = { ...prefs.flatOrder }
+  const pinnedOrder = { ...prefs.pinnedOrder }
   const sessionUpdatedAtByAccount = { ...prefs.sessionUpdatedAtByAccount }
   const checkoutOrder = prefs.checkoutOrder === undefined ? undefined : { ...prefs.checkoutOrder }
   // sourceFolded / serverOrder 同为可选字段：undefined 保持 undefined（绝不把缺失变成空对象写回）。
@@ -402,6 +407,20 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
   changed = pruneKeys(archivedFilter, id => knownGone(id)) || changed
   // flatOrder 同 ungroupedOrder：sourceId 键，裁见过且已消失的来源。
   changed = pruneKeys(flatOrder, id => knownGone(id)) || changed
+  changed = pruneKeys(pinnedOrder, key => knownGone(slashSource(key) ?? key)) || changed
+  const currentPins = new Map<string, Set<string>>()
+  for (const server of servers) {
+    if (server.pinSetKnown === true) currentPins.set(server.id, new Set(server.pinnedSessionIds))
+  }
+  for (const [key, order] of Object.entries(pinnedOrder)) {
+    const current = currentPins.get(slashSource(key) ?? key)
+    if (current === undefined) continue
+    const retained = order.filter(id => current.has(id))
+    if (retained.length === order.length) continue
+    if (retained.length === 0) delete pinnedOrder[key]
+    else pinnedOrder[key] = retained
+    changed = true
+  }
   // updatedOrder / sessionUpdatedAtByAccount 同 folded：只裁见过且已消失的来源；断连来源的序/簿记保留。
   changed = pruneKeys(updatedOrder, key => knownGone(slashSource(key))) || changed
   changed = pruneKeys(sessionUpdatedAtByAccount, key => knownGone(slashSource(key))) || changed
@@ -432,6 +451,11 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
     return !live.has(workspaceId)
   }
   changed = pruneKeys(updatedOrder, workspaceAccountGone) || changed
+  changed = pruneKeys(pinnedOrder, key => {
+    // Derived checkout rows can disappear until the source's Git layout arrives.
+    const sourceId = slashSource(key)
+    return sourceId !== undefined && isSourceGitFlagsLoaded(sourceId) && workspaceAccountGone(key)
+  }) || changed
   changed = pruneKeys(sessionUpdatedAtByAccount, workspaceAccountGone) || changed
   // checkoutOrder（嵌套键）：键 = `__checkout__:<sourceId>/<canonicalMainPath>`。只裁
   // **有证据**的条目：来源已消失；或该来源的投影权威（已挂载、归档集已知、未筛选、无合成行）
@@ -481,6 +505,7 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
   // 重建自固定字段表——显式携带 sidebarWidth 等可选字段，裁剪写入不得丢掉宽度偏好。
   return {
     v: 1, folded, ungroupedOrder, orderBy, groupBy, archivedFilter, updatedOrder, flatOrder, sessionUpdatedAtByAccount,
+    ...(Object.keys(pinnedOrder).length === 0 ? {} : { pinnedOrder }),
     ...(checkoutOrder === undefined ? {} : { checkoutOrder }),
     ...(sourceFolded !== undefined ? { sourceFolded } : {}),
     ...(serverOrder !== undefined ? { serverOrder } : {}),

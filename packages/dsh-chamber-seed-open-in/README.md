@@ -10,6 +10,6 @@
 
 ## 主要模块
 
-- `src/index.ts` / `catalog.ts` / `icons.ts` / `resolver.ts` — 服务、目录、图标与解析。
+- `src/index.ts` / `src/core.ts` — 服务和状态。目录、图标与解析在构建时从 pin 的上游源码内联。
 
 开放项/已知限制见 owning design 的「已知限制」段与 [TODO](../../docs/progress/TODO.md)。

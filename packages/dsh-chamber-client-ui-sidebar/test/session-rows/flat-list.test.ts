@@ -45,7 +45,7 @@ test('flat drag commits locally: manual → flatOrder, updated → the flatAccou
   assert.equal(ROWS_SRC.includes('flat: accountKey === FLAT_ACCOUNT_KEY'), false, 'the flat bit is not re-derived from the id')
   assert.ok(ROWS_SRC.includes('flat={flat}') && SECTION.includes('flat={flatAccount}'),
     'SectionSection passes the explicit flat bit down to the rows')
-  assert.ok(DRAG.includes('const memberIds = flatWorkspaces.flatMap(workspace => workspace.sessions.map(session => session.id))'),
+  assert.ok(DRAG.includes('return flatWorkspaces.flatMap(workspace => workspace.sessions.map(session => session.id))'),
     'the flat member set is the override-aware rendered order, not the raw wire order')
   assert.ok(DRAG.includes('updateViewPrefs(prev => ({ ...prev, flatOrder: { ...prev.flatOrder, [server.id]: nextOrder } }))'))
   assert.ok(DRAG.includes('updateViewPrefs(prev => ({ ...prev, updatedOrder: { ...prev.updatedOrder, [accountKey]: nextOrder } }))'))

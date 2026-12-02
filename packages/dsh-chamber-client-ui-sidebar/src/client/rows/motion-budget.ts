@@ -9,14 +9,12 @@
  * 提交**即时落位**（与 resetKey/view-replacement 的 settle 同一条静止语义：不建动画、不留
  * transform），间隔外的第一拍照常完整 FLIP。
  *
- * 阈值 = 250ms：略大于 ROW_GLIDE_MS（200ms，见 animated-rows.tsx 的 port 常量），保证一批
+ * 阈值 = 250ms：略大于 ROW_GLIDE_MS（200ms，见上游 AnimatedRows），保证一批
  * 滑行结束前不叠加下一批；同时高于正常人类交互的连击间隔（创建/删除/拖拽提交、拖拽期间
- * ready=false 本来就停用），因此正常操作路径与 port 行为逐像素一致，只有 churn 被压到
+ * ready=false 本来就停用），正常操作路径沿用上游行为，高频提交的动画限为
  * ≤4 批/秒。
  *
- * 本模块零 React/DOM 依赖（plain-node 行为测可直 import）；React 接线在兄弟文件
- * animated-rows-motion.tsx 的子类里，port 本体（animated-rows.tsx）保持与 pinned vendor
- * 逐字节一致。
+ * 本模块零 React/DOM 依赖。列表动画由 animated-rows-motion.tsx 委托上游组件。
  */
 
 /** 同一列表两次 FLIP 起始批之间的最小间隔（毫秒）。 */

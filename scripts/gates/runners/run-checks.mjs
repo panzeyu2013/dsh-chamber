@@ -334,6 +334,9 @@ export async function resolvePackageTestPlan(steps, { launch, concurrency = 8, k
   return { entries, resolved: sections.filter(section => section !== undefined).length, skipped }
 }
 
+// Direct execution has no shell. Leave chains, quoting and expansions to pnpm.
+const PLAIN_COMMAND = /^[\w./:@%=+,-]+(?: +[\w./:@%=+,-]+)*$/u
+
 /**
  * Resolve a root step to a direct `node <script> [args]` invocation when its
  * declared command is exactly that. pnpm's only contribution for these gate
@@ -348,7 +351,7 @@ export async function resolvePackageTestPlan(steps, { launch, concurrency = 8, k
  */
 export function directNodeInvocation(step, { scripts = rootScripts() } = {}) {
   const declared = scripts[step]
-  if (typeof declared !== 'string') return null
+  if (typeof declared !== 'string' || !PLAIN_COMMAND.test(declared)) return null
   const match = /^node ([^-]\S*)(?: (.*))?$/u.exec(declared)
   if (match === null) return null
   return {
@@ -373,7 +376,7 @@ export function directTscInvocation(step, {
   binPath = resolve(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc'),
 } = {}) {
   const declared = scripts[step]
-  if (typeof declared !== 'string') return null
+  if (typeof declared !== 'string' || !PLAIN_COMMAND.test(declared)) return null
   const match = /^tsc(?: (.*))?$/u.exec(declared)
   if (match === null || !existsSync(binPath)) return null
   return {

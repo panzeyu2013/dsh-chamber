@@ -1,0 +1,78 @@
+/** Workspace source resolution shared by Vite and the vendor type program. */
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { EXPECTED_GENERATED_REMOTES, REMOTE_CLIENT_ARTIFACTS } from './typert-remote-contract.mjs'
+
+const scope = '@deepseek-ai/'
+const repo = fileURLToPath(new URL('../../..', import.meta.url))
+const vendor = join(repo, 'vendor/harness-packages', scope)
+const generated = join(repo, 'packages/renderer/src/generated/typert')
+const forks = new Set(['dsh-api-gateway', 'dsh-client-connection', 'dsh-client-web'])
+const directories = 'dsh-api-session-controller/client/directories'
+
+/** Chamber plugin entries that the renderer bundles straight from workspace source. */
+export const CHAMBER_SOURCE_ALIASES = Object.freeze(Object.fromEntries([
+  ...['sidebar', 'git', 'open-in', 'browser', 'layout', 'settings-connections', 'settings-bridge'].flatMap(plugin => {
+    const name = `dsh-chamber-client-ui-${plugin}`
+    const source = join(repo, 'packages', name, 'src')
+    return [
+      ['@dsh-chamber/' + name, join(source, 'index.ts')],
+      ['@dsh-chamber/' + name + '/client', join(source, 'client/index.ts')],
+    ]
+  }),
+  ['@dsh-chamber/dsh-chamber-client-ui-settings-connections/section',
+    join(repo, 'packages/dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx')],
+]))
+
+function sourceCandidates(name, subpath, remoteArtifact, source = join(vendor, name, 'src')) {
+  if (forks.has(name)) {
+    if (subpath === '') return [join(repo, 'packages', name, 'src/index.ts')]
+    if (subpath === 'client') return [join(repo, 'packages', name, 'src/client/index.ts')]
+    return []
+  }
+  if (subpath === 'remote') return [join(generated, name, remoteArtifact)]
+
+  if (subpath === '') return [join(source, 'index.ts')]
+  if (subpath.startsWith('src/')) return [join(source, subpath.slice(4))]
+  // The vendor export map points at a lib file that is absent in a source checkout.
+  const special = `${name}/${subpath}` === directories ? [join(source, 'client/sessions/directories.ts')] : []
+  return [...special,
+    join(source, subpath, 'index.ts'), join(source, subpath + '.ts'),
+    join(source, subpath, 'index.tsx'), join(source, subpath + '.tsx'), join(source, subpath),
+  ]
+}
+
+export function resolveVendorSource(specifier) {
+  if (typeof specifier !== 'string' || !specifier.startsWith(scope)) return undefined
+  const [name, ...parts] = specifier.slice(scope.length).split('/')
+  if (!name) return undefined
+  const file = sourceCandidates(name, parts.join('/'), REMOTE_CLIENT_ARTIFACTS.runtime).find(candidate => existsSync(candidate))
+  return file === undefined ? undefined : realpathSync(file)
+}
+
+/** Mirror Vite's source candidates as TypeScript paths, using declarations for generated remotes. */
+export function vendorTypePaths(inherited) {
+  const paths = { ...inherited }
+  const declaration = REMOTE_CLIENT_ARTIFACTS.declaration
+  for (const name of readdirSync(vendor)) {
+    const source = join(vendor, name, 'src')
+    if (forks.has(name) || !existsSync(source)) continue
+    const sourcePath = realpathSync(source)
+    for (const subpath of ['src/*', '*']) {
+      const key = `${scope}${name}/${subpath}`
+      paths[key] = [...sourceCandidates(name, subpath, declaration, sourcePath), ...(paths[key] ?? [])]
+    }
+  }
+  for (const name of forks) {
+    paths[scope + name] = sourceCandidates(name, '', declaration)
+    paths[scope + name + '/client'] = sourceCandidates(name, 'client', declaration)
+  }
+  for (const name of EXPECTED_GENERATED_REMOTES) {
+    paths[name + '/remote'] = sourceCandidates(name.slice(scope.length), 'remote', declaration)
+  }
+  const directoriesSource = resolveVendorSource(scope + directories)
+  if (directoriesSource !== undefined) paths[scope + directories] = [directoriesSource]
+  for (const [specifier, source] of Object.entries(CHAMBER_SOURCE_ALIASES)) paths[specifier] = [source]
+  return paths
+}

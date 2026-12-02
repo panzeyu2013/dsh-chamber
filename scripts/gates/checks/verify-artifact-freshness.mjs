@@ -57,7 +57,7 @@ import { fileURLToPath } from 'node:url'
 // The C4 mount-order table is the single source for the generated artifact set
 // (shared with the upgrade touchpoint gate); the freshness gate imports it and
 // never re-types the roster names.
-import { EXPECTED_GENERATED_REMOTES } from '../../../packages/renderer/scripts/typert-remote-contract.mjs'
+import { EXPECTED_GENERATED_REMOTES, REMOTE_CLIENT_ARTIFACTS } from '../../../packages/renderer/scripts/typert-remote-contract.mjs'
 import { HOST_PACKAGE_BUILD_ROWS } from '../../../packages/desktop/scripts/build-host-graph-package.mjs'
 import {
   HOST_PACKAGE_REBUILD_COMMAND,
@@ -139,25 +139,23 @@ function checkPreload() {
  *  - the relative complements BOTH ways must be empty (a stale artifact the
  *    rerun did not produce is a removal; an artifact the snapshot never had is
  *    an addition),
- *  - the emitted directory set must equal the C4 roster (no wrong-named extra
- *    can hide behind a matching count),
- *  - the file count must equal the roster (one artifact per remote).
+ *  - each C4 roster entry must emit its runtime and declaration files at the
+ *    expected paths.
  * @param {readonly string[]} before - relative paths in the pre-rerun snapshot.
  * @param {readonly string[]} after - relative paths after the rerun.
  * @param {readonly string[]} roster - package names of the C4 contract.
- * @returns {{ added: string[], removed: string[], dirs: string[], expectedDirs: string[], countMismatch: boolean, stale: boolean }}
  */
 function generatedTreeVerdict(before, after, roster = EXPECTED_GENERATED_REMOTES) {
   const beforeSet = new Set(before)
   const afterSet = new Set(after)
+  const expected = new Set(roster.flatMap(name => Object.values(REMOTE_CLIENT_ARTIFACTS)
+    .map(file => name.slice('@deepseek-ai/'.length) + '/' + file)))
   const added = after.filter((file) => !beforeSet.has(file))
   const removed = before.filter((file) => !afterSet.has(file))
-  const dirs = [...new Set(after.map((file) => file.split('/')[0]))].sort()
-  const expectedDirs = [...new Set(roster.map((name) => name.slice('@deepseek-ai/'.length)))].sort()
-  const countMismatch = after.length !== roster.length
-  const stale = added.length > 0 || removed.length > 0 || countMismatch
-    || JSON.stringify(dirs) !== JSON.stringify(expectedDirs)
-  return { added, removed, dirs, expectedDirs, countMismatch, stale }
+  const missing = [...expected].filter(file => !afterSet.has(file))
+  const unexpected = after.filter(file => !expected.has(file))
+  const stale = added.length > 0 || removed.length > 0 || missing.length > 0 || unexpected.length > 0
+  return { added, removed, missing, unexpected, stale }
 }
 
 /** 3. renderer/src/generated/typert：快照 → 重跑生成器 → 集合+字节比对 → 还原（C8 同款纪律）。 */
@@ -190,10 +188,8 @@ function checkGenerated() {
     const details = []
     if (verdict.added.length > 0) details.push('重跑多出：' + verdict.added.slice(0, 5).join(', '))
     if (verdict.removed.length > 0) details.push('重跑未产出（旧残留）：' + verdict.removed.slice(0, 5).join(', '))
-    if (verdict.countMismatch) details.push('数量 ' + now.length + ' != 生成 roster ' + EXPECTED_GENERATED_REMOTES.length)
-    if (JSON.stringify(verdict.dirs) !== JSON.stringify(verdict.expectedDirs)) {
-      details.push('目录集 != C4 roster：[' + verdict.dirs.join(', ') + '] vs [' + verdict.expectedDirs.join(', ') + ']')
-    }
+    if (verdict.missing.length > 0) details.push('缺少清单中的产物：' + verdict.missing.slice(0, 5).join(', '))
+    if (verdict.unexpected.length > 0) details.push('生成了清单外产物：' + verdict.unexpected.slice(0, 5).join(', '))
     if (changed.length > 0) details.push('内容不一致：' + changed.slice(0, 5).join(', '))
     if (verdict.stale || changed.length > 0) {
       note('renderer/src/generated/typert', 'stale', details.join('；') + '（重建：pnpm run build:renderer）')
@@ -428,17 +424,21 @@ function main(argv) {
     rmSync(a, { force: true }); rmSync(b, { force: true })
     // Set arm (the checkGenerated instrument): an EXTRA artifact the rerun does
     // not emit must read as stale (removed), a missing one as stale too, and the
-    // roster directory set must be judged, not just the count.
+    // output names and directories must match the roster.
     const roster = ['@deepseek-ai/dsh-a', '@deepseek-ai/dsh-b']
-    const emitted = ['dsh-a/f.js', 'dsh-b/f.js']
+    const emitted = [
+      'dsh-a/typert.remote-client.js', 'dsh-a/typert.remote-client.d.ts',
+      'dsh-b/typert.remote-client.js', 'dsh-b/typert.remote-client.d.ts',
+    ]
     const clean = generatedTreeVerdict(emitted, emitted, roster)
     const extra = generatedTreeVerdict([...emitted, 'dsh-stale/f.js'], emitted, roster)
-    const missing = generatedTreeVerdict(emitted, ['dsh-a/f.js'], roster)
-    const wrongDir = generatedTreeVerdict(['dsh-c/f.js', 'dsh-a/f.js'], ['dsh-c/f.js', 'dsh-a/f.js'], roster)
+    const missing = generatedTreeVerdict(emitted, emitted.slice(0, -1), roster)
+    const wrongOutput = [...emitted.slice(0, -1), 'dsh-b/wrong.d.ts']
+    const wrongName = generatedTreeVerdict(wrongOutput, wrongOutput, roster)
     const setArm = clean.stale === false
       && extra.stale && extra.removed.length === 1 && extra.added.length === 0
-      && missing.stale && missing.countMismatch
-      && wrongDir.stale
+      && missing.stale && missing.missing.length === 1
+      && wrongName.stale && wrongName.missing.length === 1 && wrongName.unexpected.length === 1
     // Strict arm (the --require-compare instrument): an all-SKIP result set must
     // read as a failure, one compared class must not.
     const strictArm = summarizeResults([{ status: 'skip' }, { status: 'skip' }], { requireCompare: true }).strictFailure

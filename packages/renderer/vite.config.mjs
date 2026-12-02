@@ -1,4 +1,3 @@
-import { existsSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
@@ -6,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import { VENDOR_PATCHES, applyVendorPatches } from './scripts/vendor-patches.mjs'
 import { resolveSimpleIconsEsmEntry } from './scripts/simple-icons-entry.mjs'
 import { resolveDshClientVersion } from './scripts/dsh-client-version.mjs'
+import { CHAMBER_SOURCE_ALIASES, resolveVendorSource } from './scripts/vendor-source-resolution.mjs'
 
 /**
  * dsh-chamber renderer build (design 05 §2/§3.6).
@@ -130,70 +130,7 @@ function deepseekSource() {
         )
       }
     },
-    resolveId(specifier) {
-      if (typeof specifier !== 'string' || !specifier.startsWith('@deepseek-ai/')) return undefined
-      const rest = specifier.slice('@deepseek-ai/'.length)
-      const slash = rest.indexOf('/')
-      const name = slash === -1 ? rest : rest.slice(0, slash)
-      const sub = slash === -1 ? '' : rest.slice(slash + 1)
-      const pick = (...cands) => cands.find((c) => c !== undefined && existsSync(c))
-      const real = (p) => realpathSync(p)
-      if (name === 'dsh-client-connection' || name === 'dsh-client-web' || name === 'dsh-api-gateway') {
-        // The chamber-copied packages (connection, web, and the
-        // api-gateway fork with the per-entry base-path patch) resolve to OUR
-        // copies, shadowing the vendor package of the same name. Same source
-        // layout for all three: `index.ts` at the package root, `client/` for
-        // the /client subpath.
-        const base = new URL(`../${name}/src/`, import.meta.url)
-        return pick(
-          sub === '' ? fileURLToPath(new URL('index.ts', base)) : undefined,
-          sub === 'client' ? fileURLToPath(new URL('client/index.ts', base)) : undefined,
-        )
-      }
-      // The `/remote` subpath of typert-contributing packages has no upstream
-      // source (src/remote/index.ts does not exist): it resolves to the
-      // generator's artifact instead (gen-typert-remotes.mjs writes it from
-      // the host face model, mirroring the upstream tsdown output).
-      if (sub === 'remote') {
-        const artifact = fileURLToPath(new URL(`./src/generated/typert/${name}/typert.remote-client.js`, import.meta.url))
-        const hit = pick(artifact)
-        if (hit !== undefined) return real(hit)
-        return undefined
-      }
-      const pkgUrl = new URL(`${name}/`, new URL('../../vendor/harness-packages/@deepseek-ai/', import.meta.url))
-      if (!existsSync(pkgUrl)) return undefined
-      const srcdir = fileURLToPath(new URL('src/', pkgUrl))
-      const pickReal = (...cands) => {
-        const hit = pick(...cands)
-        return hit === undefined ? undefined : real(hit)
-      }
-      if (sub === '') return pickReal(`${srcdir}index.ts`)
-      // 0.2.3-alpha.1 export-map subpath whose SOURCE lives one directory deeper than
-      // the convention infers: upstream publishes `./client/directories` from
-      // src/client/sessions/directories.ts (the export map points at the built lib path,
-      // which the source-only vendor does not have).
-      if (name === 'dsh-api-session-controller' && sub === 'client/directories') {
-        const hit = pick(`${srcdir}client/sessions/directories.ts`)
-        if (hit !== undefined) return real(hit)
-      }
-      // Vendor `./src/*` deep subpaths (the canonical export-map form the
-      // chamber ui-layout fork imports, e.g.
-      // `@deepseek-ai/dsh-client-ui-layout/src/client/AppFrame.tsx`): the
-      // specifier already names the src/ directory, so strip the redundant
-      // prefix before joining the source tree.
-      if (sub.startsWith('src/')) return pickReal(`${srcdir}${sub.slice(4)}`)
-      return pickReal(
-        `${srcdir}${sub}/index.ts`,
-        `${srcdir}${sub}.ts`,
-        `${srcdir}${sub}/index.tsx`,
-        `${srcdir}${sub}.tsx`,
-        // Non-TS deep subpaths (CSS via `./src/*`-style exports and literal
-        // source files): resolved straight into the source tree. The `./styles`
-        // export of e.g. dsh-client-ui-theme points at the BUILT lib/ tree,
-        // which the source-only vendor cannot provide.
-        `${srcdir}${sub}`,
-      )
-    },
+    resolveId: resolveVendorSource,
   }
 }
 
@@ -276,49 +213,9 @@ export default defineConfig({
     alias: [
       // Browserization of the vendored cordis Loader: its only node-only import.
       { find: /^node:module$/, replacement: src('./src/node-module-stub.ts') },
-      // The chamber self-built sidebar plugin resolves to source (design 05
-      // §2); deepseekSource covers the @deepseek-ai/* tree, this is the
-      // @dsh-chamber/* row. The renderer imports only /client (boot graph);
-      // the former /shared face moved to @dsh-chamber/dsh-chamber-client-core,
-      // which resolves through the workspace node_modules link + its exports
-      // (source targets) — no alias needed. The bare spec maps to the host
-      // no-op entry for completeness.
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-sidebar$/, replacement: src('../dsh-chamber-client-ui-sidebar/src/index.ts') },
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-sidebar\/client$/, replacement: src('../dsh-chamber-client-ui-sidebar/src/client/index.ts') },
-      // Chamber Git worktree occupant: static first-screen client + shared
-      // coordinator/API helpers. It depends on the sidebar's neutral shared
-      // bridge, never on an App-owned Git aggregate.
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-git$/, replacement: src('../dsh-chamber-client-ui-git/src/index.ts') },
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-git\/client$/, replacement: src('../dsh-chamber-client-ui-git/src/client/index.ts') },
-      // Chamber open-in header button (design 16 + open-in extension): static
-      // first-screen client; the coordinator reads the main-process app list
-      // through the preload bridge (zero @dsh-chamber dependencies).
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-open-in$/, replacement: src('../dsh-chamber-client-ui-open-in/src/index.ts') },
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-open-in\/client$/, replacement: src('../dsh-chamber-client-ui-open-in/src/client/index.ts') },
-      // Remote Browser launcher (design 28): a deferred tab type over the
-      // per-source SSH loopback forwards (local sources keep only the link leg).
-      // It never embeds a page; a public URL rides the existing link leg and a
-      // remote loopback URL is opened by main.
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-browser$/, replacement: src('../dsh-chamber-client-ui-browser/src/index.ts') },
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-browser\/client$/, replacement: src('../dsh-chamber-client-ui-browser/src/client/index.ts') },
-      // The chamber-owned ui-layout fork (design 06) resolves to source the
-      // same way: it replaces the official layout in the boot graph, and its
-      // client imports the vendor frame through `@deepseek-ai/.../src/*` deep
-      // subpaths (deepseekSource resolves those). The renderer imports only
-      // /client; the bare spec maps to the host no-op entry for completeness.
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-layout$/, replacement: src('../dsh-chamber-client-ui-layout/src/index.ts') },
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-layout\/client$/, replacement: src('../dsh-chamber-client-ui-layout/src/client/index.ts') },
-      // The chamber self-built connections settings section plugin (design
-      // 05 §5) resolves to source the same way.
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-settings-connections$/, replacement: src('../dsh-chamber-client-ui-settings-connections/src/index.ts') },
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-settings-connections\/client$/, replacement: src('../dsh-chamber-client-ui-settings-connections/src/client/index.ts') },
-      // The chamber self-built settings SHELL plugin resolves to source the same way.
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-settings-bridge$/, replacement: src('../dsh-chamber-client-ui-settings-bridge/src/index.ts') },
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-settings-bridge\/client$/, replacement: src('../dsh-chamber-client-ui-settings-bridge/src/client/index.ts') },
-      // The settings shell embeds the connections section component directly
-      // (stable `./section` exports subpath; explicit alias so the
-      // resolution does not ride the generic npm fallback).
-      { find: /^@dsh-chamber\/dsh-chamber-client-ui-settings-connections\/section$/, replacement: src('../dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx') },
+      ...Object.entries(CHAMBER_SOURCE_ALIASES).map(([specifier, replacement]) => ({
+        find: new RegExp(`^${specifier}$`), replacement,
+      })),
       // CSS `@import` of workspace stylesheets bypasses the resolveId plugin
       // container (vite's back-compat CSS resolver runs alias + node
       // resolution only), and the packages' `./styles` export points at the

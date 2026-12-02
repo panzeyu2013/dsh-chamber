@@ -7,7 +7,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { partitionPinnedSessions } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
+import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
+import { partitionPinnedSessions, resolvePinnedOrder, savedPinOrder } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
+import type { ChamberSidebarViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
+import { movePinnedSessionInPlacement } from '../../src/client/sidebar-root-drag.ts'
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const SECTION = read('../../src/client/ServerSection.tsx')
@@ -46,18 +49,49 @@ test('an id missing from pinOrder keeps its relative position after the ranked o
   )
 })
 
+test('local pinned ordering tolerates new and removed host pins', () => {
+  assert.deepEqual(resolvePinnedOrder(['new', 'a', 'b'], ['b', 'removed', 'a', 'b']), ['new', 'b', 'a'])
+  assert.deepEqual(resolvePinnedOrder(['b', 'a'], undefined), ['b', 'a'])
+})
+
+test('a pin drag updates only its placement, including checkout and flat placements', () => {
+  const server = { id: 'local', pinnedSessionIds: ['a1', 'a2', 'b1', 'b2', 'c1', 'c2'] }
+  const flat = flatAccountKey(server.id)
+  const prefs: ChamberSidebarViewPrefs = {
+    v: 1, folded: {}, ungroupedOrder: {}, seenSources: [], orderBy: { local: 'updated' },
+    updatedOrder: { 'local/A': ['a1', 'c2', 'a2', 'c1'], 'local/B': ['b2', 'b1'], [flat]: ['b2', 'a1', 'b1', 'a2', 'c2', 'c1'] },
+  }
+  const move = (current: ChamberSidebarViewPrefs, placementId: string, accountKey: string,
+    members: string[], sessionId: string, after: string, inFlat = false): ChamberSidebarViewPrefs =>
+    movePinnedSessionInPlacement(current, server, { placementId, accountKey, sessionId, flat: inFlat },
+      { id: after, half: 'after' }, members)
+
+  const grouped = move(prefs, 'A', 'A', ['a1', 'a2'], 'a1', 'a2')
+  assert.deepEqual(grouped.pinnedOrder, { 'local/A': ['a2', 'a1'] })
+  assert.equal(savedPinOrder(grouped.pinnedOrder, 'local', 'local/B'), undefined, 'B keeps its activity order')
+  assert.equal(savedPinOrder(grouped.pinnedOrder, 'local', flat), undefined, 'flat keeps its activity order')
+
+  const checkout = move(grouped, 'checkout', 'A', ['c1', 'c2'], 'c2', 'c1')
+  assert.deepEqual(checkout.pinnedOrder, { 'local/A': ['a2', 'a1'], 'local/checkout': ['c1', 'c2'] })
+  const flattened = move(checkout, '', '', server.pinnedSessionIds, 'b2', 'a1', true)
+  assert.deepEqual(flattened.pinnedOrder, { ...checkout.pinnedOrder, [flat]: ['a1', 'b2', 'b1', 'a2', 'c2', 'c1'] })
+
+  const legacy = { ...prefs, pinnedOrder: { local: ['b2', 'b1', 'a1', 'a2', 'c1', 'c2'] } }
+  const migrated = move(legacy, 'A', 'A', ['a1', 'a2'], 'a1', 'a2')
+  assert.deepEqual(savedPinOrder(migrated.pinnedOrder, 'local', 'local/A'), ['a2', 'a1'])
+  assert.deepEqual(savedPinOrder(migrated.pinnedOrder, 'local', 'local/B'), legacy.pinnedOrder.local)
+})
+
 test('the section applies the partition to every mode: workspace, tree and flat (source lock)', () => {
-  assert.ok(SECTION.includes('const pinnedOrder = server.pinSetKnown === true ? server.pinnedSessionIds : undefined'),
+  assert.ok(SECTION.includes('const hostPins = server.pinSetKnown === true ? server.pinnedSessionIds : undefined'),
     'the host pin array is the block-order source, gated on the provenance flag')
-  assert.ok(SECTION.includes('const pinnedIds = pinnedOrder === undefined ? undefined : new Set(pinnedOrder)'))
+  assert.ok(SECTION.includes('const pinnedIds = hostPins === undefined ? undefined : new Set(hostPins)'))
   assert.ok(SECTION.includes('const sessionsInOrder = (workspace: ChamberServerWorkspace)'),
     'the raw mode order stays its own function; the partition is layered on top')
-  assert.ok(SECTION.includes('partitionPinnedSessions(sessionsInOrder(workspace), pinOptions)'),
+  assert.ok(SECTION.includes('partitionPinnedSessions(sessionsInOrder(workspace), pinOptions(`${server.id}/${workspace.id}`))'),
     'workspace and tree modes consume the partitioned order through sessionsOf')
-  assert.ok(SECTION.includes('return partitionPinnedSessions(ordered, pinOptions)'), 'the flat list is partitioned too')
-  assert.ok(SECTION.includes('const pinOptions = {'), 'one shared options object feeds both partition sites')
-  assert.equal(SECTION.split("...(pinnedOrder === undefined || orderBy === 'updated' ? {} : { pinOrder: pinnedOrder }),").length - 1, 1,
-    'manual uses the host pin order; updated keeps the account own order - the rule exists once')
+  assert.ok(SECTION.includes('return partitionPinnedSessions(ordered, pinOptions(flatUpdatedAccountKey))'),
+    'the flat account is partitioned under its own key')
   assert.equal(SECTION.includes('reconciledSessionOrder'), false,
     'the stored-order replay is single-sourced in orderUngroupedSessions')
   assert.equal(SEARCH.includes('partitionPinnedSessions'), false, 'search results are never pin-partitioned (upstream rule)')

@@ -223,7 +223,7 @@ test('the row renders branch title, count and no empty-state placeholder', () =>
     'a checkout row reads the SOURCE session account for its order')
   assert.ok(SECTION.includes('const sessions = flatAccount ? flatSessions : sessionsOf(workspace)'),
     'placed sessions ride one window/pin pipeline (no second row renderer)')
-  assert.ok(SECTION.includes('const next = partitionPinnedSessions(sessionsInOrder(workspace), pinOptions)'),
+  assert.ok(SECTION.includes('const next = partitionPinnedSessions(sessionsInOrder(workspace), pinOptions(`${server.id}/${workspace.id}`))'),
     'the pin partition is the shared one for every row kind')
 })
 
@@ -236,7 +236,7 @@ test('the drag commits the checkout sub-order into view-prefs, blocked across fa
   assert.ok(DRAG.includes('const nextOrder = nextServerOrder(renderedOrder, activeDrag.path, { id: targetPath, half: over.half })'),
     'the anchor is computed on the rendered sub-order of canonical paths')
   assert.ok(DRAG.includes('sessionFullOrder(workspace)'), 'session drags inside a checkout row anchor on the source full order')
-  assert.ok(DRAG.includes('if (rowOfSession(over.id) !== activeDrag.placementId) return'),
+  assert.ok(DRAG.includes('if (!activeDrag.flat && (rowOfSession(over.id) !== activeDrag.placementId'),
     'cross-row session drops are a no-op (the rows share an account)')
   assert.ok(SECTION.includes('const activeSessionDrag = sessionDrag !== null') && SECTION.includes('&& sessionDrag.placementId === workspace.id'),
     'the drag marker is keyed on the placement row, not on the account')

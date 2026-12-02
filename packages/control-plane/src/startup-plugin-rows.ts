@@ -40,7 +40,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { parseLoaderRows } from './cordis-inserts.ts'
 
 /**
@@ -175,6 +175,12 @@ function workspacePackageManifest(workspacePath: string, packageName: string): s
     if (isFile(manifest)) return manifest
   }
   return null
+}
+
+/** Whether the active workspace preserves the official Office provider's packaged assets. */
+export function hasInstalledOfficeSkills(workspacePath: string): boolean {
+  const manifest = workspacePackageManifest(workspacePath, SKILL_OFFICE_NAME)
+  return manifest !== null && missingOfficeAssets(join(dirname(manifest), 'assets')).length === 0
 }
 
 /** The scoped package directory under one workspace anchor. */

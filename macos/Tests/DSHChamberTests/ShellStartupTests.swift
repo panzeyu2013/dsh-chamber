@@ -36,6 +36,19 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertFalse(applied, "缺文件 = 默认 off，不调腿、无日志噪音")
     }
 
+    func testHistoricalSettingsRestoreKeepAwakeFromSharedFixture() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { root.deleteLastPathComponent() }
+        let fixture = root.appendingPathComponent("packages/desktop/test/fixtures/historical/chamber-settings.json")
+        let dir = try tempUserData()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let file = URL(fileURLWithPath: dir).appendingPathComponent(StartupSettings.fileName)
+        let bytes = try Data(contentsOf: fixture)
+        try bytes.write(to: file)
+        XCTAssertEqual(StartupSettings.readKeepAwake(userDataDir: dir), .ok(keepAwake: true))
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
     /// launchAtLogin 启动重放读取器——
     /// 与 keepAwake 同一套文件纪律（损坏文件绝不采信单个合法键）。
     func testStartupSettingsLaunchAtLoginReader() throws {

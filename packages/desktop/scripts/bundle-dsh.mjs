@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { commitBundleSwap, recoverBundleSwap } from './bundle-swap.mjs';
 import { BUNDLE_PNPM_INSTALL_ATTEMPTS, bundlePnpmLaunch, isTransientPnpmEagain, mergePnpmInstallOutput, pnpmInstallRetryEnv } from './bundle-pnpm-launcher.mjs';
 import { PRUNE_RULES_REVISION, collectDeclaredDetailFiles, collectRuntimeSkillFiles, judgeRuntimeMarkdownRetention, renderAllowBuildsBlock, pruneRuntimeArtifacts } from '@dsh-chamber/dsh-runtime';
-import { assertPatchesApplied, renderRuntimeWorkspace, stageUpstreamPatches, upstreamPatchedDependencies } from './upstream-patches.mjs';
+import { assertPatchesApplied, hasCurrentRuntimePatchFiles, renderRuntimeWorkspace, runtimePatchedDependencies, stageUpstreamPatches, upstreamPatchedDependencies } from './upstream-patches.mjs';
 
 /**
  * 将 dsh 官方发布包 @deepseek-ai/dsh 安装为本地运行时（方案 B）。
@@ -99,6 +99,8 @@ if (!EXACT_SEMVER.test(VERSION)) {
 /** 允许执行安装脚本的依赖（原生模块/编译步骤）——单一来源常量，见
  *  @dsh-chamber/dsh-runtime（design 18 §4：与运行期安装器编译产物同源）。 */
 
+const upstreamPatchBlock = upstreamPatchedDependencies();
+const runtimePatchBlock = runtimePatchedDependencies(upstreamPatchBlock);
 const installed = path.join(dest, 'node_modules', '@deepseek-ai', 'dsh');
 // 平台感知的幂等跳过：node_modules 内含平台原生二进制（node-pty/sharp/ripgrep），
 // 跨平台复用会把错误平台的运行时打进包（如 linux 产物用于 mac 打包）。
@@ -111,10 +113,10 @@ if (existsSync(installed) && !force) {
   if (recorded.dsh?.platform === platform && recorded.dsh?.pruneRevision === PRUNE_RULES_REVISION && recordedVersion === VERSION) {
     // 同版本同平台不足以跳过：普通 build 不重生成锁，补丁通道可能在版本不变的情况下变化，
     // 故跳过前逐字节比较现有 workspace 与本次会渲染出的内容（§17-C）。
-    const staged = renderRuntimeWorkspace(renderAllowBuildsBlock(), upstreamPatchedDependencies());
+    const staged = renderRuntimeWorkspace(renderAllowBuildsBlock(), runtimePatchBlock);
     let current;
     try { current = readFileSync(path.join(dest, 'pnpm-workspace.yaml'), 'utf8'); } catch { current = undefined; }
-    if (current === staged) {
+    if (current === staged && hasCurrentRuntimePatchFiles(dest, runtimePatchBlock)) {
       console.log(
         `[bundle-dsh] 目标 ${dest} 已封装 @deepseek-ai/dsh@${recorded.dependencies?.['@deepseek-ai/dsh'] ?? '?'}（${platform}），patch 通道逐字节一致，跳过。`,
       );
@@ -141,18 +143,13 @@ writeFileSync(
   path.join(work, 'package.json'),
   `${JSON.stringify({ name: 'dsh-embedded-runtime', version: '0.0.0', private: true, dependencies: { '@deepseek-ai/dsh': VERSION } }, undefined, 2)}\n`,
 );
-// 上游 pnpm patch channel（§17-C）：运行期安装必须携带 pin 的 patch 集合——
-// patchedDependencies 逐字来自 vendor 树的 pnpm-workspace.yaml，patch 文件拷进
-// work 目录（随交换落进 vendor/dsh/patches/）。allowUnusedPatches：运行期图只用
-// 上游集合的子集，pnpm 默认会对图外条目报 ERR_PNPM_UNUSED_PATCH。
+// Stage the selected runtime patches and use the same block for installation.
 writeFileSync(
   path.join(work, 'pnpm-workspace.yaml'),
-  renderRuntimeWorkspace(renderAllowBuildsBlock(), upstreamPatchedDependencies()),
+  renderRuntimeWorkspace(renderAllowBuildsBlock(), runtimePatchBlock),
 );
-{
-  const staged = stageUpstreamPatches(work);
-  console.log(`[bundle-dsh] 上游 patch 通道：${staged.files} 个 patch 文件 + ${staged.entries} 条 patchedDependencies（图外条目由 allowUnusedPatches 忽略）`);
-}
+const stagedPatches = stageUpstreamPatches(work, runtimePatchBlock);
+console.log(`[bundle-dsh] 上游 patch 通道：${stagedPatches} 个运行期补丁`);
 
 /**
  * 解析 pnpm 命令：只复用 PATH 上精确匹配的版本；否则以同一精确版本的
@@ -256,11 +253,10 @@ if (refreshLockfile) {
   );
 }
 {
-  // 补丁版本契约（§17-C）：图内被补丁的依赖必须解析出 patch_hash，否则
-  // allowUnusedPatches 只会警告、封装出未打补丁的运行树。
+  // 检查全部上游补丁。新进入运行时闭包的依赖缺少 patch_hash 时终止封装。
   const workLockfile = path.join(work, 'pnpm-lock.yaml');
   if (existsSync(workLockfile)) {
-    assertPatchesApplied(readFileSync(workLockfile, 'utf8'), upstreamPatchedDependencies(), 'runtime lock');
+    assertPatchesApplied(readFileSync(workLockfile, 'utf8'), upstreamPatchBlock, 'runtime lock');
   }
 }
 runPnpmInstall(

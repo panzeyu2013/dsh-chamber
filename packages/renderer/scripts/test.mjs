@@ -34,6 +34,7 @@ export const GROUPS = {
     // 可选 profile 适配证据工具（design 09 §4）：参数/服务变换/artifact 读取/结构诊断/CLI 退出码自测。
     'scripts/verify-profile-plugin-adapter.test.mjs',
     'scripts/vendor-patches.test.mjs',
+    'scripts/markdown-autolink.test.mjs',
     // E1: simple-icons 必须解析到 ESM 入口（回落到 CJS 会把全量图标表带回 chamber 首屏）。
     'scripts/simple-icons-entry.test.mjs',
     // G02: DSH_CLIENT_VERSION define 的已提交运行时锁文件单源（pnpm-lock.yaml；值随 pin 走，不写版本字面量）。

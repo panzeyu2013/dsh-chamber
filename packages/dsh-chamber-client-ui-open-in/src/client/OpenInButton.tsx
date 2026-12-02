@@ -169,6 +169,7 @@ function appMark(iconUrl: string | null, size: number) {
 }
 
 export function OpenInButton({
+  source,
   t,
   sessionId,
   useWorkspaces,
@@ -306,6 +307,7 @@ export function OpenInButton({
               type="button"
               className={styles.button}
               data-state={phase}
+              data-chamber-open-in-shortcut={absolutePath === undefined ? source.sourceId : undefined}
               disabled={phase === 'busy'}
               onClick={() => {
                 // The anchor REGION is the Menu's own root, so a main-button press is not an outside dismissal: close the list here.

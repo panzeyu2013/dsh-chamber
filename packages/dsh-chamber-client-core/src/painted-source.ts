@@ -31,6 +31,28 @@ export function getPaintedSource(): string | undefined {
   return painted
 }
 
+/** Give one source the page keyboard adapters for exactly its painted lifetime. */
+export function bindPaintedSource(sourceId: string | undefined, install: () => () => void): () => void {
+  if (sourceId === undefined) return install()
+  let dispose: (() => void) | undefined
+  const sync = () => {
+    if (sourceId === painted) {
+      dispose ??= install()
+    } else if (dispose !== undefined) {
+      const release = dispose
+      dispose = undefined
+      release()
+    }
+  }
+  sync()
+  const unsubscribe = subscribePaintedSource(sync)
+  return () => {
+    unsubscribe()
+    dispose?.()
+    dispose = undefined
+  }
+}
+
 /**
  * Subscribe to painted-source changes; returns the unsubscribe. Each listener runs
  * inside its own try/catch: one throwing subscriber (vendor code shares this channel) must

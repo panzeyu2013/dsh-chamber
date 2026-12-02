@@ -13,7 +13,7 @@ import {
   IconChevronRightOutlineRegular, IconChevronsUpDownOutlineRegular, IconClockOutlineRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconLoadingOutlineRegular,
   IconProjectAddOutlineRegular, IconQueueOutlineRegular, IconSearchOutlineRegular,
-  IconSlidersTwoOutlineRegular, IconWorkspaceTreeOutlineRegular, Menu, Tooltip, type MenuEntry,
+  IconSlidersTwoOutlineRegular, IconWorkspaceTreeOutlineRegular, Menu, Tooltip, useRowDragPreview, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
@@ -87,6 +87,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
    * 类上——同一个类、同一条揭示路径；只认 `:focus-visible`，指针点击不触发常驻揭示。
    */
   const [keyboardFocus, setKeyboardFocus] = useState(false)
+  const dragPreview = useRowDragPreview(cc.rowDragPreview)
   // 头部动作的键帽来自页面快捷键目录（上游 WorkspaceBrowser 同款选择）：
   // 搜索 session.search、添加工作区 workspace.add；命令未注册时行缺席。
   const searchShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.search'))
@@ -248,8 +249,10 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                     suppressClickRef.current = true
                     serverDropCommitted.current = false
                     setServerDrag({ sourceId: server.id, over: null })
+                    dragPreview.start(event)
                   }}
                   onDragEnd={(event) => {
+                    dragPreview.clear()
                     // ESC 取消的拖拽不得落盘最后的标记：dropEffect 'none' 表示用户明确取消；
                     // dragend 时 dataTransfer 为 null 同样算取消（只用 `?.` 会让
                     // undefined !== 'none' 误提交）。真实 drop 已由节段的 onDrop 先行提交。

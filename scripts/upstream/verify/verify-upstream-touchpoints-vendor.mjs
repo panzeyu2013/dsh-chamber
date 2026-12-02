@@ -311,13 +311,15 @@ export function vendorSourceVerdict({ entries, imports, vendorSources }) {
     const code = sourceCode(text)
     for (const symbol of expected) {
       if (symbol === 'default' || symbol === '*') {
-        failures.push(`C16 登记的符号 '${symbol}' 不是具名导出：本门要求每个登记符号在 vendor 文件里是 export function <name>`)
+        failures.push(`C16 登记的符号 '${symbol}' 不是具名导出：本门要求 vendor 直接声明并具名导出每个登记符号`)
         continue
       }
-      const pattern = new RegExp(`\\bexport\\s+(?:async\\s+)?function\\s+${escapeRegExp(symbol)}\\b`, 'u')
+      const kind = entry.exportKinds?.[symbol] ?? 'function'
+      const declaration = kind === 'function' ? '(?:async\\s+)?function' : escapeRegExp(kind)
+      const pattern = new RegExp(`\\bexport\\s+${declaration}\\s+${escapeRegExp(symbol)}\\b`, 'u')
       if (!pattern.test(code)) {
         failures.push(
-          `C16 ${entry.vendorFile} 不再以 export function ${symbol} 导出（上游改名/重写？）——`
+          `C16 ${entry.vendorFile} 不再以 export ${kind} ${symbol} 导出（上游改名/重写？）——`
           + '按登记条目的 retiresWhen 裁决：上游已把符号放上公开面则退役直穿并删除登记，否则更新本门与登记',
         )
       }
@@ -328,6 +330,6 @@ export function vendorSourceVerdict({ entries, imports, vendorSources }) {
   return {
     ok: true,
     failures: [],
-    summary: `✓ C16 vendor 源消费者: ${entries.length} 条登记与 ${imports.length} 条真实相对 import 双向一致（符号集合逐条相等；导出仍是 export function）`,
+    summary: `✓ C16 vendor 源消费者: ${entries.length} 条登记与 ${imports.length} 条真实相对 import 双向一致（符号集合与声明类型逐条一致）`,
   }
 }

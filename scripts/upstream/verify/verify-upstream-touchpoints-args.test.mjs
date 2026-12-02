@@ -561,6 +561,16 @@ test('C16: a vendor export that is renamed/removed as a function fails', () => {
   assert.match(renamed.failures.join('\n'), /不再以 export function stripClientSuffix 导出/)
 })
 
+test('C16 enforces specifically registered const, interface and type declarations', () => {
+  const symbols = ['Catalog', 'Entry', 'Result']
+  const entries = [{ ...VENDOR_ENTRY, symbols, exportKinds: { Catalog: 'const', Entry: 'interface', Result: 'type' } }]
+  const imports = [vendorImport({ symbols })]
+  const code = 'export const Catalog = []; export interface Entry {}; export type Result = Entry'
+  const verdict = text => vendorSourceVerdict({ entries, imports, vendorSources: { [VENDOR_FILE]: text } })
+  assert.ok(verdict(code).ok)
+  assert.match(verdict(code.replace('export const Catalog', 'export type Catalog')).failures.join('\n'), /export const Catalog/u)
+})
+
 test('C16: a missing registry block and an unreadable vendor file are hard failures', () => {
   const noBlock = vendorSourceVerdict({ entries: undefined, imports: [], vendorSources: {} })
   assert.equal(noBlock.ok, false)
@@ -600,7 +610,8 @@ test('C16 wiring: the real host-graph vendor import is exactly the registered pa
   assert.equal(imports.length, 1, 'host-graph.ts must carry exactly one vendor-relative import')
   assert.equal(imports[0].vendorFile, VENDOR_FILE)
   assert.deepEqual(imports[0].symbols, ['isClientIsolation', 'optionalStringArray', 'parseClientIsolation', 'stripClientSuffix'])
-  const verdict = c16(imports, registry.vendorSourceConsumers)
+  const registered = registry.vendorSourceConsumers.filter(entry => entry.consumer === VENDOR_CONSUMER)
+  const verdict = c16(imports, registered)
   assert.equal(verdict.ok, true, verdict.failures.join('\n'))
 })
 

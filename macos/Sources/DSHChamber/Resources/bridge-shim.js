@@ -754,7 +754,7 @@
     }
   }
 
-  /** 持久文档形状（镜像上游 dsh-client-shortcuts 的 parseShortcutDocument）：null = 合法，
+  /** 持久文档形状（镜像上游 dsh-client-shortcuts 的 parseShortcutDocument）：对象 = 合法，
    *  'invalid' / 'future' = 不可读。页面直接信任本 shim 装入的 document，故这里必须与
    *  上游同严格（顶层未知键、profile 名、command id、binding 字段字形都判 invalid）；
    *  未来版本号只拒装载（保留原文，绝不覆盖）。 */
@@ -794,22 +794,32 @@
     if (schemaVersion === 1 && binding.secondCode !== undefined) return 'invalid'
     return null
   }
-  function shortcutDocumentIssue(raw) {
-    var document
+  // BEGIN GENERATED SHORTCUT ENVELOPE
+  function parseShortcutEnvelope(raw) {
+    let document
     try {
       document = JSON.parse(raw)
-    } catch (err) {
-      return 'invalid'
+    } catch {
+      return { issue: 'json' }
     }
-    if (!shortcutPlainRecord(document)) return 'invalid'
+    if (document === null || typeof document !== 'object' || Array.isArray(document)) return { issue: 'object' }
+    const version = document.schemaVersion
+    if (typeof version === 'number' && version > 2) return { issue: 'future' }
+    if (version !== 1 && version !== 2) return { issue: 'version' }
+    const profiles = document.profiles
+    if (profiles === null || typeof profiles !== 'object' || Array.isArray(profiles)) return { issue: 'profiles' }
+    return { document }
+  }
+  // END GENERATED SHORTCUT ENVELOPE
+  function decodeShortcutsDocument(raw) {
+    var parsed = parseShortcutEnvelope(raw)
+    if (parsed.issue !== undefined) return parsed.issue === 'future' ? 'future' : 'invalid'
+    var document = parsed.document
     var version = document.schemaVersion
-    if (typeof version === 'number' && version > 2) return 'future'
     var topKeys = Object.keys(document)
     for (var t = 0; t < topKeys.length; t += 1) {
       if (topKeys[t] !== 'schemaVersion' && topKeys[t] !== 'profiles') return 'invalid'
     }
-    if (version !== 1 && version !== 2) return 'invalid'
-    if (!shortcutPlainRecord(document.profiles)) return 'invalid'
     var profiles = document.profiles
     var profileNames = Object.keys(profiles)
     for (var p = 0; p < profileNames.length; p += 1) {
@@ -822,7 +832,7 @@
         if (shortcutBindingIssue(overrides[commandIds[i]], version) !== null) return 'invalid'
       }
     }
-    return null
+    return document
   }
 
   /** hydrate 落定：发布一帧快照并唤醒所有有界等待者（get/edit 的 await 汇点）。 */
@@ -850,13 +860,13 @@
         settleShortcutsHydration('ready', null)
         return
       }
-      var issue = shortcutDocumentIssue(raw)
-      if (issue !== null) {
-        console.error('[dsh-chamber] 持久快捷键文档不可读（' + issue + '）：保留默认且不覆盖原文')
-        settleShortcutsHydration('unreadable', issue)
+      var decoded = decodeShortcutsDocument(raw)
+      if (typeof decoded === 'string') {
+        console.error('[dsh-chamber] 持久快捷键文档不可读（' + decoded + '）：保留默认且不覆盖原文')
+        settleShortcutsHydration('unreadable', decoded)
         return
       }
-      shortcutsDocument = JSON.parse(raw)
+      shortcutsDocument = decoded
       shortcutsUsingDefaults = false
       settleShortcutsHydration('ready', null)
     }, function (error) {
@@ -978,7 +988,7 @@
       }
       // 候选先与持久文档同严格校验（页面来的 edit.binding 是运行期数据）：坏 binding
       // 绝不落盘，否则下次启动读成 unreadable 后只能手动修文件。
-      if (shortcutDocumentIssue(JSON.stringify(candidate)) !== null) {
+      if (typeof decodeShortcutsDocument(JSON.stringify(candidate)) === 'string') {
         console.error('[dsh-chamber] 快捷键编辑候选非法，拒绝写盘（write-failed）')
         return { status: 'write-failed', snapshot: shortcutsSnapshot() }
       }

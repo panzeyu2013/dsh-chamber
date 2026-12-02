@@ -61,15 +61,14 @@ test('only an admitted row-motion commit invokes the hover gate', () => {
   assert.match(GATE, /!root\.isConnected/u)
 })
 
-test('keyed rows animate only through the motion port', () => {
-  // 前置条件 = keyed 行的唯一动画来源是 FLIP（port）。任何给行选择器加 animation/
+test('keyed rows animate only through the upstream animator', () => {
+  // 前置条件 = keyed 行的唯一动画来源是 FLIP。任何给行选择器加 animation/
   // transition、或在别处直接 element.animate 的改动都会让 B6 静默漏门控。
   const srcFiles = readdirSync(fileURLToPath(new URL('../../src/client/', import.meta.url)),
     { recursive: true, encoding: 'utf8' })
     .filter((name) => /\.(?:ts|tsx)$/u.test(name))
-  const offenders = srcFiles.filter((name) => name !== 'rows/animated-rows.tsx'
-    && /\.animate\??\.\(/u.test(read('../../src/client/' + name)))
-  assert.deepEqual(offenders, [], 'element.animate / animate?.( 只允许出现在 port（animated-rows.tsx）')
+  const offenders = srcFiles.filter((name) => /\.animate\??\.\(/u.test(read('../../src/client/' + name)))
+  assert.deepEqual(offenders, [], '行元素动画由上游组件处理')
   // 行元素自身（选择器 subject = 最后一个顶层复合段）不得带动画/过渡；`.sessionRow:hover .sessionTitle`
   // 这类后代规则动画的是子元素，不违反「keyed 行动画唯一来源 = FLIP」的前提。
   // 切分必须尊重 () [] 与引号：`:nth-child(2n+1)` / `[data-row-key~="k"]` / `:has(.a + .b)`
@@ -121,12 +120,6 @@ test('keyed rows animate only through the motion port', () => {
         `${name}：行元素自身不得带 animation/transition：` + selector.trim() + ' => ' + body.trim())
     }
   }
-  const port = read('../../src/client/rows/animated-rows.tsx')
-  assert.match(port, /\.animate\(/u, 'port 是唯一允许 element.animate 的文件')
-  const motion = read('../../src/client/rows/animated-rows-motion.tsx')
-  assert.match(motion, /import \{ AnimatedRows \} from '\.\/animated-rows\.tsx'/u)
-  assert.match(motion, /extends AnimatedRows/u)
-  assert.match(motion, /shouldAnimateRowMotion\(this\.motionStartedAt, now\)/u)
 })
 
 test('the machine stays React-free and releases only on real pointer input', () => {
@@ -219,7 +212,10 @@ test('the section root, the marquee and the hover card all honour the gate', () 
   assert.match(SECTION, /onMotion=\{gateRowMotion\}/u)
   assert.match(SECTION, /<section\n\s+ref=\{sectionRef\}/u, 'scan 的根就是该节段')
   assert.match(ROWS, /import \{ HOVER_GATE_ATTR \} from '\.\/hover-motion-gate\.ts'/u)
-  assert.match(ROWS, /if \(event\.currentTarget\.hasAttribute\(HOVER_GATE_ATTR\)\) return/u)
+  assert.match(ROWS, /if \(event\.currentTarget\.hasAttribute\(HOVER_GATE_ATTR\)\) return\s+marquee\.onPointerEnter\(event\)/u)
+  assert.match(ROWS, /onPointerLeave=\{marquee\.onPointerLeave\}/u)
+  assert.match(ROWS, /useHoverMarquee\(titleRef, \{ hold: menuOpenRow \}\)/u)
+  assert.match(ROWS, /<MarqueeText ref=\{titleRef\} className=\{cc\.sessionTitle\}>/u)
   assert.match(CARD, /import \{ HOVER_GATE_SELECTOR \} from '\.\/hover-motion-gate\.ts'/u)
   // 从锚点内部找门控行：FLIP 把行 transform 到旧位时事件目标可能是锚点自身，向上找会漏判。
   assert.match(CARD, /anchor\.querySelector\(HOVER_GATE_SELECTOR\) !== null\) return/u)
@@ -243,7 +239,6 @@ test('every row-level hover reveal carries the gate clause', () => {
     '.sessionRow:hover:not([data-hover-gate]) .pinSlot,',
     '.workspaceHeader:hover:not([data-hover-gate]) .workspaceCount,',
     '.sessionRow:hover:not([data-hover-gate]) .sessionTitle {',
-    '  .sessionRow:hover:not([data-hover-gate]) .sessionTitle,',
   ]
   for (const selector of required) assert.ok(CSS.includes(selector), `缺少门控条款：${selector}`)
 

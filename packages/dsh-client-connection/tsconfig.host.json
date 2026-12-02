@@ -22,7 +22,6 @@
     "src/api-path.ts",
     "src/api-request-trust.ts",
     "src/authentication.ts",
-    "src/client/random-uuid.ts",
     "src/client/rpc.ts",
     "src/http-bridge.ts",
     "src/index.ts",

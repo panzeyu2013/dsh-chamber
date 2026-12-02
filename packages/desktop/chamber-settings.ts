@@ -8,6 +8,7 @@
  * side effects (powerSaveBlocker / setLoginItemSettings / XDG autostart /
  * window lifecycle) live in main.ts.
  */
+import { parseShortcutEnvelope } from './shortcut-document.mjs';
 import { lstatSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { atomicWritePrivateFileNoFollow, atomicWritePrivateFileNoFollowAsync, ensurePrivateDirectoryNoFollow, readPrivateFileNoFollow } from './control-plane-module.ts';
@@ -230,26 +231,16 @@ export const MAX_SHORTCUTS_DOCUMENT_CHARS = 65536;
  *  schemaVersion ABOVE 2 is a future document: readable text, but not installable, so the
  *  shim keeps defaults and never overwrites it. */
 function validateShortcutsDocument(raw: string): { ok: true } | { ok: false; error: string } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false, error: 'shortcutsDocument must be valid JSON' };
-  }
-  if (!isPlainRecord(parsed)) {
-    return { ok: false, error: 'shortcutsDocument must be a JSON object' };
-  }
-  const version = parsed.schemaVersion;
-  if (typeof version === 'number' && version > 2) {
-    return { ok: false, error: 'shortcutsDocument schemaVersion is newer than supported' };
-  }
-  if (version !== 1 && version !== 2) {
-    return { ok: false, error: 'shortcutsDocument schemaVersion must be 1 or 2' };
-  }
-  if (!isPlainRecord(parsed.profiles)) {
-    return { ok: false, error: 'shortcutsDocument.profiles must be an object' };
-  }
-  return { ok: true };
+  const parsed = parseShortcutEnvelope(raw);
+  if ('document' in parsed) return { ok: true };
+  const errors = {
+    json: 'shortcutsDocument must be valid JSON',
+    object: 'shortcutsDocument must be a JSON object',
+    future: 'shortcutsDocument schemaVersion is newer than supported',
+    version: 'shortcutsDocument schemaVersion must be 1 or 2',
+    profiles: 'shortcutsDocument.profiles must be an object',
+  };
+  return { ok: false, error: errors[parsed.issue] };
 }
 
 /** Encoding discipline mirroring Swift StartupSettings.hasRejectedEncoding:

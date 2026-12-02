@@ -541,6 +541,20 @@
       }
     },
     {
+      "id": "typecheck.vendor",
+      "title": "Type check (transformed vendor client)",
+      "command": "typecheck:vendor",
+      "modes": [
+        "typecheck"
+      ],
+      "tier": "typecheck",
+      "surfaces": {
+        "local": true,
+        "ci": true,
+        "release": true
+      }
+    },
+    {
       "id": "typecheck.connection",
       "title": "Type check (connection client)",
       "command": "typecheck:connection",

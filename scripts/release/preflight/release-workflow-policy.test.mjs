@@ -185,15 +185,25 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the sidecar stage must be checked before the signing step')
   assert.match(swiftBuild, /--skip-build --staged-sidecar "\$SIDECAR_STAGE"/,
     'the disposable sidecar stage must be handed to the Swift assembler')
+  const verifyApp = between(
+    '      - name: Verify payload, office assets and installed bundles inside the native app (mac-arm64)',
+    '      - name: Notarize signed DMG and staple both tickets (release only)',
+  )
+  assert.ok(verifyApp.includes('BUILT_APP: ${{ steps.assemble-native.outputs.app_path }}'),
+    'verification must follow the assembler output in both dry-run and release')
+  assert.doesNotMatch(verifyApp, /^\s*if:/mu, 'the native app must be verified in both modes')
   assert.ok(
-    swiftBuild.includes('node packages/desktop/scripts/prepare-python-payload.mjs --verify')
-    && swiftBuild.includes('"$BUILT_APP/Contents/Resources/sidecar/primary-runtime"'),
+    verifyApp.includes('node packages/desktop/scripts/prepare-python-payload.mjs --verify')
+    && verifyApp.includes('"$BUILT_APP/Contents/Resources/sidecar/primary-runtime"'),
     'the packaged primary-runtime payload must be verified inside the native app',
   )
   assert.ok(
-    swiftBuild.includes('node packages/desktop/scripts/prepare-office-assets.mjs --verify')
-    && swiftBuild.includes('"$BUILT_APP/Contents/Resources/sidecar/office-skills"'),
+    verifyApp.includes('node packages/desktop/scripts/prepare-office-assets.mjs --verify')
+    && verifyApp.includes('"$BUILT_APP/Contents/Resources/sidecar/office-skills"'),
     'the packaged office skills must be verified inside the native app')
+  assert.match(verifyApp,
+    /^\s*node scripts\/upstream\/verify\/verify-opt-in-bundles\.mjs --app "\$BUILT_APP"$/mu,
+    'the native app must pass the installed bundle check in both dry-run and release')
   assert.ok(swiftBuild.includes('--app-name dsh-chamber'))
   assert.ok(swiftBuild.includes('--artifact-basename "dsh-chamber-${VERSION}-macos-arm64"'),
     'the uploaded .zip/.dmg basename must be exact (a -native substring is not enough)')

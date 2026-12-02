@@ -210,24 +210,27 @@ export function appLayout(outDir, appName = APP_NAME, artifactBasename = APP_NAM
   }
 }
 
-/** Sparkle.framework 的定位（SwiftPM 二进制制品；纯函数，单测直测）。
- *  路径形态：<macos>/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/<slice>/Sparkle.framework
- *  （slice 名随机器与架构而变，如 macos-arm64_x86_64 / macos-arm64）。找不到返回 null。 */
-export function findSparkleFramework(packageRoot, hostArch = process.arch) {
+/** 优先使用同配置 SwiftPM 产品，候选的 Mach-O 必须覆盖主程序的所有架构。 */
+export function findSparkleFramework(packageRoot, appSlices = [process.arch === 'x64' ? 'x86_64' : process.arch], config = 'release') {
+  const supportsApp = (framework) => {
+    try {
+      const slices = machOArchs(path.join(framework, 'Sparkle'), { normalize: false })
+      return appSlices.every(slice => slices.includes(slice))
+    } catch {
+      return false
+    }
+  }
+  const product = path.join(packageRoot, '.build', config, 'Sparkle.framework')
+  if (supportsApp(product)) return product
   const artifacts = path.join(packageRoot, '.build', 'artifacts', 'sparkle')
   if (!existsSync(artifacts)) return null
-  const wanted = hostArch === 'arm64' ? 'macos-arm64' : 'macos-x86_64'
-  const candidates = []
   for (const xcframework of globDirs(artifacts, 'Sparkle.xcframework')) {
     for (const slice of readdirSync(xcframework)) {
       const framework = path.join(xcframework, slice, 'Sparkle.framework')
-      if (existsSync(framework)) candidates.push({ framework, slice })
+      if (supportsApp(framework)) return framework
     }
   }
-  if (candidates.length === 0) return null
-  // 宿主架构 slice 优先（.app 只装宿主架构时也够用）；否则退第一个。
-  const preferred = candidates.find((c) => c.slice.includes(wanted))
-  return (preferred ?? candidates[0]).framework
+  return null
 }
 
 /** 递归找目录名（exactly-one 语义不需要；仅供 findSparkleFramework 使用）。 */
@@ -248,15 +251,15 @@ function globDirs(root, name) {
   return found
 }
 
-/** 嵌入 Sparkle.framework 到 Contents/Frameworks，并保证可执行带 rpath。
- *  必须在签名之前调用（嵌套框架先于主签名）。找不到框架而配置了 feed → 抛。 */
-function embedSparkle(layout, options, io, locateFramework = findSparkleFramework) {
+/** 在签名前嵌入 Sparkle.framework。链接了 Sparkle 的壳必须有内嵌框架。 */
+function embedSparkle(layout, options, io, appSlices, locateFramework = findSparkleFramework) {
   const configured = options.sparkleFeed !== '' && options.sparklePublicKey !== ''
-  const framework = locateFramework(macosDir)
+  const framework = locateFramework(macosDir, appSlices, options.config)
   if (framework === null) {
-    if (configured) {
-      throw new Error('配置了 --sparkle-feed/--sparkle-public-key 但找不到 Sparkle.framework'
-        + '（先跑 swift package resolve；CI 需要网络取二进制制品）')
+    const linked = quiet('otool', ['-L', layout.executable])
+    if (linked.status !== 0) throw new Error(`无法确认壳链接的框架：${linked.stderr.trim()}`)
+    if (configured || linked.stdout.includes('/Sparkle.framework/')) {
+      throw new Error(`找不到兼容的 Sparkle.framework（主程序架构 ${appSlices.join('/')}；用同一配置和架构构建 Swift 壳）`)
     }
     return false
   }
@@ -989,26 +992,30 @@ export function codesignArgs(options, target, entitlements) {
 }
 
 /** lipo -archs stdout → 架构集合（导出以便单测；x86_64/arm64e 归一化）。 */
-export function parseLipoArchs(stdout) {
+export function parseLipoArchs(stdout, { normalize = true } = {}) {
   const text = String(stdout)
   const marker = 'architecture:'
   // lipo 对 thin 文件打印 "Non-fat file: … is architecture: arm64"。
   const payload = text.includes(marker) ? text.slice(text.lastIndexOf(marker) + marker.length) : text
-  return [...new Set(payload.trim().split(/\s+/).filter(Boolean))]
-    .map((arch) => (arch === 'x86_64' ? 'x64' : arch === 'arm64e' ? 'arm64' : arch))
+  const slices = payload.trim().split(/\s+/).filter(Boolean)
+  return [...new Set(normalize ? slices.map(normalizeMachOArch) : slices)]
+}
+
+function normalizeMachOArch(arch) {
+  return arch === 'x86_64' ? 'x64' : arch === 'arm64e' ? 'arm64' : arch
 }
 
 /**
  * 读取 Mach-O 文件的架构集合（lipo -archs）。失败一律 throw（fail closed）：
  * 一个 lipo 读不动的「可执行」正是需要拦下的产物。
  */
-export function machOArchs(file) {
+export function machOArchs(file, options) {
   if (!existsSync(file)) throw new Error(`缺少可执行文件：${file}`)
   const result = quiet('lipo', ['-archs', file])
   if (result.status !== 0) {
     throw new Error(`无法读取架构（lipo -archs exit ${result.status}）：${file}——${(result.stderr || result.stdout).trim()}`)
   }
-  const archs = parseLipoArchs(result.stdout)
+  const archs = parseLipoArchs(result.stdout, options)
   if (archs.length === 0) throw new Error(`lipo 未报告任何架构：${file}`)
   return archs
 }
@@ -1237,7 +1244,8 @@ export async function runBuildSwiftApp(
   // 两者不一致的 .app 能签名、能打包，直到运行时才崩。lipo 读两边架构：必须
   // 存在交集；显式 --arch 时两边都必须包含它（.app 可执行不存在/非 Mach-O 也
   // 在这里 loud，不留给 codesign 的模糊报错）。
-  const appArchs = machOArchs(layout.executable)
+  const appSlices = machOArchs(layout.executable, { normalize: false })
+  const appArchs = appSlices.map(normalizeMachOArch)
   if (options.arch !== null && !appArchs.includes(options.arch)) {
     throw new Error(`.app 可执行架构不含 ${options.arch}：${layout.executable}（实际 ${appArchs.join('/')}）`)
   }
@@ -1287,7 +1295,7 @@ export async function runBuildSwiftApp(
 
   // 3b. 嵌入 Sparkle.framework：必须在签名之前——
   //     嵌套框架先于主签名，否则 codesign --verify --deep 会报未密封。
-  embedSparkle(layout, options, io, deps.findSparkleFramework)
+  embedSparkle(layout, options, io, appSlices, deps.findSparkleFramework)
 
   // 4. 签名（嵌套先于主签名）。argv 由 codesignArgs 单源生成（顺序由
   //    build-swift-app.test.mjs 的 argv 断言锁定）。

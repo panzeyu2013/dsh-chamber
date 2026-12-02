@@ -1,20 +1,29 @@
-/**
- * 置顶行的**渲染分区**（design 06 §3.4/§5，Phase 4 选项1）——上游 ui-workspace
- * `sectionMembers` 的逐字语义：blank 占位行 → 置顶行（非归档）→ 其余，两个分区
- * 各自保持传入顺序。本仓只做分区，不做账号写入（选项1）：
- *  - manual 模式传入宿主的「最近置顶在前」序（`pinOrder`），块内顺序与上游 pin 写入
- *    账号序后的可见结果一致；
- *  - updated 模式不传 `pinOrder`，块内保持该模式自己的序（本仓 updatedOrder）；
- *  - 集合未知（`pinSetKnown !== true`）时省略 `pinnedIds`：无置顶块、无标记，但 blank
- *    占位行仍按上游 `sectionMembers` 无条件提前（本函数始终被调用）。
- * PURE：无 store、无 DOM，行只按 id/blank/archived 读取。
- */
+/** Keep the host's newly pinned sessions first, then the saved order of current pins. */
+export function resolvePinnedOrder(
+  hostOrder: readonly string[],
+  saved: readonly string[] | undefined,
+): readonly string[] {
+  if (saved === undefined || saved.length === 0) return hostOrder
+  const current = new Set(hostOrder)
+  const retained = Array.from(new Set(saved.filter(id => current.has(id))))
+  const ranked = new Set(retained)
+  return [...hostOrder.filter(id => !ranked.has(id)), ...retained]
+}
 
 export interface PinnedPartitionOptions {
   /** 宿主置顶集（非归档成员在调用侧已由行自己的 archived 位过滤）。 */
   pinnedIds?: ReadonlySet<string>
   /** 「最近置顶在前」的宿主数组序；省略 = 块内保持传入顺序。 */
   pinOrder?: readonly string[]
+}
+
+/** Old documents keep their source-wide order until a placement has its own drag. */
+export function savedPinOrder(
+  orders: Readonly<Record<string, string[]>> | undefined,
+  sourceId: string,
+  placementKey: string,
+): readonly string[] | undefined {
+  return orders?.[placementKey] ?? orders?.[sourceId]
 }
 
 /**

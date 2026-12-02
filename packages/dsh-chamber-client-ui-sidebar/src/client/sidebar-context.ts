@@ -46,8 +46,7 @@ export interface SessionDragState {
   /** 单列表伪账号标记（同 ungrouped 的守卫理由）：真实工作区 id 恰好等于
    *  FLAT_ACCOUNT_KEY 时不得被 flat 分支劫持。 */
   flat: boolean
-  /** 拖起来的那一行是否置顶：置顶块内拖拽/跨块守卫未实现（选项1），置顶源或置顶目标
-   *  一律不显示 marker、不提交——否则未分区的锚点会把行移到反向位置并写进账号/wire。 */
+  /** Keep the drop in the pin partition occupied when the drag started. */
   pinned: boolean
   sessionId: string
   over: { id: string; half: 'before' | 'after' } | null

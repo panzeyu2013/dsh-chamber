@@ -7,8 +7,11 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { DISPOSITIONS, judge, parseOfficialBundles, scanVendorBundles } from './verify-opt-in-bundles.mjs'
+import { DISPOSITIONS, judge, judgePackagedBundles, parseOfficialBundles, scanVendorBundles, verifyInstalledBundles } from './verify-opt-in-bundles.mjs'
 
 const BUNDLES_TS = `
 /** doc mention with markdown [links](../../x.md) before every declaration */
@@ -48,6 +51,33 @@ const VENDOR = [
   { package: '@scope/hidden', path: 'packages/hidden/package.json', listedByDefault: false, platforms: undefined },
   { package: '@scope/connector', path: 'packages/connector/package.json', listedByDefault: undefined, platforms: undefined },
 ]
+
+test('the Swift app retains carried bundles and their manifest visibility', () => {
+  const bundles = [
+    { package: '@scope/base', disposition: 'default-enabled', scope: 'shipped-closure' },
+    { package: '@scope/acp', disposition: 'not-applicable', scope: 'shipped-closure' },
+    { package: '@scope/hidden', disposition: 'hidden-by-default', scope: 'shipped-closure' },
+    { package: '@scope/connector', disposition: 'not-carried', scope: 'remote-owned' },
+    { package: '@scope/optional-one', disposition: 'upstream-unreleased', scope: 'shipped-closure' },
+  ]
+  const installed = VENDOR.filter(({ package: name }) =>
+    ['@scope/base', '@scope/acp', '@scope/hidden'].includes(name))
+  assert.deepEqual(judgePackagedBundles({ bundles }, VENDOR, installed), [])
+
+  const broken = [
+    { package: '@scope/base', platforms: ['acp'] },
+    { package: '@scope/hidden', listedByDefault: true },
+    { package: '@scope/hidden', listedByDefault: true },
+    { package: '@scope/connector' },
+    { package: '@scope/optional-one' },
+    { package: '@scope/new' },
+  ]
+  const rules = judgePackagedBundles({ bundles }, VENDOR, broken).map(violation => violation.rule)
+  assert.deepEqual(rules.sort(), [
+    'app-bundle-closure', 'app-bundle-closure', 'app-bundle-closure',
+    'app-bundle-visibility', 'app-bundle-visibility', 'app-duplicate-bundle', 'app-unclassified-bundle',
+  ])
+})
 
 const FILES = {
   'vendor/harness-checkout/packages/util/official-bundles/src/bundles.ts': BUNDLES_TS,
@@ -229,4 +259,45 @@ test('scanVendorBundles keeps private fixtures out and reports listedByDefault',
   const found = scanVendorBundles('/v', (path) => files[path], (dir) => tree[dir] ?? [])
   assert.deepEqual(found.map((bundle) => bundle.package).sort(), ['@scope/a', '@scope/c'])
   assert.equal(found.find((bundle) => bundle.package === '@scope/c').listedByDefault, false)
+})
+
+test('the installed check uses the first manifest even if it lacks a bundle declaration', t => {
+  const root = mkdtempSync(join(tmpdir(), 'chamber-installed-bundles-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const scope = join(root, 'node_modules', '@deepseek-ai')
+  const cli = join(scope, 'dsh')
+  mkdirSync(cli, { recursive: true })
+  writeFileSync(join(cli, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }))
+  const name = '@deepseek-ai/dsh-web-app'
+  const ledger = { bundles: [entry(name, 'default-enabled')] }
+  const vendor = [{ package: name }]
+  const verify = () => verifyInstalledBundles(ledger, vendor, root)
+  const writeBundle = dir => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      name, dsh: { bundle: { patch: ['./base.yml', './next.yml'] } },
+    }))
+    writeFileSync(join(dir, 'base.yml'), '[]\n')
+    writeFileSync(join(dir, 'next.yml'), '[]\n')
+  }
+
+  const direct = join(scope, 'dsh-web-app')
+  writeBundle(direct)
+  assert.deepEqual(verify(), [])
+  const misplaced = join(scope, 'archive', 'dsh-web-app')
+  mkdirSync(join(scope, 'archive'))
+  renameSync(direct, misplaced)
+  assert.deepEqual(verify().map(({ rule }) => rule), ['app-bundle-closure'])
+  renameSync(misplaced, direct)
+  rmSync(join(direct, 'next.yml'))
+  assert.deepEqual(verify().map(({ rule }) => rule), ['app-bundle-patch'])
+  writeFileSync(join(direct, 'next.yml'), '[]\n')
+
+  const shadow = join(cli, 'node_modules', '@deepseek-ai', 'dsh-web-app')
+  writeBundle(shadow)
+  assert.deepEqual(verify().map(({ rule }) => rule), ['app-duplicate-bundle'])
+  writeFileSync(join(shadow, 'package.json'), JSON.stringify({ name }))
+  assert.deepEqual(verify().map(({ rule }) => rule), ['app-duplicate-bundle', 'app-bundle-closure'])
+  rmSync(join(shadow, 'package.json'))
+  assert.deepEqual(verify(), [])
 })

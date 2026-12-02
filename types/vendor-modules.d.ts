@@ -348,7 +348,32 @@ declare module '@deepseek-ai/dsh-client-ui-directory-picker-browse/client/Direct
 
 // ui-primitives: union of every atom/icon the chamber packages consume.
 declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
-  import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
+  import type {
+    AriaRole, ButtonHTMLAttributes, Component, DragEvent, ForwardRefExoticComponent,
+    HTMLAttributes, PointerEvent, ReactElement, ReactNode, RefAttributes, RefObject,
+  } from 'react'
+  export interface AnimatedRowsProps {
+    children: ReactNode
+    className: string
+    role?: AriaRole
+    label?: string
+    rowKeys: readonly string[]
+    ready: boolean
+    resetKey: string
+  }
+  export class AnimatedRows extends Component<AnimatedRowsProps> {
+    getSnapshotBeforeUpdate(previous: AnimatedRowsProps): object | null
+    componentDidUpdate(previous: AnimatedRowsProps, state: unknown, snapshot: object | null): void
+  }
+  export const MarqueeText: ForwardRefExoticComponent<HTMLAttributes<HTMLSpanElement> & RefAttributes<HTMLSpanElement>>
+  export function useHoverMarquee(ref: RefObject<HTMLElement | null>, options?: { hold?: boolean }): {
+    onPointerEnter: (event: PointerEvent) => void
+    onPointerLeave: () => void
+  }
+  export function useRowDragPreview(className: string, inheritedProperties?: readonly `--${string}`[]): {
+    start: (event: DragEvent<HTMLElement>, row?: HTMLElement) => void
+    clear: () => boolean
+  }
   export interface IconProps { size?: number; className?: string }
   export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar'
   export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

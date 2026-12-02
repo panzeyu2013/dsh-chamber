@@ -1,29 +1,13 @@
 /**
- * Upstream pnpm patch channel staging (upgrade plan §17-C / §22.0-2).
- *
- * The vendor pin carries `patchedDependencies` + `patches/*` in its own
- * pnpm-workspace.yaml (node-pty's DSH_NODE_PTY_SPAWN_HELPER, pi-ai's streaming
- * fix, exceljs / fortune-sheet / @electron/osx-sign / @yao-pkg/pkg). The
- * bundled runtime is installed from `packages/desktop/vendor/dsh/pnpm-lock.yaml`
- * in a scratch work dir, so without this module the packaged runtime would
- * silently install UNPATCHED dependencies — the upstream fixes would exist only
- * in an upstream checkout.
- *
- * This module is the single source for both halves: the verbatim
- * `patchedDependencies:` block and the patch files staged next to the generated
- * pnpm-workspace.yaml. Both are read from the PINNED vendor tree (never from a
- * chamber copy), so a pin upgrade moves them in one place, and
- * `upstream-patches.test.mjs` fails when the vendor shape — or the committed
- * runtime lockfile — no longer matches.
- *
- * `allowUnusedPatches` is deliberate: the runtime closure uses only a subset of
- * the upstream set (the rest belong to the upstream dev/build graph), and pnpm
- * otherwise refuses the install with ERR_PNPM_UNUSED_PATCH. The lockfile still
- * records every entry, and every in-graph package resolves with its patch_hash.
+ * Stage the patch subset used by the packaged dsh runtime. The pinned workspace
+ * supplies the bytes and registry.patches selects the runtime closure.
+ * The complete upstream set is checked against every resolved lock snapshot
+ * so a new dependency can never enter the runtime without its required patch.
  */
 import { copyFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadRegistry } from '../../../scripts/upstream/registry/registry.mjs'
 
 /** Repo root, derived from this file (`packages/desktop/scripts/...`). */
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
@@ -73,6 +57,16 @@ export function parsePatchedDependencies(block) {
     .map(match => ({ spec: match[1], file: match[2] }))
 }
 
+/** Select patch specs for the runtime install, preserving the vendor paths. */
+export function runtimePatchedDependencies(block = upstreamPatchedDependencies()) {
+  const { patches } = loadRegistry()
+  const wanted = new Set(patches.filter(patch => patch.runtimeClosure).map(patch => patch.spec))
+  const selected = parsePatchedDependencies(block).filter(({ spec }) => wanted.has(spec))
+  if (selected.length !== wanted.size) throw new Error('[upstream-patches] runtime selection has unknown vendor patch specs')
+  return 'patchedDependencies:\n'
+    + selected.map(({ spec, file }) => "  '" + spec + "': " + file + '\n').join('')
+}
+
 /**
  * Patch file names in one patch directory (sorted).
  * @param patchesDir - override for tests.
@@ -92,11 +86,6 @@ function specName(spec) {
     throw new Error('[upstream-patches] 补丁键形状非法（name@version）：' + spec)
   }
   return { name, version }
-}
-
-/** Escape one literal for a RegExp source. */
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^$+?{}()|[\]\\]/gu, '\\$&')
 }
 
 /**
@@ -120,8 +109,7 @@ export function patchOverrides(block) {
 
 /**
  * Render the runtime work-dir pnpm-workspace.yaml: the supply-chain guard, the
- * patch-version overrides, the allowBuilds block, the upstream patch set and the
- * unused-patch waiver.
+ * patch-version overrides, allowBuilds and the selected runtime patches.
  * @param allowBuilds - indented allowBuilds lines (no trailing newline).
  * @param patchBlock - the verbatim upstream `patchedDependencies:` block.
  * @returns the file content.
@@ -131,14 +119,13 @@ export function renderRuntimeWorkspace(allowBuilds, patchBlock) {
     .map(({ name, version }) => "  '" + name + "': " + version + '\n')
     .join('')
   return 'minimumReleaseAge: 0\noverrides:\n' + overrides
-    + 'allowBuilds:\n' + allowBuilds + '\n' + patchBlock + 'allowUnusedPatches: true\n'
+    + 'allowBuilds:\n' + allowBuilds + '\n' + patchBlock
 }
 
 /**
  * Fail loud when a patched dependency is present in the install graph but its
- * patch did not resolve (pnpm reduces that to a warning under
- * `allowUnusedPatches`). In-graph detection is derived from the lock
- * itself, so a stale `runtimeClosure` flag cannot hide it.
+ * patch did not resolve. In-graph detection comes from the lock, so a stale
+ * `runtimeClosure` flag cannot hide a newly installed dependency.
  * @param lockText - one pnpm-lock.yaml.
  * @param block - the same patch block the lock was generated against.
  * @param label - lock identity for the error message.
@@ -150,28 +137,51 @@ export function assertPatchesApplied(lockText, block, label) {
   const hashes = new Map(
     [...top.matchAll(/^ {2}["']?([^"':\n]+)["']?: ([0-9a-f]{64})$/gmu)].map(match => [match[1], match[2]]),
   )
-  const body = lockText.replace(top, '')
+  // pnpm records resolutions in snapshots. Package definitions and importer
+  // references can never stand in for a patched install snapshot.
+  const section = /^snapshots:(?: \{\})?$/mu.exec(lockText)
+  if (section === null) throw new Error('[upstream-patches] ' + label + ' 缺少 snapshots 块（§17-C）')
+  const snapshots = lockText.slice(section.index + section[0].length).split(/\n(?=\S)/u, 1)[0]
+  const keys = [...snapshots.matchAll(/^ {2}(?:'([^'\n]+)'|"([^"\n]+)"|([^\s'"][^\n]*?)):[ \t]*(?:\{\})?[ \t]*$/gmu)]
+    .map(match => match[1] ?? match[2] ?? match[3])
   for (const { spec } of parsePatchedDependencies(block)) {
     const { name } = specName(spec)
-    if (!new RegExp("^ {2}[\"']?" + escapeRegExp(name) + '@', 'mu').test(body)) continue
     const hash = hashes.get(spec)
-    if (hash === undefined || !lockText.includes(spec + '(patch_hash=' + hash + ')')) {
+    const expected = spec + '(patch_hash=' + hash + ')'
+    const unpatched = keys.find(key => key.startsWith(name + '@') && (
+      hash === undefined || !(key === expected || key.startsWith(expected + '('))
+    ))
+    if (unpatched !== undefined) {
       throw new Error('[upstream-patches] ' + label + ': ' + name
-        + ' 在图内但补丁未生效（' + spec + ' 的 patch_hash 不在 snapshot 键）——拒绝继续（§17-C）')
+        + ' 在图内但补丁未生效（snapshot ' + unpatched + ' 缺少 ' + spec + ' 的 patch_hash）——拒绝继续（§17-C）')
     }
   }
 }
 
-/**
- * Stage the pinned patch files into a work dir (`<work>/patches/*.patch`).
- * @param workDir - the bundler's scratch dir.
- * @param patchesDir - override for tests.
- * @returns {{ files: number, entries: number }}.
- */
-export function stageUpstreamPatches(workDir, patchesDir = VENDOR_PATCHES) {
-  const files = upstreamPatchFiles(patchesDir)
+function patchFileNames(block) {
+  return parsePatchedDependencies(block).map(({ file }) => {
+    if (!/^patches\/[^/]+\.patch$/u.test(file)) throw new Error('[upstream-patches] invalid vendor patch path: ' + file)
+    return file.slice('patches/'.length)
+  })
+}
+
+/** Verify the installed cache before reuse, including a pin change at the same specifier. */
+export function hasCurrentRuntimePatchFiles(workDir, block, patchesDir = VENDOR_PATCHES) {
+  const staged = join(workDir, 'patches')
+  try {
+    const files = patchFileNames(block).sort()
+    if (upstreamPatchFiles(staged).join('\n') !== files.join('\n')) return false
+    return files.every(name => readFileSync(join(staged, name)).equals(readFileSync(join(patchesDir, name))))
+  } catch {
+    return false
+  }
+}
+
+/** Stage only the patch files declared by the generated runtime workspace. */
+export function stageUpstreamPatches(workDir, block, patchesDir = VENDOR_PATCHES) {
+  const files = patchFileNames(block)
   const target = join(workDir, 'patches')
   mkdirSync(target, { recursive: true })
   for (const name of files) copyFileSync(join(patchesDir, name), join(target, name))
-  return { files: files.length, entries: parsePatchedDependencies(upstreamPatchedDependencies()).length }
+  return files.length
 }

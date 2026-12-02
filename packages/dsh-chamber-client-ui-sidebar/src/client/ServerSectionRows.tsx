@@ -9,12 +9,12 @@
  * being passed down as a render-time clock: a `now` prop changes every render
  * and would defeat the memo.
  */
-import { Fragment, memo, useEffect, useMemo, useRef } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, type HTMLAttributes } from 'react'
 import clsx from 'clsx'
 import {
   IconArchiveOutlineRegular, IconBranchOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
-  IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, Menu,
-  Tooltip, writeClipboard, type MenuItem,
+  IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, MarqueeText, Menu,
+  Tooltip, useHoverMarquee, useRowDragPreview, writeClipboard, type MenuItem,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 // alpha.3 的 copy 字形不在本包 tsc 解析到的 primitives barrel 面里（运行时/bundler 正常），
 // 走包已导出的 ./src/* 子路径；上游 SessionId 菜单项正是这一个字形。
@@ -30,10 +30,10 @@ import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
 import { RowHoverCard } from './RowHoverCard.tsx'
 import { ServerSectionRenameForm } from './server-section-controls.tsx'
 import { ROW_CARD_OPEN_DELAY_MS, dragOverState, rowHalf } from './server-section-model.ts'
-import { useTitleMarquee } from './session-title-marquee.ts'
 import { useServerSectionSessionState } from './server-section-session-state.tsx'
 import { useSidebarGhostTick, useSidebarSection } from './sidebar-context.ts'
 import { ghostSlotKey } from './ghost-expiry.ts'
+import { SessionTimestamp } from './SessionTimestamp.tsx'
 import cc from './sidebar-chamber.module.css'
 
 export interface ServerSectionSessionRowsProps {
@@ -128,6 +128,9 @@ const SessionRow = memo(function SessionRow({
     onMarkSessionRead,
   } = useSidebarSection()
   const rowRef = useRef<HTMLDivElement | null>(null)
+  const titleRef = useRef<HTMLSpanElement | null>(null)
+  const marquee = useHoverMarquee(titleRef, { hold: menuOpenRow })
+  const dragPreview = useRowDragPreview(cc.rowDragPreview)
   // Search reveal: scroll the target row, focus it only for keyboard/AT
   // activation, then acknowledge. Ghost rows cannot be a search target; ack
   // defensively so a stale reveal never pins the window.
@@ -164,6 +167,7 @@ const SessionRow = memo(function SessionRow({
     const { unit, n } = relativeTimeBucket(updatedAt, now)
     return unit === 'now' ? t('time.now') : t('time.ago', { t: t(`time.${unit}`, { n }) })
   }
+
   // 行菜单条目（4 对象 + 4 元素 + 4 次 t()）每次渲染重建：按 t 与 session.pinned 记忆化——
   // 两者是文案与字形的全部输入，locale / 置顶态不变时同一数组跨渲染复用。
   const menuItems = useMemo((): MenuItem[] => [
@@ -228,10 +232,6 @@ const SessionRow = memo(function SessionRow({
   // 行外点击取消 pending（document 监听）；行渲染 data-session-id 供壳
   // 做包含判定；标题用官方 displayTitle（绝不渲染"未命名会话"）。
   const sessionTitleText = session.displayTitle
-  // 标题跑马灯（上游 ui-workspace Rows.tsx 同款）：悬停时让被裁切的标题匀速爬行并
-  // 打 data-scrolled / data-clipped 两个渐隐钩子；离开一步回到起点。
-  const titleRef = useRef<HTMLSpanElement | null>(null)
-  const marquee = useTitleMarquee(titleRef)
   const sessionRow = (
     <div
       ref={rowRef}
@@ -284,9 +284,11 @@ const SessionRow = memo(function SessionRow({
             sessionId: session.id,
             over: null,
           })
+          dragPreview.start(event)
         }}
       onDragEnd={event => {
-        if (event.dataTransfer.dropEffect !== 'copy' && sessionDrag !== null && sessionDrag.over !== null) {
+        dragPreview.clear()
+        if (event.dataTransfer.dropEffect === 'move' && sessionDrag !== null && sessionDrag.over !== null) {
           commitSessionDrag(server, sessionDrag, sessionDrag.over)
         } else {
           setSessionDrag(null)
@@ -299,8 +301,8 @@ const SessionRow = memo(function SessionRow({
         : (event) => {
           event.preventDefault()
           event.dataTransfer.dropEffect = 'move'
-          // 置顶门（选项1）：块内拖拽/跨块守卫未实现——源或目标是置顶行时不画 marker。
-          if (sessionDrag?.pinned === true || session.pinned === true) {
+          if (sessionDrag === null || sessionDrag.pinned !== (session.pinned === true)) {
+            event.dataTransfer.dropEffect = 'none'
             setSessionDrag(current => (current === null || current.over === null
               ? current
               : { ...current, over: null }))
@@ -315,7 +317,11 @@ const SessionRow = memo(function SessionRow({
         : (event) => {
           event.preventDefault()
           if (sessionDrag === null) return
-          if (sessionDrag.pinned === true || session.pinned === true) return
+          if (sessionDrag.pinned !== (session.pinned === true)) {
+            event.dataTransfer.dropEffect = 'none'
+            setSessionDrag(null)
+            return
+          }
           const half = session.blank === true ? 'after' : rowHalf(event)
           commitSessionDrag(server, sessionDrag, { id: session.id, half })
         }}
@@ -354,9 +360,9 @@ const SessionRow = memo(function SessionRow({
         // 行位移把本行搬到静止指针下时浏览器会合成 pointerenter（hover-motion-gate.ts 头注
         // 的实测），门控行不 arm 跑马灯——否则用户没指向它，标题却自己开始爬行。
         if (event.currentTarget.hasAttribute(HOVER_GATE_ATTR)) return
-        marquee.enter()
+        marquee.onPointerEnter(event)
       }}
-      onPointerLeave={marquee.leave}
+      onPointerLeave={marquee.onPointerLeave}
     >
       {/* 座席转移（补丁 13）：座席只在**本实例**（当前页面 ctx 的拥有者）的行上求值——
           occupant（官方 ui-schedule 的 schedule-mark / 卡片任务列表）读的是本实例 Host 的
@@ -369,7 +375,9 @@ const SessionRow = memo(function SessionRow({
           （上游「归档/空白行槽留空」同语义）。 */}
       {session.archived !== true && session.blank !== true && server.id === chamberInstanceId
         && renderSessionSeat('sidebar.session.row.leading', { sessionId: session.id })}
-      <span ref={titleRef} className={cc.sessionTitle}>{session.blank === true ? t('session.new') : sessionTitleText}</span>
+      <MarqueeText ref={titleRef} className={cc.sessionTitle}>
+        {session.blank === true ? t('session.new') : sessionTitleText}
+      </MarqueeText>
       {/* 空白（新建）行是临时占位：kebab（含 fork/归档）作用于不存在的内容，整簇隐藏。 */}
       {session.blank !== true && (
       <span
@@ -491,6 +499,8 @@ const SessionRow = memo(function SessionRow({
         )}
       </span>
       )}
+      {session.blank !== true && session.updatedAt !== undefined && session.updatedAt > 0
+        && session.updatedAt <= 8.64e15 && <SessionTimestamp updatedAt={session.updatedAt} />}
       {/* 尾部状态槽：行右缘的圆环/圆点。hover 时行动作簇换入、本槽换出
           （真正的替换，无占位）；role 条件式，空槽不得注册 live region。 */}
       <span
@@ -634,4 +644,19 @@ export function ServerSectionSessionRows({
       })}
     </>
   )
+}
+
+/** Keep the preview lifetime tied to the mounted workspace header. */
+export function WorkspaceDragRow({ onDragStart, onDragEnd, ...props }: HTMLAttributes<HTMLDivElement>) {
+  const preview = useRowDragPreview(cc.rowDragPreview)
+  return <div {...props}
+    onDragStart={onDragStart === undefined ? undefined : event => {
+      onDragStart(event)
+      if (props.draggable && !event.defaultPrevented) preview.start(event)
+    }}
+    onDragEnd={onDragEnd === undefined ? undefined : event => {
+      preview.clear()
+      onDragEnd(event)
+    }}
+  />
 }

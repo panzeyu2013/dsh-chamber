@@ -40,6 +40,75 @@ export const TRAJECTORY_LIFETIME_EDITS = Object.freeze([
   }),
 ])
 
+export const STREAM_PUBLICATION_EDITS = Object.freeze([
+  Object.freeze({
+    expect: '  private frame: number | undefined',
+    replace: '  private frame: number | undefined\n'
+      + '  /** chamber patch: slice-scheduler timestamps in ms (monotonic clock). */\n'
+      + '  private lastFlushAt = 0\n'
+      + '  private lastPublishAt = 0',
+  }),
+  Object.freeze({
+    expect: '      if (this.frame !== undefined) return\n'
+      + '      // Cross three paint opportunities before publishing high-frequency stream updates.\n'
+      + '      this.frame = requestAnimationFrame(() => {\n'
+      + '        this.frame = requestAnimationFrame(() => {\n'
+      + '          this.frame = requestAnimationFrame(() => {\n'
+      + '            this.frame = undefined\n'
+      + '            this.flush()\n'
+      + '          })\n'
+      + '        })\n'
+      + '      })\n'
+      + '      return',
+    replace: '      if (this.frame !== undefined) return\n'
+      + '      // chamber patch: quiet streams keep the upstream three-paint wait; saturated\n'
+      + '      // streams coalesce into a fixed 80 ms slice, re-checked each frame and\n'
+      + '      // flushed on the first frame at/after the boundary (vendor-patches.mjs\n'
+      + '      // reason). The immediate publication still bypasses this branch entirely.\n'
+      + '      const now = performance.now()\n'
+      + '      const saturated = now - this.lastPublishAt < 40\n'
+      + '      this.lastPublishAt = now\n'
+      + '      if (saturated && now - this.lastFlushAt < 80) {\n'
+      + '        this.frame = requestAnimationFrame(() => {\n'
+      + '          this.frame = undefined\n'
+      + "          this.publish('animation-frame')\n"
+      + '        })\n'
+      + '        return\n'
+      + '      }\n'
+      + '      if (saturated) {\n'
+      + '        this.frame = requestAnimationFrame(() => {\n'
+      + '          this.frame = undefined\n'
+      + '          this.flush()\n'
+      + '        })\n'
+      + '        return\n'
+      + '      }\n'
+      + '      this.frame = requestAnimationFrame(() => {\n'
+      + '        this.frame = requestAnimationFrame(() => {\n'
+      + '          this.frame = requestAnimationFrame(() => {\n'
+      + '            this.frame = undefined\n'
+      + '            this.flush()\n'
+      + '          })\n'
+      + '        })\n'
+      + '      })\n'
+      + '      return',
+  }),
+  Object.freeze({
+    // rc.2 refactor: flush() now delegates to publishing()/publishSnapshot()
+    // (assistant-turn publication error recovery). The scheduler timestamp
+    // stays at the flush ENTRY, not in publishing(): publishing() also serves
+    // activate(), and stamping there would reset the slice clock on target
+    // activation, a behavior the pre-refactor flush() did not have.
+    expect: '  private flush(): void {\n'
+      + '    this.publishing(() => this.assembler.flush())\n'
+      + '  }',
+    replace: '  private flush(): void {\n'
+      + '    // chamber patch: the slice scheduler measures from the last flush.\n'
+      + '    this.lastFlushAt = performance.now()\n'
+      + '    this.publishing(() => this.assembler.flush())\n'
+      + '  }',
+  }),
+])
+
 export const STAGED_HISTORY_EDITS = Object.freeze([
   Object.freeze({
     expect: `  private folded = false`,
@@ -154,7 +223,7 @@ export const STAGED_HISTORY_EDITS = Object.freeze([
     }
     if (tailGroups >= groups.length) return null
     const tailStart = groups[groups.length - tailGroups]!.start
-    const chunks: readonly (readonly SessionEventWindow['entries'][number][])[] = []
+    const chunks: (readonly SessionEventWindow['entries'][number][])[] = []
     let end = tailStart
     let chars = 0
     for (let index = tailStart - 1; index >= 0; index--) {
@@ -235,6 +304,26 @@ export const STAGED_HISTORY_EDITS = Object.freeze([
     this.cancelStagedSchedule()
     this.staged = null
   }`,
+  }),
+  // chamber patch: staged-window (open-time fold cost) - staged-replace
+  Object.freeze({
+    expect: "  private replace(window: SessionEventWindow): void {\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n  }",
+    replace: "  private replace(window: SessionEventWindow): void {\n    this.cancelStaged()\n    this.revision = window.revision\n    // chamber patch: a replace is the cold-open path (the session window arrives\n    // after the binding already follows an empty window); stage it exactly like a fold.\n    const plan = this.stagedEnabled() ? this.stagedPlan(window.entries) : null\n    if (plan === null) {\n      this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n      return\n    }\n    try {\n      this.publish(this.assembler.replaceWindow(plan.tail, true))\n    } catch (error) {\n      this.recoverFullWindow(error)\n    }\n    this.folded = true\n    this.startStaged(plan.chunks, window.hasMore)\n  }",
+  }),
+  // chamber patch: staged-window (open-time fold cost) - staged-follow-cancel
+  Object.freeze({
+    expect: "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.folded = false",
+    replace: "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.cancelStaged()\n      this.folded = false",
+  }),
+  // chamber patch: staged-window (open-time fold cost) - staged-dispose-cancel
+  Object.freeze({
+    expect: "  dispose(): void {\n    this.following = false",
+    replace: "  dispose(): void {\n    this.cancelStaged()\n    this.following = false",
+  }),
+  // chamber patch: staged-window (open-time fold cost) - staged-accept-prepend
+  Object.freeze({
+    expect: "      case 'prepend':\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
+    replace: "      case 'prepend':\n        // chamber patch: a competing older-page arrival invalidates the staged cut.\n        if (this.staged !== null) {\n          this.cancelStaged()\n          this.foldWindow()\n          return\n        }\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
   }),
 ])
 
@@ -353,6 +442,85 @@ export const READER_SCROLL_EDITS = Object.freeze([
   Object.freeze({
     expect: "    this.sampled?.({ position, movedByReader: scroll.movedByReader, followingTail })",
     replace: "    this.sampled?.({ position, movedByReader, followingTail })",
+  }),
+])
+
+export const SCROLL_DELIVERY_EDITS = Object.freeze([
+  Object.freeze({
+    expect: '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n'
+      + '  private closingFrame: number | null = null',
+    replace: '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n'
+      + '  private closingFrame: number | null = null\n'
+      + '  /** Coalesced scroll delivery waiting for the next frame (chamber patch; see onScroll). */\n'
+      + '  private scrollFrame: number | null = null',
+  }),
+  Object.freeze({
+    expect: '    this.observer?.disconnect()\n'
+      + '    this.observer = null\n'
+      + '    this.elements = null',
+    replace: '    this.observer?.disconnect()\n'
+      + '    this.observer = null\n'
+      + '    // chamber patch: a coalesced scroll delivery must not run after detach.\n'
+      + '    if (this.scrollFrame !== null && typeof cancelAnimationFrame === \'function\') cancelAnimationFrame(this.scrollFrame)\n'
+      + '    this.scrollFrame = null\n'
+      + '    this.elements = null',
+  }),
+  Object.freeze({
+    expect: '  private readonly onScroll = (event: Event): void => {\n'
+      + '    if (this.elements === null || event.target !== this.elements.scroller) return\n'
+      + '    if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return\n'
+      + '    this.invalidate()\n'
+      + '    if (this.paging !== null) {\n'
+      + '      this.events?.resize()\n'
+      + '      return\n'
+      + '    }\n'
+      + '    const scroll = this.readScroll()\n'
+      + '    if (scroll !== null) this.events?.scroll(scroll)\n'
+      + '  }',
+    replace: '  private readonly onScroll = (event: Event): void => {\n'
+      + '    if (this.elements === null || event.target !== this.elements.scroller) return\n'
+      + '    // chamber patch: a scroll event can arrive while the transcript layout is dirty\n'
+      + '    // (streaming content mutated in the same frame), so the synchronous geometry read\n'
+      + '    // below forces Document::updateLayout once PER EVENT. Coalesce delivery to one read\n'
+      + '    // per frame; follow policy is unchanged because the read then happens on the frame\n'
+      + '    // the paint already needs, and onScrollEnd flushes the pending delivery first.\n'
+      + '    if (typeof requestAnimationFrame !== \'function\' || typeof cancelAnimationFrame !== \'function\') {\n'
+      + '      this.flushScroll()\n'
+      + '      return\n'
+      + '    }\n'
+      + '    if (this.scrollFrame === null) {\n'
+      + '      this.scrollFrame = requestAnimationFrame(() => {\n'
+      + '        this.scrollFrame = null\n'
+      + '        this.flushScroll()\n'
+      + '      })\n'
+      + '    }\n'
+      + '  }\n'
+      + '\n'
+      + '  /** Deliver the frame\'s coalesced scroll from one geometry read (chamber patch). */\n'
+      + '  private flushScroll(): void {\n'
+      + '    if (this.elements === null) return\n'
+      + '    if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return\n'
+      + '    this.invalidate()\n'
+      + '    if (this.paging !== null) {\n'
+      + '      this.events?.resize()\n'
+      + '      return\n'
+      + '    }\n'
+      + '    const scroll = this.readScroll()\n'
+      + '    if (scroll !== null) this.events?.scroll(scroll)\n'
+      + '  }',
+  }),
+  Object.freeze({
+    expect: '    if (event.target === this.elements?.scroller) {\n'
+      + '      this.events?.scrollEnd(true)',
+    replace: '    if (event.target === this.elements?.scroller) {\n'
+      + '      // chamber patch: deliver the frame\'s coalesced scroll before scrollend, so the\n'
+      + '      // settle sees the scroll-then-scrollend order the unbatched handler had.\n'
+      + '      if (this.scrollFrame !== null) {\n'
+      + '        if (typeof cancelAnimationFrame === \'function\') cancelAnimationFrame(this.scrollFrame)\n'
+      + '        this.scrollFrame = null\n'
+      + '        this.flushScroll()\n'
+      + '      }\n'
+      + '      this.events?.scrollEnd(true)',
   }),
 ])
 
@@ -697,7 +865,70 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
           + "      const firstRemote = remote && generation === 0 && !opened?.has(this.sessionId)\n"
           + "      await events.open(chamberOpenHistory, firstRemote ? chamberFirstRemoteHistory : undefined)\n"
           + "      if (generation !== this.openGeneration || this.events !== events) return\n"
-          + "      opened?.add(this.sessionId)",
+          + "      if (opened !== undefined) {\n"
+          + "        opened.delete(this.sessionId)\n"
+          + "        opened.add(this.sessionId)\n"
+          + "        if (opened.size > 512) {\n"
+          + "          const oldest = opened.values().next()\n"
+          + "          if (!oldest.done) opened.delete(oldest.value)\n"
+          + "        }\n"
+          + "      }",
+      }),
+    ]),
+  }),
+  Object.freeze({
+    idSuffixes: Object.freeze(["dsh-client-shortcuts/src/client/index.ts", "packages/client/shortcuts/src/client/index.ts"]),
+    vendorFile: "dsh-client-shortcuts/src/client/index.ts",
+    reason: "N-ctx keyboard ownership: hidden shells have their own command registries. Bind window and native input only while their source is painted. Switching sources resets native and DOM sequence state.",
+    noRetireForm: "Retire once the upstream shortcut service accepts an active-surface owner for native and DOM input.",
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "import { installNativeKeyboard } from './native.ts'",
+        replace: "import { installNativeKeyboard } from './native.ts'\nimport { bindPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'",
+      }),
+      Object.freeze({
+        expect: "  private readonly registry: ShortcutRegistry",
+        replace: "  private readonly registry: ShortcutRegistry\n  private readonly chamberSource: string | undefined",
+      }),
+      Object.freeze({
+        expect: "    this.keyboard = keyboard",
+        replace: "    this.chamberSource = (ctx as { chamberInstanceId?: string }).chamberInstanceId\n    this.keyboard = keyboard",
+      }),
+      Object.freeze({
+        expect: "    if (keyboard !== undefined) ctx.effect(() => installNativeKeyboard(window, keyboard, this.registry,\n      () => this.config.getSnapshot(), () => { this.fixedInput({ type: 'reset' }) }), 'shortcuts: native keyboard')\n",
+        replace: "    if (keyboard !== undefined) ctx.effect(() => bindPaintedSource(this.chamberSource, () => installNativeKeyboard(\n      window, keyboard, this.registry, () => this.config.getSnapshot(),\n      () => { this.fixedInput({ type: 'reset' }) })), 'shortcuts: native keyboard')\n",
+      }),
+      Object.freeze({
+        expect: "    this.syncDefinitions()\n    ctx.effect(() => {\n      const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n        keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n      return () => { off(); this.fixedListeners.clear() }\n    }, 'shortcuts: keyboard')",
+        replace: "    this.syncDefinitions()\n    ctx.effect((): (() => void) => {\n      const release = bindPaintedSource(this.chamberSource, () => {\n        const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n          keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n        return () => { off(); this.fixedInput({ type: 'reset' }) }\n      })\n      return () => { release(); this.fixedListeners.clear() }\n    }, 'shortcuts: painted keyboard owner')",
+      }),
+      Object.freeze({
+        expect: "    const off = this.registry.register(command)",
+        replace: "    const source = this.chamberSource\n    const candidate: typeof command = source === undefined || command.id !== 'workspace.openLocal' ? command : {\n      ...command,\n      resolve: context => {\n        if (context.modal !== null && !command.modals.includes(context.modal)) return { status: 'pass' }\n        const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-chamber-open-in-shortcut]'))\n          .find(element => element.dataset.chamberOpenInShortcut === source && !element.disabled\n            && element.closest('[data-instance]')?.getAttribute('data-instance') === source\n            && element.closest('[inert]') === null && element.getClientRects().length > 0)\n        if (button === undefined) return { status: 'pass' }\n        return { status: 'handled', run: () => { button.click() } }\n      },\n    }\n    const off = this.registry.register(candidate)",
+      }),
+    ]),
+  }),
+  Object.freeze({
+    idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx", "packages/client/ui-chat/src/client/chat/ReasoningRow.tsx"]),
+    vendorFile: "dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx",
+    reason: "SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Keep the 120ms preview gate. For a verified append, scan only new complete lines; rewrites rescan from the beginning. Settled rows use the exact upstream first line.",
+    noRetireForm: "Retire once upstream bounds streaming summary work while preserving append, rewrite and settle semantics.",
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "import { memo, useMemo } from 'react'",
+        replace: "import { memo, useMemo, useRef } from 'react'",
+      }),
+      Object.freeze({
+        expect: "function latestCompletedParagraphFirstLine(text: string): string {\n  let summary = ''\n  let paragraphStart = 0\n  const separator = /\\r?\\n(?:[\\t ]*\\r?\\n)+/g\n  while (true) {\n    const nextParagraph = separator.exec(text)\n    const paragraphEnd = nextParagraph === null ? text.length\n      : nextParagraph.index + nextParagraph[0].indexOf('\\n')\n    const newline = text.indexOf('\\n', paragraphStart)\n    if (newline !== -1 && newline <= paragraphEnd) {\n      const candidate = text.slice(paragraphStart, newline).trim()\n      if (candidate !== '') summary = candidate\n    }\n    if (nextParagraph === null) return summary\n    paragraphStart = nextParagraph.index + nextParagraph[0].length\n  }\n}\n\n",
+        replace: "interface ReasoningSummary {\n  text: string\n  start: number\n  first: boolean\n  value: string\n}\n\n/** Continue scanning complete lines when the transcript grows by append. */\nfunction scanReasoningSummary(text: string, previous?: ReasoningSummary): ReasoningSummary {\n  const prior = previous !== undefined && text.startsWith(previous.text) ? previous : undefined\n  let start = prior?.start ?? 0\n  let first = prior?.first ?? true\n  let value = prior?.value ?? ''\n  for (let newline = text.indexOf('\\n', prior?.text.length ?? 0);\n    newline !== -1; newline = text.indexOf('\\n', start)) {\n    const line = text.slice(start, newline)\n    if (first) {\n      const candidate = line.trim()\n      if (candidate !== '') value = candidate\n    }\n    // The upstream separator needs two line breaks; a blank first line alone is not a separator.\n    first = start > 0 && /^[\\t ]*\\r?$/.test(line)\n    start = newline + 1\n  }\n  return { text, start, first, value }\n}\n\n",
+      }),
+      Object.freeze({
+        expect: "/**\n * Render one assistant reasoning block collapsed until the reader opens it.",
+        replace: ";(globalThis as { __dshChamberReasoningSummaryGateMs?: number }).__dshChamberReasoningSummaryGateMs = 120\n\n/**\n * Render one assistant reasoning block collapsed until the reader opens it.",
+      }),
+      Object.freeze({
+        expect: "  const summaryText = running ? latestCompletedParagraphFirstLine(text) : firstLine(text)",
+        replace: "  const summaryGate = useRef<{ scanned: ReasoningSummary; at: number } | null>(null)\n  const summaryText = (() => {\n    if (!running) {\n      summaryGate.current = null\n      return firstLine(text)\n    }\n    const previous = summaryGate.current\n    if (previous?.scanned.text === text) return previous.scanned.value\n    const now = Date.now()\n    if (previous !== null && now - previous.at < 120) return previous.scanned.value\n    const scanned = scanReasoningSummary(text, previous?.scanned)\n    summaryGate.current = { scanned, at: now }\n    return scanned.value\n  })()",
       }),
     ]),
   }),

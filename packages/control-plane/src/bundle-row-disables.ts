@@ -81,18 +81,9 @@ export const FORGE_GITLAB_ROW: BundleRowDisableTarget = {
 }
 
 /**
- * rc.2 web-app mounts its own `skill-office` row in EVERY profile (from the package's
- * packaged assets). The Swift sidecar payload's runtime tree is pruned — Markdown outside
- * `docs/`, `skills/` and `references/` is deleted, including the packaged `assets/`
- * `SKILL.md` files — so that row cannot serve
- * skills from the payload; the local spawn mounts its own `chamber-office-skills` row with
- * `assetRoot` pointing at the prune-surviving sibling copy. Two live skill-office mounts
- * would register the same `dsh-office` skill provider twice, and the skill registry makes
- * the second registration throw (packages/skill/skill/src/index.ts: registerProvider
- * duplicate-name guard), so the bundle row MUST be force-disabled whenever the local row
- * is mounted. The rc.2 workspace-dependencies row needs no disable: its
- * `profileContext?.name !== 'desktop' || !DSH_PRIMARY_RUNTIME` gate keeps it disabled under
- * the managed `--profile web` host, so the chamber row is the only mount there.
+ * The official Office row is reused when packaged Office assets are available.
+ * Older pruned layouts can mount a sibling asset copy; the exact bundle row
+ * must then be disabled to keep a single skill provider registration.
  */
 export const WEB_APP_SKILL_OFFICE_ROW: BundleRowDisableTarget = {
   bundle: WEB_APP_BUNDLE_PACKAGE_NAME,
@@ -110,9 +101,8 @@ export const WEB_APP_SKILL_OFFICE_ROW: BundleRowDisableTarget = {
  * restores the rc.3 posture where `/` requires authentication and removes the dead
  * pairing card from the gateway shape. Unlike the office row this disable is
  * UNCONDITIONAL — no local mount competes for the row, so every spawn carries it.
- * Idempotent by construction: a profile without the web-app layer (first boot before the
- * web template materializes; `local-host-seeding.ts` profileBundleLayer returns []) or an
- * older runtime whose bundle lacks the row skips with a diagnostic.
+ * An existing profile without the web-app layer or an older runtime whose bundle lacks
+ * the row skips with a diagnostic. A fresh profile uses the selected runtime's template.
  */
 export const WEB_APP_REMOTE_CONNECTION_ROW: BundleRowDisableTarget = {
   bundle: WEB_APP_BUNDLE_PACKAGE_NAME,

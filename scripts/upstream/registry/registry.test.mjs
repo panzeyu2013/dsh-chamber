@@ -86,7 +86,7 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
   // 计数以本文件下方 verifierForks 的 deepEqual 为唯一来源，注释不重复计数。
   assert.equal(
     createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 16),
-    '958e8f66d56129c5',
+    '95c0fe9c5b9939d3',
     '分类桶形状变了（桶间搬家或增删文件）——必须同批改本断言的哈希；当前形状：' + JSON.stringify(shape),
   )
   assert.deepEqual(
@@ -176,7 +176,7 @@ test('verifierForks 与迁移前内嵌 FORKS 同形：顺序、路径、分类�
   ])
   assert.deepEqual(
     forks.map((fork) => [Object.keys(fork.patched).length, Object.keys(fork.own).length, fork.ownPrefix.length, fork.dropped.length]),
-    [[10, 4, 4, 3], [9, 4, 1, 5], [9, 8, 1, 10], [5, 4, 1, 6], [5, 5, 1, 12], [11, 1, 3, 8]],
+    [[10, 4, 4, 4], [9, 4, 1, 5], [9, 8, 1, 10], [5, 4, 1, 9], [5, 5, 1, 12], [11, 1, 3, 8]],
   )
   assert.equal(forks[3].versionAnchor, 'chamber')
   assert.equal(forks[4].versionAnchor, 'chamber')
@@ -318,30 +318,35 @@ test('patches 抓退化：坏 specifier / 坏文件路径 / 重复 spec 一律�
   assert.ok(validateRegistry(wrongClosure).some((item) => item.includes('runtimeClosure')))
 })
 
-test('根安装腿 patch 通道：本仓 pnpm-workspace.yaml 与 registry.patches 一致，字节同 vendor pin', () => {
+test('根安装腿只声明实际解析的补丁，字节同 vendor pin', () => {
   const rootWs = readFileSync(join(HERE, '../../../pnpm-workspace.yaml'), 'utf8')
   const block = /^patchedDependencies:\n(?: {2}.*\n)+/mu.exec(rootWs)?.[0]
   assert.ok(block !== undefined, '根 workspace 必须带 patchedDependencies（§17-C dev 腿）')
   const rootSet = [...block.matchAll(/^ {2}["']?([^"':\n]+)["']?: (patches\/[^\n]+)$/gmu)]
     .map((match) => match[1] + ' -> ' + match[2])
     .sort()
-  assert.deepEqual(rootSet, registry.patches.map((patch) => patch.spec + ' -> ' + patch.file).sort(),
-    '根安装腿的 patch 集合必须与 registry.patches 逐条一致')
-  assert.match(rootWs, /^allowUnusedPatches: true$/mu, '图外条目由 allowUnusedPatches 豁免（不被 pnpm 拒绝）')
+  const rootLock = readFileSync(join(HERE, '../../../pnpm-lock.yaml'), 'utf8')
+  const lockPatches = /^patchedDependencies:\n(?: {2}.*\n)+/mu.exec(rootLock)?.[0] ?? ''
+  const rootSpecs = new Set([...lockPatches.matchAll(/^ {2}["']?([^"':\n]+)["']?: [0-9a-f]{64}$/gmu)]
+    .map(match => match[1]))
+  const rootPatches = registry.patches.filter(patch => rootSpecs.has(patch.spec))
+  assert.deepEqual(rootSet, rootPatches.map(patch => patch.spec + ' -> ' + patch.file).sort())
+  assert.equal(rootSet.length, rootSpecs.size)
+  assert.doesNotMatch(rootWs, /^allowUnusedPatches:/mu)
   const overridesBlock = /^overrides:\n(?: {2}.*\n)+/mu.exec(rootWs)?.[0]
   assert.ok(overridesBlock !== undefined, '根 workspace 必须带 overrides（补丁版本契约：patch 键声明即解析约束）')
   const overrides = new Map(
     [...overridesBlock.matchAll(/^ {2}['"]?([^'":\n]+)['"]?: ['"]?([^'"\s#]+)['"]?\s*$/gmu)]
       .map((match) => [match[1], match[2]]),
   )
-  for (const patch of registry.patches) {
+  for (const patch of rootPatches) {
     const at = patch.spec.lastIndexOf('@')
     const name = patch.spec.slice(0, at)
     const version = patch.spec.slice(at + 1)
     assert.equal(overrides.get(name), version,
       '根 overrides 必须把 ' + name + ' 钉到补丁版本 ' + version + '（否则该补丁在根腿静默不生效）')
   }
-  for (const patch of registry.patches) {
+  for (const patch of rootPatches) {
     assert.deepEqual(
       readFileSync(join(HERE, '../../..', patch.file)),
       readFileSync(join(HERE, '../../../vendor/harness-checkout', patch.file)),

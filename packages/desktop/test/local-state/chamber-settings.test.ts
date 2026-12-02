@@ -11,7 +11,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -35,6 +35,26 @@ import {
 } from '../../chamber-settings.ts';
 import { applyDebugRuntime, installIpcHandlers, type ShellAssemblyCtx } from '../../shell-core.ts';
 import { IPC_CHANNELS } from '../../ipc-events.ts';
+
+test('historical settings restore explicit values, adopt defaults and rewrite privately', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'chamber-historical-settings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'chamber-settings.json');
+  const fixture = readFileSync(new URL('../fixtures/historical/chamber-settings.json', import.meta.url));
+  writeFileSync(file, fixture, { mode: 0o644 });
+
+  const loaded = readSettingsFile(file);
+  assert.equal(loaded.state, 'ok');
+  assert.equal(loaded.notice, null);
+  assert.equal(loaded.settings.keepAwake, true);
+  assert.equal(loaded.settings.quitConfirmation, false);
+  assert.deepEqual(loaded.settings.notifications, { ...DEFAULT_CHAMBER_SETTINGS.notifications, enabled: true });
+  assert.equal(loaded.settings.shortcutsDocument, JSON.parse(fixture.toString()).shortcutsDocument);
+  assert.deepEqual(readFileSync(file), fixture, 'reading preserves the historical document bytes');
+  writeSettingsFile(file, loaded.settings);
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(readSettingsFile(file), loaded);
+});
 
 // ---------------------------------------------------------------------------
 // S-E settings-set → applySettingsPatch 行为族（见文件头注记）。installIpcHandlers

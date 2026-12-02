@@ -142,7 +142,8 @@
  */
 import {
   BOTTOM_LANDING_EDITS, CHAT_VIEW_PREPEND_EDITS, COMPOSER_OPENING_EDITS, LONG_MARKDOWN_EDITS, READER_SCROLL_EDITS,
-  SESSION_INTERACTION_PATCHES, STAGED_HISTORY_EDITS, TRAJECTORY_LIFETIME_EDITS, VIEWPORT_READING_EDITS,
+  SCROLL_DELIVERY_EDITS, SESSION_INTERACTION_PATCHES, STAGED_HISTORY_EDITS, STREAM_PUBLICATION_EDITS,
+  TRAJECTORY_LIFETIME_EDITS, VIEWPORT_READING_EDITS,
 } from './vendor-interaction-patches.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -286,15 +287,9 @@ export const VENDOR_PATCHES = Object.freeze([
     reason: 'document-relative export URL resolves to the control-plane root in the N-ctx shell (the /export dialog URL and shell.overlay download 404)',
     edits: Object.freeze([
       Object.freeze({
-        expect: '  readonly store: SnapshotStore<SessionLogDownloadState> = createSnapshotStore(INITIAL)\n'
-          + '\n'
-          + '  private readonly active = new Map<SessionId, { readonly abort: AbortController; readonly done: Promise<void> }>()',
-        replace: '  readonly store: SnapshotStore<SessionLogDownloadState> = createSnapshotStore(INITIAL)\n'
-          + '\n'
-          + '  /** chamber patch: per-entry API base prefix (`/api/i/<id>/`; empty when absent). */\n'
-          + '  chamberFileApiBase = \'\'\n'
-          + '\n'
-          + '  private readonly active = new Map<SessionId, { readonly abort: AbortController; readonly done: Promise<void> }>()',
+        expect: '    private readonly save: Save = downloadUrl,\n  ) {}',
+        replace: '    private readonly save: Save = downloadUrl,\n'
+          + '    private readonly chamberFileApiBase = \'\',\n  ) {}',
       }),
       Object.freeze({
         expect: '      const route = `${SESSION_LOG_EXPORT_ROUTE}?${query.toString()}`',
@@ -313,10 +308,8 @@ export const VENDOR_PATCHES = Object.freeze([
     edits: Object.freeze([
       Object.freeze({
         expect: '  const controller = new SessionLogDownloadController()',
-        replace: '  const controller = new SessionLogDownloadController()\n'
-          + '  // chamber patch: the export URL must carry this entry\'s API base prefix.\n'
-          + '  const chamberBasePath = ctx.get(\'chamberBasePath\') as string | undefined\n'
-          + '  controller.chamberFileApiBase = chamberBasePath === undefined || chamberBasePath === \'\' ? \'\' : `${chamberBasePath}/`',
+        replace: '  const chamberBasePath = (ctx.get(\'chamberBasePath\') as string | undefined) ?? \'\'\n'
+          + '  const controller = new SessionLogDownloadController(undefined, undefined, chamberBasePath === \'\' ? \'\' : `${chamberBasePath}/`)',
       }),
     ]),
   }),
@@ -410,106 +403,13 @@ export const VENDOR_PATCHES = Object.freeze([
       'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
       'packages/client/ui-conversation/src/client/conversation/assembly.ts',
     ]),
-    retireCheck: Object.freeze({
-      probes: Object.freeze([
-        Object.freeze({
-          match: Object.freeze([/(?:performance|Date)\.now\(\)/, /(?:throttle|coalesc|slice|interval|budget)/i]),
-          absent: Object.freeze(['// Cross three paint opportunities before publishing high-frequency stream updates.']),
-        }),
-      ]),
-      note: 'Upstream replaces the three-paint chain with a rate-limited/sliced publication path. Delete this entry + its artifact marker and move the alternative scheduler shape into RETIRED_PATCHES.',
-    }),
+    noRetireForm: 'Review the three edit groups independently. Retire stream publication when upstream bounds high-frequency flushes while preserving immediate publications. Retire staged history when upstream publishes the tail first and backfills older steps with cancellation. Retire trajectory lifetime with assembler.ts when upstream releases the last subscriber. A scheduler change alone cannot retire staged history or trajectory lifetime.',
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
     reason: 'measured 120 Hz re-render cost: the upstream three-paint publication chain is pinned at 40 flushes/s under a saturated stream (3 frames x 8.3ms) and each flush commits the whole transcript. A/B executing the REAL upstream and patched method bodies verbatim (1500-row React tree, Electron 43.4.0 / Chromium 150 / M5 Pro 120 Hz): 100 events/s 40 flush/s / 22.5% renderer before → 11 flush/s / 9.5% after (-58%); 25 events/s 25 / 16.6% → 14 / 9.6% (-42%); 8 events/s 8 / 5.8% → 8 / 7.4% (same cadence, difference within run noise). The scheduler is module-private; no chamber package can gate it, and hidden-window stalling alone does not cover the visible-but-streaming case. The staged-window edits of this entry (tail fold + step-aligned backfill for fold and replace, kill switch globalThis.__dshChamberStagedWindow) are ADMITTED (this edit group only; 2026-11-29 maintainer ruling: the group rides the release): measured on this machine (12-40 real sessions, pinned micromark grammar: whole-window parse 68-111 ms, per-step 3-8 ms, chunk 3.7-8.1 ms); the scheduler edits of the same entry keep their own recorded A/B. The staged backfill-budget adjustment is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). On this Mac with the Swift shell, local SSH fixtures and 20 cold long Markdown Sessions per arm (ABBA), reducing the step-aligned target from 40k to 20k changes 9 to 17 backfill chunks. Click-to-first-body p95 is 279 to 270 ms, 50 ms timer drift p95 in the first second after body is 67 to 43 ms, and the rAF-gap p95 is 45 to 51 ms (max 83 to 51 ms). Both render 85 flow items at the 1.1 s check. A same-Mac Swift WKWebView check with two SSH fixture sources and six switches per arm measured the maximum staged steps between frame callbacks at 2 with consecutive timer tasks and 1 with one after-frame task. Both rendered 25 flow items around 700 ms after the first body. A fallback timer keeps the history advancing if rAF stops. The integrated long-session input, scroll, find and history-jump checks are no longer a release precondition (2026-11-30 maintainer ruling). The trajectory subscription edit group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). Its full snapshots are built on each dirty flush after the seat has been opened once. Release the target with its final subscriber, and rebuild on reactivation.',
     edits: Object.freeze([
       ...TRAJECTORY_LIFETIME_EDITS,
-      Object.freeze({
-        expect: '  private frame: number | undefined',
-        replace: '  private frame: number | undefined\n'
-          + '  /** chamber patch: slice-scheduler timestamps in ms (monotonic clock). */\n'
-          + '  private lastFlushAt = 0\n'
-          + '  private lastPublishAt = 0',
-      }),
-      Object.freeze({
-        expect: '      if (this.frame !== undefined) return\n'
-          + '      // Cross three paint opportunities before publishing high-frequency stream updates.\n'
-          + '      this.frame = requestAnimationFrame(() => {\n'
-          + '        this.frame = requestAnimationFrame(() => {\n'
-          + '          this.frame = requestAnimationFrame(() => {\n'
-          + '            this.frame = undefined\n'
-          + '            this.flush()\n'
-          + '          })\n'
-          + '        })\n'
-          + '      })\n'
-          + '      return',
-        replace: '      if (this.frame !== undefined) return\n'
-          + '      // chamber patch: quiet streams keep the upstream three-paint wait; saturated\n'
-          + '      // streams coalesce into a fixed 80 ms slice, re-checked each frame and\n'
-          + '      // flushed on the first frame at/after the boundary (vendor-patches.mjs\n'
-          + '      // reason). The immediate publication still bypasses this branch entirely.\n'
-          + '      const now = performance.now()\n'
-          + '      const saturated = now - this.lastPublishAt < 40\n'
-          + '      this.lastPublishAt = now\n'
-          + '      if (saturated && now - this.lastFlushAt < 80) {\n'
-          + '        this.frame = requestAnimationFrame(() => {\n'
-          + '          this.frame = undefined\n'
-          + "          this.publish('animation-frame')\n"
-          + '        })\n'
-          + '        return\n'
-          + '      }\n'
-          + '      if (saturated) {\n'
-          + '        this.frame = requestAnimationFrame(() => {\n'
-          + '          this.frame = undefined\n'
-          + '          this.flush()\n'
-          + '        })\n'
-          + '        return\n'
-          + '      }\n'
-          + '      this.frame = requestAnimationFrame(() => {\n'
-          + '        this.frame = requestAnimationFrame(() => {\n'
-          + '          this.frame = requestAnimationFrame(() => {\n'
-          + '            this.frame = undefined\n'
-          + '            this.flush()\n'
-          + '          })\n'
-          + '        })\n'
-          + '      })\n'
-          + '      return',
-      }),
-      Object.freeze({
-        // rc.2 refactor: flush() now delegates to publishing()/publishSnapshot()
-        // (assistant-turn publication error recovery). The scheduler timestamp
-        // stays at the flush ENTRY, not in publishing(): publishing() also serves
-        // activate(), and stamping there would reset the slice clock on target
-        // activation, a behavior the pre-refactor flush() did not have.
-        expect: '  private flush(): void {\n'
-          + '    this.publishing(() => this.assembler.flush())\n'
-          + '  }',
-        replace: '  private flush(): void {\n'
-          + '    // chamber patch: the slice scheduler measures from the last flush.\n'
-          + '    this.lastFlushAt = performance.now()\n'
-          + '    this.publishing(() => this.assembler.flush())\n'
-          + '  }',
-      }),
+      ...STREAM_PUBLICATION_EDITS,
       ...STAGED_HISTORY_EDITS,
-      // chamber patch: staged-window (open-time fold cost) - staged-replace
-      Object.freeze({
-        expect: "  private replace(window: SessionEventWindow): void {\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n  }",
-        replace: "  private replace(window: SessionEventWindow): void {\n    this.cancelStaged()\n    this.revision = window.revision\n    // chamber patch: a replace is the cold-open path (the session window arrives\n    // after the binding already follows an empty window); stage it exactly like a fold.\n    const plan = this.stagedEnabled() ? this.stagedPlan(window.entries) : null\n    if (plan === null) {\n      this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n      return\n    }\n    try {\n      this.publish(this.assembler.replaceWindow(plan.tail, true))\n    } catch (error) {\n      this.recoverFullWindow(error)\n    }\n    this.folded = true\n    this.startStaged(plan.chunks, window.hasMore)\n  }",
-      }),
-      // chamber patch: staged-window (open-time fold cost) - staged-follow-cancel
-      Object.freeze({
-        expect: "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.folded = false",
-        replace: "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.cancelStaged()\n      this.folded = false",
-      }),
-      // chamber patch: staged-window (open-time fold cost) - staged-dispose-cancel
-      Object.freeze({
-        expect: "  dispose(): void {\n    this.following = false",
-        replace: "  dispose(): void {\n    this.cancelStaged()\n    this.following = false",
-      }),
-      // chamber patch: staged-window (open-time fold cost) - staged-accept-prepend
-      Object.freeze({
-        expect: "      case 'prepend':\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
-        replace: "      case 'prepend':\n        // chamber patch: a competing older-page arrival invalidates the staged cut.\n        if (this.staged !== null) {\n          this.cancelStaged()\n          this.foldWindow()\n          return\n        }\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
-      }),
     ]),
   }),
   Object.freeze({
@@ -560,7 +460,7 @@ export const VENDOR_PATCHES = Object.freeze([
           + ' * page-global persist key lets a selection from one instance bleed into another.' + '\n'
           + ' * Scope the key to the /api/i/<id> base path of this entry (provided per entry' + '\n'
           + ' * by the shell); the fallback keeps an official-layout deployment unscoped. */' + '\n'
-          + 'function chamberSelectionScope(ctx) {' + '\n'
+          + 'function chamberSelectionScope(ctx: Context): string {' + '\n'
           + "  const scope = ctx.get('chamberBasePath')" + '\n'
           + "  return typeof scope === 'string' && scope !== '' ? '.' + scope : ''" + '\n'
           + '}' + '\n' + '\n'
@@ -575,13 +475,21 @@ export const VENDOR_PATCHES = Object.freeze([
     ]),
     noRetireForm: 'no stable upstream text shape: the fix is upstream relocating the seat declarations out of the workspace-browser registration (or an API that lets another owner take a declared child over), which cannot be asserted as text today. C9 drift failure + maintainer ruling, not an automated retire check.',
     vendorFile: 'dsh-client-ui-workspace/src/client/index.ts',
-    reason: 'shared UI seat whose declaration is owned by an upstream component the chamber shell never mounts (fourth admitted class, ownership-transfer form): the official workspace-browser registration declares sidebar.session.row.leading / sidebar.session.row.trailing / sidebar.session.row.hover (trailing is new upstream; the chamber sidebar owns its rows and does not adopt that seat (decided: design 06 §10 / design 09 §3.6)), while the chamber shell renders its own multi-source list and never mounts that registration (the sidebar.workspaces hole stays declared but is never called, held by the I-4 sidebar lock). A second declaration of the same seat throws in ui-slots, and no chamber package can transfer a declaration, so only the seat owner can move it: this edit deletes the three upstream declarations, and the chamber sidebar re-declares only leading and hover, rendering them inside its own rows (trailing stays deliberately unadopted; the upstream `inline` marker (ui-slots: span anchors / span error placeholders instead of div) is a render hint for the official row and is not mirrored, because the chamber row owns its own geometry and its CSS was built against the div anchor). Accepted trade-off: in an official-layout deployment (no chamber shell) the seats are undeclared, an occupant inject waits forever (silent), and the official row dead renderSlot calls would throw if that row were ever mounted.',
+    reason: 'shared row seats are declared by the official workspace browser, which the chamber shell never mounts (I-4). ui-slots rejects a duplicate owner. Remove the three declarations and the component that renders them, while retaining the workspace store, injected actions and other child seats on the registration. The chamber sidebar declares leading and hover on its own rows. See design 06 §10 and design 09 §3.6.',
     edits: Object.freeze([
       Object.freeze({
         expect: "        'sidebar.session.row.leading': { kind: 'list', scope: 'root', inline: true },\n"
           + "        'sidebar.session.row.trailing': { kind: 'list', scope: 'root', inline: true },\n"
           + "        'sidebar.session.row.hover': { kind: 'list', scope: 'root' },\n",
         replace: '',
+      }),
+      Object.freeze({
+        expect: "import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'",
+        replace: "import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'",
+      }),
+      Object.freeze({
+        expect: '    WorkspaceBrowser,\n  ))',
+        replace: "    (_props: PropsRenderSlots<'sidebar.workspaces.directoryFlow' | 'sidebar.workspaces.session.row.action'>) => null,\n  ))",
       }),
     ]),
   }),
@@ -816,7 +724,7 @@ export const VENDOR_PATCHES = Object.freeze([
     ]),
     noRetireForm: 'no stable upstream text shape: the fix is a page-level singleton/refcount contract for the icon sprite, which upstream has no N-shell notion to assert against. C9 drift failure + maintainer ruling, not an automated retire check.',
     vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts',
-    reason: 'N-ctx multi-instance correctness (FOURTH CLASS, FOURTH ADMITTED FORM (page-global singleton) - ADMITTED 2026-11-16 (maintainer ruling; design 09 §3.6)): the single page mounts one shell per instance; installIconSprite runs once per mounted shell ctx and prepends its own <svg data-dsh-icon-sprite> with every ICON_SYMBOLS <symbol> rendered once per shell - the measured multi-shell page carried 23,932 SVGSymbolElement nodes and a hidden shell keeps its sprite alive. No chamber package owns this component and module-private state is per bundle instance, so the page-wide fact must live on the document behind Symbol.for. This edit publishes one sprite per document with a refcount and a SHARED markup map, so an identical theme applied by a second shell is a no-op; the last owner removes the sprite. Accepted trade-off: the theme is a document-level singleton, so the shared sprite reflects the LAST theme/change applied by any shell (last write wins); a single-instance page gets the upstream DOM exactly (one sprite, removed on dispose) and no chamber knob is involved. ADMITTED 2026-11-16: the maintainer ruling that admits this fourth form was recorded in design 09 §3.6, so this entry may ride release builds; the deletion conditions above stay.',
+    reason: 'Only the painted source may replace the shared markup. N-ctx multi-instance correctness (FOURTH CLASS, FOURTH ADMITTED FORM (page-global singleton) - ADMITTED 2026-11-16 (maintainer ruling; design 09 §3.6)): the single page mounts one shell per instance; installIconSprite runs once per mounted shell ctx and prepends its own <svg data-dsh-icon-sprite> with every ICON_SYMBOLS <symbol> rendered once per shell - the measured multi-shell page carried 23,932 SVGSymbolElement nodes and a hidden shell keeps its sprite alive. No chamber package owns this component and module-private state is per bundle instance, so the page-wide fact must live on the document behind Symbol.for. This edit publishes one sprite per document with a refcount and a SHARED markup map, so an identical theme applied by a second shell is a no-op; the last owner removes the sprite. The painted source controls the sprite while mounted; a hidden source stores its theme until reveal. The last owner removes the sprite. ADMITTED 2026-11-16: the maintainer ruling that admits this fourth form was recorded in design 09 §3.6, so this entry may ride release builds; the deletion conditions above stay.',
     edits: Object.freeze([
       Object.freeze({
         expect: '/**\n'
@@ -852,7 +760,8 @@ export const VENDOR_PATCHES = Object.freeze([
           + '  }, \'ui-theme: icon sprite\')\n'
           + '  ctx.on(\'theme/change\', (snapshot) => { apply(snapshot.active.icons) })\n'
           + '}',
-        replace: '/**\n'
+        replace: "import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'\n\n"
+          + '/**\n'
           + ' * chamber patch - FOURTH CLASS, FOURTH ADMITTED FORM (page-global singleton).\n'
           + ' * ADMITTED 2026-11-16 (maintainer ruling): one page hosts N mounted shell ctxs;\n'
           + ' * installIconSprite runs once per shell ctx and prepends one sprite per shell\n'
@@ -920,13 +829,23 @@ export const VENDOR_PATCHES = Object.freeze([
           + '      page.state.markups.set(id, markup)\n'
           + '    }\n'
           + '  }\n'
-          + '  apply(icons)\n'
+          + '  const sourceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId\n'
+          + '  let currentIcons = icons\n'
+          + '  const refresh = (): void => {\n'
+          + '    if (sourceId === undefined || sourceId === getPaintedSource()) apply(currentIcons)\n'
+          + '  }\n'
+          + '  refresh()\n'
+          + '  if (page.state.markups.size === 0) apply()\n'
           + '  ctx.effect(() => {\n'
           + '    if (page.state.refs === 0) document.body.prepend(page.state.sprite)\n'
           + '    page.state.refs += 1\n'
-          + '    return page.release\n'
+          + '    const off = subscribePaintedSource(refresh)\n'
+          + '    return () => { off(); page.release() }\n'
           + '  }, \'ui-theme: icon sprite\')\n'
-          + '  ctx.on(\'theme/change\', (snapshot) => { apply(snapshot.active.icons) })\n'
+          + '  ctx.on(\'theme/change\', (snapshot) => {\n'
+          + '    currentIcons = snapshot.active.icons\n'
+          + '    refresh()\n'
+          + '  })\n'
           + '}',
       }),
     ]),
@@ -936,105 +855,13 @@ export const VENDOR_PATCHES = Object.freeze([
       'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
       'packages/client/ui-chat/src/client/chat/use-chat-viewport.ts',
     ]),
-    retireCheck: Object.freeze({
-      probes: Object.freeze([
-        Object.freeze({
-          // Upstream carries the fix when the onScroll HANDLER ITSELF coalesces delivery (rAF / a
-          // flush helper / microtask). The probe anchors to the handler declaration and stops at
-          // the handler's own closing brace: a bare `onScroll` hit (the addEventListener call site
-          // is the first one in this file) followed by a fixed-size window would read unrelated
-          // frame code in ANOTHER method as the upstream fix the moment pin drift moves the two
-          // into that window - a pure anchor drift must stay a drift, not a bogus release-blocking
-          // retire-candidate (P2-3). `\n  }` is the class-method terminator at its 2-space indent;
-          // nested blocks close at 4+ spaces, so it cannot stop early.
-          match: Object.freeze([
-            /private readonly onScroll = \(event: Event\): void => \{(?:(?!\n  \})[\s\S])*?(?:requestAnimationFrame|flushScroll|queueMicrotask)/,
-          ]),
-        }),
-      ]),
-      note: 'Upstream batches scroll delivery to one geometry read per frame. Retire that edit group and retain the metric reuse and prepend anchor groups until their behavior is covered upstream.',
-    }),
+    noRetireForm: 'Review scroll delivery, bottom-landing metric reuse, opening observation and reader prepend independently. Retire scroll delivery once upstream batches geometry reads per frame and flushes before scrollend. Retire the other arms only after upstream covers their respective behavior.',
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
-    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED 2026-11-16 by maintainer ruling (no same-machine A/B prerequisite): the deletion condition below is unchanged; instrument = the shipping Swift leg (Activity Monitor / ps cpu + Web Inspector Layout counts), since the Electron leg that named app.getAppMetrics is frozen and not shipped. Measured symptom from the shipped WKWebView shell: the scroll listener synchronously reads geometry (use-chat-viewport.ts onScroll: scroller.scrollTop for the landing-echo check, then readScroll -> scrollMetrics: clientHeight/scrollTop/scrollHeight), and the shell trace shows that read forcing Document::updateLayout -> full re-layout of the 160-level Flex transcript, once per scroll event while streaming content keeps the layout dirty. This edit coalesces scroll deliveries to ONE geometry read per animation frame (the read then happens on the frame the paint already needs, not per event) and keeps delivery ahead of scrollend by flushing the pending frame synchronously in onScrollEnd. Follow semantics are unchanged: the coalesced delivery is the same readScroll result (FOLLOW_THRESHOLD 24 px, animating/scrollend settle, movedByReader attribution, jump/toBottom all stay in use-scroll-follow.ts); accepted trade-offs are a delivery that can arrive one frame later than the event and geometry read at that frame rather than at event time; the landing-echo suppression still skips the flush. Fallback: when requestAnimationFrame is unavailable the handler flushes synchronously (upstream behaviour). Delete that group once upstream batches scroll delivery itself (see retireCheck). The separate bottom-landing metrics reuse group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite): the Swift long-session trace found 45-53ms forced layout in scrollToBottom. Reuse current metrics unless reclaimBelow changed the spacer. Delete this group once upstream reuses the scroll metrics it already read inside scrollToBottom (or exposes a metric-preserving landing seam). ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Re-observe the current scrollport for a pre-paint size delivery even at equal dimensions. See the ChatReading entry for the paired measurements, loaded-history guard and saved-anchor fallback.',
+    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED 2026-11-16 by maintainer ruling (no same-machine A/B prerequisite): the deletion condition below is unchanged; instrument = the shipping Swift leg (Activity Monitor / ps cpu + Web Inspector Layout counts), since the Electron leg that named app.getAppMetrics is frozen and not shipped. Measured symptom from the shipped WKWebView shell: the scroll listener synchronously reads geometry (use-chat-viewport.ts onScroll: scroller.scrollTop for the landing-echo check, then readScroll -> scrollMetrics: clientHeight/scrollTop/scrollHeight), and the shell trace shows that read forcing Document::updateLayout -> full re-layout of the 160-level Flex transcript, once per scroll event while streaming content keeps the layout dirty. This edit coalesces scroll deliveries to ONE geometry read per animation frame (the read then happens on the frame the paint already needs, not per event) and keeps delivery ahead of scrollend by flushing the pending frame synchronously in onScrollEnd. Follow semantics are unchanged: the coalesced delivery is the same readScroll result (FOLLOW_THRESHOLD 24 px, animating/scrollend settle, movedByReader attribution, jump/toBottom all stay in use-scroll-follow.ts); accepted trade-offs are a delivery that can arrive one frame later than the event and geometry read at that frame rather than at event time; the landing-echo suppression still skips the flush. Fallback: when requestAnimationFrame is unavailable the handler flushes synchronously (upstream behaviour). Delete that group once upstream batches scroll delivery itself. The separate bottom-landing metrics reuse group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite): the Swift long-session trace found 45-53ms forced layout in scrollToBottom. Reuse current metrics unless reclaimBelow changed the spacer. Delete this group once upstream reuses the scroll metrics it already read inside scrollToBottom (or exposes a metric-preserving landing seam). ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Re-observe the current scrollport for a pre-paint size delivery even at equal dimensions. See the ChatReading entry for the paired measurements, loaded-history guard and saved-anchor fallback.',
     edits: Object.freeze([
       ...BOTTOM_LANDING_EDITS,
       ...VIEWPORT_READING_EDITS,
-      Object.freeze({
-        expect: '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n'
-          + '  private closingFrame: number | null = null',
-        replace: '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n'
-          + '  private closingFrame: number | null = null\n'
-          + '  /** Coalesced scroll delivery waiting for the next frame (chamber patch; see onScroll). */\n'
-          + '  private scrollFrame: number | null = null',
-      }),
-      Object.freeze({
-        expect: '    this.observer?.disconnect()\n'
-          + '    this.observer = null\n'
-          + '    this.elements = null',
-        replace: '    this.observer?.disconnect()\n'
-          + '    this.observer = null\n'
-          + '    // chamber patch: a coalesced scroll delivery must not run after detach.\n'
-          + '    if (this.scrollFrame !== null && typeof cancelAnimationFrame === \'function\') cancelAnimationFrame(this.scrollFrame)\n'
-          + '    this.scrollFrame = null\n'
-          + '    this.elements = null',
-      }),
-      Object.freeze({
-        expect: '  private readonly onScroll = (event: Event): void => {\n'
-          + '    if (this.elements === null || event.target !== this.elements.scroller) return\n'
-          + '    if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return\n'
-          + '    this.invalidate()\n'
-          + '    if (this.paging !== null) {\n'
-          + '      this.events?.resize()\n'
-          + '      return\n'
-          + '    }\n'
-          + '    const scroll = this.readScroll()\n'
-          + '    if (scroll !== null) this.events?.scroll(scroll)\n'
-          + '  }',
-        replace: '  private readonly onScroll = (event: Event): void => {\n'
-          + '    if (this.elements === null || event.target !== this.elements.scroller) return\n'
-          + '    // chamber patch: a scroll event can arrive while the transcript layout is dirty\n'
-          + '    // (streaming content mutated in the same frame), so the synchronous geometry read\n'
-          + '    // below forces Document::updateLayout once PER EVENT. Coalesce delivery to one read\n'
-          + '    // per frame; follow policy is unchanged because the read then happens on the frame\n'
-          + '    // the paint already needs, and onScrollEnd flushes the pending delivery first.\n'
-          + '    if (typeof requestAnimationFrame !== \'function\' || typeof cancelAnimationFrame !== \'function\') {\n'
-          + '      this.flushScroll()\n'
-          + '      return\n'
-          + '    }\n'
-          + '    if (this.scrollFrame === null) {\n'
-          + '      this.scrollFrame = requestAnimationFrame(() => {\n'
-          + '        this.scrollFrame = null\n'
-          + '        this.flushScroll()\n'
-          + '      })\n'
-          + '    }\n'
-          + '  }\n'
-          + '\n'
-          + '  /** Deliver the frame\'s coalesced scroll from one geometry read (chamber patch). */\n'
-          + '  private flushScroll(): void {\n'
-          + '    if (this.elements === null) return\n'
-          + '    if (this.observation.landing !== null && this.elements.scroller.scrollTop === this.observation.top) return\n'
-          + '    this.invalidate()\n'
-          + '    if (this.paging !== null) {\n'
-          + '      this.events?.resize()\n'
-          + '      return\n'
-          + '    }\n'
-          + '    const scroll = this.readScroll()\n'
-          + '    if (scroll !== null) this.events?.scroll(scroll)\n'
-          + '  }',
-      }),
-      Object.freeze({
-        expect: '    if (event.target === this.elements?.scroller) {\n'
-          + '      this.events?.scrollEnd(true)',
-        replace: '    if (event.target === this.elements?.scroller) {\n'
-          + '      // chamber patch: deliver the frame\'s coalesced scroll before scrollend, so the\n'
-          + '      // settle sees the scroll-then-scrollend order the unbatched handler had.\n'
-          + '      if (this.scrollFrame !== null) {\n'
-          + '        if (typeof cancelAnimationFrame === \'function\') cancelAnimationFrame(this.scrollFrame)\n'
-          + '        this.scrollFrame = null\n'
-          + '        this.flushScroll()\n'
-          + '      }\n'
-          + '      this.events?.scrollEnd(true)',
-      }),
+      ...SCROLL_DELIVERY_EDITS,
     ]),
   }),
   Object.freeze({
@@ -1191,50 +1018,6 @@ export const VENDOR_PATCHES = Object.freeze([
     ]),
   }),
 
-
-  Object.freeze({
-    idSuffixes: Object.freeze([
-      'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
-      'packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
-    ]),
-    noRetireForm: 'no stable upstream text shape: the fix is upstream computing the running reasoning summary incrementally or memoizing it (a memo, a cached selector or a reducer all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
-    vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
-    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Static symptom: while a reasoning block streams, ReasoningRow recomputes its collapsed summary by scanning the WHOLE reasoning text (latestCompletedParagraphFirstLine) on every render; React re-renders this row on every streamed delta (3x rAF flush), so one long reasoning accumulates O(n^2) scan work. This edit gates the running summary to at most one scan per 120ms (the settled row still takes the exact first line). Accepted trade-off: during streaming the preview can lag up to 120ms and repeats the previous value inside the gate window; no upstream behaviour changes once the row settles.',
-    edits: Object.freeze([
-      Object.freeze({
-        expect: "import { memo, useMemo } from 'react'",
-        replace: "import { memo, useMemo, useRef } from 'react'",
-      }),
-      Object.freeze({
-        expect: '  const summaryText = running ? latestCompletedParagraphFirstLine(text) : firstLine(text)',
-        replace: '  // chamber patch: the running summary scans the WHOLE reasoning text; under streaming\n'
-          + '  // that is O(n) per delta (O(n^2) cumulative over one long reasoning). A 120ms\n'
-          + '  // trailing gate keeps the preview visually live (~8 updates/s) and cuts the scans\n'
-          + '  // by an order of magnitude; a settled row still takes the exact first line.\n'
-          + '  const summaryGate = useRef<{ text: string; at: number; value: string }>({ text: \'\', at: 0, value: \'\' })\n'
-          + '  const summaryText = (() => {\n'
-          + '    if (!running) return firstLine(text)\n'
-          + '    const gate = summaryGate.current\n'
-          + '    if (gate.text === text) return gate.value\n'
-          + '    const now = Date.now()\n'
-          + '    if (gate.at !== 0 && now - gate.at < 120) return gate.value\n'
-          + '    const value = latestCompletedParagraphFirstLine(text)\n'
-          + '    summaryGate.current = { text, at: now, value }\n'
-          + '    return value\n'
-          + '  })()',
-      }),
-      Object.freeze({
-        expect: '/**\n * Render one assistant reasoning block collapsed until the reader opens it.',
-        replace: '/* chamber patch marker (verify-vendor-patch-applied.mjs): the streaming summary\n'
-          + ' * gate is at most one whole-text scan per 120ms. */\n'
-          + ';(globalThis as { __dshChamberReasoningSummaryGateMs?: number }).__dshChamberReasoningSummaryGateMs = 120\n'
-          + '\n'
-          + '/**\n * Render one assistant reasoning block collapsed until the reader opens it.',
-      }),
-    ]),
-  }),
-
-
   Object.freeze({
     idSuffixes: Object.freeze([
       'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
@@ -1275,7 +1058,41 @@ export const VENDOR_PATCHES = Object.freeze([
       ...LONG_MARKDOWN_EDITS,
       Object.freeze({
         expect: "/** One settled full render: parse with math, resolve references, append the footnote section. */",
-        replace: "/* chamber patch marker (verify-vendor-patch-applied.mjs): settled parse trees are cached. */\n;(globalThis as { __dshChamberSettledParseCache?: number }).__dshChamberSettledParseCache = 128\n\n/**\n * chamber patch: bounded LRU over settled parse trees (key = exact source text). The\n * parse is pure and render only reads the tree, so a remount (session switch back)\n * reuses the tree instead of re-running micromark over the whole message.\n * Bounds: entries and total source chars; render elements are NOT cached.\n */\nconst SETTLED_PARSE_CACHE_MAX_ENTRIES = 128\nconst SETTLED_PARSE_CACHE_MAX_CHARS = 1_000_000\nconst settledParseCache = new Map<string, ReturnType<typeof parseGfmWithMath>>()\nlet settledParseChars = 0\nfunction parseSettledMemoized(text: string): ReturnType<typeof parseGfmWithMath> {\n  const hit = settledParseCache.get(text)\n  if (hit !== undefined) {\n    settledParseCache.delete(text)\n    settledParseCache.set(text, hit)\n    return hit\n  }\n  const parsed = parseGfmWithMath(text)\n  settledParseCache.set(text, parsed)\n  settledParseChars += text.length\n  while (settledParseCache.size > SETTLED_PARSE_CACHE_MAX_ENTRIES\n    || (settledParseChars > SETTLED_PARSE_CACHE_MAX_CHARS && settledParseCache.size > 1)) {\n    const oldest = settledParseCache.keys().next().value\n    if (oldest === undefined) break\n    settledParseCache.delete(oldest)\n    settledParseChars -= oldest.length\n  }\n  return parsed\n}\n\n/** One settled full render: parse with math, resolve references, append the footnote section. */",
+        replace: `/* chamber patch marker (verify-vendor-patch-applied.mjs): settled parse trees are cached. */
+;(globalThis as { __dshChamberSettledParseCache?: number }).__dshChamberSettledParseCache = 128
+
+/**
+ * chamber patch: bounded LRU over settled parse trees (key = exact source text). The
+ * parse is pure and render only reads the tree, so a remount (session switch back)
+ * reuses the tree instead of re-running micromark over the whole message.
+ * Bounds: entries and total source chars; render elements are NOT cached.
+ */
+const SETTLED_PARSE_CACHE_MAX_ENTRIES = 128
+const SETTLED_PARSE_CACHE_MAX_CHARS = 1_000_000
+const settledParseCache = new Map<string, ReturnType<typeof parseGfmWithMath>>()
+let settledParseChars = 0
+function parseSettledMemoized(text: string): ReturnType<typeof parseGfmWithMath> {
+  const hit = settledParseCache.get(text)
+  if (hit !== undefined) {
+    settledParseCache.delete(text)
+    settledParseCache.set(text, hit)
+    return hit
+  }
+  const parsed = parseGfmWithMath(text)
+  if (text.length > SETTLED_PARSE_CACHE_MAX_CHARS) return parsed
+  settledParseCache.set(text, parsed)
+  settledParseChars += text.length
+  while (settledParseCache.size > SETTLED_PARSE_CACHE_MAX_ENTRIES
+    || settledParseChars > SETTLED_PARSE_CACHE_MAX_CHARS) {
+    const oldest = settledParseCache.keys().next().value
+    if (oldest === undefined) break
+    settledParseCache.delete(oldest)
+    settledParseChars -= oldest.length
+  }
+  return parsed
+}
+
+/** One settled full render: parse with math, resolve references, append the footnote section. */`,
       }),
       Object.freeze({
         expect: "  const root = parseGfmWithMath(text)",
@@ -1846,7 +1663,7 @@ export function checkVendorPatchSources(vendorRoot = VENDOR_ROOT, patches = VEND
       continue
     }
     if (patch.retireCheck === undefined) {
-      results.push({ vendorFile: patch.vendorFile, ok: false, verdict: 'drift', detail: `${detail} — ${patch.reason}` })
+      results.push({ vendorFile: patch.vendorFile, ok: false, verdict: 'drift', detail: `${detail} — ${patch.noRetireForm ?? patch.reason}` })
       continue
     }
     const retire = retireCheckVerdict(patch, vendorRoot, cache)

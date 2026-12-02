@@ -150,7 +150,7 @@
     },
     {
       "id": "archived-browse-filter",
-      "note": "上游「全部对话（显示已归档）」过滤面在 pin 上**已存在**：官方 ui-workspace 的 ArchivedFilter 类型（tree.ts）+ archivedFilter 状态 + onArchivedFilterPick / setArchivedFilter 动作；chamber v1 刻意不镜像（自有多源列表拥有浏览区；范围决策见 design 01 §4/§5）。本条目只登记上游仍有该面——消失即需重排期已归档浏览的缺口。",
+      "note": "上游 ui-workspace 的 ArchivedFilter 类型及 setArchivedFilter 动作承载归档筛选。Chamber 已在多来源列表按来源实现默认隐藏、显示归档和仅归档三态，按 design 06 §3.4 复核上游筛选契约。",
       "probe": {
         "anchors": [
           "packages/client/ui-workspace/src/client/tree.ts#ArchivedFilter",

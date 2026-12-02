@@ -1557,7 +1557,10 @@ function enableWebAppBundle(
   dshHome: string,
   patch = "- insert:\n    - id: skill-office\n      name: '@deepseek-ai/dsh-skill-office'\n",
 ): void {
-  const packageDir = join(dshHome, 'profiles', 'web', 'node_modules', '@deepseek-ai', 'dsh-web-app')
+  writeWebAppBundle(join(dshHome, 'profiles', 'web', 'node_modules', '@deepseek-ai', 'dsh-web-app'), patch)
+}
+
+function writeWebAppBundle(packageDir: string, patch: string): void {
   mkdirSync(packageDir, { recursive: true })
   writeFileSync(join(packageDir, 'package.json'), JSON.stringify({
     name: '@deepseek-ai/dsh-web-app',
@@ -1727,6 +1730,87 @@ test('resolveLocalHostGraphOverlay: the rc.2 web-app office row is disabled besi
     WEB_APP_SKILL_OFFICE_DISABLE_ROW + expectedStartupBlock(fixture, dshHome),
     'the bundle duplicate is force-disabled ahead of the startup insert object (two live skill-office mounts would throw)',
   )
+})
+
+test('packaged Office assets reuse the exact bundle row and choose bundled Python', t => {
+  const dir = tempDir(t)
+  const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
+  const fixture = writeStartupPluginFixture(dir)
+  enableWebAppBundle(dshHome)
+  const assets = join(fixture.workspace, 'node_modules/@deepseek-ai/dsh-skill-office/assets/office')
+  mkdirSync(assets, { recursive: true })
+  writeFileSync(join(assets, 'SKILL.md'), '# Packaged asset')
+  const overlay = resolveLocalHostGraphOverlay({
+    stateDir: dir,
+    dshHome,
+    dshWorkspacePath: fixture.workspace,
+    entries: [],
+    startupPluginCapabilities: fixture.capabilities,
+    log() {},
+    warn() {},
+  })
+  const text = readFileSync(overlay as string, 'utf8')
+  assert.match(text, /- id: skill-office\n  name: '@deepseek-ai\/dsh-skill-office'\n  config:\n    pythonEnvironment: workspace-dependencies/u)
+  assert.doesNotMatch(text, /chamber-office-skills|disabled: true/u)
+  assert.match(text, /chamber-workspace-dependencies/u)
+})
+
+test('a fresh web profile uses the active CLI template before planning Office and remote-connection rows', t => {
+  const dir = tempDir(t)
+  const dshHome = join(dir, 'managed-home')
+  const fixture = writeStartupPluginFixture(dir)
+  const scope = join(fixture.workspace, 'node_modules', '@deepseek-ai')
+  const cli = join(scope, 'dsh')
+  mkdirSync(join(cli, 'lib'), { recursive: true })
+  writeFileSync(join(cli, 'package.json'), '{"name":"@deepseek-ai/dsh","type":"commonjs"}')
+  const bin = join(cli, 'lib', 'bin.js')
+  const profile = '{"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-web-app"]}}}'
+  writeFileSync(bin, `
+const assert = require('node:assert/strict')
+const {mkdirSync, writeFileSync} = require('node:fs')
+const {join} = require('node:path')
+assert.deepEqual(process.argv.slice(2), ['--profile', 'web', '--dump-config'])
+assert.notEqual(process.env.DSH_HOME, ${JSON.stringify(dshHome)})
+const directory = join(process.env.DSH_HOME, 'profiles', 'web')
+mkdirSync(directory, {recursive: true})
+writeFileSync(join(directory, 'package.json'), ${JSON.stringify(profile)})
+`)
+  writeWebAppBundle(join(scope, 'dsh-web-app'), `- insert:
+    - id: skill-office
+      name: '@deepseek-ai/dsh-skill-office'
+    - id: remote-connection
+      name: '@deepseek-ai/dsh-client-remote-connection'
+`)
+  const assets = join(scope, 'dsh-skill-office', 'assets', 'office')
+  mkdirSync(assets, { recursive: true })
+  writeFileSync(join(assets, 'SKILL.md'), '# Packaged asset\n')
+  const input = {
+    stateDir: dir, dshHome, dshWorkspacePath: fixture.workspace, entries: [],
+    startupPluginCapabilities: fixture.capabilities, log() {}, warn() {},
+  }
+  const overlay = () => {
+    const path = resolveLocalHostGraphOverlay(input)
+    assert.ok(path)
+    return readFileSync(path, 'utf8')
+  }
+  const fresh = overlay()
+  assert.match(fresh, /- id: skill-office\n  name: '@deepseek-ai\/dsh-skill-office'\n  config:\n    pythonEnvironment: workspace-dependencies/u)
+  assert.match(fresh, /- id: remote-connection\n  name: '@deepseek-ai\/dsh-client-remote-connection'\n  disabled: true/u)
+  assert.doesNotMatch(fresh, /chamber-office-skills/u)
+  const manifest = join(dshHome, 'profiles', 'web', 'package.json')
+  assert.equal(existsSync(manifest), false, 'the inspection leaves the managed profile uninitialized')
+
+  rmSync(join(assets, 'SKILL.md'))
+  const legacy = overlay()
+  assert.ok(legacy.includes(WEB_APP_SKILL_OFFICE_DISABLE_ROW), legacy)
+  assert.match(legacy, /- id: chamber-office-skills/u)
+
+  mkdirSync(join(dshHome, 'profiles', 'web'), { recursive: true })
+  writeFileSync(manifest, '{"dsh":{"profile":{"bundles":[]}}}')
+  writeFileSync(bin, 'throw new Error("existing profiles must skip the template probe")')
+  const explicit = overlay()
+  assert.doesNotMatch(explicit, /remote-connection|\n- id: skill-office/u)
+  assert.match(explicit, /- id: chamber-office-skills/u)
 })
 
 test('resolveLocalHostGraphOverlay: the unconditional remote-connection disable rides every local overlay (H)', t => {

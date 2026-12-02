@@ -1,7 +1,7 @@
 /**
  * Label coverage gate (design 20 §5/§9).
  *
- * The catalog is OURS: `packages/dsh-chamber-seed-open-in/src/catalog.ts` is the
+ * The pinned upstream catalog consumed by the host seed is the
  * authority on which application ids the entry can ever render, and this test
  * fails when
  *   - an id has no label key in `OPEN_IN_APP_LABEL_KEY`,
@@ -15,8 +15,6 @@
  * an id produced by a form the extraction does not know would make its label row
  * look "stray" and fail the last test loudly, instead of being silently missed.
  *
- * The fork gate (`FORKS` C1) keeps upstream's copy honest (design 20 §8); this
- * gate keeps OUR two halves honest with each other.
  */
 
 import { test } from 'node:test'
@@ -26,7 +24,7 @@ import { join } from 'node:path'
 import { OPEN_IN_APP_LABEL_KEY, en, zh } from '../../src/locales.ts'
 
 const catalogSource = readFileSync(
-  join(import.meta.dirname, '..', '..', '..', 'dsh-chamber-seed-open-in', 'src', 'catalog.ts'),
+  join(import.meta.dirname, '../../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/catalog.ts'),
   'utf8',
 )
 

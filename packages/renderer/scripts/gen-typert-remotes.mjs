@@ -26,13 +26,14 @@
  *
  * vite.config.mjs maps the `/remote` subpath of these packages to the
  * generated artifact (src/remote/index.ts does not exist upstream).
+ * The same emitter supplies the declarations used by verify-vendor-types.mjs.
  */
 import { createRequire } from 'node:module'
 import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
-  assertRemotePackageContract, EXPECTED_SELF_MOUNTED_REMOTES, remotePackagesFromAssembly,
+  assertRemotePackageContract, EXPECTED_SELF_MOUNTED_REMOTES, REMOTE_CLIENT_ARTIFACTS, remotePackagesFromAssembly,
 } from './typert-remote-contract.mjs'
 
 const requireFromRenderer = createRequire(fileURLToPath(new URL('../package.json', import.meta.url)))
@@ -427,7 +428,8 @@ async function main() {
       if (artifact.remote === undefined) continue
       const outDir = join(OUT_ROOT, packageModel.name.replace('@deepseek-ai/', ''))
       mkdirSync(outDir, { recursive: true })
-      writeFileSync(join(outDir, 'typert.remote-client.js'), artifact.remote.js)
+      writeFileSync(join(outDir, REMOTE_CLIENT_ARTIFACTS.runtime), artifact.remote.js)
+      writeFileSync(join(outDir, REMOTE_CLIENT_ARTIFACTS.declaration), artifact.remote.dts)
       emitted += 1
     }
   }

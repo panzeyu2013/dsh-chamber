@@ -79,6 +79,7 @@ export function SidebarRoot({
   width,
   drawer = false,
   startSession,
+  useRemoteAccess,
   beginSessionNavigation,
   toggleSidebar,
   selectPanel,
@@ -302,6 +303,7 @@ export function SidebarRoot({
   // 快捷键目录（hooks.shortcuts）：顶部控件按命令 id 取自己的生效绑定；命令未注册时
   // 行缺席（tooltip 不带键帽、aria-keyshortcuts 不发）。上游 SidebarRoot.tsx 同款取法。
   const toggleShortcut = (useShortcuts as ShortcutsHook)(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
+  const canStartSession = useRemoteAccess('session/create')
   const newShortcut = (useShortcuts as ShortcutsHook)(rows => rows.find(row => row.id === 'session.new'))
   // 品牌洞：mark 回退保持 chamber wordmark，name 洞未注册则不渲染。
   const brandIdentity = (
@@ -373,7 +375,7 @@ export function SidebarRoot({
         {/* 展开时 wordmark 兼作 New Session 快捷方式（rail 的展开入口在 toggle 内）。
             darwin 的字标是窗口拖拽面（壳把按下的行转成原生拖拽），故与上游同款退化为
             不可点的 span；其余平台是带键帽提示的按钮。 */}
-        {wide && (darwinDesktop ? (
+        {wide && (darwinDesktop || !canStartSession ? (
           <span className={css.brand}>{brandIdentity}</span>
         ) : (
           <button
@@ -397,7 +399,7 @@ export function SidebarRoot({
           时出口原样渲染 children（renderer 的 display:contents 锚点让按钮仍是行的
           flex 子项，不多一层盒）。只此一处渲染该槽：字标按钮/shell.leading/工作区 + 与
           上游同形不装饰。 */}
-      <div className={css.newSessionRow}>
+      {canStartSession && <div className={css.newSessionRow}>
         {renderSlot('sidebar.session.action', { wide }, {
           children: (
             <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} disabled={wide}>
@@ -423,7 +425,7 @@ export function SidebarRoot({
             </Tooltip>
           ),
         })}
-      </div>
+      </div>}
 
       {/* 全局面板轴（仅 rail）：宽态的入口进 owning source 的 server 头动作簇
           （ServerSectionHeader 的 PanelHeaderEntry），折叠态没有分组头可言，故保留

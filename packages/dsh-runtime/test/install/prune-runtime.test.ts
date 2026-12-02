@@ -209,6 +209,23 @@ test('judgeRuntimeMarkdownRetention: kept / empty / dropped 三分支（bundle-d
   );
 });
 
+test('Office assets survive both runtime layouts while unrelated assets are still pruned', t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-prune-office-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const layout of ['node_modules', 'node_modules/.pnpm/office@1/node_modules']) {
+    const keep = join(root, layout, '@deepseek-ai/dsh-skill-office/assets/office/SKILL.md')
+    const remove = join(root, layout, '@deepseek-ai/other/assets/office/SKILL.md')
+    for (const file of [keep, remove]) {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, '# asset')
+    }
+    assert.ok(collectRuntimeSkillFiles(root).includes(keep))
+    pruneRuntimeArtifacts(root)
+    assert.ok(existsSync(keep))
+    assert.equal(existsSync(remove), false)
+  }
+})
+
 test('PRUNE_RULES_REVISION: 规则集版本显式登记（改规则即改版本与封装跳过语义）', () => {
-  assert.equal(PRUNE_RULES_REVISION, 2);
+  assert.equal(PRUNE_RULES_REVISION, 3);
 });
