@@ -71,8 +71,11 @@ function drop(...files: BatchFile[]): { dataTransfer: { files: BatchFile[] }; is
   return { dataTransfer: { files }, isTrusted: true }
 }
 
-function change(files: BatchFile[], isTrusted = true) {
-  return { target: { type: 'file', files }, isTrusted }
+function change(files: BatchFile[], isTrusted = true, source: string | null = 'local') {
+  const owner = source === null ? null : {
+    getAttribute: (name: string) => name === 'data-instance' ? source : null,
+  }
+  return { target: { type: 'file', files, closest: (selector: string) => selector === '[data-instance]' ? owner : null }, isTrusted }
 }
 
 test('the carrier is installed at documentStart as a frozen global', () => {
@@ -230,11 +233,65 @@ test('cross-class or duplicate ambiguity fails closed instead of guessing', () =
   assert.equal(onlyFile.hostPaths.pathFor(file('docs', 0)), '/host/FILE/docs')
 })
 
-test('the paperclip change event records the batch too', () => {
+test('a paperclip change owned by the painted local view records a batch', () => {
   const pageUnderTest = page()
-  pageUnderTest.push(TOKEN, { generation: 1, entries: [entry('picked.bin', '/host/picked.bin', 5)] })
+  pageUnderTest.push(TOKEN, { generation: 1, source: 'picked', entries: [entry('picked.bin', '/host/picked.bin', 5)] })
   pageUnderTest.emit('change', change([file('picked.bin', 5)]))
   assert.equal(pageUnderTest.hostPaths.pathFor(file('picked.bin', 5)), '/host/picked.bin')
+})
+
+test('a picker catalog cannot be borrowed by a matching drop and vice versa', () => {
+  const pageUnderTest = page()
+  const sameNameAndSize = file('file.bin', 5)
+  pageUnderTest.push(TOKEN, {
+    generation: 1, source: 'picked', entries: [entry('file.bin', '/picked/file.bin', 5)],
+  })
+  pageUnderTest.emit('drop', drop(sameNameAndSize))
+  assert.equal(pageUnderTest.hostPaths.pathFor(sameNameAndSize), '', 'a drop cannot use an undelivered picker snapshot')
+  pageUnderTest.emit('change', change([sameNameAndSize]))
+  assert.equal(pageUnderTest.hostPaths.pathFor(sameNameAndSize), '/picked/file.bin')
+
+  pageUnderTest.push(TOKEN, {
+    generation: 2, source: 'drag', entries: [entry('file.bin', '/drag/file.bin', 5)],
+  })
+  pageUnderTest.emit('change', change([sameNameAndSize]))
+  assert.equal(pageUnderTest.hostPaths.pathFor(sameNameAndSize), '', 'a picker cannot use a drag snapshot')
+  pageUnderTest.emit('drop', drop(sameNameAndSize))
+  assert.equal(pageUnderTest.hostPaths.pathFor(sameNameAndSize), '/drag/file.bin')
+})
+
+test('a remote picker receipt cannot borrow the local scope after a source switch', () => {
+  const pageUnderTest = page({ scope: 'gateway-alpha' })
+  const picked = file('picked.bin', 5)
+  const delayedReceipt = change([picked], true, 'gateway-alpha')
+  pageUnderTest.attributes.set('data-chamber-painted-source', 'local')
+  pageUnderTest.push(TOKEN, { generation: 1, entries: [entry(picked.name, '/host/picked.bin', picked.size)] })
+  pageUnderTest.emit('change', delayedReceipt)
+  assert.equal(pageUnderTest.hostPaths.pathFor(picked), '')
+})
+
+test('an unrelated trusted picker delivery invalidates an earlier batch and catalog', () => {
+  const cases = [
+    { painted: 'gateway-alpha', owner: 'local' },
+    { painted: 'local', owner: 'gateway-alpha' },
+    { painted: 'local', owner: null },
+  ]
+  for (const { painted, owner } of cases) {
+    const pageUnderTest = page()
+    const picked = file('picked.bin', 5)
+    pageUnderTest.push(TOKEN, { generation: 1, entries: [entry(picked.name, '/old/picked.bin', picked.size)] })
+    pageUnderTest.emit('change', change([picked]))
+    pageUnderTest.attributes.set('data-chamber-painted-source', painted)
+    pageUnderTest.emit('change', change([picked], true, owner))
+    pageUnderTest.attributes.set('data-chamber-painted-source', 'local')
+    assert.equal(pageUnderTest.hostPaths.pathFor(picked), '', 'the previous local delivery was cleared')
+
+    pageUnderTest.emit('drop', drop(picked))
+    assert.equal(pageUnderTest.hostPaths.pathFor(picked), '', 'the old catalog cannot serve even at the same timestamp')
+    pageUnderTest.push(TOKEN, { generation: 2, entries: [entry(picked.name, '/new/picked.bin', picked.size)] })
+    pageUnderTest.emit('change', change([picked]))
+    assert.equal(pageUnderTest.hostPaths.pathFor(picked), '/new/picked.bin')
+  }
 })
 
 test('a malformed catalog or a wrong token throws without replacing the catalog', () => {
@@ -243,6 +300,7 @@ test('a malformed catalog or a wrong token throws without replacing the catalog'
   assert.throws(() => pageUnderTest.push('wrong-token', { generation: 2, entries: [] }), /token mismatch/)
   assert.throws(() => pageUnderTest.push(TOKEN, null), /malformed host-path catalog/)
   assert.throws(() => pageUnderTest.push(TOKEN, { entries: 'no' }), /malformed host-path catalog entries/)
+  assert.throws(() => pageUnderTest.push(TOKEN, { source: 'paste', entries: [] }), /malformed host-path catalog source/)
   assert.throws(
     () => pageUnderTest.push(TOKEN, { generation: 2, entries: [{ name: 'a', path: '/a', size: '3', isDirectory: false }] }),
     /malformed host-path catalog entry/,

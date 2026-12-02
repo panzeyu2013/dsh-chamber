@@ -13,7 +13,7 @@ import AppKit
 // 观测（《最终设计方案 v2》）：进程内最早的 Swift 时间点。顶层语句在
 // NSApplication 建立之前求值；`static let` 惰性初始化会丢掉这段，故在顶层显式
 // 记账，之后所有 boot 行都以它为相对零点（ShellPerf.bootLine）。
-ShellPerf.markProcessStart(Date())
+ShellPerf.markProcessStart()
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

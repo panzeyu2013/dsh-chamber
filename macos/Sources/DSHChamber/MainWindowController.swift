@@ -236,16 +236,9 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     }
     /// B 桥入站保留 method 名（单源 = HostInboundMethod；node-edges.ts 同拼写）。
     private static let hostFactsMethod = HostInboundMethod.hostFacts
-    /// renderer 崩溃有界重载策略（design 25 §5 E19；Electron 版 500ms/60s≤3）。
-    private let recoveryPolicy = RendererRecoveryPolicy()
-    /// 滚动窗口内的重载时间戳（主线程独占）。
-    private var recoveryAttempts: [Double] = []
-    /// 重载已排定（防同一崩溃回调重入排定）。
+    /// renderer 有界重载策略（design 25 §5 E19；500ms/60s≤3）及其当前工作项。
+    private var recoverySchedule = RendererRecoverySchedule()
     private var recoveryReloadWorkItem: DispatchWorkItem?
-    /// 策略在排程时记账；若导航先发生，取消的重载须退还该次预算。
-    private var pendingRecoveryAttemptAt: Double?
-    /// 让已取消但仍被派发的 work item 无法重载新页面。
-    private var recoveryReloadGeneration: UInt64 = 0
     /// 退出中/已开始清理 → 抑制渲染恢复（Electron `reload()` 的 `quitRequested`
     /// 早退）。
     private var recoverySuppressed = false
@@ -797,7 +790,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 isVisible: window.isVisible, isMiniaturized: window.isMiniaturized, appIsHidden: NSApp.isHidden,
                 pointerInside: window.frame.contains(NSEvent.mouseLocation))
         }
-        hostPaths.start()
         self.hostPaths = hostPaths
         // WKWebView 与窗口共用前端同一底色 token（#0f1115 = rgb(15,17,21)）
         // ——WKWebView 缺省白底会让首帧/重载白闪；drawsBackground=false 让页面
@@ -1589,7 +1581,9 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     @objc private func hostFactsWindowWillClose(_ notification: Notification) {
         applicationHide.cancelRestore()
         mainWindowDeliverable = false
+        cancelPendingRecoveryReload()
         artifactTransfer?.invalidatePage()
+        hostPaths?.invalidatePage()
         pushHostFacts(["mainWindowAlive": false])
         // willClose 时窗口对象仍在且 isVisible 可能还是 true：按「即将不在屏」强制派发。
         dispatchShellVisibility(.hidden, force: true)
@@ -1757,6 +1751,10 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             do {
                 let result = try await bridge.invoke(method: method, payload: payload,
                                                      timeout: Self.invokeDeadline(for: method))
+                if method == "dsh-chamber:notifications-ready", result == .bool(true), !quitting,
+                   browserDocuments.isAlive(documentId), browserDocuments.pendingRetireDocumentId != documentId {
+                    ShellPerf.markPageReady()
+                }
                 if let started, ShellDebug.isEnabledCached {
                     // 单次 invoke 的端到端耗时（含 B 桥往返与结果编码），
                     // 仅调试态打印。
@@ -2442,6 +2440,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hiddenPageStatePushes.reset()
+        hostPaths?.invalidatePage()
         // handler 的 origin 判定以 message.webView?.url 实时值为优先，
         // 本记录（lastCommittedURL）作兜底（进程终止/测试桩场景）
         bridgeHandler.noteCommitted(url: webView.url?.absoluteString)
@@ -2452,15 +2451,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         let committed = webView.url?.absoluteString
         if BrowserGuestDocumentReclaim.shouldReclaim(committedURL: committed,
                                                      controlPlaneOrigin: cpOrigin) {
-            switch browserDocuments.noteCommitted() {
-            case .document(let documentId):
-                browserGuests?.releaseAll(documentId: documentId)
-            case .all:
-                // 导航开始时没有已知旧 generation（首次启动/未知）：全量兜底并清 book，
-                // 防 lease 泄漏后 duplicateTab；**不退役** commit 时刻的 currentDocumentId。
-                browserGuests?.releaseAllDocuments()
-            }
-            browserLayer?.removeAll()
+            let reclaim = browserDocuments.noteCommitted()
+            browserGuests?.reclaim(reclaim)
         }
         // 首个「有内容」的提交才呈现启动主窗——窗口在此之前保持隐藏，绝不先亮
         // 无内容空窗（Electron 在 controlPlane.start() 完成后才 createMainWindow
@@ -2480,6 +2472,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // currentDocumentId 改成新 id，commit 时不能再按 current 退役）。
         browserDocuments.noteNavigationStarted()
         artifactTransfer?.invalidatePage()
+        hostPaths?.invalidatePage()
         hangWatchdog.reset()
         // provisional 导航开始（首载 / 退避重试 / 重载统一入口）→
         // webViewLoading:true（electron-edges webViewLoading = isLoading 的
@@ -2607,7 +2600,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     /// 窗口几何变化（resize/全屏）：guest 层按容器重裁剪（native 兜底，不依赖 renderer 再推）。
     func windowDidResize(_ notification: Notification) {
-        if !quitting { browserLayer?.requestClipRefresh() }
+        if !quitting { browserGuests?.requestClipRefresh() }
     }
 
     /// 退出清理已开始：A 桥 app_quitting 门置位（AppDelegate
@@ -2615,6 +2608,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     func noteQuitting() {
         quitting = true
         artifactTransfer?.invalidatePage()
+        hostPaths?.invalidatePage()
         browserGuests?.closeAll()
     }
 
@@ -2819,6 +2813,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             hangProbeTimer?.invalidate()
             hangProbeTimer = nil
             hangWatchdog.reset()
+            cancelPendingRecoveryReload(probeOnly: true)
             return
         }
         guard hangProbeTimer == nil else { return }
@@ -2835,10 +2830,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 后台、遮挡或恢复在途均不累计故障证据。
     private func tickHangWatchdog() {
         guard !recoverySuppressed, !quitting, !recoveryGaveUp else { return }
-        guard NSApp.isActive, window?.isVisible == true,
-              window?.isMiniaturized == false,
-              window?.occlusionState.contains(.visible) == true,
-              !webView.isLoading,
+        guard ShellPhasePlan.plan(for: currentShellVisibilityFacts()).runHangWatchdog, !webView.isLoading,
               recoveryReloadWorkItem == nil else {
             hangWatchdog.reset()
             return
@@ -2852,9 +2844,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 guard let self else { return }
                 guard self.hangWatchdog.activeProbeID == id else { return }
                 guard !self.recoverySuppressed, !self.quitting else { return }
-                guard NSApp.isActive, self.window?.isVisible == true,
-                      self.window?.isMiniaturized == false,
-                      self.window?.occlusionState.contains(.visible) == true,
+                guard ShellPhasePlan.plan(for: self.currentShellVisibilityFacts()).runHangWatchdog,
                       !self.webView.isLoading else {
                     self.hangWatchdog.reset()
                     return
@@ -2876,7 +2866,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 switch action {
                 case .reload:
                     shellLog("[shell] 可见页面 JS/rAF 连续无进度或 JS 线程连续延迟 \(RendererHangWatchdog.maxStrikes) 次 → 有界重载")
-                    self.scheduleRecoveryReload(reason: "unresponsive")
+                    self.scheduleRecoveryReload(reason: .unresponsive)
                 case .inputBlock(let rtt):
                     // 与 Electron main.ts 的 input-block 证据行同向：单次只记录并计数，
                     // 连续超预算才在第三次走同一条有界重载道。
@@ -2887,7 +2877,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             }
         case .reload:
             shellLog("[shell] 可见页面 JS 探针连续 \(RendererHangWatchdog.maxStrikes) 次超时 → 有界重载")
-            scheduleRecoveryReload(reason: "unresponsive")
+            scheduleRecoveryReload(reason: .unresponsive)
         case .inputBlock(_):
             // tick 只发探针或按超时升级；RTT 判定在回包回调里，不会从这里返回。
             return
@@ -2895,47 +2885,36 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     }
 
     /// 有界重载（崩溃与卡死共用同一份预算；差异只在文案与是否上报 crashed）。
-    private func cancelPendingRecoveryReload() {
-        guard let item = recoveryReloadWorkItem else { return }
-        item.cancel()
+    private func cancelPendingRecoveryReload(probeOnly: Bool = false) {
+        guard recoverySchedule.cancel(probeOnly: probeOnly) else { return }
+        recoveryReloadWorkItem?.cancel()
         recoveryReloadWorkItem = nil
-        recoveryReloadGeneration &+= 1
-        if let attemptAt = pendingRecoveryAttemptAt,
-           let index = recoveryAttempts.lastIndex(of: attemptAt) {
-            recoveryAttempts.remove(at: index)
-        }
-        pendingRecoveryAttemptAt = nil
     }
 
-    private func scheduleRecoveryReload(reason: String) {
-        guard recoveryReloadWorkItem == nil else { return }
+    private func scheduleRecoveryReload(reason: RendererRecoverySchedule.Cause) {
         hangWatchdog.reset()
-        let now = Date().timeIntervalSince1970
-        switch recoveryPolicy.decide(now: now, attempts: &recoveryAttempts) {
-        case .reload(let delay, let attempt):
-            pendingRecoveryAttemptAt = now
-            recoveryReloadGeneration &+= 1
-            let generation = recoveryReloadGeneration
-            shellLog("[shell] 渲染恢复（\(reason)），\(String(format: "%.2f", delay))s 后重载（\(attempt)/\(recoveryPolicy.maxReloads)）")
-            setWindowTitle(Self.displayName + " — " + NativeText.string(.rendererRecovering))
+        switch recoverySchedule.request(reason, now: ProcessInfo.processInfo.systemUptime) {
+        case .unchanged:
+            return
+        case .scheduled(let id, let delay, let attempt):
+            shellLog("[shell] 渲染恢复（\(reason.rawValue)），\(String(format: "%.2f", delay))s 后重载（\(attempt)/\(recoverySchedule.policy.maxReloads)）")
             let item = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                guard self.recoveryReloadGeneration == generation,
-                      self.recoveryReloadWorkItem != nil else { return }
+                guard let self, self.recoverySchedule.pendingID == id else { return }
                 self.recoveryReloadWorkItem = nil
-                self.pendingRecoveryAttemptAt = nil
-                guard !self.recoverySuppressed else { return }
+                let phaseAllowsProbe = ShellPhasePlan.plan(for: self.currentShellVisibilityFacts()).runHangWatchdog
+                guard self.recoverySchedule.take(id: id, probeAllowed: phaseAllowsProbe), !self.recoverySuppressed else { return }
+                self.setWindowTitle(Self.displayName + " — " + NativeText.string(.rendererRecovering))
                 self.webView.reload()
             }
             recoveryReloadWorkItem = item
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
         case .giveUp(let attempts):
             guard !recoveryGaveUp else {
-                shellLog("[shell] 渲染恢复已在放弃态（\(reason)，\(attempts) 次），不再重复通报")
+                shellLog("[shell] 渲染恢复已在放弃态（\(reason.rawValue)，\(attempts) 次），不再重复通报")
                 return
             }
             recoveryGaveUp = true
-            shellLog("[shell] 渲染恢复正常化放弃（\(reason)，\(attempts) 次），本次不重载")
+            shellLog("[shell] 渲染恢复正常化放弃（\(reason.rawValue)，\(attempts) 次），本次不重载")
             setWindowTitle(Self.displayName + " — " + NativeText.string(.rendererCrashTitle))
             let alert = NSAlert()
             alert.alertStyle = .critical
@@ -2979,13 +2958,13 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // WKWebsiteDataStore.nonPersistent 是进程生命周期，只有 source 退役/删除才丢
         // （design §4.4）；closeAll() 会清 partitions，只留给退出用。
         browserGuests?.releaseAllDocuments()
-        browserLayer?.removeAll()
         browserDocuments.resetAfterShellCrash()
         artifactTransfer?.invalidatePage()
+        hostPaths?.invalidatePage()
 
         // 重载走共享的有界恢复策略（不置永久放弃位：滚动窗口自身限制 60s 内 ≤3 次）。
         // 卡死腿同用这一份预算。
-        scheduleRecoveryReload(reason: "crashed")
+        scheduleRecoveryReload(reason: .crashed)
     }
 
     func webView(_ webView: WKWebView,
@@ -3244,11 +3223,10 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             allowedContentTypes: Self.allowedContentTypes(of: parameters))
         shellLog("[shell] 文件选择面板：多选=\(request.allowsMultipleSelection) "
             + "目录=\(request.allowsDirectories) 类型数=\(request.allowedContentTypes.count)")
-        FileOpenPanel.present(request, presenter: fileOpenPanelPresenter) { urls in
-            // 先推目录快照、再回执：页面 change 事件里的 pathFor 才能同步配到路径
-            // （配不到就回退上传，绝不产生错误引用）。
-            self.hostPaths?.adoptPicked(urls)
-            completionHandler(urls)
+        guard let hostPaths, !quitting else { completionHandler([]); return }
+        let requestID = hostPaths.beginPick { completionHandler($0) }
+        FileOpenPanel.present(request, presenter: fileOpenPanelPresenter) { [weak hostPaths] urls in
+            hostPaths?.adoptPicked(urls, requestID: requestID)
         }
     }
 

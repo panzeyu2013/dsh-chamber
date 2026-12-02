@@ -601,6 +601,7 @@ public final class BridgeClient {
     private var lastTerminationStatusStorage: Int32?
     /// 有界日志汇聚（见 LogSink）：所有诊断日志的唯一出口。
     private let logSink = LogSink()
+    let bootTimings = ShellPerf.SidecarBoot()
     /// 最近 sidecar stderr 行（有界环形，只服务启动失败报告/失败页考古；
     /// 锁保护，start() 复位）。
     private var stderrTail: [String] = []
@@ -853,7 +854,7 @@ public final class BridgeClient {
         readerLock.unlock()
 
         do {
-            try process.run()
+            try bootTimings.spawn(process, generation: sessionGeneration)
         } catch {
             // 发布回滚：spawn 失败不得留下看似可读的会话句柄。
             readerLock.lock()
@@ -870,10 +871,9 @@ public final class BridgeClient {
         // 状态赋值在 run() 成功且仍持锁时完成：回调紧随 run() 返回触发时，
         // 经 readerLock 已能通过句柄身份守卫看到本次会话（发布已前置）。
         self.process = process
-        let writerGeneration = sessionGeneration
         self.outboundWriter = OutboundWriter(handle: input.fileHandleForWriting,
                                              stallTimeout: writerStallTimeout,
-                                             onFatalWrite: { [weak self] error in
+                                             onFatalWrite: { [weak self, writerGeneration = sessionGeneration] error in
             self?.terminateAfterWriterFailure(generation: writerGeneration, error: error)
         })
         self.outputPipe = output
@@ -1122,7 +1122,7 @@ public final class BridgeClient {
         generation = readerGeneration
         // 句柄身份和 EOF 守卫隔离已退出或重启的会话。
         if stdoutHandle === handle, !stdoutEOF {
-            let data = handle.availableData
+            let data = bootTimings.read(handle, generation: generation, channel: "stdout")
             if data.isEmpty {
                 // 摘除 EOF 回调并收尾，stdoutEOF 使收尾恰好一次。
                 handle.readabilityHandler = nil
@@ -1272,7 +1272,7 @@ public final class BridgeClient {
         readerLock.lock()
         generation = readerGeneration
         if stderrHandle === handle, !stderrEOF {
-            let data = handle.availableData
+            let data = bootTimings.read(handle, generation: generation, channel: "stderr")
             if data.isEmpty {
                 // stderr 日志流 EOF：摘回调并收尾残余行（尽力透传，丢了也无妨）。
                 handle.readabilityHandler = nil

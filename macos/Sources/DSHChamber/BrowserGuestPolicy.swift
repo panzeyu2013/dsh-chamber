@@ -771,6 +771,12 @@ struct BrowserGuestLeaseBook {
         return removed
     }
 
+    mutating func removeAllExcept(documentId: String) -> [BrowserGuestLease] {
+        let removed = entries.values.filter { $0.documentId != documentId }
+        for entry in removed { entries.removeValue(forKey: entry.lease) }
+        return removed
+    }
+
     /// 来源退役/retarget：清掉该 source 的全部 lease（design 28:113）。
     mutating func retire(sourceId: String) -> [BrowserGuestLease] {
         let removed = entries.values.filter { $0.sourceId == sourceId }
@@ -881,13 +887,14 @@ struct BrowserGuestRectAudit: Equatable {
 /// 导致**同 URL reload 的旧 generation guest 泄漏**；现在可信壳文档的每次 commit 都
 /// 无条件回收（同 URL commit 必须释放——这是 D4 的回归点）。
 enum BrowserGuestDocumentReclaim {
-    /// 回收范围：旧 documentId 已知 → 精确释放该 generation；未知 → 全量兜底。
+    /// 回收范围依次由已知旧文档、已知当前文档或全量兜底决定。
     enum Plan: Equatable {
         case document(String)
+        case allExcept(String)
         case all
     }
 
-    /// 提交目标是否为可信壳文档（是 ⇒ 必须回收旧 generation 的 guest 并清宿主层）。
+    /// 提交目标是否为可信壳文档（是 ⇒ 必须回收旧 generation 的 guest）。
     /// nil/空/非控制面 origin 文档 → false（失败说明页等非壳文档不触发回收）。
     static func shouldReclaim(committedURL: String?, controlPlaneOrigin: String) -> Bool {
         guard let committedURL, !committedURL.isEmpty else { return false }
@@ -912,11 +919,9 @@ struct BrowserGuestDocumentGeneration: Equatable {
     /// 跨文档导航开始时捕获的「旧 generation」；didCommit 只退役它。
     private(set) var pendingRetireDocumentId: String?
 
-    /// 记录一次 invoke 的 documentId。已退役 generation 的迟到 invoke **不得**把
-    /// currentDocumentId 抢回旧 id（否则新文档在其下一次 invoke 前会被 documentAlive
-    /// 误判为死、acquire 被拒）；UUID 每文档唯一，退役集只增不减。
+    /// 已退役或正等待退役的旧文档不能覆盖已经观测到的新文档。
     mutating func noteInvoke(documentId: String) {
-        guard !retiredDocumentIds.contains(documentId) else { return }
+        guard documentId != pendingRetireDocumentId, !retiredDocumentIds.contains(documentId) else { return }
         currentDocumentId = documentId
     }
 
@@ -927,19 +932,22 @@ struct BrowserGuestDocumentGeneration: Equatable {
     }
 
     /// didCommit（可信壳文档）：把 pending 旧 generation 退役并返回回收计划。
-    /// 无 pending（首次启动 / 导航开始时还没有任何 documentId）→ 返回 .all 全量兜底，
-    /// 且**不退役任何 id**——commit 时刻的 currentDocumentId 可能是新文档的 pre-commit
-    /// invoke，绝不能退役。调用后清空 pending。
+    /// 无 pending 时保留已观测到的存活文档及其租约。首次启动的 documentStart invoke
+    /// 也可能先于 commit。尚无存活文档时全量回收。
     mutating func noteCommitted() -> BrowserGuestDocumentReclaim.Plan {
         defer { pendingRetireDocumentId = nil }
-        guard let pending = pendingRetireDocumentId else { return .all }
-        retiredDocumentIds.insert(pending)
-        return .document(pending)
+        if let pending = pendingRetireDocumentId {
+            retiredDocumentIds.insert(pending)
+            return .document(pending)
+        }
+        if let currentDocumentId, isAlive(currentDocumentId) { return .allExcept(currentDocumentId) }
+        return .all
     }
 
     /// 壳 web 内容进程崩溃：guest 全部关闭 + 文档跟踪清零（含未完成导航的 pending）。
     mutating func resetAfterShellCrash() {
         if let currentDocumentId { retiredDocumentIds.insert(currentDocumentId) }
+        if let pendingRetireDocumentId { retiredDocumentIds.insert(pendingRetireDocumentId) }
         currentDocumentId = nil
         pendingRetireDocumentId = nil
     }

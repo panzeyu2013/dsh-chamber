@@ -415,6 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // loud 丢弃；控制器 setupWindow 亦先于 start 完成事件接线，消灭起动期
         // 事件早丢窗口）。
         let bridge = BridgeClient(nodePath: nodePath, arguments: sidecarArguments, environment: childEnv)
+        bridge.bootTimings.sink = shellLog
         // sidecar stderr → <userData>/logs/sidecar.log（有界；sink 自带锁）。
         bridge.sidecarLogSink = { line in ShellLog.sidecar.append(line) }
         // 版本相等契约只对**装配态形状**（basename=sidecar.js）启用：build-sidecar
@@ -425,9 +426,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // （装配态形状），同样受断言约束。
         let enforceSidecarVersionEquality = compiledSidecar
         bridge.onReady = { [weak self] port, shellVersion in
-            shellLog("[shell] sidecar ready（port=\(port) shellVersion=\(shellVersion)）")
             // Phase 0：启动分段——sidecar ready 是控制面加载的关键前置。
             shellLog(ShellPerf.bootLine("sidecarReady port=\(port)"))
+            shellLog("[shell] sidecar ready（port=\(port) shellVersion=\(shellVersion)）")
             guard let self else { return }
             // ready.port 必须与壳即将加载的控制面 URL 端口一致；不一致
             // = 控制面实际在别的 origin（白窗 + A 桥全拒）。绝不静默加载错
@@ -539,7 +540,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // 「本进程未创建 supervisor、没取过目录锁」并带锁重启）。
                 self.supervisor = supervisor
                 try supervisor.start()
-                shellLog(ShellPerf.bootLine("sidecarSpawned"))
             } catch {
                 // 二次直接启动：Electron 的
                 // requestSingleInstanceLock 失败会**静默激活**已有窗口，不能只弹 flock

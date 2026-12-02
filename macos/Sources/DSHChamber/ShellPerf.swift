@@ -2,52 +2,94 @@
 //  ShellPerf.swift
 //  DSHChamber
 //
-//  壳内启动/调用耗时的最小观测入口。
-//  只做三件事：记住进程内最早的 Swift 时间点（main.swift 顶层调用
-//  markProcessStart）、把任意时刻折算为相对 t0 的毫秒、生成统一格式的
-//  boot 行。纯函数 + 一次性写入的静态值，无 I/O；调用点（main.swift /
-//  AppDelegate / MainWindowController）只 print 或 shellLog。
-//
-//  与 ShellLog 的关系：t0 必须早于 ShellLog.configure（userData
-//  解析在 AppDelegate 内），因此 markProcessStart 在 main.swift 顶层执行，
-//  那一刻只有 stdout 可用；configure 之后各 bootLine 调用点都带 +Nms，前段
-//  因此可测（普通 shellLog 行不带）。
+//  原生启动标记共享一个单调时钟。main.swift 在建立 NSApplication 前记录起点，
+//  后续阶段在实际发生时取时戳，日志写入队列的等待不计入该阶段。
 //
 import Foundation
 
 enum ShellPerf {
 
     private static let lock = NSLock()
-    private static var t0Storage: Date?
+    private static var t0Storage: TimeInterval?
+    private static var pageReadyMarked = false
 
     /// 记录进程起点。幂等：首个调用生效（main.swift 顶层最先调用）。
-    static func markProcessStart(_ date: Date = Date()) {
+    static func markProcessStart(_ uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lock.lock()
-        if t0Storage == nil { t0Storage = date }
+        if t0Storage == nil { t0Storage = uptime }
         lock.unlock()
-    }
-
-    /// t0（未记录时退化为首次访问时刻——单测/异常路径不崩）。
-    static var t0: Date {
-        lock.lock()
-        defer { lock.unlock() }
-        return t0Storage ?? Date()
     }
 
     /// 仅测试：清空 t0 记录（生产唯一写入点是 main.swift 顶层，不调用本函数）。
     static func resetForTesting() {
         lock.lock()
         t0Storage = nil
+        pageReadyMarked = false
         lock.unlock()
     }
 
     /// 相对 t0 的毫秒（整数，四舍五入）。
-    static func msSinceT0(now: Date = Date()) -> Int {
-        Int((now.timeIntervalSince(t0) * 1000).rounded())
+    static func msSinceT0(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return Int(((now - (t0Storage ?? now)) * 1000).rounded())
     }
 
     /// 统一 boot 行（stdout / ShellLog 共用）。
-    static func bootLine(_ stage: String, now: Date = Date()) -> String {
+    static func bootLine(_ stage: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String {
         "[perf] boot \(stage) +\(msSinceT0(now: now))ms"
+    }
+
+    static func pageReadyLine(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
+        lock.lock()
+        let first = !pageReadyMarked
+        pageReadyMarked = true
+        lock.unlock()
+        return first ? bootLine("pageReady", now: now) : nil
+    }
+
+    /// 首次成功的 renderer 通知握手。落盘与页面回执分开调度。
+    static func markPageReady() {
+        guard let line = pageReadyLine() else { return }
+        DispatchQueue.global(qos: .utility).async { shellLog(line) }
+    }
+
+    final class SidecarBoot {
+        // BridgeClient configures the sink before starting. All reads use its reader lock.
+        var sink: ((String) -> Void)?
+        private var recordedFirstBytes = false
+
+        func spawn(_ process: Process, generation: Int) throws {
+            guard let sink else {
+                try process.run()
+                return
+            }
+            let beganAt = ProcessInfo.processInfo.systemUptime
+            try process.run()
+            let now = ProcessInfo.processInfo.systemUptime
+            if generation == 1 {
+                let lines = [ShellPerf.bootLine("sidecarProcessRunBegin", now: beganAt),
+                             ShellPerf.bootLine("sidecarProcessRunEnd", now: now),
+                             ShellPerf.bootLine("sidecarSpawned", now: now)]
+                DispatchQueue.global(qos: .utility).async { lines.forEach(sink) }
+            } else {
+                record("sidecarRestarted", now: now)
+            }
+        }
+
+        func read(_ handle: FileHandle, generation: Int, channel: String) -> Data {
+            let data = handle.availableData
+            if sink != nil, generation == 1, !recordedFirstBytes, !data.isEmpty {
+                recordedFirstBytes = true
+                record("sidecarFirstPipeData channel=\(channel)")
+            }
+            return data
+        }
+
+        private func record(_ stage: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+            guard let sink else { return }
+            let line = ShellPerf.bootLine(stage, now: now)
+            DispatchQueue.global(qos: .utility).async { sink(line) }
+        }
     }
 }

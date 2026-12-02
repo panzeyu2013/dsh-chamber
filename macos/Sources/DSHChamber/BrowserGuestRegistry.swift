@@ -93,8 +93,9 @@ final class BrowserGuestRegistry {
     private var partitionSources: [String: String] = [:]
     /// 单个 guest 的完整视图事实（崩溃重建/单轴更新合并用；W-20 机检同源）。
     private var viewStates: [String: BrowserGuestViewState] = [:]
-    /// 活动 guest 的 tabId（键盘转发目标；frame(visible=true) / acquire 时更新）。
-    private var activeTabId: String?
+    /// 最后请求显示的租约。窗口裁掉整个区域时，仍保留这份请求供回扩使用。
+    private var requestedVisibleLease: String?
+    private var clipRefreshQueued = false
     private let layer: BrowserGuestLayerView
     private let controlPlaneOrigin: String
     private let controlPlanePort: Int
@@ -322,19 +323,10 @@ final class BrowserGuestRegistry {
                 self.reattach(lease: lease, guest: replacement, layer: layer)
             }
             let geometry = viewStates[lease] ?? BrowserGuestViewState.defaultValue
-            let points = BrowserGuestPolicy.rectInPoints(frame: geometry.frame,
-                                                         pageZoom: geometry.pageZoom,
-                                                         containerSize: layer.bounds.size)
+            let points = clippedFrame(for: geometry)
             layer.attach(lease: lease, guest: controller.webView, points: points)
-            // 只有可见 guest 才成为活动 guest（后台/隐藏 tab 的 acquire 不得抢焦点与
-            // 键盘路由）；不可见 lease 保持既有活动态不动。
-            let isActive = geometry.visible && !geometry.occluded && !points.isEmpty
-            layer.setGuestVisible(isActive, for: lease)
-            if isActive {
-                layer.setActive(lease: lease)
-                activeTabId = request.tabId
-                onActiveGuestChanged?(activeTabId)
-            }
+            notePresentationRequest(lease: lease, state: geometry)
+            applyPresentation(lease: lease, state: geometry, points: points)
             // 首次挂载也打一行 rect-debug（frame/重建路径同样打）。
             emitRectAudit(lease: lease)
             return .success(lease)
@@ -346,8 +338,7 @@ final class BrowserGuestRegistry {
         switch book.remove(lease: lease, tabId: tabId, documentId: documentId) {
         case .failure(let failure):
             return .failure(failure)
-        case .success(let entry):
-            if activeTabId == entry.tabId { activeTabId = nil }
+        case .success:
             // keymap 清理只在 teardown 做一次（release 与 teardown 不重复调用）。
             teardown(lease: lease)
             return .success(())
@@ -432,36 +423,66 @@ final class BrowserGuestRegistry {
             if let visible { state.visible = visible }
             if let occluded { state.occluded = occluded }
             viewStates[lease] = state
-            let points = BrowserGuestPolicy.rectInPoints(frame: state.frame, pageZoom: state.pageZoom,
-                                                         containerSize: layer.bounds.size)
-            let isVisible = state.visible && !state.occluded && !points.isEmpty
-            layer.setFrame(points, for: lease)
-            // per-guest 可见性：非活动 tab 报 hidden 不得隐藏活动 guest。
-            layer.setGuestVisible(isVisible, for: lease)
-            if isVisible {
-                layer.setActive(lease: lease)
-                if activeTabId != tabId {
-                    activeTabId = tabId
-                    onActiveGuestChanged?(tabId)
-                }
-            } else if activeTabId == tabId {
-                // M-A：活动 guest 变不可见（visible=false / occluded=true / 空 rect）时清活动态，
-                // 否则键盘路由与焦点门仍指向看不见的 guest；layer.setActive(nil) 同时把
-                // firstResponder 交回壳 webView。
-                activeTabId = nil
-                layer.setActive(lease: nil)
-                onActiveGuestChanged?(nil)
-            }
+            notePresentationRequest(lease: lease, state: state)
+            applyPresentation(lease: lease, state: state, points: clippedFrame(for: state))
             emitRectAudit(lease: lease)
             return .success(())
         }
     }
 
+    /// 原生缩放兜底，从原始 CSS 占位重裁，而非继续裁已经缩小的 WKWebView。
+    func requestClipRefresh() {
+        guard !clipRefreshQueued, layer.activeLease != nil || requestedVisibleLease != nil else { return }
+        clipRefreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.clipRefreshQueued = false
+            let active = self.layer.activeLease
+            if let active, active != self.requestedVisibleLease { self.refreshClip(lease: active) }
+            if let requested = self.requestedVisibleLease { self.refreshClip(lease: requested) }
+        }
+    }
+
+    private func refreshClip(lease: String) {
+        guard let state = viewStates[lease] else { return }
+        applyPresentation(lease: lease, state: state, points: clippedFrame(for: state))
+    }
+
+    private func clippedFrame(for state: BrowserGuestViewState) -> CGRect {
+        BrowserGuestPolicy.rectInPoints(frame: state.frame, pageZoom: state.pageZoom,
+                                        containerSize: layer.superview?.bounds.size ?? layer.bounds.size)
+    }
+
+    private func notePresentationRequest(lease: String, state: BrowserGuestViewState) {
+        if state.visible && !state.occluded { requestedVisibleLease = lease }
+        else if requestedVisibleLease == lease { requestedVisibleLease = nil }
+    }
+
+    private func applyPresentation(lease: String, state: BrowserGuestViewState, points: CGRect) {
+        guard layer.guests[lease] != nil else { return }
+        let previous = layer.activeLease
+        let visible = state.visible && !state.occluded && !points.isEmpty
+        layer.setGuestVisible(visible, for: lease)
+        layer.setFrame(points, for: lease)
+        if visible, requestedVisibleLease == lease { layer.setActive(lease: lease) }
+        publishActiveGuestChange(from: previous)
+    }
+
     // MARK: - 清理
 
-    /// 壳文档 generation 失效（reload/crash）：关闭该 document 的全部 guest（design 28:110）。
-    func releaseAll(documentId: String) {
-        for entry in book.removeAll(documentId: documentId) { teardown(lease: entry.lease) }
+    /// 按可信壳文档的提交计划回收租约、视图和键盘路由。
+    func reclaim(_ plan: BrowserGuestDocumentReclaim.Plan) {
+        let removed: [BrowserGuestLease]
+        switch plan {
+        case .document(let documentId):
+            removed = book.removeAll(documentId: documentId)
+        case .allExcept(let documentId):
+            removed = book.removeAllExcept(documentId: documentId)
+        case .all:
+            releaseAllDocuments()
+            return
+        }
+        for entry in removed { teardown(lease: entry.lease) }
     }
 
     /// 全 document 的兜底释放（未知 documentId）：**同时清 book**（V3-C ④：否则 lease 泄漏，
@@ -469,9 +490,10 @@ final class BrowserGuestRegistry {
     func releaseAllDocuments() {
         for entry in book.removeAll() { teardown(lease: entry.lease) }
         viewStates.removeAll()
-        activeTabId = nil
+        requestedVisibleLease = nil
+        let previous = layer.activeLease
         layer.removeAll()
-        onActiveGuestChanged?(nil)
+        publishActiveGuestChange(from: previous)
     }
 
     /// keymap 授权（FW1 ②）：keymap 必须能对回本 document 的租约，否则拒绝。
@@ -493,14 +515,7 @@ final class BrowserGuestRegistry {
     @discardableResult
     func retireSource(sourceId: String) -> Int {
         let removed = book.retire(sourceId: sourceId)
-        // 退役的恰好是活动 guest：先清活动 tab，再 teardown（否则键盘/zoom 路由留死目标）。
-        if let active = activeTabId, removed.contains(where: { $0.tabId == active }) {
-            activeTabId = nil
-        }
-        for entry in removed {
-            viewStates.removeValue(forKey: entry.lease)
-            teardown(lease: entry.lease)
-        }
+        for entry in removed { teardown(lease: entry.lease) }
         // 分区按 source 归属清：无活跃租约的已释放分区同样必须丢弃（design 28:132）。
         for key in partitionSources.filter({ $0.value == sourceId }).map({ $0.key }) {
             partitions.removeValue(forKey: key)
@@ -511,52 +526,39 @@ final class BrowserGuestRegistry {
 
     /// 退出：销毁全部 guest。
     func closeAll() {
-        for entry in book.removeAll() {
-            viewStates.removeValue(forKey: entry.lease)
-            teardown(lease: entry.lease)
-        }
-        activeTabId = nil
+        for entry in book.removeAll() { teardown(lease: entry.lease) }
         partitions.removeAll()
         partitionSources.removeAll()
-        onActiveGuestChanged?(nil)   // m1：退出全清后键盘/zoom 路由不得再指向旧 guest
     }
 
     // MARK: - 内部
 
     private func teardown(lease: String) {
         let tabId = controllers[lease]?.tabId
+        let previous = layer.activeLease
+        if requestedVisibleLease == lease { requestedVisibleLease = nil }
+        layer.detach(lease: lease)
         controllers[lease]?.dispose()
         controllers.removeValue(forKey: lease)
         viewStates.removeValue(forKey: lease)        // R-04：防 viewState 泄漏
-        layer.detach(lease: lease)
         if let tabId { keymapInvalidated(tabId) }    // RT-05：清该 tab 的 keymap
-        onActiveGuestChanged?(streamActiveTabId())
+        publishActiveGuestChange(from: previous)
     }
 
     /// 崩溃：失败投影已由 controller 推送；lease 与 controller 均保留（reload → rebuild）。
     private func guestTerminated(lease: String) {
-        // 崩溃的 guest 不再是第一响应者：清掉活动 tab，避免焦点门误判（E4c）。
-        activeTabId = nil
+        let previous = layer.activeLease
         layer.detach(lease: lease)
         shellLog("[shell][browser-guest] web content 进程终止 lease=\(lease)（等待 reload 重建）")
-        onActiveGuestChanged?(streamActiveTabId())
+        publishActiveGuestChange(from: previous)
     }
 
     /// 崩溃重建后的重新挂载（几何/可见性/活动态沿用最后一次事实）。
     private func reattach(lease: String, guest: WKWebView, layer: BrowserGuestLayerView) {
         let state = viewStates[lease] ?? BrowserGuestViewState.defaultValue
-        let points = BrowserGuestPolicy.rectInPoints(frame: state.frame, pageZoom: state.pageZoom,
-                                                     containerSize: layer.bounds.size)
+        let points = clippedFrame(for: state)
         layer.attach(lease: lease, guest: guest, points: points)
-        layer.setGuestVisible(state.visible && !state.occluded, for: lease)
-        if state.visible, !state.occluded, !points.isEmpty {
-            layer.setActive(lease: lease)
-            // 崩溃重建后恢复活动 tab 同步（V3-C ④），键盘/zoom 路由不丢目标。
-            if let tabId = controllers[lease]?.tabId {
-                activeTabId = tabId
-                onActiveGuestChanged?(tabId)
-            }
-        }
+        applyPresentation(lease: lease, state: state, points: points)
         emitRectAudit(lease: lease)
     }
 
@@ -575,8 +577,9 @@ final class BrowserGuestRegistry {
         shellLog(audit.debugLine)
     }
 
-    private func streamActiveTabId() -> String? {
-        activeTabId
+    private func publishActiveGuestChange(from previous: String?) {
+        guard layer.activeLease != previous else { return }
+        onActiveGuestChanged?(layer.activeLease.flatMap { controllers[$0]?.tabId })
     }
 
     private func publish(_ payload: BrowserGuestStatePayload) {

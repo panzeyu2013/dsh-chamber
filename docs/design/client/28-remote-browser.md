@@ -82,14 +82,15 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 - 坐标：`points = cssPx * webView.pageZoom`；rect 相对壳 webView bounds 左上角；renderer 用 `ResizeObserver` + 捕获阶段 scroll + `visualViewport`/window resize + `requestAnimationFrame` 合并，只在变化时发（≥1px 或可见性变化）。scroll 只对**文档/占位祖先容器**的滚动响应：占位祖先链为 `overflow:hidden|clip`（右栏 `.rightbarCol` 自身 `overflow:visible`，但不承载内容滚动），聊天等无关 scroller 物理上不能移动占位 rect，事件本身不触发几何测量（trailing 复检会补测一次，≤10Hz；design 28 §4.1，`classifyScrollTarget`）。
 - 遮挡：原生层无法被 DOM 覆盖（§8）——renderer 在占位测量（布局/滚动/可见性变化后经 rAF 合并）上做两类检测（几何每次测量都跑；遮挡检测按本段下述节流）：① 占位 rect 的 9 个采样点（中心 + 四角内缩 + 四边中点）DOM 命中，任一被非占位/非祖先层赢得即 occluded；② overlay 候选（`OVERLAY_SELECTOR`：`[data-chamber-overlay]`/`[role="dialog"]`/`[role="menu"]`/`[role="alertdialog"]`/`dialog[open]`/`[data-chamber-toast]`）的 rect 与占位 rect 相交（覆盖 `pointer-events:none` 遮罩）；候选列表在每次 due 检查时至多刷新一次（周期 100ms；mount 的首个 due 强制刷新，故任一次 due 检查用到的候选龄均 <100ms；forced/trailing 检查复用未过期候选），避免陈旧候选漏判。**两档节流**：几何（占位 rect 测量/上报）每次测量都跑（rect 滞后 ≤1 帧）；遮挡命中（候选 GBCR + 9 点）≤10Hz（`OCCLUSION_CHECK_INTERVAL_MS=100`），几何事件流结束以 trailing 检查补齐，`setOccluded` 强制立即重判——有几何事件流时遮挡判定延迟上界 100ms（+1 帧，后台 timer 可能更晚）。遮挡复检由任意捕获 scroll（含被因果过滤的无关 scroller，它只 arm 一次 trailing 复检，该复检会做一次几何测量、≤10Hz；`setOccluded(true)` 的隐藏期短路）、resize/RO 流与 setOccluded 驱动；浮层打开本身不产生几何事件，依赖后续 scroll/resize 或显式 setOccluded（W-19 已知缺口，见 §8-5）。命中即上报 `occluded=true` 隐藏 guest；rect 为 0/离屏/收起 → hide。
 - 统一信号：`overlayDepth` 计数器尚未实现（浮层来源未统一接线；显式 `setOccluded` seam 保留）；当前判据 = 9 点命中 + overlay 候选 + rect 相交。登记 [TODO](../../progress/TODO.md) D§5 #1；未接入浮层的负例由 W-19 覆盖。
-- 几何传输：每个 lease 最多一条 frame invoke 在飞，随后保留一份最新完整几何与可见状态。回执到达后才提交差异，释放或文档退役会停止旧租约补发。Swift 合并同轮窗口 resize 的裁剪，并跳过无变化的 AppKit frame 与活动 guest 操作。
+- 几何传输：每个 lease 最多一条 frame invoke 在飞，随后保留一份最新完整几何与可见状态。回执到达后才提交差异，释放或文档退役会停止旧租约补发。Swift 合并同轮窗口 resize 的裁剪，每次以 guest 原始 CSS 矩形和当前壳边界重算。面积为零时隐藏 guest 并清活动路由，窗口重新扩大时可恢复同一 lease。无变化时跳过 AppKit frame 与活动 guest 操作。
 - 调试面：`DSH_CHAMBER_SHELL_DEBUG` 下 registry 的 `emitRectAudit` 在几何/可见性变化与崩溃重建挂载时打一行 `[shell][browser-guest][rect-debug]`（含 actual/placeholder/差值 ≤1pt 判据），是 W-20 的唯一出口；不提供查询 accessor（查询面已删）。
 
 ### 4.2 生命周期
 
 - 挂载：tab body mount → `browser.acquire`（登记 lease、解析 workspaceKey、创建或复用数据 store、创建 guest）→ 首次 `browser.navigate`；失败保留地址、显示失败条。
 - `keepMounted`：切换 tab / 切 Session / 收起右栏不销毁 guest；宿主显式释放（隐藏源壳回收、来源退役、硬上限、内存压力、手动释放）以及 renderer 的**传输机制窄重挂**都销毁该源全部 guest 并 release consumer（窄重挂经 ctx teardown 到达，不是 push 边）。**换壳（传输机制 ssh↔http）的 guest 回收走 ctx teardown 主路径**：壳换代 = `disposeInstanceShell` 排空旧 ctx，browser 插件在该 ctx 上的 effect 清理逐 tab `controller.dispose()` → `NativeGuestImpl.dispose()` → `releaseLease`（`packages/dsh-chamber-client-ui-browser/src/client/browser/NativeGuestImpl.ts#NativeGuestImpl`）；新壳按新 boot transport 重新注册入口、重新 acquire，**不需要**额外 A 桥退役边。来源退役由宿主侧消费既有 `desktop_ssh_instances_changed` push（`{removedIds, retiredIds}`，不新增 A 桥通道）调 `retireSource`，与 renderer 的 `retireSources` 幂等——该 push 的 `retiredIds` 只覆盖**真退役**（逻辑来源身份 retarget/删除），窄换代不在其中，故旧租约的主回收路径就是 ctx dispose。
-- 壳文档 reload / crash：壳文档 `didCommit`（可信控制面 origin；含同 URL 提交）：旧 generation 在跨文档导航开始时捕获（`noteNavigationStarted` → `pendingRetireDocumentId`；pre-commit 新 documentId 不得被退役），`didCommit` 只退役 pending（无 pending 时 `releaseAllDocuments()` 且不退役 current）+ `browserLayer.removeAll()`；文档世代 = `BrowserGuestDocumentGeneration`（`currentDocumentId` + `retiredDocumentIds`；`isAlive` 要求 id 等于当前且未退役）。壳 webView 进程终止 → `closeAll()` guests、清层与 document 跟踪（`resetAfterShellCrash`）。
+- 壳文档 reload / crash：跨文档导航开始时捕获旧文档（`pendingRetireDocumentId`）。收到新文档请求后，旧文档的迟到请求无法改回 `currentDocumentId`。可信壳文档 `didCommit` 时由 registry 释放旧文档租约和视图，已挂载的新文档 guest 保有视图及键盘路由。旧文档未知时保留已观测的存活文档及其 guest，回收其他文档。尚未观察到存活文档时全量回收。壳 WebContent 终止时释放所有 guest，保留数据分区，并退役当前文档及待退役的旧文档。
+- **Rejected alternatives（文档提交时的 guest 回收）**。窗口控制器单独清空原生视图层会拆掉新文档已挂载的 guest，registry 中的租约和键盘目标仍存活。按文档交给 registry 一并释放这些状态。
 - 应用退出：销毁全部 guest；forward 清理由既有 3s 硬顶保证。
 
 ### 4.3 导航、状态与失败
@@ -107,6 +108,8 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 ### 4.5 键盘与焦点
 
 `NSEvent.addLocalMonitorForEvents(matching: .keyDown)`：firstResponder 属于 guest、且按键落在 renderer 上报的 `browser.keymap` 表内（code + 四个修饰位精确匹配；primary = 平台主修饰键）→ 推 `browser.input`（带 tabId + lease；renderer 送入 shortcut 管线，target 由 lease 归属的 tab 上下文给出）；表外组合与双键 chord 原样放行（不消费、不丢键）。AppKit 菜单 key equivalents 与页面内快捷键并存；IME/编辑键归 guest。zoom：guest 自带 `pageZoom`，Cmd+±/Cmd+0 作用于**焦点所在 webview**（壳或 guest；实现 = `MainWindowController.zoomIn`/`zoomOut`/`resetPageZoom` 按 `focusedGuestWebView()` 分流），一次按键只缩一个目标、不双投；guest 占位 rect 按壳 `webView.pageZoom` 换算；无应用级 zoom 覆盖（上游同）。
+
+活动 guest 隐藏或拆除前，宿主确认其原生视图持有 firstResponder，再把焦点归还主 WebView。键盘目标按实际活动 lease 发布。后台 guest 崩溃时保留另一活动页签的键盘目标。
 
 ### 4.6 崩溃与重建
 
@@ -165,6 +168,8 @@ L1–L6 判据与执行见 [remote-browser-acceptance.md](../../checklists/accep
 - 紧急面：`chamberBrowser` 桥缺失 → 浏览器行不注册（fail-closed），不是 iframe 回退。
 
 ## 11. Rejected alternatives
+
+- **用已裁剪 frame 继续裁剪**会丢失窗口再次扩大时所需的原始几何。先拆视图再判断 firstResponder 会失去焦点归属依据。宿主保留原始 CSS 矩形，并在拆视图前归还焦点。
 
 - **iframe 载体（v2）**：被否——受目标站 XFO/frame-ancestors 限制、失败不可见、与壳共享存储/进程、弹窗无反应；与「与上游桌面端一致」的目标冲突（[ADR-0004](../decisions/0004-swift-guest-per-tab.md)）。
 - **同版本双载体（iframe 兜底）**：被否——兜底与 CSP 收窄互斥（兜底触发即被 CSP 全拒），且 Swift 恒有 native 桥（「无桥」在出货面不成立），双载体带来双验收/双文档/双安全面。

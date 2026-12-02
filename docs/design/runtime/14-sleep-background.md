@@ -32,7 +32,7 @@
   - **Rejected alternatives（CSS 动画暂停）**。用根节点属性批量开关后代规则，会在恢复时让 WebKit 重新计算已挂载会话与侧栏的样式。用 Web Animations API 逐个 `pause()` / `play()` 会接管动画作者的播放状态。按插件维护静态名单会漏掉动态加载的动画。
   - **两条门不得混用（相位门 ≠ 注意力门）**：相位门 = `document.visibilityState === 'visible' && isShellVisible()`（可见且未遮挡；后台算力/采样停表/keep-awake）语义不变；注意力门 = `pageForegroundOf(detail, docFacts) = docFacts.visibilityState === 'visible' && isShellVisible(detail) && (detail.active ?? docFacts.hasFocus)`（页面可见 ∧ 窗口在屏 ∧ 应用前台），只服务未读与横幅（[06 §4.2](../client/06-sidebar-enhancements.md)、[19 §3.3](../client/19-notifications.md)）。页面侧单源 = `packages/renderer/src/page-attention.ts`（纯谓词 + `currentPageForeground()` + `subscribePageForeground` 边沿）；`active` 是既有壳可见性事件的 additive 字段（`NSApp.isActive`），**不新增派生字段、不建第二事实通道**；orderOut 前的强制 `.hidden` 派发合成 `active=false`（`visible=false` 已压过注意力，非实时激活读数）。**回退边界**：detail 缺 `active`（旧壳/web 直开）时用 `document.hasFocus()`——旧壳在子 webview/原生面板抢焦点时可能抖动，新壳 `active` 在场不受影响；无壳事件时注意力边沿退化到 window focus/blur + `visibilitychange`。**取舍**：注意力边沿不复用 `page-schedule.ts` 的 focused 读数（该模块无订阅 API），改为新增 `focus`/`blur`/`visibilitychange` 监听并复用既有壳事件单订阅——成本 = ≤3 个页面监听（window focus/blur + document visibilitychange）、每条边沿 1 次回调、无计时器、无 RTT；去重基准 = 订阅时的派生布尔（初始不 notify）。
   - **可见性派发**。事实变化会重放页面事件、派生 focused，并记录 visible、occluded、active、key 与 focused。可见/遮挡边沿负责 keep-awake、拖拽和可见性复检。渲染卡死探针同时要求应用激活，失活即停表并清除先前探测证据。同相位 force 仍可补发页面状态。
-  - **Rejected alternatives（Swift 渲染看门狗）**。只门控宿主而保留页面自续链，窗口失活后仍可能执行页面定时器和帧回调。把宿主的每秒期限检查也变成探针，会增加 JS 求值和帧唤醒。只让 tick 提前返回会继续唤醒进程，并使旧证据可能跨激活期残留。
+  - **Rejected alternatives（Swift 渲染看门狗）**。只门控宿主而保留页面自续链，窗口失活后仍可能执行页面定时器和帧回调。把宿主的每秒期限检查也变成探针，会增加 JS 求值和帧唤醒。只让 tick 提前返回会继续唤醒进程，并使旧证据可能跨激活期残留。仅停探针会留下已排队的重载。统一取消又会丢失真实 WebContent 终止后的恢复。
   - **keep-awake 条件**：`ProcessInfo.beginActivity` 只在 `keepAwake` 开启**且**窗口可见时持有；orderOut/最小化/切 Space（遮挡）后释放、恢复可见重新持有；默认 off 与启动期 reconcile 语义不变（[design 25 §5 E7](../desktop/25-macos-swift-native-shell.md)）。
   - **Rejected alternatives（Electron 归档面）**：① 保留 `backgroundThrottling: false` + 新增「窗口隐藏」IPC 推送由渲染侧暂停动画/发布——多一条宿主桥面（preload / bridge manifest / 锁步测试）而收益已被恢复节流完全覆盖（隐藏期已是 0.0%），故不采纳；② 运行时`webContents.backgroundThrottling = true`——实测对**已隐藏**窗口不生效（rAF 仍120/s、`visibilityState` 仍 visible），只在建窗时有效，故不作为恢复手段。
   - **恢复错峰**：统一可见相位恢复后给界面一次绘制机会。先推进 watchdog 与屏上、本地 facts，其他来源依次对账。连接、注册表与托管运行时刷新随后启动，探针提交后才推进预热。mux 在同一连接世代至多发出一条 baseline，在途后收到的新事件引发有界重采样。后台 `session/follow` 按队列间隔至少 120 ms 打开，最多持有两个首包名额，名额在首次交付、流结束或 1.2 秒保护到期时归还。屏上、选中及本地来源立即派发，等待中的来源一旦选中也立即放行。`session/control` 的来源事实独立派发。
@@ -290,7 +290,7 @@
 
 Journal 的静默时间使用单调时钟，从最后一次发布给域消费回调的变化计起，包括 opening、live append、历史 prepend 和助手流通知。定时器按静默期限、探测间隔和重启冷却中最晚到达的期限单次唤醒，探测结束后重新计算。静默 45 秒后的会话探针请求被动单条消息窗口，比较宿主 opening cursor，同游标时再比较同一世代的助手流修订号。游标或修订号确已前进才重建当前流。无进展时探测间隔延长至 90 秒，新的发布恢复基础间隔。持续有发布的流继续使用正常跟随，DOM 提交与像素绘制另行取证。**Rejected alternatives（静默探测）** 固定每 15 秒检查会在合法静默的退避间隔内多次唤醒。按固定空闲时间重启会打断合法长工具调用。 [Journal 看门狗](../../../packages/dsh-api-gateway/src/client/journal-stream.ts)
 
-Swift 的宿主表以 1 Hz 检查看门狗期限，窗口可见、未遮挡且应用激活时每 5 秒至多求值一次。每次探针最多安排一个页面 rAF。连续三次 3 秒无 JS 应答、求值失败或帧计数未前进时，进入有界渲染重载预算。失活、隐藏或导航复位证据，迟到回执按探针身份丢弃。归档 Electron 腿在主窗聚焦、可见且加载完成后同样每 5 秒采样，但读的是页面自续的帧计数。两条路径只观察 JS 应答和帧调度，最终像素合成另需取证。
+Swift 的宿主表以 1 Hz 检查看门狗期限，窗口可见、未遮挡且应用激活时每 5 秒至多求值一次。每次探针最多安排一个页面 rAF。连续三次 3 秒无 JS 应答、求值失败或帧计数未前进时，进入有界渲染重载预算。失活、隐藏或导航复位证据，迟到回执按探针身份丢弃。离开可探测相位会取消已排队的探针重载并退还该次预算。工作项执行前再次核对实时相位。真实 WebContent 终止可以升级同一工作项，保留离屏恢复。归档 Electron 腿在主窗聚焦、可见且加载完成后同样每 5 秒采样，但读的是页面自续的帧计数。两条路径只观察 JS 应答和帧调度，最终像素合成另需取证。
 
 **隐藏期不采样、不重臂**。Swift 页面由宿主探针触发单帧，页面隐藏时拒绝申请 rAF，已经排入的回调在隐藏期也不增加计数。恢复后由宿主重新采样。归档 Electron 的页面脚本保留 1 秒自续链，隐藏时停止申请后继帧，恢复可见时重新武装一条链。
 

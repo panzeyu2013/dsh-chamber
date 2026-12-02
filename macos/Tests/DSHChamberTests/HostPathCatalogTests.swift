@@ -43,11 +43,16 @@ final class HostPathCatalogTests: XCTestCase {
             changeCount: changeCount,
             readFileURLs: readFileURLs,
             scheduleAdopt: { work in work() },
+            schedulePickedAdopt: { work in work() },
             deliver: { work in work() },
             pollInterval: pollInterval)
         service.isDragInsideWindow = { inside }
         service.isPointerInsideWindow = { pointerInside ?? inside }
         return service
+    }
+
+    private func adoptPicked(_ urls: [URL], in service: HostPathCatalogService) {
+        service.adoptPicked(urls, requestID: service.beginPick { _ in })
     }
 
     func testAdoptKeepsSourceOrderAndDropsDuplicates() throws {
@@ -172,7 +177,7 @@ final class HostPathCatalogTests: XCTestCase {
         var pushed: [AnyCodable] = []
         service.push = { pushed.append($0) }
 
-        service.adoptPicked([picked])
+        adoptPicked([picked], in: service)
         XCTAssertEqual(entryCount(pushed.last), 1)
         service.poll()
         XCTAssertEqual(pushed.count, 1, "the pointer gate never clears a panel-selected catalog")
@@ -183,11 +188,12 @@ final class HostPathCatalogTests: XCTestCase {
         let service = makeService()
         var pushed: [AnyCodable] = []
         service.push = { pushed.append($0) }
-        service.adoptPicked([file])
-        service.adoptPicked([file])
+        adoptPicked([file], in: service)
+        adoptPicked([file], in: service)
 
         guard case let .object(first)? = pushed.first,
               case let .number(firstGeneration)? = first["generation"],
+              case let .string(firstSource)? = first["source"],
               case let .array(firstEntries)? = first["entries"],
               case let .object(entry)? = firstEntries.first,
               case let .string(path)? = entry["path"],
@@ -200,12 +206,19 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertEqual(name, "shape.txt")
         XCTAssertEqual(size, 5)
         XCTAssertEqual(isDirectory, false)
+        XCTAssertEqual(firstSource, "picked")
 
-        guard case let .object(second)? = pushed.last,
+        guard pushed.count == 3, case let .object(cleared) = pushed[1],
+              case let .number(clearGeneration)? = cleared["generation"],
+              case let .array(clearEntries)? = cleared["entries"],
+              case let .object(second) = pushed[2],
               case let .number(secondGeneration)? = second["generation"] else {
-            return XCTFail("second payload missing")
+            return XCTFail("expected the first snapshot, invalidation, and the second snapshot")
         }
-        XCTAssertEqual(secondGeneration, firstGeneration + 1, "generation must advance per push")
+        XCTAssertTrue(clearEntries.isEmpty, "old metadata must be cleared while a new selection is prepared")
+        XCTAssertEqual(cleared["source"], .string("none"))
+        XCTAssertEqual(clearGeneration, firstGeneration + 1)
+        XCTAssertEqual(secondGeneration, clearGeneration + 1, "generation must advance per push")
     }
 
     func testStartAndStopToggleTheTimer() {
@@ -309,12 +322,86 @@ final class HostPathCatalogTests: XCTestCase {
             return XCTFail("runOpenPanelWith callback not found")
         }
         let body = source[functionStart.lowerBound..<functionEnd.upperBound]
-        guard let adopt = body.range(of: "self.hostPaths?.adoptPicked(urls)"),
-              let receipt = body.range(of: "completionHandler(urls)") else {
+        guard let receipt = body.range(of: "hostPaths.beginPick { completionHandler($0) }"),
+              let adopt = body.range(of: "hostPaths?.adoptPicked(urls, requestID: requestID)") else {
             return XCTFail("runOpenPanelWith wiring not found")
         }
-        XCTAssertLessThan(adopt.lowerBound, receipt.lowerBound,
-                          "the snapshot must be pushed before the panel receipt reaches WebKit")
+        XCTAssertLessThan(receipt.lowerBound, adopt.lowerBound, "the service must own the receipt before presentation")
+    }
+
+    func testPickerPublishesOnDeliveryBeforeReturningTheSelectedURLs() throws {
+        let picked = try makeFile("network-style.txt", bytes: 2)
+        var worker: (() -> Void)?
+        var mainDelivery: (() -> Void)?
+        var events: [String] = []
+        let service = HostPathCatalogService(changeCount: { 0 }, schedulePickedAdopt: { worker = $0 },
+                                             deliver: { mainDelivery = $0 })
+        service.push = { payload in
+            XCTAssertEqual(self.payloadPath(payload), picked.path)
+            events.append("snapshot")
+        }
+        let request = service.beginPick { urls in
+            XCTAssertEqual(urls, [picked])
+            events.append("receipt")
+        }
+        service.adoptPicked([picked], requestID: request)
+        XCTAssertTrue(events.isEmpty)
+        try XCTUnwrap(worker)()
+        XCTAssertTrue(events.isEmpty)
+        try XCTUnwrap(mainDelivery)()
+        mainDelivery?()
+        XCTAssertEqual(events, ["snapshot", "receipt"])
+    }
+
+    func testPageInvalidationCancelsPickerReceiptAndDiscardsLateMetadata() throws {
+        let file = try makeFile("old-document.txt", bytes: 3)
+        var work: (() -> Void)?
+        var receipts: [[URL]] = []
+        let service = HostPathCatalogService(changeCount: { 0 }, schedulePickedAdopt: { work = $0 },
+                                             deliver: { $0() })
+        let request = service.beginPick { receipts.append($0) }
+        service.adoptPicked([file], requestID: request)
+        service.invalidatePage()
+        service.push = { _ in XCTFail("metadata from the old document cannot reach the new document") }
+        try XCTUnwrap(work)()
+        service.adoptPicked([file], requestID: request)
+        XCTAssertEqual(receipts, [[]])
+    }
+
+    func testDocumentCommitCancelsEvenAPickerOpenedAfterProvisionalNavigationStarted() throws {
+        let macos = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: macos.appendingPathComponent("Sources/DSHChamber/MainWindowController.swift"),
+                                encoding: .utf8)
+        for callback in ["didStartProvisionalNavigation", "didCommit"] {
+            let body = try XCTUnwrap(functionBody(of: "func webView(_ webView: WKWebView, \(callback)", in: source))
+            XCTAssertTrue(body.contains("hostPaths?.invalidatePage()"), "the picker must also be invalidated at \(callback)")
+        }
+    }
+
+    func testDragCannotReplaceAnUnfinishedPickerSnapshot() throws {
+        let picked = try makeFile("selected.txt", bytes: 4)
+        let drag = try makeFile("dragged.txt", bytes: 4)
+        var count = 1
+        var pickWork: (() -> Void)?
+        var pushed: [AnyCodable] = []
+        let service = HostPathCatalogService(changeCount: { count }, readFileURLs: { [drag] },
+                                             scheduleAdopt: { $0() }, schedulePickedAdopt: { pickWork = $0 },
+                                             deliver: { $0() })
+        service.isDragInsideWindow = { true }
+        service.isPointerInsideWindow = { true }
+        service.push = { pushed.append($0) }
+        let request = service.beginPick { urls in
+            XCTAssertEqual(urls, [picked])
+            XCTAssertEqual(self.payloadPath(pushed.last), picked.path)
+        }
+        service.adoptPicked([picked], requestID: request)
+        count = 2
+        service.poll()
+        XCTAssertTrue(pushed.isEmpty)
+        try XCTUnwrap(pickWork)()
+        service.poll()
+        XCTAssertEqual(payloadPath(pushed.last), drag.path)
     }
 
 
@@ -407,6 +494,35 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertEqual(pushed.count, 2, "the superseded snapshot must not reach the page while hidden")
     }
 
+    func testOpeningTheChooserDiscardsInFlightDragMetadataBeforeUserConfirms() throws {
+        let file = try makeFile("old-drag.txt", bytes: 4)
+        var count = 1
+        var outstandingDrag: [() -> Void] = []
+        var published: [AnyCodable] = []
+        var receipts: [[URL]] = []
+        let service = HostPathCatalogService(changeCount: { count }, readFileURLs: { [file] },
+                                             scheduleAdopt: { outstandingDrag.append($0) }, deliver: { $0() })
+        service.isPointerInsideWindow = { true }
+        service.isDragInsideWindow = { true }
+        service.push = { published.append($0) }
+        count = 2
+        service.poll()
+        XCTAssertEqual(outstandingDrag.count, 1)
+        XCTAssertEqual(published.count, 1)
+
+        let requestID = service.beginPick { receipts.append($0) }
+        XCTAssertEqual(published.count, 2)
+        XCTAssertEqual(entryCount(published.last), 0)
+        try XCTUnwrap(outstandingDrag.first)()
+        count = 3
+        service.poll()
+        XCTAssertEqual(outstandingDrag.count, 1, "the open chooser must prevent new drag metadata requests")
+        XCTAssertEqual(published.count, 2, "an old drag cannot publish into an open chooser's empty catalog")
+        XCTAssertTrue(receipts.isEmpty)
+        service.adoptPicked([], requestID: requestID)
+        XCTAssertEqual(receipts, [[]])
+    }
+
     /// 面板选择必须让在途的拖拽快照失效（否则慢 stat 会覆盖回形针结果）。
     func testPanelSelectionSupersedesAnInFlightDragSnapshot() throws {
         var pending: (() -> Void)?
@@ -417,6 +533,7 @@ final class HostPathCatalogTests: XCTestCase {
             changeCount: { changeCount },
             readFileURLs: { [drag] },
             scheduleAdopt: { work in pending = work },
+            schedulePickedAdopt: { $0() },
             deliver: { work in work() },
             pollInterval: 60)
         service.isDragInsideWindow = { true }
@@ -427,7 +544,7 @@ final class HostPathCatalogTests: XCTestCase {
         changeCount = 11
         service.poll()
         XCTAssertNotNil(pending, "the drag adopt must be in flight before the panel selection")
-        service.adoptPicked([picked])
+        adoptPicked([picked], in: service)
         XCTAssertEqual(entryCount(pushed.last), 1)
         XCTAssertEqual(payloadPath(pushed.last), picked.path)
 
@@ -436,7 +553,7 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertEqual(payloadPath(pushed.last), picked.path)
     }
 
-    /// 控制器接线（建服务/注入 push/两个指针门/start/持有）必须有门：删任一处都会红。
+    /// 控制器装配服务，轮询只经窗口相位启动。
     func testTheControllerWiringIsLockedToTheServiceContract() throws {
         let macosRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -453,7 +570,7 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertTrue(setup.contains("MainWindowController.dragGateValue("), "the drag gate must be the shared truth table")
         XCTAssertTrue(setup.contains("MainWindowController.pointerGateValue("), "the clear gate must be the shared truth table")
         XCTAssertTrue(setup.contains("NSEvent.pressedMouseButtons"), "the drag gate must read the real button state")
-        XCTAssertTrue(setup.contains("hostPaths.start()"), "observation must be started")
+        XCTAssertFalse(setup.contains("hostPaths.start()"), "an unshown startup window must not start polling")
         XCTAssertTrue(source.contains("self.hostPaths = hostPaths"), "the controller must retain the service")
     }
 
@@ -752,7 +869,7 @@ final class HostPathCatalogTests: XCTestCase {
             pushes.append(entries.count)
         }
         service.setObserving(true)
-        service.adoptPicked([picked])
+        adoptPicked([picked], in: service)
         XCTAssertEqual(pushes.last, 1)
         service.setObserving(false, clearDragSnapshot: true)
         XCTAssertEqual(pushes.last, 1, "a picked snapshot is not a drag session: it survives the phase change")

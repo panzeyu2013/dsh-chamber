@@ -42,6 +42,32 @@ final class BridgeClientLineReadTests: XCTestCase {
         return bridge
     }
 
+    func testBootTimingRecordsProcessRunAndOnlyOneFirstPipeRead() throws {
+        let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", """
+            printf '%s\\n' '{"notify":"ready","payload":{"port":17500,"shellVersion":"fixture"}}'
+            printf '%s\\n' 'sidecar diagnostic' >&2
+            exec sleep 30
+            """], environment: [:])
+        let before = expectation(description: "Process.run entry")
+        let after = expectation(description: "Process.run return")
+        let firstPipe = expectation(description: "exactly one first pipe observation")
+        let ready = expectation(description: "ready frame dispatched")
+        let diagnostic = expectation(description: "stderr diagnostic dispatched")
+        firstPipe.assertForOverFulfill = true
+        bridge.onReady = { _, _ in ready.fulfill() }
+        bridge.sidecarLogSink = { line in
+            if line == "sidecar diagnostic" { diagnostic.fulfill() }
+        }
+        bridge.bootTimings.sink = { line in
+            if line.hasPrefix("[perf] boot sidecarProcessRunBegin ") { before.fulfill() }
+            if line.hasPrefix("[perf] boot sidecarProcessRunEnd ") { after.fulfill() }
+            if line.hasPrefix("[perf] boot sidecarFirstPipeData ") { firstPipe.fulfill() }
+        }
+        try bridge.start()
+        defer { bridge.stop() }
+        wait(for: [before, after, firstPipe, ready, diagnostic], timeout: 5)
+    }
+
     /// stdin 无消费者且首帧远大于管道缓冲时，写器线程会被内核背压占住。
     /// 页面 invoke 的期限和 stdout edge 回调仍必须独立推进；独立写期限
     /// 负责终止卡住的 sidecar，排队帧不得进入后续会话。

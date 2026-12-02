@@ -4,9 +4,8 @@
  *
  * Marks: the shell's `[perf] boot <stage> +Nms` lines and the sidecar's
  * `[perf] sidecar <stage> +Nms` lines. `firstFrame` is the shell's document
- * commit (window presented) and `pageReady` is the renderer's bridge handshake
- * (page usable); they are reported separately because an early window is not
- * early content.
+ * commit (window presented) and shell `pageReady` is the first accepted
+ * renderer notification handshake. Sidecar marks retain the sidecar clock.
  *
  * Per run: quit the app (graceful request, wait for the process to exit, then
  * SIGTERM, and SIGKILL only with --force-quit), record each log's identity, relaunch,
@@ -24,7 +23,7 @@
  * that process's start), then a p50/p95 summary on stderr.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -34,7 +33,6 @@ const flag = (name, fallback) => {
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : fallback
 }
 const RUNS = Number(flag('--runs', '5'))
-const APP = flag('--app', '/Applications/dsh-chamber.app')
 const LOGS = flag('--logs', join(homedir(), 'Library', 'Application Support', '@dsh-chamber', 'desktop', 'logs'))
 const YES = argv.includes('--yes')
 /** SIGKILL discards a running session's state, so it is opt-in: a plain run stops at
@@ -43,126 +41,151 @@ const FORCE_QUIT = argv.includes('--force-quit')
 const SELF_TEST = argv.includes('--self-test')
 const SHELL_LOG = join(LOGS, 'shell.log')
 const SIDECAR_LOG = join(LOGS, 'sidecar.log')
-const SIDECAR_JS = join(APP, 'Contents', 'Resources', 'sidecar', 'sidecar.js')
-
-/** The app's own binary name: CFBundleExecutable, not the .app basename. */
-function defaultProcessName(app) {
-  try {
-    const xml = readFileSync(join(app, 'Contents', 'Info.plist'), 'utf8')
-    const m = xml.match(/<key>CFBundleExecutable<\/key>\s*<string>([^<]+)<\/string>/u)
-    if (m !== null && m[1].trim() !== '') return m[1].trim()
-  } catch { /* fall through */ }
-  return basename(app, '.app')
-}
-const PROCESS = flag('--process', defaultProcessName(APP))
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 /** Refuse BEFORE quitting anything when the installed build cannot emit the marks: a
  *  pre-mark build would leave the app down and every run empty. */
 function preflight() {
-  const problems = []
-  if (!existsSync(SIDECAR_JS)) {
-    problems.push('missing ' + SIDECAR_JS)
-  } else if (!readFileSync(SIDECAR_JS, 'utf8').includes('[perf] sidecar ')) {
-    problems.push('the INSTALLED sidecar has no [perf] sidecar marks — run build:sidecar + build:swift-app and reinstall first')
+  if (process.platform !== 'darwin') throw new Error('startup collection requires macOS')
+  const path = realpathSync(flag('--app', '/Applications/dsh-chamber.app'))
+  const plist = join(path, 'Contents', 'Info.plist')
+  const name = flag('--process', undefined) ?? execFileSync('/usr/bin/plutil',
+    ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', plist], { encoding: 'utf8' }).trim()
+  if (!name || basename(name) !== name || name === '.' || name === '..') throw new Error('invalid bundle executable name')
+  const macOS = join(path, 'Contents', 'MacOS')
+  const executable = realpathSync(join(macOS, name))
+  if (!executable.startsWith(macOS + '/')) throw new Error('bundle executable resolves outside the selected app')
+  const sidecar = join(path, 'Contents', 'Resources', 'sidecar')
+  if (!readFileSync(join(sidecar, 'sidecar.js'), 'utf8').includes('[perf] sidecar ')) {
+    throw new Error('the selected sidecar has no startup timing marks')
   }
-  const shell = existsSync(SHELL_LOG) ? readFileSync(SHELL_LOG, 'utf8') : ''
-  if (shell !== '' && !shell.includes('sidecarSpawned')) {
-    problems.push('the current shell.log has no [perf] boot sidecarSpawned — the installed shell predates this build')
-  }
-  if (problems.length === 0) return
-  console.error('preflight failed (nothing was restarted):')
-  for (const problem of problems) console.error(' - ' + problem)
-  process.exit(3)
+  const node = join(sidecar, 'primary-runtime', 'dependencies', 'node', 'bin', 'node')
+  const nodeExecutable = existsSync(node) ? realpathSync(node) : null
+  return { path, executable, node: nodeExecutable?.startsWith(sidecar + '/') ? nodeExecutable : null }
 }
 
-/** PIDs of the app (pgrep by executable, then by the bundle's binary path: the
- *  control-plane port stops listening before the process exits, so a port probe is
- *  not an exit test). */
-function appPids() {
-  for (const args of [['-x', PROCESS], ['-f', join(APP, 'Contents', 'MacOS') + '/']]) {
-    try {
-      const out = execFileSync('pgrep', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-      const pids = out.split('\n').map(line => line.trim()).filter(Boolean)
-      if (pids.length > 0) return pids
-    } catch { /* pgrep exits 1 when nothing matches */ }
-  }
-  return []
+function parseProcessTable(output) {
+  return output.split('\n').flatMap(line => {
+    const fields = line.match(/^\s*(\d+)\s+(\d+)\s+(\S.*)$/u)
+    return fields === null ? [] : [{ pid: Number(fields[1]), parent: Number(fields[2]), executable: fields[3] }]
+  })
 }
 
-/** Liveness that does not depend on pgrep seeing the process (it can miss an app on some
- *  hosts): killall -0 signals nothing and only reports existence. */
-function appRunning() {
-  if (appPids().length > 0) return true
-  try {
-    execFileSync('killall', ['-0', PROCESS], { stdio: 'ignore' })
-    return true
-  } catch {
-    return false
+function processTable() {
+  return parseProcessTable(execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,comm='], { encoding: 'utf8' }))
+}
+
+function appProcesses(rows, app) {
+  return rows.filter(row => row.executable === app.executable)
+}
+
+function orphanedSidecars(rows, app, children) {
+  return rows.filter(row => row.executable === app.node && row.parent === 1 && children.has(row.pid))
+}
+
+function signalProcesses(rows, signal) {
+  for (const { pid } of rows) {
+    try { process.kill(pid, signal) } catch (error) { if (error.code !== 'ESRCH') throw error }
   }
 }
 
-/** Signal by name when pgrep cannot list pids (pkill resolves the same name). */
-function signalApp(signal) {
-  const pids = appPids()
-  if (pids.length > 0) {
-    for (const pid of pids) { try { process.kill(Number(pid), signal) } catch { /* gone */ } }
-    return
+const QUIT_APPLICATION = `
+  ObjC.import('AppKit');
+  function run(args) {
+    const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(args[0]));
+    if (app.isNil() || ObjC.unwrap(app.executableURL.URLByResolvingSymlinksInPath.path) !== args[1]) return;
+    return app.terminate;
   }
-  try { execFileSync('killall', [signal === 'SIGKILL' ? '-KILL' : '-TERM', PROCESS], { stdio: 'ignore' }) } catch { /* gone */ }
-}
-
-/** A SIGKILL of the shell skips its cleanup chain, which can leave the sidecar child
- *  holding the host-root lease; release it before the next launch. */
-function killOrphanSidecar() {
-  const sidecarPath = join(APP, 'Contents', 'Resources', 'sidecar', 'sidecar.js')
-  for (const signal of ['-TERM', '-KILL']) {
-    try { execFileSync('pkill', [signal, '-f', sidecarPath], { stdio: 'ignore' }) } catch { /* none */ }
-    try { execFileSync('sleep', ['0.5'], { stdio: 'ignore' }) } catch { /* ignore */ }
-  }
-}
+`
 
 /** Identity of a log at capture time (byte size alone cannot see a rotation to a
  *  LARGER file). */
 function logState(file) {
-  if (!existsSync(file)) return { ino: 0, size: 0 }
-  const st = statSync(file)
-  return { ino: st.ino, size: st.size }
+  const st = statSync(file, { throwIfNoEntry: false })
+  return st === undefined ? { ino: 0, size: 0 } : { ino: st.ino, size: st.size }
 }
 
-/** Entries appended after a BYTE offset (0 when the log rotated under us). */
+function readLogTail(file, state, requireSameFile = false) {
+  let fd
+  try {
+    fd = openSync(file, 'r')
+  } catch (error) {
+    if (error.code === 'ENOENT') return { matches: false, text: '' }
+    throw error
+  }
+  try {
+    const { ino, size } = fstatSync(fd)
+    const matches = ino === state.ino && size >= state.size
+    if (requireSameFile && !matches) return { matches, text: '' }
+    const start = matches ? state.size : 0
+    const bytes = Buffer.alloc(size - start)
+    let count = 0
+    while (count < bytes.length) {
+      const read = readSync(fd, bytes, count, bytes.length - count, start + count)
+      if (read === 0) break
+      count += read
+    }
+    return { matches, text: bytes.subarray(0, count).toString('utf8') }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** The previous inode can carry the first startup marks after a rotation. */
 function sliceFrom(file, state) {
-  if (!existsSync(file)) return ''
-  const bytes = readFileSync(file)
-  const ino = statSync(file).ino
-  const rotated = (state.ino !== 0 && ino !== state.ino) || bytes.length < state.size
-  return bytes.subarray(rotated ? 0 : state.size).toString('utf8')
+  const current = readLogTail(file, state)
+  if (current.matches || state.ino === 0) return current.text
+  for (const suffix of ['.1', '.rotating']) {
+    const previous = readLogTail(file + suffix, state, true)
+    if (previous.matches) return previous.text + current.text
+  }
+  return current.text
 }
 
 /** Marks of one run: the lines appended to each log after the captured identity. */
 function marksSince(offsets) {
-  const out = {}
-  for (const line of sliceFrom(SHELL_LOG, offsets.shell).split('\n')) {
-    const m = line.match(/\[perf\] boot (\S+)(?: .*?)? \+(\d+)ms/)
-    if (m) out[m[1]] = Number(m[2])
+  return parseBootMarks(sliceFrom(SHELL_LOG, offsets.shell), sliceFrom(SIDECAR_LOG, offsets.sidecar))
+}
+
+function parseBootMarks(shell, sidecar) {
+  const out = Object.create(null)
+  for (const line of shell.split('\n')) {
+    const m = line.match(/^(?:\[[^\]]+\] )?\[perf\] boot (\S+)(?: .*?)? \+(\d+)ms$/u)
+    if (m) out[m[1]] ??= Number(m[2])
   }
-  for (const line of sliceFrom(SIDECAR_LOG, offsets.sidecar).split('\n')) {
-    const m = line.match(/\[perf\] sidecar (.+?) \+(\d+)ms/)
+  for (const line of sidecar.split('\n')) {
+    const m = line.match(/^(?:\[[^\]]+\] )?(?:\[sidecar\] console: )?\[perf\] sidecar (.+?) \+(\d+)ms$/u)
     if (m === null) continue
     // `loginShellEnv-settled(651ms)` carries its own duration: keep the stage
     // aggregatable and record the parenthesised span separately.
     const stage = m[1].replace(/\(.*\)$/u, '')
-    out['sidecar:' + stage] = Number(m[2])
+    out['sidecar:' + stage] ??= Number(m[2])
     const inner = m[1].match(/\((\d+)ms\)$/u)
-    if (inner !== null) out['sidecar:' + stage + '-duration'] = Number(inner[1])
+    if (inner !== null) out['sidecar:' + stage + '-duration'] ??= Number(inner[1])
   }
   return out
 }
 
+function hasPageReady(marks) {
+  if (marks.sidecarSpawned === undefined) return false
+  // Older installed builds only log the handshake in the sidecar. An updated
+  // shell must see the successful reply, which can follow a refused attempt.
+  return (marks.sidecarProcessRunBegin === undefined ? marks['sidecar:pageReady'] : marks.pageReady) !== undefined
+}
+
+function isUsableRun(marks) {
+  return marks.firstFrame !== undefined && marks.sidecarRestarted === undefined && hasPageReady(marks)
+}
+
+function bootSpan(marks, start, end) {
+  const duration = marks[end] - marks[start]
+  return duration >= 0 ? duration : NaN
+}
+
 async function waitFor(label, predicate, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+  const deadline = performance.now() + timeoutMs
+  while (performance.now() < deadline) {
     if (await predicate()) return true
     await sleep(120)
   }
@@ -176,21 +199,23 @@ function percentile(values, p) {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))]
 }
 
-async function quitApp() {
-  try {
-    // A quit-confirmation dialog answers nothing here, so bound the request.
-    execFileSync('osascript', ['-e', 'quit app "' + PROCESS + '"'], { stdio: 'ignore', timeout: 8_000 })
-  } catch { /* not running, or swallowed by a modal: the wait below decides */ }
+async function quitApp(app) {
+  const appExited = () => appProcesses(processTable(), app).length === 0
+  for (const { pid } of appProcesses(processTable(), app)) {
+    // AppKit revalidates the PID and exact path before sending the quit request.
+    execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', QUIT_APPLICATION,
+      String(pid), app.executable], { stdio: 'ignore', timeout: 8_000 })
+  }
   // A graceful quit runs the shell's cleanup chain (worst case ~7s) AFTER the request
   // returns, so wait before escalating — otherwise a healthy quit gets SIGTERMed.
   try {
-    await waitFor('the app to exit after the quit request', () => !appRunning(), 15_000)
+    await waitFor('the app to exit after the quit request', appExited, 15_000)
     return
   } catch { /* still running */ }
   console.error('quit request did not land (a quit-confirmation dialog can swallow it); sending SIGTERM')
-  signalApp('SIGTERM')
+  signalProcesses(appProcesses(processTable(), app), 'SIGTERM')
   try {
-    await waitFor('the app to exit after SIGTERM', () => !appRunning(), 8_000)
+    await waitFor('the app to exit after SIGTERM', appExited, 8_000)
     return
   } catch {
     if (!FORCE_QUIT) {
@@ -199,16 +224,26 @@ async function quitApp() {
     }
     console.error('SIGTERM did not stop the app either; sending SIGKILL (--force-quit: session state may be discarded)')
   }
-  signalApp('SIGKILL')
-  await waitFor('the app to exit after SIGKILL', () => !appRunning(), 10_000)
-  // SIGKILL skips the shell's cleanup chain: release a surviving sidecar child so the next
-  // launch does not fail on the host-root lease.
-  killOrphanSidecar()
+  const rows = processTable()
+  const parents = appProcesses(rows, app)
+  const parentIDs = new Set(parents.map(row => row.pid))
+  const children = new Set(rows.filter(row => row.executable === app.node && parentIDs.has(row.parent)).map(row => row.pid))
+  signalProcesses(parents, 'SIGKILL')
+  await waitFor('the app to exit after SIGKILL', appExited, 10_000)
+  const orphans = () => orphanedSidecars(processTable(), app, children)
+  signalProcesses(orphans(), 'SIGTERM')
+  try {
+    await waitFor('the sidecar to exit after SIGTERM', () => orphans().length === 0, 3_000)
+  } catch {
+    signalProcesses(orphans(), 'SIGKILL')
+    await waitFor('the sidecar to exit after SIGKILL', () => orphans().length === 0, 3_000)
+  }
 }
 
 // ── self-test: parsing, multi-byte offsets, rotation, percentile ────────────
 if (SELF_TEST) {
   const dir = mkdtempSync(join(tmpdir(), 'collect-boot-selftest-'))
+  let status = 0
   try {
     const file = join(dir, 'shell.log')
     const before = '[2026-11-15T16:00:00Z] [shell] 中文日志 \n'.repeat(20)
@@ -216,12 +251,27 @@ if (SELF_TEST) {
     const state = logState(file)
     const after = '[perf] boot logConfigured +209ms\n[perf] boot firstFrame http://x/ +1500ms\n'
     writeFileSync(file, before + after)
-    const marks = {}
-    for (const line of sliceFrom(file, state).split('\n')) {
-      const m = line.match(/\[perf\] boot (\S+)(?: .*?)? \+(\d+)ms/)
-      if (m) marks[m[1]] = Number(m[2])
-    }
+    const marks = parseBootMarks(sliceFrom(file, state), '')
     if (marks.logConfigured !== 209 || marks.firstFrame !== 1500) throw new Error('append slice parse failed')
+    const legacy = parseBootMarks('[perf] boot sidecarSpawned +10ms\n' + after, '[perf] sidecar pageReady +16ms')
+    if (!isUsableRun(legacy) || legacy.pageReady !== undefined) throw new Error('legacy handshake clock was lost')
+    if (hasPageReady({ ...legacy, sidecarSpawned: undefined })) throw new Error('counted an unfinished spawn log')
+    const modern = { ...legacy, sidecarProcessRunBegin: 3, sidecarProcessRunEnd: 9, sidecarFirstPipeData: 8 }
+    if (isUsableRun(modern)) throw new Error('counted an unconfirmed handshake')
+    modern.pageReady = 1700
+    if (!isUsableRun(modern) || bootSpan(modern, 'sidecarProcessRunBegin', 'sidecarFirstPipeData') !== 5) {
+      throw new Error('failed to measure child output seen before Process.run returned')
+    }
+    if (isUsableRun({ ...modern, sidecarRestarted: 14 })) throw new Error('counted a restarted child')
+    const oneRotation = join(dir, 'rotated.log')
+    writeFileSync(oneRotation, before)
+    const rotatedState = logState(oneRotation)
+    writeFileSync(oneRotation, before + '[2026-11-15T16:00:00Z] [perf] boot sidecarSpawned +10ms\n')
+    renameSync(oneRotation, oneRotation + '.1')
+    writeFileSync(oneRotation, '[perf] boot firstFrame https://x/ +100ms\n')
+    const rotated = parseBootMarks(sliceFrom(oneRotation, rotatedState),
+      '[2026-11-15T16:00:00Z] [sidecar] console: [perf] sidecar pageReady +120ms\n')
+    if (!isUsableRun(rotated) || rotated.sidecarSpawned !== 10) throw new Error('lost startup marks at rotation')
     // Rotation: a NEW file smaller than the captured offset must read from 0.
     writeFileSync(file, '[perf] boot logConfigured +7ms\n')
     const afterRotation = sliceFrom(file, state)
@@ -233,14 +283,26 @@ if (SELF_TEST) {
     if (!sliceFrom(file, state3).includes('logConfigured +9ms')) throw new Error('inode rotation reset failed')
     if (percentile([1, 2, 3, 4, 5], 0.95) !== 5) throw new Error('p95 must be the 5th of 5 (nearest-rank)')
     if (!Number.isNaN(percentile([], 0.5))) throw new Error('empty percentile must be NaN')
+    const selected = { executable: '/tmp/staged copy.app/Contents/MacOS/dsh-chamber', node: '/tmp/staged copy.app/node' }
+    const rows = parseProcessTable([
+      '42 1 /Applications/dsh-chamber.app/Contents/MacOS/dsh-chamber',
+      '43 1 ' + selected.executable,
+      '44 1 ' + selected.node,
+      '45 43 ' + selected.node,
+      '46 1 ' + selected.node,
+    ].join('\n'))
+    if (appProcesses(rows, selected).map(row => row.pid).join() !== '43') throw new Error('matched a different bundle by name')
+    if (orphanedSidecars(rows, selected, new Set([44, 45])).map(row => row.pid).join() !== '44') {
+      throw new Error('matched a running or unrelated sidecar')
+    }
     console.log('collect-boot: self-test OK')
-    process.exit(0)
   } catch (error) {
     console.error('collect-boot: self-test FAILED — ' + String(error))
-    process.exit(1)
+    status = 1
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+  process.exit(status)
 }
 
 if (!YES) {
@@ -251,24 +313,28 @@ if (!Number.isInteger(RUNS) || RUNS < 1 || RUNS > 20) {
   console.error('--runs must be an integer between 1 and 20')
   process.exit(2)
 }
-preflight()
+let app
+try {
+  app = preflight()
+} catch (error) {
+  console.error('preflight failed (nothing was restarted): ' + error.message)
+  process.exit(3)
+}
 
 const runs = []
 for (let run = 1; run <= RUNS; run += 1) {
-  await quitApp()
+  await quitApp(app)
   // Rotation-safe: capture the identity AFTER the old process is gone.
   const offsets = { shell: logState(SHELL_LOG), sidecar: logState(SIDECAR_LOG) }
-  execFileSync('open', ['-a', APP], { stdio: 'ignore' })
+  execFileSync('/usr/bin/open', ['-n', '-a', app.path], { stdio: 'ignore' })
   await waitFor('run ' + String(run) + ' to spawn its sidecar', () => {
     const marks = marksSince(offsets)
     return 'sidecarSpawned' in marks || 'sidecar:boot-begin' in marks
   }, 60_000)
   await waitFor('firstFrame of run ' + String(run), async () => 'firstFrame' in marksSince(offsets), 90_000)
-  // pageReady is a SIDECAR-process mark and usually lands after the shell's firstFrame
-  // (the renderer handshake follows the document commit), so a fixed short window would
-  // systematically drop it. Wait for it, bounded, then settle one write.
+  // The renderer handshake follows document commit; wait for the receipt on its own budget.
   try {
-    await waitFor('pageReady of run ' + String(run), async () => 'sidecar:pageReady' in marksSince(offsets), 30_000)
+    await waitFor('pageReady of run ' + String(run), () => hasPageReady(marksSince(offsets)), 30_000)
   } catch {
     console.error('run ' + String(run) + ': pageReady did not arrive within 30s (that run is reported without it)')
   }
@@ -276,23 +342,26 @@ for (let run = 1; run <= RUNS; run += 1) {
   const marks = marksSince(offsets)
   // A failure page also commits (firstFrame), so a run without pageReady is not a usable
   // cold-start sample: keep the row, exclude it from the aggregates.
-  const valid = 'sidecar:pageReady' in marks && 'sidecarSpawned' in marks
+  const valid = isUsableRun(marks) && appProcesses(processTable(), app).length > 0
   runs.push({ ...marks, valid })
-  if (!valid) console.error('run ' + String(run) + ': no pageReady/sidecarSpawned — excluded from the aggregates')
-  console.log(JSON.stringify({ run, valid, ...marks }))
+  if (!valid) console.error('run ' + String(run) + ': incomplete or restarted startup — excluded from the aggregates')
+  console.log(JSON.stringify({ ...marks, run, valid }))
 }
 
-// firstFrame is measured from the SHELL process start; pageReady/planeListening from the
-// SIDECAR process start — subtract only within one process.
 const validRuns = runs.filter(r => r.valid === true)
-const firstFrame = validRuns.map(r => r.firstFrame).filter(Number.isFinite)
-const pageReady = validRuns.map(r => r['sidecar:pageReady']).filter(Number.isFinite)
-const sinceCp = validRuns
-  .map(r => (Number.isFinite(r['sidecar:pageReady']) && Number.isFinite(r['sidecar:planeListening'])
-    ? r['sidecar:pageReady'] - r['sidecar:planeListening'] : NaN))
-  .filter(Number.isFinite)
+function reportTiming(label, sample) {
+  const values = validRuns.map(sample).filter(Number.isFinite)
+  if (values.length > 0) {
+    console.error(label + '  p50=' + percentile(values, 0.5) + '  p95=' + percentile(values, 0.95) + '  n=' + values.length)
+  }
+}
 console.error('')
-console.error('firstFrame (document commit)      p50=' + percentile(firstFrame, 0.5) + '  p95=' + percentile(firstFrame, 0.95) + '  n=' + firstFrame.length)
-console.error('pageReady (renderer handshake)    p50=' + percentile(pageReady, 0.5) + '  p95=' + percentile(pageReady, 0.95) + '  n=' + pageReady.length)
-console.error('pageReady-planeListening          p50=' + percentile(sinceCp, 0.5) + '  p95=' + percentile(sinceCp, 0.95))
+reportTiming('firstFrame (shell, document commit)', r => r.firstFrame)
+reportTiming('pageReady (shell, accepted notification handshake)', r => r.pageReady)
+reportTiming('Process.run call (shell)', r => bootSpan(r, 'sidecarProcessRunBegin', 'sidecarProcessRunEnd'))
+reportTiming('Process.run entry → first child pipe bytes (shell)', r => bootSpan(r, 'sidecarProcessRunBegin', 'sidecarFirstPipeData'))
+reportTiming('first child pipe bytes → ready frame (shell)', r => bootSpan(r, 'sidecarFirstPipeData', 'sidecarReady'))
+reportTiming('pageReady (sidecar, first notification handshake attempt)', r => r['sidecar:pageReady'])
+reportTiming('planeListening → pageReady attempt (sidecar)', r => bootSpan(r, 'sidecar:planeListening', 'sidecar:pageReady'))
 console.error('per-run firstFrame: ' + runs.map(r => String(r.firstFrame)).join(', '))
+if (validRuns.length === 0) process.exitCode = 1

@@ -1431,8 +1431,8 @@
   // （drag pasteboard 已有内容）与 NSOpenPanel 回执时推来目录快照，这里用
   // 「本事件批次 + 目录条目、各消费一次」在 drop/change 的同一同步续体里配对。
   //
-  // 门控 = 屏上来源必须是本地实例（renderer 发布的 data-chamber-painted-source）：
-  // 远端会话草稿里写本地绝对路径是错的。批次门（不是 File 身份——dataTransfer.files
+  // 路径只服务屏上的本地实例。文件面板的异步回执还要核对输入框自己的来源。
+  // 批次门（不是 File 身份——dataTransfer.files
   // 的包装对象身份没有规范保证）保证只服务用户真实投递过的 File，合成 File 猜名
   // 也拿不到路径。不依赖 info 水化：documentStart 即暴露。
   // 批次 = 本次手势的新鲜度门（drop/change 同一次派发内消费，5s 只是兜底窗口）；
@@ -1441,8 +1441,8 @@
   var HOST_PATH_BATCH_TTL_MS = 5000
   var HOST_PATH_MAX_ENTRIES = 256
 
-  var hostPathCatalog = { generation: 0, adoptedAt: 0, entries: [] }
-  var hostPathBatch = null // { at: number, previousDeliveryAt: number, files: [...] }
+  var hostPathCatalog = { generation: 0, adoptedAt: 0, source: null, entries: [] }
+  var hostPathBatch = null
   // 上一次「用户投递」（trusted drop/change）开始的时刻：目录必须比它更新，否则上一手势
   // 残留的未消费条目会服务新批次并给出错误路径（同一次投递内采购的目录自然满足）。
   var hostPathLastDeliveryAt = 0
@@ -1459,7 +1459,7 @@
     return event !== null && event !== undefined && event.isTrusted === true
   }
 
-  function rememberHostPathBatch(files) {
+  function rememberHostPathBatch(files, source) {
     var list = []
     var limit = files.length < HOST_PATH_MAX_ENTRIES ? files.length : HOST_PATH_MAX_ENTRIES
     for (var i = 0; i < limit; i += 1) {
@@ -1472,7 +1472,7 @@
       })
     }
     var startedAt = Date.now()
-    hostPathBatch = { at: startedAt, previousDeliveryAt: hostPathLastDeliveryAt, files: list }
+    hostPathBatch = { at: startedAt, previousDeliveryAt: hostPathLastDeliveryAt, source: source, files: list }
     hostPathLastDeliveryAt = startedAt
   }
 
@@ -1518,6 +1518,7 @@
     if (file === null || file === undefined || typeof file !== 'object') return ''
     var now = Date.now()
     if (hostPathBatch === null || now - hostPathBatch.at > HOST_PATH_BATCH_TTL_MS) return ''
+    if (hostPathCatalog.source !== null && hostPathCatalog.source !== hostPathBatch.source) return ''
     // 上一手势残留的目录快照不得服务本批次（它在本次投递开始前就存在）。
     if (hostPathCatalog.adoptedAt < hostPathBatch.previousDeliveryAt) return ''
     var name = typeof file.name === 'string' ? file.name : ''
@@ -1543,6 +1544,10 @@
     if (!Array.isArray(entries)) {
       throw new Error('dsh-chamber: malformed host-path catalog entries')
     }
+    var source = payload.source
+    if (source !== undefined && source !== 'none' && source !== 'drag' && source !== 'picked') {
+      throw new Error('dsh-chamber: malformed host-path catalog source')
+    }
     var generation = typeof payload.generation === 'number' ? payload.generation : hostPathCatalog.generation + 1
     if (generation <= hostPathCatalog.generation) return
     var normalized = []
@@ -1561,7 +1566,7 @@
         used: false
       })
     }
-    hostPathCatalog = { generation: generation, adoptedAt: Date.now(), entries: normalized }
+    hostPathCatalog = { generation: generation, adoptedAt: Date.now(), source: source || null, entries: normalized }
   }
 
   // 捕获相位：先于页面自己的 document 级监听（ui-attachment）记录本次用户投递的
@@ -1573,7 +1578,7 @@
       var transfer = event.dataTransfer
       if (transfer === null || transfer === undefined) return
       if (transfer.files === null || transfer.files === undefined) return
-      rememberHostPathBatch(transfer.files)
+      rememberHostPathBatch(transfer.files, 'drag')
     }, true)
   }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -1589,8 +1594,16 @@
       if (!isTrustedUserEvent(event)) return
       var target = event.target
       if (target === null || target === undefined || target.type !== 'file') return
+      var owner = typeof target.closest === 'function' ? target.closest('[data-instance]') : null
+      if (!hostPathScopeIsLocal() || owner === null || owner.getAttribute('data-instance') !== 'local') {
+        hostPathBatch = null
+        hostPathLastDeliveryAt = Date.now()
+        // An older catalog can have the same millisecond timestamp as this ignored delivery.
+        hostPathCatalog.entries = []
+        return
+      }
       if (target.files === null || target.files === undefined) return
-      rememberHostPathBatch(target.files)
+      rememberHostPathBatch(target.files, 'picked')
     }, true)
   }
 

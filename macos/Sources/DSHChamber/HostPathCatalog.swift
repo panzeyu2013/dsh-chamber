@@ -8,7 +8,7 @@
  *  - `HostPathCatalogModel`：纯值目录（去重 / 封顶 / 目录大小归一），由文件 URL 构造；
  *  - `HostPathCatalogService`：主线程观察拖拽板 `NSPasteboard(name: .drag)`，
  *    但**只在指针拖拽落在本窗内时**（公开 `NSEvent` 指针 API，见
- *    `isDragInsideWindow`）；离开/释放即清掉拖拽快照，回形针（NSOpenPanel 回执）
+ *    `isDragInsideWindow`）；离开才清掉拖拽快照，回形针（NSOpenPanel 回执）
  *    走 `adoptPicked` 不受指针门影响。快照构建（≤256 次 stat）在后台队列，
  *    发布回主线程。
  *
@@ -65,7 +65,11 @@ struct HostPathCatalogModel: Equatable {
 /// 拖拽板/面板快照 → 页面推送。主线程语义（AppKit 与 evaluateJavaScript 均主线程）。
 final class HostPathCatalogService {
     /// 快照来源：指针门只清拖拽那份；面板选择（回形针）不受指针离开影响。
-    private enum CatalogSource: Equatable { case none, drag, picked }
+    private enum CatalogSource: String { case none, drag, picked }
+    private struct PendingPick {
+        let id: Int
+        let complete: ([URL]) -> Void
+    }
 
     /// 页面推送闭包（MainWindowController 注入：`__dshChamberHostPaths(token, payload)`）。
     var push: ((AnyCodable) -> Void)?
@@ -81,10 +85,12 @@ final class HostPathCatalogService {
 
     /// 采纳（拖拽板读取 + ≤256 次 stat）的串行执行队列；发布仍在主线程。
     private static let adoptQueue = DispatchQueue(label: "com.dsh-chamber.host-path-catalog")
+    private static let pickedQueue = DispatchQueue(label: "com.dsh-chamber.host-path-picked", qos: .userInitiated)
 
     private let changeCount: () -> Int
     private let readFileURLs: () -> [URL]
     private let scheduleAdopt: (@escaping () -> Void) -> Void
+    private let schedulePickedAdopt: (@escaping () -> Void) -> Void
     private let deliver: (@escaping () -> Void) -> Void
     private let pollInterval: TimeInterval
     private var timer: Timer?
@@ -94,6 +100,8 @@ final class HostPathCatalogService {
     private var lastChangeCount: Int
     private var adoptRequest = 0
     private var adoptInFlight = false
+    private var nextPickID = 0
+    private var pendingPick: PendingPick?
 
     /// 可注入探针：测试直接驱动 `poll()`（同步执行器），不依赖真实拖拽。
     init(changeCount: @escaping () -> Int = { NSPasteboard(name: .drag).changeCount },
@@ -103,6 +111,9 @@ final class HostPathCatalogService {
              // 不约束读；并发全局队列会在连续 changeCount 跳变时重入拖拽板/网络卷 stat）。
              HostPathCatalogService.adoptQueue.async(execute: work)
          },
+         schedulePickedAdopt: @escaping (@escaping () -> Void) -> Void = { work in
+             HostPathCatalogService.pickedQueue.async(execute: work)
+         },
          deliver: @escaping (@escaping () -> Void) -> Void = { work in
              DispatchQueue.main.async(execute: work)
          },
@@ -110,12 +121,16 @@ final class HostPathCatalogService {
         self.changeCount = changeCount
         self.readFileURLs = readFileURLs
         self.scheduleAdopt = scheduleAdopt
+        self.schedulePickedAdopt = schedulePickedAdopt
         self.deliver = deliver
         self.pollInterval = pollInterval
         self.lastChangeCount = changeCount()
     }
 
-    deinit { stop() }
+    deinit {
+        stop()
+        if let complete = pendingPick?.complete { deliver { complete([]) } }
+    }
 
     /// 拖拽板里的文件 URL（目录也在内；非文件 URL 由模型丢弃）。
     static func dragPasteboardFileURLs() -> [URL] {
@@ -183,7 +198,7 @@ final class HostPathCatalogService {
             return
         }
         // 按键松开只停住观察，不动快照：释放与 DOM drop 的出队时序不保证。
-        guard isDragInsideWindow() else { return }
+        guard pendingPick == nil, isDragInsideWindow() else { return }
         let count = changeCount()
         if count == lastChangeCount { return }
         lastChangeCount = count
@@ -195,15 +210,54 @@ final class HostPathCatalogService {
         adopt(readURLs: readFileURLs, source: .drag)
     }
 
-    /// NSOpenPanel 回执：整体替换为选中项并立即推送（先推后 completionHandler）。
-    func adoptPicked(_ urls: [URL]) {
+    /// 持有一个 WebKit 面板回执，直到该请求完成或所在文档失效。
+    func beginPick(completion: @escaping ([URL]) -> Void) -> Int {
+        nextPickID += 1
+        let request = PendingPick(id: nextPickID, complete: completion)
+        let previous = pendingPick
+        pendingPick = request
+        // The chooser owns the catalog from presentation until its WebKit receipt.
+        let clearPublishedCatalog = adoptInFlight || !catalog.entries.isEmpty
         adoptRequest += 1
         adoptInFlight = false
-        var model = HostPathCatalogModel()
-        model.adopt(urls: urls)
+        catalog = HostPathCatalogModel()
+        source = .none
+        if clearPublishedCatalog { publish() }
+        previous?.complete([])
+        return request.id
+    }
+
+    /// 文件元数据可能由网络卷提供。在后台查询，随后先发布快照再交回 WebKit。
+    func adoptPicked(_ urls: [URL], requestID: Int) {
+        guard pendingPick?.id == requestID else { return }
+        if urls.isEmpty {
+            finishPick(requestID: requestID, urls: [], model: HostPathCatalogModel())
+            return
+        }
+        schedulePickedAdopt { [weak self, deliver] in
+            var model = HostPathCatalogModel()
+            model.adopt(urls: urls)
+            deliver { [weak self] in self?.finishPick(requestID: requestID, urls: urls, model: model) }
+        }
+    }
+
+    private func finishPick(requestID: Int, urls: [URL], model: HostPathCatalogModel) {
+        guard let pendingPick, pendingPick.id == requestID else { return }
+        self.pendingPick = nil
         catalog = model
         source = .picked
         publish()
+        pendingPick.complete(urls)
+    }
+
+    func invalidatePage() {
+        let previous = pendingPick
+        pendingPick = nil
+        adoptRequest += 1
+        adoptInFlight = false
+        catalog = HostPathCatalogModel()
+        source = .none
+        previous?.complete([])
     }
 
     private func adopt(readURLs: @escaping () -> [URL], source nextSource: CatalogSource) {
@@ -236,6 +290,7 @@ final class HostPathCatalogService {
         shellLog("[shell] 宿主路径快照 gen=\(currentGeneration) entries=\(entries.count) source=\(source)")
         push?(AnyCodable.object([
             "generation": .number(Double(currentGeneration)),
+            "source": .string(source.rawValue),
             "entries": .array(entries.map { entry in
                 .object([
                     "path": .string(entry.path),

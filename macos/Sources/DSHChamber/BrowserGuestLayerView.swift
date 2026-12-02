@@ -52,7 +52,10 @@ final class BrowserGuestLayerView: NSView {
 
     /// 挂入一个 guest（同 lease 幂等：替换旧视图）。
     func attach(lease: String, guest: WKWebView, points: CGRect) {
-        if let existing = guests[lease], existing !== guest { existing.removeFromSuperview() }
+        if let existing = guests[lease], existing !== guest {
+            handBackFocusIfOwned(by: existing)
+            existing.removeFromSuperview()
+        }
         guests[lease] = guest
         guest.frame = points
         if guest.superview !== self { addSubview(guest) }
@@ -61,34 +64,33 @@ final class BrowserGuestLayerView: NSView {
 
     /// 卸载一个 guest（release/崩溃销毁）。活动 guest 被卸载时焦点交回壳。
     func detach(lease: String) {
-        guard let guest = guests.removeValue(forKey: lease) else { return }
+        guard let guest = guests[lease] else { return }
+        if activeLease == lease { activeLease = nil }
+        handBackFocusIfOwned(by: guest)
+        guests.removeValue(forKey: lease)
         guestVisible.removeValue(forKey: lease)
         guest.removeFromSuperview()
-        if activeLease == lease {
-            activeLease = nil
-            handBackFocusIfGuestHoldsIt()
-        }
     }
 
-    /// 更新几何（points 已换算并裁剪；0 面积 = 隐藏）。
+    /// 更新已经换算和裁剪的几何。可见性由 registry 同步投影。
     func setFrame(_ points: CGRect, for lease: String) {
         guard let guest = guests[lease] else { return }
         if guest.frame != points { guest.frame = points }
-        let hidden = points.isEmpty || shouldHide(lease)
-        if guest.isHidden != hidden { guest.isHidden = hidden }
     }
 
     /// tab 切换/清空活动 guest：只切可见性，不销毁（keepMounted）。
     /// 旧活动 guest 被切走或清空时，若 firstResponder 还在某个 guest 上，交回壳 webView
     /// （M-A：隐藏后的 guest 不得继续持有键盘）。
     func setActive(lease: String?) {
-        let previous = activeLease
-        guard previous != lease else { return }
+        guard activeLease != lease else { return }
+        if let lease, guests[lease] == nil { return }
+        let previous = activeLease.flatMap { guests[$0] }
         activeLease = lease
+        if let previous { handBackFocusIfOwned(by: previous) }
         for (key, guest) in guests {
-            guest.isHidden = (key != lease) || !(guestVisible[key] ?? true)
+            let hidden = (key != lease) || !(guestVisible[key] ?? true)
+            if guest.isHidden != hidden { guest.isHidden = hidden }
         }
-        if previous != nil { handBackFocusIfGuestHoldsIt() }
     }
 
     /// per-guest 可见性（browser-frame/acquire 的顶层 visible/occluded）。
@@ -98,7 +100,7 @@ final class BrowserGuestLayerView: NSView {
         guestVisible[lease] = visible
         if !visible, lease == activeLease {
             activeLease = nil
-            handBackFocusIfGuestHoldsIt()
+            if let guest = guests[lease] { handBackFocusIfOwned(by: guest) }
         }
         guard let guest = guests[lease] else { return }
         let hidden = !visible || lease != activeLease
@@ -112,27 +114,6 @@ final class BrowserGuestLayerView: NSView {
         return guest
     }
 
-    private var clipRefreshQueued = false
-
-    func requestClipRefresh() {
-        guard !clipRefreshQueued else { return }
-        clipRefreshQueued = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.clipRefreshQueued = false
-            self.refreshClip(containerSize: self.superview?.bounds.size ?? self.bounds.size)
-        }
-    }
-
-    /// 窗口 resize / 全屏 / 缩放变化：把现有 rect 重新裁剪（native 兜底，不依赖 renderer 再推）。
-    func refreshClip(containerSize: CGSize) {
-        for (_, guest) in guests {
-            let clipped = guest.frame.intersection(CGRect(origin: .zero, size: containerSize))
-            let frame = (clipped.isNull || clipped.isEmpty) ? .zero : clipped
-            if guest.frame != frame { guest.frame = frame }
-        }
-    }
-
     /// 焦点门（M-A）：responder 是否属于**活动且可见**的 guest（WKWebView 自身或其子视图——
     /// WebKit 常把内部 content view 设为 firstResponder，故用 isDescendant(of:) 兼容）。
     /// 活动 guest 隐藏/切走后键盘不得继续派发给它。
@@ -143,25 +124,22 @@ final class BrowserGuestLayerView: NSView {
         return view === guest || view.isDescendant(of: guest)
     }
 
-    /// responder 是否属于任一 guest（卸载/清层前判断是否需要把焦点交回壳）。
-    private func isAnyGuestResponder(_ responder: NSResponder?) -> Bool {
-        guard let view = responder as? NSView else { return false }
-        return guests.values.contains { view === $0 || view.isDescendant(of: $0) }
-    }
-
-    /// 当前 firstResponder 若还在某个 guest 上，交回壳 webView（调用方注入出口）。
-    private func handBackFocusIfGuestHoldsIt() {
-        guard isAnyGuestResponder(window?.firstResponder) else { return }
+    /// 必须在隐藏或拆除原 guest 前检查原生 first responder。
+    private func handBackFocusIfOwned(by guest: WKWebView) {
+        guard let view = window?.firstResponder as? NSView,
+              view === guest || view.isDescendant(of: guest) else { return }
         returnFocusToShell?()
     }
 
     /// 全清（壳文档 reload/crash/退出）。先交回焦点再拆视图（拆完就判断不出 responder）。
     func removeAll() {
-        if activeLease != nil { handBackFocusIfGuestHoldsIt() }
-        for guest in guests.values { guest.removeFromSuperview() }
+        activeLease = nil
+        for guest in guests.values {
+            handBackFocusIfOwned(by: guest)
+            guest.removeFromSuperview()
+        }
         guests.removeAll()
         guestVisible.removeAll()
-        activeLease = nil
     }
 
     private func shouldHide(_ lease: String) -> Bool {

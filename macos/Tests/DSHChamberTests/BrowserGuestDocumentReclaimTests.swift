@@ -52,6 +52,8 @@ final class BrowserGuestDocumentReclaimTests: XCTestCase {
         XCTAssertEqual(generation.pendingRetireDocumentId, "doc-A")
         // 新文档 shim 的 documentStart invoke 抢在 didCommit 之前到达。
         generation.noteInvoke(documentId: "doc-B")
+        generation.noteInvoke(documentId: "doc-A")
+        XCTAssertTrue(generation.isAlive("doc-B"), "迟到的 pending invoke 不能覆盖新的 documentId")
         // didCommit 只退役导航开始时捕获的旧 generation A，绝不退役 current 的 B。
         XCTAssertEqual(generation.noteCommitted(), .document("doc-A"))
         XCTAssertTrue(generation.isAlive("doc-B"), "新文档 pre-commit invoke 不得被误退役")
@@ -72,11 +74,11 @@ final class BrowserGuestDocumentReclaimTests: XCTestCase {
         XCTAssertTrue(generation.isAlive("doc-C"))
     }
 
-    /// 防御面：没有导航开始事件的 commit（重复 commit 等）→ .all，不退役 current。
+    /// 防御面：重复 commit 保留当前存活文档及其租约。
     func testCommitWithoutNavigationStartedDoesNotRetireCurrent() {
         var generation = BrowserGuestDocumentGeneration()
         generation.noteInvoke(documentId: "doc-D")
-        XCTAssertEqual(generation.noteCommitted(), .all)
+        XCTAssertEqual(generation.noteCommitted(), .allExcept("doc-D"))
         XCTAssertTrue(generation.isAlive("doc-D"), "无 pending 的 commit 不得退役 current")
     }
 
@@ -96,12 +98,26 @@ final class BrowserGuestDocumentReclaimTests: XCTestCase {
         var generation = BrowserGuestDocumentGeneration()
         generation.noteInvoke(documentId: "doc-A")
         generation.noteNavigationStarted()             // 崩溃时仍有未完成导航
+        generation.noteInvoke(documentId: "doc-B")
         generation.resetAfterShellCrash()
         XCTAssertNil(generation.currentDocumentId)
         XCTAssertNil(generation.pendingRetireDocumentId, "崩溃必须清 pending（否则下一次 commit 会误退役）")
         XCTAssertFalse(generation.isAlive("doc-A"))
-        XCTAssertTrue(generation.retiredDocumentIds.contains("doc-A"))
+        XCTAssertEqual(generation.retiredDocumentIds, ["doc-A", "doc-B"])
         generation.noteInvoke(documentId: "doc-C")
         XCTAssertTrue(generation.isAlive("doc-C"), "崩溃重启后新文档世代必须可用")
+    }
+
+    func testCommitKeepsGuestLifecycleBookkeepingInsideTheRegistry() throws {
+        let macos = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: macos.appendingPathComponent("Sources/DSHChamber/MainWindowController.swift"),
+                                encoding: .utf8)
+        let start = try XCTUnwrap(source.range(of: "didCommit navigation: WKNavigation!"))
+        let end = try XCTUnwrap(source.range(of: "didStartProvisionalNavigation", range: start.upperBound..<source.endIndex))
+        let commit = source[start.upperBound..<end.lowerBound]
+        XCTAssertTrue(commit.contains("let reclaim = browserDocuments.noteCommitted()"))
+        XCTAssertTrue(commit.contains("browserGuests?.reclaim(reclaim)"))
+        XCTAssertFalse(commit.contains("browserLayer?.removeAll()"), "a visual-only clear would detach a new document's guest")
     }
 }

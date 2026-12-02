@@ -16,30 +16,29 @@ final class ShellPerfTests: XCTestCase {
 
     func testMarkProcessStartIsIdempotentAndMsSinceT0() {
         ShellPerf.resetForTesting()
-        let first = Date(timeIntervalSince1970: 1_000_000)
+        let first: TimeInterval = 1_000
         ShellPerf.markProcessStart(first)
         // 幂等：首个时间点生效，后续调用不覆盖
-        ShellPerf.markProcessStart(Date(timeIntervalSince1970: 2_000_000))
-        XCTAssertEqual(ShellPerf.t0, first)
+        ShellPerf.markProcessStart(2_000)
         XCTAssertEqual(ShellPerf.msSinceT0(now: first), 0)
-        XCTAssertEqual(ShellPerf.msSinceT0(now: first.addingTimeInterval(0.25)), 250)
-        XCTAssertEqual(ShellPerf.bootLine("configure", now: first.addingTimeInterval(1.5)),
+        XCTAssertEqual(ShellPerf.msSinceT0(now: first + 0.25), 250)
+        XCTAssertEqual(ShellPerf.bootLine("configure", now: first + 1.5),
                        "[perf] boot configure +1500ms")
     }
 
-    /// 未 mark 时 t0 退化为首次访问时刻（不崩）；reset 后可重新 mark；取整用
-    /// toNearestOrAwayFromZero（0.4ms → 0，0.6ms → 1）。
+    /// 未初始化时报告零，重新标记后按毫秒取整。
     func testT0FallbackResetAndRounding() {
         ShellPerf.resetForTesting()
-        let fallback = ShellPerf.t0
-        XCTAssertLessThan(abs(fallback.timeIntervalSinceNow), 5, "未 mark 时 t0 应为访问时刻")
-        XCTAssertGreaterThanOrEqual(ShellPerf.msSinceT0(now: Date().addingTimeInterval(1)), 900)
-
-        ShellPerf.resetForTesting()
-        let base = Date(timeIntervalSince1970: 5_000)
+        XCTAssertEqual(ShellPerf.msSinceT0(now: 1_000), 0)
+        let base: TimeInterval = 5_000
         ShellPerf.markProcessStart(base)
-        XCTAssertEqual(ShellPerf.t0, base)
-        XCTAssertEqual(ShellPerf.msSinceT0(now: base.addingTimeInterval(0.0004)), 0)
-        XCTAssertEqual(ShellPerf.msSinceT0(now: base.addingTimeInterval(0.0006)), 1)
+        XCTAssertEqual(ShellPerf.msSinceT0(now: base + 0.0004), 0)
+        XCTAssertEqual(ShellPerf.msSinceT0(now: base + 0.0006), 1)
+    }
+
+    func testPageReadyUsesShellClockAndMarksOnlyOnce() {
+        ShellPerf.markProcessStart(200)
+        XCTAssertEqual(ShellPerf.pageReadyLine(now: 201.25), "[perf] boot pageReady +1250ms")
+        XCTAssertNil(ShellPerf.pageReadyLine(now: 205))
     }
 }

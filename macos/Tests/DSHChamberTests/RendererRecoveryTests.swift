@@ -39,6 +39,31 @@ final class RendererRecoveryTests: XCTestCase {
         XCTAssertEqual(attempt, 1)
     }
 
+    func testLeavingTheForegroundCancelsProbeRecoveryAndRefundsItsBudget() {
+        var schedule = RendererRecoverySchedule()
+        XCTAssertEqual(schedule.request(.unresponsive, now: 10), .scheduled(id: 1, delay: 0.5, attempt: 1))
+        XCTAssertTrue(schedule.cancel(probeOnly: true))
+        XCTAssertEqual(schedule.request(.unresponsive, now: 11), .scheduled(id: 2, delay: 0.5, attempt: 1))
+        XCTAssertFalse(schedule.take(id: 1, probeAllowed: true), "a canceled callback cannot consume the new request")
+        XCTAssertFalse(schedule.take(id: 2, probeAllowed: false), "the timer may fire before the phase notification")
+        XCTAssertEqual(schedule.request(.unresponsive, now: 12), .scheduled(id: 3, delay: 0.5, attempt: 1))
+        XCTAssertTrue(schedule.take(id: 3, probeAllowed: true))
+        XCTAssertEqual(schedule.request(.unresponsive, now: 13), .scheduled(id: 4, delay: 0.5, attempt: 2))
+    }
+
+    func testCrashRecoverySurvivesHiddenPhaseAndPromotesAnAlreadyScheduledProbe() {
+        let causes: [RendererRecoverySchedule.Cause] = [.crashed, .unresponsive]
+        for initial in causes {
+            var schedule = RendererRecoverySchedule()
+            XCTAssertEqual(schedule.request(initial, now: 1), .scheduled(id: 1, delay: 0.5, attempt: 1))
+            XCTAssertEqual(schedule.request(.crashed, now: 1.1), .unchanged)
+            XCTAssertFalse(schedule.cancel(probeOnly: true))
+            XCTAssertTrue(schedule.take(id: 1, probeAllowed: false))
+            XCTAssertEqual(schedule.request(.crashed, now: 2), .scheduled(id: 2, delay: 0.5, attempt: 2))
+            XCTAssertTrue(schedule.cancel(), "navigation and close still cancel a crash reload")
+        }
+    }
+
     // MARK: - RendererCrashAttribution（崩溃归因）
 
     func testCrashAttributionLabelsTheLoadWindow() {
