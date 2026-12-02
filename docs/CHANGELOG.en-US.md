@@ -10,6 +10,23 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.7] - 2026-12-02
+
+### Changed
+- **Start new workspace sessions sooner.** After clicking a workspace's plus button, the new session appears as soon as its composer is ready. You can begin drafting sooner when creating a session on another server or in another workspace.
+- **Switch between servers more smoothly.** The current conversation stays visible until the target is ready. Long conversations show recent messages first, and the composer can accept drafts while older history loads.
+- **Find and drag sidebar sessions more easily.** Search results expand collapsed groups and reveal the matching session row. Dragging near the list edge scrolls the sidebar automatically.
+- **Reduce conversation reflows when toggling the right panel.** The conversation column adjusts its width once while the panel slides open or closed.
+- **Reserve request capacity for interactions on slow links.** Background concurrency is limited per source. Waiting page requests can retry as soon as the SSH tunnel recovers.
+- **Update the bundled dsh to `0.2.3-alpha.3`.** The packaged runtime retains built-in skill documentation. Default local sessions can run `git add` and `git commit` in linked worktrees.
+
+### Fixed
+- **Reduce flicker and jumps to the bottom after switching.** Older history loads in batches, and the conversation preserves the reading position once you scroll. The sidebar reuses unchanged session rows and remembers each source's scroll position.
+- **Reduce macOS wakeups while the window is hidden.** Caret updates pause while the window is hidden. The composer keeps its focus and selection on restore.
+- **Fix unread indicators for sessions that complete in the background.** Session completions can update sidebar unread indicators and the Dock badge while the app is in the background. Tasks that wait for subagents produce fewer duplicate completion notifications.
+- **Fix icons and preview images across servers.** Plugin icons and document preview images load from their corresponding servers.
+- **Protect worktree drafts and nested directories.** The worktree row's plus button can recover an unsent session draft. Removal checks for active nested worktrees and registered workspaces.
+
 ## [0.4.6-beta.6] - 2026-12-01
 
 ### Changed
