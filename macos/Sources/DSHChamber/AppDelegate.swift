@@ -949,27 +949,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         replyTerminate(false)
     }
 
-    /// 退出确认框的按键语义——Electron defaultId: 1 + cancelId: 1 ⇒
-    /// **Enter 与 Esc 都命中按钮 1「取消」**（安全项）。NSAlert 一个按钮只能带
-    /// 一个 keyEquivalent（「取消」已占 Return），AppKit 也不会为无 Escape 键的
-    /// 按钮自动回落 Esc（实测 performKeyEquivalent 返回 false）；且模态期内
-    /// NSAlert 的默认键解析不可靠（实测「取消」虽有 "\r"，合成的 Return 仍可能
-    /// 落到第一个按钮）。故两个键都由模态期一次性本地 keyDown 监视器映射为
-    /// .alertSecondButtonReturn：stopModal(withCode:) 使 runModal() 以该响应返回，
-    /// 事件被吞掉（不触发系统警告音）；其余键原样放行。
-    ///
-    /// 映射本身是纯函数（见 quitConfirmationResponse(forKeyCode:)），单测直接钉住它——
-    /// 往真实模态里投「未处理键」会触发 AppKit 的系统警告音，不该由测试来制造。
-    static func runQuitConfirmationAlert(_ alert: NSAlert) -> NSApplication.ModalResponse {
+    /// 模态期间，Enter 和 Esc 都由本地 keyDown 监视器消耗并映射到「取消」。
+    /// 测试替换模态显示与结束操作，仍通过 NSApplication 投递按键。
+    static func runQuitConfirmationAlert(
+        _ alert: NSAlert,
+        present: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() },
+        stop: @escaping (NSApplication.ModalResponse) -> Void = { NSApplication.shared.stopModal(withCode: $0) }
+    ) -> NSApplication.ModalResponse {
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let response = Self.quitConfirmationResponse(forKeyCode: event.keyCode) else { return event }
-            NSApplication.shared.stopModal(withCode: response)
+            stop(response)
             return nil
         }
         defer {
             if let monitor { NSEvent.removeMonitor(monitor) }
         }
-        return alert.runModal()
+        return present(alert)
     }
 
     /// 退出确认框的键映射（纯函数）：36 = Return，76 = 小键盘 Enter，53 = Esc

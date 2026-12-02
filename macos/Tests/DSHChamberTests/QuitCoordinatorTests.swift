@@ -1,12 +1,10 @@
 //
-//  QuitCoordinatorTests.swift — 纯逻辑片（design 25 §5）
+//  QuitCoordinatorTests.swift — 退出决策与键位（design 25 §5）
 //
 //  覆盖：`__host.quitFacts` 决策解码（形状严格 / 非法 → nil 保守路径）、
 //  关窗动作映射、确认文案（main.ts before-quit 逐字）、退出单飞/确认门
 //  （QuitGate 状态迁移）、退出确认框的按键映射纯函数（36/76/53 → 取消，其余放行），
-//  以及真实 runModal 的 Enter/Esc 语义（合成按键，无需人工交互，5s 兜底防挂死；
-//  不投未处理键——那会触发 AppKit 的系统警告音）。其余 AppKit 执行面
-//  （orderOut / terminate 链）不在单测范围。
+//  以及同进程 AppKit 监视器对 Enter/Esc 的处理（无模态窗）。实际确认框见 GUI 验收。
 import XCTest
 @testable import DSHChamber
 
@@ -193,15 +191,20 @@ final class QuitCoordinatorTests: XCTestCase {
         return alert
     }
 
-    /// 合成 keyDown 投递（keyCode 53 = Esc；36 = Return）。
-    private static func postKey(code: UInt16, characters: String, windowNumber: Int) {
-        guard let event = NSEvent.keyEvent(
+    private func assertQuitKeyCancels(code: UInt16, characters: String) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: windowNumber, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) else {
-            return XCTFail("无法构造 keyDown 事件")
-        }
-        NSApplication.shared.postEvent(event, atStart: false)
+            windowNumber: 0, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        var responses: [NSApplication.ModalResponse] = []
+        let response = AppDelegate.runQuitConfirmationAlert(Self.twoButtonQuitAlert(), present: { _ in
+            XCTAssertNil(NSApplication.shared.modalWindow)
+            NSApplication.shared.sendEvent(event)
+            return responses.first ?? .abort
+        }, stop: { responses.append($0) })
+
+        XCTAssertEqual(response, .alertSecondButtonReturn)
+        XCTAssertEqual(responses, [.alertSecondButtonReturn])
     }
 
     /// 键映射纯函数：三个「取消」键（Return / 小键盘 Enter / Esc）映射到安全项，
@@ -218,38 +221,12 @@ final class QuitCoordinatorTests: XCTestCase {
         }
     }
 
-    /// 跑真实 runModal（无人工交互）：投 Esc；5s 兜底 stopModal(third) 防回归挂死。
-    /// Esc 必须返回第二按钮 = 安全项「取消」（Electron cancelId=1）。
-    func testQuitConfirmationEscapeReturnsCancelResponse() {
-        let alert = Self.twoButtonQuitAlert()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            Self.postKey(code: 53, characters: "\u{1b}", windowNumber: alert.window.windowNumber)
-        }
-        let failsafe = DispatchWorkItem {
-            NSApplication.shared.stopModal(withCode: .alertThirdButtonReturn)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: failsafe)
-        let response = AppDelegate.runQuitConfirmationAlert(alert)
-        failsafe.cancel()
-        XCTAssertEqual(response, .alertSecondButtonReturn,
-                       "Esc 必须命中安全项「取消」（Electron cancelId=1）")
+    func testQuitConfirmationEscapeReturnsCancelResponse() throws {
+        try assertQuitKeyCancels(code: 53, characters: "\u{1b}")
     }
 
-    /// Enter 同样命中安全项「取消」（Electron defaultId=1）——模态期 NSAlert 的
-    /// 默认键解析不可靠，故与 Esc 同由监视器映射，测试钉住该语义。
-    func testQuitConfirmationReturnReturnsCancelResponse() {
-        let alert = Self.twoButtonQuitAlert()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            Self.postKey(code: 36, characters: "\r", windowNumber: alert.window.windowNumber)
-        }
-        let failsafe = DispatchWorkItem {
-            NSApplication.shared.stopModal(withCode: .alertThirdButtonReturn)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: failsafe)
-        let response = AppDelegate.runQuitConfirmationAlert(alert)
-        failsafe.cancel()
-        XCTAssertEqual(response, .alertSecondButtonReturn,
-                       "Enter 必须命中「取消」（Electron defaultId=1）")
+    func testQuitConfirmationReturnReturnsCancelResponse() throws {
+        try assertQuitKeyCancels(code: 36, characters: "\r")
     }
 
     // MARK: - 关窗决策缓存
