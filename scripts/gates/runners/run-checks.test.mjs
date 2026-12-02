@@ -23,7 +23,7 @@ import {
 } from './run-checks.mjs'
 import { DEFAULT_TEST_JOBS } from '../../lib/test-manifest.mjs'
 import { ARTIFACTS, ensureArtifacts, formatMissingArtifacts, missingArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
-import { loadGateRegistry } from '../registry/gate-registry.mjs'
+import { deriveModes, loadGateRegistry } from '../registry/gate-registry.mjs'
 import { judgeSwiftTestReport, parseSwiftTestReport, swiftTestArgs, swiftTestEnvironment } from './run-swift-tests.mjs'
 import { smokeDecision } from '../checks/compiled-sidecar-smoke.mjs'
 import {
@@ -314,11 +314,14 @@ test('whole gates interleave with package files and every entry runs once', () =
   assert.deepEqual(checkSchedule(3, []), [0, 1, 2])
   assert.deepEqual(checkSchedule(1, [files[0], files[1], { ...files[2], startEarly: true }]), [0, 3, 1, 2])
 })
-test('native preparation overlaps package checks and a failing XCTest blocks assembly', { timeout: 5_000 }, async () => {
+test('native preparation overlaps package checks and a failing XCTest blocks renderer verification', { timeout: 5_000 }, async t => {
   const calls = []
   const success = { status: 0, stdout: '', stderr: '' }
   let finishPreparation
   const prepared = new Promise(resolve => { finishPreparation = resolve })
+  const binDir = mkdtempSync(join(tmpdir(), 'chamber-xctest-plan-'))
+  t.after(() => rmSync(binDir, { recursive: true, force: true }))
+  mkdirSync(join(binDir, 'DSHChamberTests.xctest'))
   let beginPackageChecks
   const packageChecks = new Promise(resolve => { beginPackageChecks = resolve })
   const run = runMode('tests', {
@@ -329,7 +332,8 @@ test('native preparation overlaps package checks and a failing XCTest blocks ass
     spawn: (command, args, { env }) => {
       calls.push({ command, args, jobs: env.DSH_TEST_JOBS })
       if (args.at(-1) === 'list') return prepared
-      return args.at(-1) === '--skip-build' ? { ...success, status: 1 } : success
+      if (args.at(-1) === '--show-bin-path') return { ...success, stdout: binDir + '\n' }
+      return args[0] === 'xctest' ? { ...success, status: 1 } : success
     },
     launchStep: async () => {
       beginPackageChecks()
@@ -338,15 +342,15 @@ test('native preparation overlaps package checks and a failing XCTest blocks ass
   })
   await packageChecks
   assert.ok(calls.some(call => call.command === 'swift' && call.args.at(-1) === 'list'))
-  assert.equal(calls.some(call => call.args.at(-1) === '--skip-build'), false)
-  finishPreparation(success)
+  assert.equal(calls.some(call => call.args[0] === 'xctest'), false)
+  finishPreparation({ ...success, stdout: 'DSHChamberTests.AppUpdaterTests/testCase\n' })
   assert.deepEqual((await run).failed, ['test:swift'])
-  assert.equal(calls.filter(call => call.args.at(-1) === '--skip-build').length, 1)
-  assert.equal(calls.find(call => call.args.at(-1) === 'test:macos')?.jobs, '2')
-  assert.equal(calls.some(call => call.args.includes('build:sidecar')), false)
+  assert.equal(calls.filter(call => call.args[0] === 'xctest').length, 1)
+  assert.equal(calls.find(call => call.args.at(-1) === 'list')?.jobs, '3')
+  assert.equal(calls.some(call => call.args.includes('build:renderer')), false)
 })
 
-test('the local renderer build is reused only when verified and assembly still runs', async t => {
+test('the local renderer build is reused only when verified and the Darwin lock still runs', async t => {
   const ci = process.env.CI
   t.after(() => {
     if (ci === undefined) delete process.env.CI
@@ -372,10 +376,9 @@ test('the local renderer build is reused only when verified and assembly still r
     })
     assert.deepEqual(result.failed, [])
     const rendererIndex = calls.findIndex(args => args.includes('run build:renderer'))
-    const sidecarIndex = calls.findIndex(args => args.includes('run build:sidecar'))
-    const nativeIndex = calls.findIndex(args => args.includes('--require-assembly'))
     assert.equal(rendererIndex >= 0, shouldBuild)
-    assert.ok(rendererIndex < sidecarIndex && sidecarIndex < nativeIndex)
+    assert.ok(calls.includes('scripts/lib/test-ram.mjs node packages/desktop/chamber-lock.test.ts'))
+    assert.ok(calls.every(args => !/build:sidecar|build:swift-app|test:macos\b(?!-lock)|--require-assembly/u.test(args)))
   }
 })
 test('resolvePackageTestPlan: a dump expands to entries; a chain step stays one ordered pre-run section', async () => {
@@ -499,48 +502,15 @@ test('stepInvocation resolves script names and explicit command entries without 
   assert.equal(viaPnpm.command, '/usr/bin/node')
   assert.deepEqual(viaPnpm.args, ['/pnpm.cjs', 'run', 'build:sidecar', '--skip-node'])
 })
-test('G32/G33: the darwin tests mode carries the native executed-assembly gates ci.yml runs', () => {
-  const gates = [
-    'test:sidecar:compiled',
-    'node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web',
-  ]
-  // These two gates are archived with the Electron flavor
-  // (frozen-surface registry) and must never re-enter the default modes
-  // silently; a revival is a deliberate edit of this test.
-  const archivedElectronGates = [
-    'node scripts/gates/checks/verify-electron-artifacts.mjs',
-    'pnpm --filter @dsh-chamber/desktop run build:preload',
-  ]
-  if (process.platform === 'darwin') {
-    for (const gate of gates) assert.ok(MODES.tests.includes(gate), `check:tests must run ${gate}`)
-    for (const gate of gates) assert.ok(MODES.full.includes(gate), `check:full must run ${gate}`)
-    // A gate must not run before the build that produces what it executes.
-    const assemblyBuild = 'pnpm run build:sidecar --skip-node --skip-vendor --skip-host-packages'
-    // Order comparisons are vacuous when an operand is missing (indexOf -> -1), so prove
-    // existence BEFORE comparing positions.
-    for (const step of [assemblyBuild, 'pnpm run build:renderer', ...gates]) {
-      assert.ok(MODES.tests.includes(step), 'the order assertions below are vacuous unless this step exists: ' + step)
+test('ordinary verification excludes release assembly and archived Electron packaging on both platforms', () => {
+  const registry = loadGateRegistry()
+  for (const platform of ['darwin', 'linux']) {
+    const modes = deriveModes(registry, { platform })
+    for (const [mode, steps] of Object.entries(modes)) {
+      assert.doesNotMatch(steps.join('\n'),
+        /test:macos\b(?!-lock)|build:sidecar|build:swift-app|test:sidecar:compiled|--require-assembly|verify-electron-artifacts\.mjs|build:preload/u,
+        `${platform} ${mode} must keep release packaging out of daily verification`)
     }
-    assert.ok(MODES.tests.indexOf(assemblyBuild) < MODES.tests.indexOf('test:sidecar:compiled'),
-      'the sidecar assembly build must precede the compiled sidecar smoke')
-    assert.ok(MODES.tests.indexOf('pnpm run build:renderer') < MODES.tests.indexOf(assemblyBuild),
-      'sidecar assembly checks the current renderer artifact')
-    assert.ok(MODES.tests.indexOf(assemblyBuild)
-      < MODES.tests.indexOf('node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web'),
-    'the sidecar assembly build must precede the native acceptance')
-    // N-6 必须真执行：机器门档要求 renderer 产物在位，故 renderer 构建须先于原生验收。
-    assert.ok(MODES.tests.indexOf('pnpm run build:renderer')
-      < MODES.tests.indexOf('node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web'),
-    'build:renderer must precede the native acceptance once N-6 is required to execute')
-  } else {
-    for (const gate of gates) {
-      assert.equal(MODES.tests.includes(gate), false, 'the native assembly gates stay off the ubuntu leg')
-      assert.equal(MODES.full.includes(gate), false)
-    }
-  }
-  for (const gate of archivedElectronGates) {
-    assert.equal(MODES.tests.includes(gate), false, 'the archived Electron gate must stay out of the default tests mode: ' + gate)
-    assert.equal(MODES.full.includes(gate), false)
   }
 })
 // A5: the root tsc program is part of the typecheck mode, so
@@ -555,17 +525,14 @@ test('the full mode is the union of the narrower modes', () => {
   for (const step of union) assert.ok(MODES.full.includes(step), `full is missing ${step}`)
 })
 // Swift test runner (run-swift-tests.mjs; G1/G2/G23)
-test('the Swift suite rides tests/full on darwin only, before the .build/release consumers', () => {
-  if (process.platform === 'darwin') {
-    assert.ok(MODES.tests.includes('test:swift'), 'darwin check:tests must run the XCTest suite (G1)')
-    assert.ok(MODES.full.includes('test:swift'), 'darwin check:full must run the XCTest suite (G1)')
-    assert.ok(
-      MODES.tests.indexOf('test:swift') < MODES.tests.indexOf('test:macos'),
-      'test:swift must run first: its release build satisfies the packaging suite .build/release precondition',
-    )
-  } else {
-    assert.equal(MODES.tests.includes('test:swift'), false, 'the Swift leg never rides the ubuntu test job')
-    assert.equal(MODES.full.includes('test:swift'), false)
+test('tests and full cover XCTest and the directory lock on Darwin', () => {
+  const registry = loadGateRegistry()
+  for (const platform of ['darwin', 'linux']) {
+    const modes = deriveModes(registry, { platform })
+    for (const step of ['test:swift', 'test:macos-lock']) {
+      assert.equal(modes.tests.includes(step), platform === 'darwin')
+      assert.equal(modes.full.includes(step), platform === 'darwin')
+    }
   }
 })
 test('swiftTestArgs pins the shipped release configuration (G23)', () => {

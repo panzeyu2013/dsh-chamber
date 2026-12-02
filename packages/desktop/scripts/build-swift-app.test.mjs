@@ -207,7 +207,7 @@ test('④ --dry-run 子进程：就绪校验、计划打印、不写盘、半配
     assert.match(stdout, new RegExp(`dmg=.*${APP_NAME}\\.dmg`))
     assert.ok(!stdout.includes('abc='), '公钥值不得回显')
     assert.ok(!existsSync(path.join(out, `${APP_NAME}.app`)), 'dry-run 不写盘')
-    // 半配置 feed → 非零退出：CI 的 packaging dry run 真的校验计划，绝不空跑。
+    // 半配置 feed 必须在写入装配前失败。
     const bad = spawnSync(process.execPath, [script, '--dry-run', '--out', out,
       '--sparkle-feed', 'https://example.com/appcast-swift.xml', '--skip-build'], {
       cwd: macosDir,

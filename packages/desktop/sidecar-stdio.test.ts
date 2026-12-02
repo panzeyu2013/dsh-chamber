@@ -55,6 +55,53 @@ const nodeGate = classifyNodeGate(explicitNodeBin, nodeAvailable)
 const sidecarTest = nodeGate === 'skip' ? test.skip : test
 const NODE_GATE_HARD_FAIL = `NODE_BIN 显式提供但不可用：${nodePath}（配置错误必须硬失败，绝不静默 skip）`
 
+type FixtureScope = { after(cleanup: () => Promise<void>): void }
+
+function startSidecarFixture(scope: FixtureScope, prefix: string, options: {
+  extraArgs?: string[]
+  extraEnv?: Record<string, string>
+  lockPid?: number
+} = {}) {
+  const userDataDir = mkdtempSync(path.join(tmpdir(), prefix))
+  let child: ChildProcessWithoutNullStreams
+  try {
+    if (options.lockPid !== undefined) {
+      writeFileSync(path.join(userDataDir, '.dsh-chamber.lock'),
+        JSON.stringify({ pid: options.lockPid, startedAt: Date.now() / 1000, shell: 'test' }))
+    }
+    // Ephemeral control-plane port and a fixture-local missing dsh workspace.
+    // In particular, the forced-exit case can bypass sidecar's normal host stop.
+    child = spawn(nodePath, [
+      sidecarPath, '--user-data-dir', userDataDir, '--port', '0',
+      '--dsh-path', path.join(userDataDir, 'missing-dsh'), ...(options.extraArgs ?? []),
+    ], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_SIDECAR_TEST_NO_UPDATE_CHECK: '1', ...options.extraEnv },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+  } catch (error) {
+    rmSync(userDataDir, { recursive: true, force: true })
+    throw error
+  }
+  child.once('error', error => console.error('sidecar fixture could not start:', error.message))
+  // Wait for EOF so assertions on the stderr tail see the final diagnostics.
+  const exit = new Promise<number | null>(resolve => child.once('close', resolve))
+  const close = async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return exit
+    const deadline = setTimeout(() => child.kill('SIGKILL'), 4000)
+    try {
+      child.kill('SIGTERM')
+      return await exit
+    } finally {
+      clearTimeout(deadline)
+    }
+  }
+  scope.after(async () => {
+    await close()
+    rmSync(userDataDir, { recursive: true, force: true })
+  })
+  return { child, exit, close }
+}
+
 interface Driver {
   invoke(method: string, payload: unknown, timeoutMs?: number): Promise<{ ok: boolean; result?: unknown; error?: string }>
   waitNotify(event: string, timeoutMs?: number): Promise<Record<string, unknown>>
@@ -71,25 +118,9 @@ interface Driver {
   close(): Promise<number | null>
 }
 
-function startDriver(options: { extraArgs?: string[] } = {}): Promise<Driver> {
+function startDriver(scope: FixtureScope, options: { extraArgs?: string[] } = {}): Promise<Driver> {
   return new Promise((resolve, reject) => {
-    const userDataDir = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-test-'))
-    // DSH_SIDECAR_TEST_NO_UPDATE_CHECK（与 DSH_SIDECAR_TEST_STALL_SHUTDOWN_MS
-    // 同纪律）：跳过 15s 首检/6h 周期定时器——本套用例不需要真实出网，也避免
-    // 首检改写 update-state 投影的确定性。
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_SIDECAR_TEST_NO_UPDATE_CHECK: '1' }
-    // --port 0: the control plane binds an OS-assigned ephemeral port and the
-    // ready frame reports it. A fixed 17xxx port is a global resource this suite
-    // does not own: concurrent test processes (and anything else on a shared
-    // host) bind it too, and the loser dies with EADDRINUSE before ready.
-    const child: ChildProcessWithoutNullStreams = spawn(
-      nodePath,
-      [sidecarPath, '--user-data-dir', userDataDir, '--port', '0', ...(options.extraArgs ?? [])],
-      {
-        env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      },
-    )
+    const { child, close } = startSidecarFixture(scope, 'dsh-sidecar-test-', options)
     const rl = createInterface({ input: child.stdout })
     let nextId = 1
     const pending = new Map<number, { resolve(v: { ok: boolean; result?: unknown; error?: string }): void }>()
@@ -97,7 +128,6 @@ function startDriver(options: { extraArgs?: string[] } = {}): Promise<Driver> {
     const rendererPushes: Record<string, unknown>[] = []
     const notifyWaiters = new Map<string, { resolve(v: Record<string, unknown>): void; timer: NodeJS.Timeout }[]>()
     const edgeWaiters = new Map<string, { resolve(v: Record<string, unknown>): void; timer: NodeJS.Timeout }[]>()
-    let closed = false
     rl.on('line', (line) => {
       if (line.length === 0) return
       let frame: Record<string, unknown>
@@ -210,42 +240,23 @@ function startDriver(options: { extraArgs?: string[] } = {}): Promise<Driver> {
           tick()
         })
       },
-      close() {
-        return new Promise((resolve) => {
-          if (closed) return resolve(null)
-          closed = true
-          const timer = setTimeout(() => {
-            child.kill('SIGKILL')
-            resolve(null)
-          }, 4000)
-          child.on('exit', (code) => {
-            clearTimeout(timer)
-            resolve(code)
-          })
-          child.kill('SIGTERM')
-        })
-      },
+      close,
     }
     child.stderr.on('data', () => {
       /* stderr = 日志通道，测试不消费 */
     })
     child.on('error', (err) => reject(err))
     // 首个 ready 帧即就绪
-    driver.waitNotify('ready', 20000).then(
-      () => resolve(driver),
-      (err) => {
-        void driver.close()
-        reject(err)
-      },
-    )
+    driver.waitNotify('ready', 20000).then(() => resolve(driver), reject)
   })
 }
 
 let driver: Driver
+let cleanupDriver: (() => Promise<void>) | undefined
 
 /** 目录锁复验用：带预置锁记录 spawn 一个 sidecar（不共享 driver 的 userData）。
  *  端口固定为 0（OS 分配）：锁语义与端口无关，固定端口只会引入跨进程冲突。 */
-function spawnWithLockRecord(lockPid: number): {
+function spawnWithLockRecord(t: FixtureScope, lockPid: number): {
   ready: Promise<void>
   exit: Promise<number | null>
   stderr: () => string
@@ -253,24 +264,11 @@ function spawnWithLockRecord(lockPid: number): {
   /** stdin EOF 正常退出路径（sidecar-entry rl 'close' → EXIT_GRACEFUL）。 */
   closeStdin: () => void
 } {
-  const userDataDir = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-lock-'))
-  writeFileSync(
-    path.join(userDataDir, '.dsh-chamber.lock'),
-    JSON.stringify({ pid: lockPid, startedAt: Date.now() / 1000, shell: 'test' }),
-  )
-  const child: ChildProcessWithoutNullStreams = spawn(
-    nodePath,
-    [sidecarPath, '--user-data-dir', userDataDir, '--port', '0'],
-    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_SIDECAR_TEST_NO_UPDATE_CHECK: '1' }, stdio: ['pipe', 'pipe', 'pipe'] },
-  )
+  const { child, exit } = startSidecarFixture(t, 'dsh-sidecar-lock-', { lockPid })
   let stderr = ''
   child.stderr.on('data', (chunk) => {
     stderr += String(chunk)
   })
-  // Resolve after stdio EOF ('close'), not on process exit: these tests assert
-  // on the captured stderr, and an exit-time snapshot can miss the final loud
-  // lines (observed as a truncated "stderr tail" on a boot failure).
-  const exit = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)))
   const ready = new Promise<void>((resolve, reject) => {
     const rl = createInterface({ input: child.stdout })
     const timer = setTimeout(() => reject(new Error('ready 超时（20s）')), 20000)
@@ -305,7 +303,7 @@ function spawnWithLockRecord(lockPid: number): {
 
 /** 测试用 harness：可注入 env、可等 stderr 行（确定性进入退出在途窗口）、
  *  观察原始响应帧（含 code 字段）的独立 sidecar。 */
-function spawnInjectable(extraEnv: Record<string, string>): {
+function spawnInjectable(t: FixtureScope, extraEnv: Record<string, string>): {
   ready: Promise<void>
   invoke(method: string, payload: unknown, timeoutMs?: number): Promise<{ ok: boolean; result?: unknown; error?: string; code?: string }>
   waitStderr(pattern: RegExp, timeoutMs?: number): Promise<void>
@@ -315,20 +313,11 @@ function spawnInjectable(extraEnv: Record<string, string>): {
   stderr: () => string
   kill: (signal: NodeJS.Signals) => void
 } {
-  const userDataDir = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-d1c-'))
-  const child: ChildProcessWithoutNullStreams = spawn(
-    nodePath,
-    [sidecarPath, '--user-data-dir', userDataDir, '--port', '0'],
-    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_SIDECAR_TEST_NO_UPDATE_CHECK: '1', ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] },
-  )
+  const { child, exit } = startSidecarFixture(t, 'dsh-sidecar-d1c-', { extraEnv })
   let stderr = ''
   child.stderr.on('data', (chunk) => {
     stderr += String(chunk)
   })
-  // Resolve after stdio EOF ('close'), not on process exit: these tests assert
-  // on the captured stderr, and an exit-time snapshot can miss the final loud
-  // lines (observed as a truncated "stderr tail" on a boot failure).
-  const exit = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)))
   const pending = new Map<number, (frame: { ok: boolean; result?: unknown; error?: string; code?: string }) => void>()
   let nextId = 1
   let readyResolve: (() => void) | null = null
@@ -421,11 +410,10 @@ before(async () => {
   // 绝不静默 skip 出假绿。
   if (nodeGate === 'hard-fail') throw new Error(NODE_GATE_HARD_FAIL)
   if (nodeGate === 'skip') return
-  driver = await startDriver()
+  driver = await startDriver({ after: cleanup => { cleanupDriver = cleanup } })
 })
 after(async () => {
-  if (nodeGate !== 'run') return
-  await driver.close()
+  await cleanupDriver?.()
 })
 
 test('D1b 门禁：显式 NODE_BIN 不可用 = 硬失败；隐式缺 node = 一行 loud skip', (t) => {
@@ -534,20 +522,20 @@ sidecarTest('W-13 ⑥ 保留入站：__host.deepLink / __host.rendererLifecycle 
   assert.equal(bad.error, 'sidecar-edges:unknown-renderer-lifecycle:zzz')
 })
 
-sidecarTest('W-15 目录锁复验：记录 pid == 父 pid（Swift 壳持锁）→ 正常启动', async () => {
+sidecarTest('W-15 目录锁复验：记录 pid == 父 pid（Swift 壳持锁）→ 正常启动', async t => {
   // 本测试进程即被 spawn 的 sidecar 的父进程 → 预置记录 pid = process.pid，
   // 等价于「Swift 壳先持锁再 spawn」的形态；sidecar 必须视为我方父进程，放行。
-  const harness = spawnWithLockRecord(process.pid)
+  const harness = spawnWithLockRecord(t, process.pid)
   await harness.ready
   harness.kill('SIGTERM')
   assert.equal(await harness.exit, 0)
 })
 
-sidecarTest('W-15 目录锁复验：记录 pid 为其他存活进程 → loud exit 3', async () => {
+sidecarTest('W-15 目录锁复验：记录 pid 为其他存活进程 → loud exit 3', async t => {
   // 同用户的无关存活进程（非本进程、非 sidecar 父进程）→ 判为另一实例占用。
   const squatter = spawn('/bin/sleep', ['30'], { stdio: 'ignore' })
   try {
-    const harness = spawnWithLockRecord(squatter.pid ?? 1)
+    const harness = spawnWithLockRecord(t, squatter.pid ?? 1)
     assert.equal(await harness.exit, 3)
     assert.match(harness.stderr(), /目录锁被占用/)
   } finally {
@@ -603,7 +591,7 @@ sidecarTest('W-22 更新控制器：真实态 + blocked-available 契约', async
   assert.deepEqual(restart.result, { ok: false, error: '原生壳不支持自动更新安装（请手动下载新版本）' })
 })
 
-sidecarTest('v4 beta 订阅：spawn flag 门 + settings-set 接受/拒绝 + 实时通道投影', async () => {
+sidecarTest('v4 beta 订阅：spawn flag 门 + settings-set 接受/拒绝 + 实时通道投影', async t => {
   // 无 --native-updater-beta 的构建（默认 driver）：通道 URL 对不可用 → 能力门关、
   // 开启订阅被响亮拒绝、通道保持 stable。
   const closedSettings = await driver.invoke('dsh-chamber:settings-get', null, 4000)
@@ -622,7 +610,7 @@ sidecarTest('v4 beta 订阅：spawn flag 门 + settings-set 接受/拒绝 + 实�
 
   // 声明 --native-updater sparkle + --native-updater-beta 的构建：能力门开；
   // settings-set 落盘后 sidecar 的 commit 钩子必须把生效通道实时推到 beta，再关回 stable。
-  const open = await startDriver({ extraArgs: ['--native-updater', 'sparkle', '--native-updater-beta'] })
+  const open = await startDriver(t, { extraArgs: ['--native-updater', 'sparkle', '--native-updater-beta'] })
   try {
     const openSettings = await open.invoke('dsh-chamber:settings-get', null, 8000)
     assert.ok(openSettings.ok)
@@ -768,7 +756,7 @@ test('S3·D2 唤醒重探叶：只连 error/degraded 非终态；idle/ready/终�
   assert.doesNotThrow(() => reconnectStaleTransports(null, () => false, () => { throw new Error('no-op') }, '[sidecar]'))
 })
 
-sidecarTest('D1c 退出在途：入站帧以 app_quitting 拒绝 + 清理硬顶（早于宿主 SIGKILL grace）强退', async () => {
+sidecarTest('D1c 退出在途：入站帧以 app_quitting 拒绝 + 清理硬顶（早于宿主 SIGKILL grace）强退', async t => {
   // 注入：清理挂起 3s、硬顶 1s（生产硬顶 = QUIT_CLEANUP_TIMEOUT_MS 5s - 500ms
   // 余量）。时序关系与生产一致——硬顶 < 宿主 grace，且硬顶 < 挂起——进程只能由
   // 内部硬顶强退，绝不可能等到清理完成；把 4.5s 真实等待换成注入值后依旧证明
@@ -779,7 +767,7 @@ sidecarTest('D1c 退出在途：入站帧以 app_quitting 拒绝 + 清理硬顶�
   // 注释是单源；此文件不 import shell-core，以免把 electron 拖进 node 测试）。
   const HOST_KILL_GRACE_MS = 5_000
   assert.ok(cleanupMs < HOST_KILL_GRACE_MS, '注入值必须保持硬顶 < 宿主 grace 的时序关系')
-  const harness = spawnInjectable({
+  const harness = spawnInjectable(t, {
     DSH_SIDECAR_TEST_STALL_SHUTDOWN_MS: String(stallMs),
     DSH_SIDECAR_TEST_QUIT_CLEANUP_MS: String(cleanupMs),
   })
@@ -893,12 +881,12 @@ test('S2·F4 交互腿超时锁步：node 侧 = Swift 600s + 60s 缓冲（node �
 // ---------------------------------------------------------------------------
 // 非崩溃退出（Node 侧契约半面）
 // ---------------------------------------------------------------------------
-sidecarTest('S2·F11 正常退出码面：stdin EOF 与 SIGTERM 同为 EXIT_GRACEFUL=0（不得表现为崩溃 1）', async () => {
+sidecarTest('S2·F11 正常退出码面：stdin EOF 与 SIGTERM 同为 EXIT_GRACEFUL=0（不得表现为崩溃 1）', async t => {
   // Node 侧唯一能保证的契约半面：信号/EOF 正常退出恒以 0 面世，绝不以运行期
   // 崩溃码 1 出现——Swift Supervisor 的 60s 退避配额只应累计「非零/崩溃」退出。
   // 另一半（SidecarSupervisor 不把 exit 0/3/70 计入 attempts）在 macos/ 源内
   // （SidecarSupervisor.swift:400-402 decide 先于退出码分级）。
-  const harness = spawnWithLockRecord(process.pid)
+  const harness = spawnWithLockRecord(t, process.pid)
   await harness.ready
   harness.closeStdin()
   assert.equal(await harness.exit, EXIT_GRACEFUL, 'stdin EOF 必须走文档化优雅退出码 0')
@@ -908,8 +896,8 @@ sidecarTest('S2·F11 正常退出码面：stdin EOF 与 SIGTERM 同为 EXIT_GRAC
 // ---------------------------------------------------------------------------
 // 入站帧长度上限
 // ---------------------------------------------------------------------------
-sidecarTest('P-01 入站帧 >4MiB 被 loud 拒绝且不解析；会话继续服务（镜像 Swift 接收侧）', async () => {
-  const harness = spawnInjectable({})
+sidecarTest('P-01 入站帧 >4MiB 被 loud 拒绝且不解析；会话继续服务（镜像 Swift 接收侧）', async t => {
+  const harness = spawnInjectable(t, {})
   await harness.ready
   try {
     const oversized = JSON.stringify({

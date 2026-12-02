@@ -9,10 +9,11 @@ import { createServer, type Server } from 'node:net'
 import { findFreePort } from '../../free-port.ts'
 
 /** Bind a real server on 127.0.0.1 and return its port (listening stays on). */
-function occupyPort(): Promise<{ port: number; close: () => Promise<void> }> {
-  return new Promise((resolve) => {
+function occupyPort(requestedPort = 0): Promise<{ port: number; close: () => Promise<void> }> {
+  return new Promise((resolve, reject) => {
     const server: Server = createServer()
-    server.listen(0, '127.0.0.1', () => {
+    server.once('error', reject)
+    server.listen(requestedPort, '127.0.0.1', () => {
       const address = server.address()
       const port = typeof address === 'object' && address !== null ? address.port : 0
       resolve({
@@ -25,6 +26,22 @@ function occupyPort(): Promise<{ port: number; close: () => Promise<void> }> {
     })
   })
 }
+
+/** Reserve both ports so an unrelated test cannot own the successor from the start. */
+async function occupyAdjacentPorts() {
+  for (let attempt = 0; attempt < 16; ++attempt) {
+    const successor = await occupyPort()
+    try {
+      const base = await occupyPort(successor.port - 1)
+      return { base, successor }
+    } catch (error) {
+      await successor.close()
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error
+    }
+  }
+  throw new Error('could not reserve two adjacent loopback ports for the backoff test')
+}
+
 test('returns start when the base port is free', async () => {
   // Use a just-freed ephemeral port as base instead of the fixed dev default
   // (17520): a dev instance running during the test would otherwise occupy it
@@ -36,12 +53,13 @@ test('returns start when the base port is free', async () => {
   assert.equal(first, base)
 })
 test('backs off past an occupied port', async () => {
-  const occupied = await occupyPort()
+  const { base, successor } = await occupyAdjacentPorts()
   try {
-    const first = await findFreePort(occupied.port, { attempts: 3 })
-    assert.equal(first, occupied.port + 1)
+    await successor.close()
+    const first = await findFreePort(base.port, { attempts: 2 })
+    assert.equal(first, successor.port)
   } finally {
-    await occupied.close()
+    await base.close()
   }
 })
 test('rejects when the whole range is occupied', async () => {

@@ -16,7 +16,7 @@ final class CrashDiagnosticsTests: XCTestCase {
     private var tempDir: URL!
 
     override func setUpWithError() throws {
-        tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+        tempDir = testTemporaryDirectory
             .appendingPathComponent("crash-diagnostics-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }

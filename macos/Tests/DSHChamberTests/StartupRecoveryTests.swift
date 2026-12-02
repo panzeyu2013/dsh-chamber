@@ -109,7 +109,7 @@ final class StartupRecoveryTests: XCTestCase {
         let probe = Probe()
         let supervisor = SidecarSupervisor(
             directoryLock: SidecarDirectoryLock(
-                userDataDir: NSTemporaryDirectory() + "dsh-recovery-probe-\(UUID().uuidString)"),
+                userDataDir: testTemporaryDirectory.appendingPathComponent("dsh-recovery-probe-\(UUID().uuidString)").path),
             dependencies: .init(makeSidecar: { ProbeSidecar() }, log: { _ in }))
         AppDelegate.recoverFailedStartup(
             supervisor: supervisor,

@@ -371,8 +371,8 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
     /// （缺 registry 不得伪装空成功——AGENTS proxy-honesty
     /// 不变式；wire 答 {error:'poc-no-registry'}，stderr 同 loud）。
     func testInstancesGetMissingFileAnswersLoudError() async throws {
-        let missingInstancesPath = NSTemporaryDirectory()
-            + "dsh-chamber-missing-instances-\(UUID().uuidString).json"
+        let missingInstancesPath = testTemporaryDirectory
+            .appendingPathComponent("dsh-chamber-missing-instances-\(UUID().uuidString).json").path
         try? FileManager.default.removeItem(atPath: missingInstancesPath)
         defer { try? FileManager.default.removeItem(atPath: missingInstancesPath) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: missingInstancesPath),
@@ -457,19 +457,20 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
         return nil
     }
 
-    private func makeBridge(port: Int, userDataDir: String) throws -> BridgeClient {
+    private func makeBridge(userDataDir: String) throws -> BridgeClient {
         let launcher = try makeLauncher()
         return BridgeClient(nodePath: launcher.nodePath,
                             arguments: [launcher.sidecarPath,
                                         "--user-data-dir", userDataDir,
-                                        "--port", String(port)],
+                                        "--port", "0"],
                             environment: launcher.environment)
     }
 
-    private static func makeTempUserDataDir() throws -> String {
-        let dir = NSTemporaryDirectory() + "dsh-chamber-real-entry-\(UUID().uuidString)"
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        return dir
+    private func makeTempUserDataDir() throws -> String {
+        let dir = testTemporaryDirectory.appendingPathComponent("dsh-chamber-real-entry-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: dir) }
+        return dir.path
     }
 
     /// invoke + 超时竞速（同 POC 桩文件：挂死时 stop() 收尸，不悬挂 CI）。
@@ -494,12 +495,12 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
 
     /// 与装配同入口的 info 往返：真实 shell-core 处理器的四键形状。
     func testRealEntryInfoRoundtrip() async throws {
-        let userDataDir = try Self.makeTempUserDataDir()
-        let bridge = try makeBridge(port: 17951, userDataDir: userDataDir)
+        let userDataDir = try makeTempUserDataDir()
+        let bridge = try makeBridge(userDataDir: userDataDir)
         defer { bridge.stop() }
         let ready = expectation(description: "ready 帧")
         bridge.onReady = { port, shellVersion in
-            XCTAssertEqual(port, 17951, "ready 端口 = --port 参数")
+            XCTAssertTrue((1...65_535).contains(port), "ready 应带回实际监听端口")
             XCTAssertFalse(shellVersion.isEmpty, "shellVersion 必须非空")
             ready.fulfill()
         }
@@ -523,8 +524,8 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
 
     /// 未知通道 → 真入口的 loud 拒绝（sidecar-unknown-channel，NSError code 1）。
     func testRealEntryUnknownChannelIsLoudRejection() async throws {
-        let userDataDir = try Self.makeTempUserDataDir()
-        let bridge = try makeBridge(port: 17952, userDataDir: userDataDir)
+        let userDataDir = try makeTempUserDataDir()
+        let bridge = try makeBridge(userDataDir: userDataDir)
         defer { bridge.stop() }
         try bridge.start()
         do {
@@ -542,11 +543,12 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
 
     /// 真入口干净退出：stop() 收尸后 isRunning == false（SIGTERM 宽限内）。
     func testRealEntryStopsClean() async throws {
-        let userDataDir = try Self.makeTempUserDataDir()
-        let bridge = try makeBridge(port: 17953, userDataDir: userDataDir)
-        try bridge.start()
+        let userDataDir = try makeTempUserDataDir()
+        let bridge = try makeBridge(userDataDir: userDataDir)
+        defer { bridge.stop() }
         let ready = expectation(description: "ready 帧")
         bridge.onReady = { _, _ in ready.fulfill() }
+        try bridge.start()
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: Self.readyTimeout), .completed)
         bridge.stop()
         XCTAssertFalse(bridge.isRunning, "stop() 后真入口进程应已退出")

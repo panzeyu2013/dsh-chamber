@@ -29,20 +29,22 @@ node scripts/gates/runners/run-checks.mjs typecheck --list  # type-check mode
 node scripts/gates/runners/run-checks.mjs full --list       # full = static + typecheck + tests
 ```
 
-On macOS, `tests` and `full` include Swift Release XCTest, Darwin locking, packaging scripts, and native assembly smoke tests. Standalone gates such as remote-state acceptance are in the [gate registry](../scripts/gates/registry/gate-surfaces.json). `pnpm run smoke` prints `SKIP` when dsh is absent.
+On macOS, `tests` and `full` include Swift Release XCTest, the Darwin directory-lock test, and renderer validation. The release workflow runs packaging tests and acceptance of the candidate app. The gate registry lists standalone checks such as remote-state acceptance. `pnpm run smoke` prints `SKIP` when dsh is absent. [Release checklist](./checklists/release/release-checklist.md) · [Gate registry](../scripts/gates/registry/gate-surfaces.json)
 
 ## Before Submitting
 
 | Stage | Entry point and coverage |
 |---|---|
 | Local development and commit | Run `pnpm --filter <pkg> run test` for a package or `pnpm run test:swift` for Swift. Add `check:static`, `check:typecheck`, or a focused reproduction as the change warrants. Follow [document validation](./AGENTS.md#5-文档变更流程) for prose. |
-| Before pushing code | Finish `pnpm run check:full` on the final changes. Static checks, type checks, repository script unit tests, and package tests share a pool. On macOS, Swift and packaging tests overlap before renderer validation, sidecar assembly, and smoke tests. |
-| Push / PR CI | Linux runs repository gates, package and type checks, and shared builds. The macOS jobs run Release XCTest and native packaging and startup checks. The classifier selects file checks for prose-only changes. [CI workflow](../.github/workflows/ci.yml) |
-| Release | Run preflight and use successful CI package and type checks for the same SHA. Release verifies its own builds, signing, notarization, and update feed. [Release checklist](./checklists/release/release-checklist.md) |
+| Before pushing code | Finish `pnpm run check:full` on the final changes. Static checks, type checks, script unit tests, and package tests share a pool. macOS also runs Release XCTest, the Darwin directory-lock test, and renderer validation. |
+| Push / PR CI | Linux runs repository gates, package and type checks, and shared builds. One macOS job runs Release XCTest, the directory-lock test, and bridge contract checks. The classifier selects file checks for prose-only changes. [CI workflow](../.github/workflows/ci.yml) |
+| Release | Verify ordinary CI for the same SHA. Release and release dry runs run `pnpm run test:macos`, including a real DMG round trip, and assemble and verify the app's bundled Node, sidecar startup, and web assets. Formal releases also verify signing, notarization, and the update feed. [Release checklist](./checklists/release/release-checklist.md) |
 
 Use `--list` for a mode's coverage and `--jobs N` for its concurrency limit. Local full checks on macOS group XCTest by class and verify that each discovered case executes once. The renderer may be reused when the build input digest and output fingerprints match. `--fresh` forces a renderer rebuild, and CI always rebuilds it.
 
-Use `DSH_TEST_TIMING=1 /usr/bin/time -p pnpm run check:full` to record elapsed time, file start offsets, durations, and case totals. Keep the machine, command, and build-cache state fixed when comparing runs, and check the leaf tests and native acceptance results. Record final evidence and uncovered scenarios in the PR's Validation section.
+Daily gates, package test entry points, and XCTest allocate a fresh temporary directory on a memory-backed filesystem for each run. macOS uses a temporary APFS RAM disk and Linux uses `/dev/shm`. Test entry points report an error if RAM scratch cannot be created. On exit the supervisor stops the test processes before releasing the directory or volume. The release packaging suite uses the disk-backed scratch directory described in [Packaging closure](./checklists/release/packaging-closure-checklist.md).
+
+Use `DSH_TEST_TIMING=1 /usr/bin/time -p pnpm run check:full` to record elapsed time, file start offsets, durations, and case totals. Keep the machine, command, and build-cache state fixed when comparing runs, and check the case counts. Measure release assembly and acceptance separately. Record final evidence and uncovered scenarios in the PR's Validation section.
 
 ## Code Style
 

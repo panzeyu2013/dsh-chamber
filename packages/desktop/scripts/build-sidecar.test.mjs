@@ -230,12 +230,13 @@ test('③c dry-run 真校验输入源（显式缺失即抛 / 默认缺失 warn�
       /--office-assets 源不存在/,
     )
     // --require-node / --require-pnpm 在 payload 未准备时必须 fail-closed（不下载 Node）。
+    const missingPayload = path.join(dir, 'missing-payload')
     await assert.rejects(
-      runDryRun(['--dry-run', '--out', out, '--require-node']),
+      runDryRun(['--dry-run', '--out', out, '--python-payload', missingPayload, '--require-node']),
       /payload node\/pnpm 不可用/,
     )
     await assert.rejects(
-      runDryRun(['--dry-run', '--out', out, '--require-pnpm']),
+      runDryRun(['--dry-run', '--out', out, '--python-payload', missingPayload, '--require-pnpm']),
       /payload node\/pnpm 不可用/,
     )
     // **显式**传入的 vendor 源缺失 → 抛（调用方路径写错）
@@ -475,9 +476,10 @@ test('⑤ 单 Node 归因：resolveNodeExecutable 对 basename=node 的 execPath
 test('⑥ 真实装配（--skip-node）：sidecar.js / package.json / control-plane / host 包', async () => {
   const out = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-build-'))
   try {
-    // --skip-vendor: vendor/dsh 在干净 checkout 是 release-only 产物；缺源
-    // fail closed，所以本用例显式表达「不要 vendor」。
-    await runBuildSidecar(parseBuildSidecarArgs(['--out', out, '--skip-node', '--skip-vendor']), {
+    // Isolate the control-plane and host-package fixture from prepared release payloads.
+    await runBuildSidecar(parseBuildSidecarArgs([
+      '--out', out, '--skip-node', '--skip-vendor', '--skip-python', '--skip-office-assets',
+    ]), {
       log: () => {},
       error: () => {},
     })
@@ -540,7 +542,7 @@ test('⑨b --skip-* 产生缺位：旧 helper/node 迁移清理 + skip 不继承
     writeFileSync(path.join(out, 'dist', 'dsh-host-client-graph', 'index.js'), 'stale\n')
 
     await runBuildSidecar(parseBuildSidecarArgs([
-      '--out', out, '--skip-node', '--skip-bundle', '--skip-vendor', '--skip-host-packages', '--skip-office-assets',
+      '--out', out, '--skip-node', '--skip-bundle', '--skip-vendor', '--skip-host-packages', '--skip-python', '--skip-office-assets',
     ]), { log: () => {}, error: () => {} })
     const layout = sidecarLayout(out)
     // 单 Node 裁决：旧的顶层 node / dsh-chamber-helper 必须被迁移清理清掉。
@@ -895,7 +897,9 @@ test('⑨ 装配目录重建：上一轮遗留的 host 包目录（T2 改名前�
     writeFileSync(path.join(stale, 'index.js'), 'stale\n')
     mkdirSync(path.join(out, 'dist', 'leftover-junk'), { recursive: true })
 
-    await runBuildSidecar(parseBuildSidecarArgs(['--out', out, '--skip-node', '--skip-vendor']), {
+    await runBuildSidecar(parseBuildSidecarArgs([
+      '--out', out, '--skip-node', '--skip-vendor', '--skip-python', '--skip-office-assets',
+    ]), {
       log: () => {},
       error: () => {},
     })

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   SSH_SOCKET_DIR_PREFIX,
@@ -21,8 +22,8 @@ import {
 } from '../../ssh-socket.ts'
 
 function fixture(t: { after(fn: () => void): void }): string {
-  // The additional fixture directory can exhaust sun_path under macOS's long TMPDIR.
-  const dir = mkdtempSync('/tmp/ssh-socket-test-')
+  // Leave room for the production socket namespace within sun_path.
+  const dir = mkdtempSync(join(tmpdir(), 's-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }

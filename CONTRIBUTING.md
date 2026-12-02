@@ -29,20 +29,22 @@ node scripts/gates/runners/run-checks.mjs typecheck --list  # 类型检查模式
 node scripts/gates/runners/run-checks.mjs full --list       # full = static + typecheck + tests
 ```
 
-macOS 上的 `tests` 和 `full` 包含 Swift Release XCTest、Darwin 锁、打包脚本与原生装配冒烟。远端态验收等独立门见 [验证门登记](./scripts/gates/registry/gate-surfaces.json)。`pnpm run smoke` 未安装 dsh 时打印 `SKIP`。
+macOS 上的 `tests` 和 `full` 包含 Swift Release XCTest、Darwin 目录锁和 renderer 校验。发布流程执行打包套件与候选 .app 的装配验收。验证门登记列出远端态验收等独立门。`pnpm run smoke` 未安装 dsh 时打印 `SKIP`。 [发布清单](./docs/checklists/release/release-checklist.md) · [验证门登记](./scripts/gates/registry/gate-surfaces.json)
 
 ## 提交前验证
 
 | 阶段 | 入口与覆盖 |
 |---|---|
 | 本地迭代与提交 | 单包用 `pnpm --filter <pkg> run test`，Swift 用 `pnpm run test:swift`。按改动面补 `check:static`、`check:typecheck` 或其他聚焦复现。纯文档走 [文档验证](./docs/AGENTS.md#5-文档变更流程)。 |
-| 推送代码前 | 在最终改动上完成 `pnpm run check:full`。静态、类型、仓库脚本单测和包测试共用并发池。macOS 并行执行 Swift 与打包测试，随后校验 renderer 产物并装配和验证 sidecar。 |
-| Push / PR CI | Linux 跑仓库门、包测试、类型检查与共享构建。macOS 分别跑 Release XCTest 与原生打包及启动验收。纯文档改动由分类器选择文件检查。 [CI 配置](./.github/workflows/ci.yml) |
-| 发布 | 按发布清单跑预检，复用同一 SHA 上已执行成功的 CI 包测试和类型检查。Release 校验自己的构建、签名、公证和更新源。 [发布清单](./docs/checklists/release/release-checklist.md) |
+| 推送代码前 | 在最终改动上完成 `pnpm run check:full`。静态、类型、脚本单测和包测试共用并发池。macOS 还跑 Release XCTest、Darwin 目录锁与 renderer 校验。 |
+| Push / PR CI | Linux 跑仓库门、包测试、类型检查与共享构建。一个 macOS 作业跑 Release XCTest、目录锁和桥接契约。纯文档改动由分类器选择文件检查。 [CI 配置](./.github/workflows/ci.yml) |
+| 发布 | 核对同一 SHA 的普通 CI 证据。发版和发版 dry run 执行 `pnpm run test:macos`（含真实 DMG 往返），组装 .app 并验证包内 Node、sidecar 启动与 Web 资源。正式发布继续验证签名、公证和更新源。 [发布清单](./docs/checklists/release/release-checklist.md) |
 
 用 `--list` 查看某个模式的覆盖，用 `--jobs N` 限制并发。macOS 本地完整检查按 XCTest 类分组，核对每个发现的用例都执行一次。已有 renderer 的构建输入和产物摘要都一致时可复用，`--fresh` 强制重建 renderer，CI 始终重建。
 
-用 `DSH_TEST_TIMING=1 /usr/bin/time -p pnpm run check:full` 记录总耗时、文件启动偏移、执行耗时和用例汇总。比较时固定机器、命令和构建缓存状态，并核对叶子测试与原生验收结果。PR 的 Validation 记录最终结果及未覆盖的工况。
+日常门禁、包测试入口和 XCTest 为每轮测试在内存文件系统分配临时目录。macOS 使用临时 APFS RAM 盘，Linux 使用 `/dev/shm`。内存目录建立失败时，测试入口报错退出。退出时先回收测试进程，再释放本轮的临时目录或卷。发布打包套件使用 [打包闭包](./docs/checklists/release/packaging-closure-checklist.md) 指定的磁盘临时目录。
+
+用 `DSH_TEST_TIMING=1 /usr/bin/time -p pnpm run check:full` 记录总耗时、文件启动偏移、执行耗时和用例汇总。比较时固定机器、命令和构建缓存状态，并核对用例数。发版另记真实装配和验收耗时。PR 的 Validation 记录最终结果及未覆盖的工况。
 
 ## 代码风格
 

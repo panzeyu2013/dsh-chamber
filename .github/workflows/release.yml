@@ -404,16 +404,15 @@ jobs:
         run: |
           pnpm --filter @dsh-chamber/desktop run build:control-plane
           pnpm --filter @dsh-chamber/desktop run build:host-graph-package
-      # Release CI proof: the release must PROVE its commit already passed the full
-      # chain on main, including the macOS legs release.yml has no equivalent of
-      # (the Windows/Linux desktop legs are archived with the Electron flavor). It
+      # Release CI proof: the release must prove its commit passed the Linux
+      # chain and the Swift XCTest, Darwin lock and bridge checks on main. It
       # runs at the END of the heavy chain on purpose: the proof
       # polls the ci.yml run for this SHA (bounded), so doing the local validation
       # first overlaps that wait with real work instead of idling on the API — the
       # 2026-09 dry run spent 366s in this step while ci.yml was still running. A
       # commit main never validated still fails here, and one still in flight is
       # waited for; the step needs only this checked-out script (no node_modules).
-      - name: Release commit passed CI on main (linux + macOS legs)
+      - name: Release commit passed CI on main (Linux and macOS)
         env:
           RELEASE_SHA: ${{ github.sha }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1030,7 +1029,7 @@ jobs:
         with:
           node-version: 24.22.3
           cache: pnpm
-      # 与 push CI 的原生装配作业共享同一 SwiftPM app 构建配置。
+      # App 装配使用带发行链接参数的 SwiftPM 构建缓存。
       - uses: ./.github/actions/swift-package-cache
         with:
           profile: app
@@ -1116,6 +1115,11 @@ jobs:
           VERSION: ${{ needs.create-release.outputs.version }}
           DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
           SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
+
+      - name: Test native packaging scripts
+        env:
+          DSH_TEST_JOBS: '2'
+        run: pnpm run test:macos
 
       - name: Assemble and sign the native app
         id: assemble-native
@@ -1239,6 +1243,20 @@ jobs:
           node packages/desktop/scripts/prepare-office-assets.mjs --verify \
             "$BUILT_APP/Contents/Resources/sidecar/office-skills"
           node scripts/upstream/verify/verify-opt-in-bundles.mjs --app "$BUILT_APP"
+      - name: Verify bundled sidecar startup and renderer assets
+        env:
+          BUILT_APP: ${{ steps.assemble-native.outputs.app_path }}
+        run: |
+          set -euo pipefail
+          RESOURCES="$BUILT_APP/Contents/Resources"
+          SIDECAR="$RESOURCES/sidecar"
+          BUNDLED_NODE="$SIDECAR/primary-runtime/dependencies/node/bin/node"
+          test -f "$BUNDLED_NODE"
+          test -x "$BUNDLED_NODE"
+          DSH_CHAMBER_SIDECAR_DIR="$SIDECAR" pnpm run test:sidecar:compiled
+          node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly \
+            --sidecar-dir "$SIDECAR" --web-dist "$RESOURCES/dist/web"
+
       - name: Notarize signed DMG and staple both tickets (release only)
         if: ${{ github.event.inputs.dry_run != 'true' }}
         env:

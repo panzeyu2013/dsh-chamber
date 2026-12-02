@@ -13,7 +13,7 @@
 
 ## 2. 装配链（顺序固定）
 
-- [ ] 构建 runtime 中间产物：`pnpm run build:dsh-runtime`；构建 host 包：`pnpm run build:host-packages`（顺序与包名是单源，见 §1）。构建前端产物（sidecar 静态伺服需要时）：`pnpm run build:renderer`（产物落 `packages/desktop/dist/web`，`*.map` 与 `.vite/` 被过滤）；组装 sidecar：`pnpm run build:sidecar`（`packages/desktop/scripts/build-sidecar.mjs`：tsc 编译闭包校验 → esbuild `sidecar.js` → 拷贝 control-plane 产物 → payload/office 资产拷贝/门控）。刻意缺省开关（`--skip-node` / `--skip-pnpm` / `--skip-python` / `--skip-office-assets` / `--skip-host-packages` / `--skip-vendor`）只表达「本次不要求该项」，且必须产生缺位、不继承旧产物；CI 的 push 腿装配形态 = `pnpm run build:sidecar --skip-node --skip-vendor --skip-host-packages`；组装 Swift `.app`：`pnpm run build:swift-app`（`macos/scripts/build-swift-app.mjs`：swift build → 拷贝 sidecar + `dist/web` → 架构一致性断言（lipo）→ `Info.plist` 渲染 + `plutil -lint` → 嵌套签名 → 主签名 → zip/dmg）。离线/复用：`--skip-build` / `--skip-sidecar`；分步：`--no-sign` / `--no-zip` / `--no-dmg`；计划校验：`--dry-run`（不写盘，但会断言已解析计划/feed 形状）；构建产物新鲜度：`node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare` 在构建后跑（已提交产物与 src 一致；release workflow 的构建/校验步同义）。
+- [ ] 构建 runtime 中间产物：`pnpm run build:dsh-runtime`；构建 host 包：`pnpm run build:host-packages`（顺序与包名是单源，见 §1）。构建前端产物（sidecar 静态伺服需要时）：`pnpm run build:renderer`（产物落 `packages/desktop/dist/web`，`*.map` 与 `.vite/` 被过滤）；先运行 `pnpm --filter @dsh-chamber/desktop run build:control-plane`，再运行 `pnpm run build:sidecar`（`packages/desktop/scripts/build-sidecar.mjs`：tsc 编译闭包校验 → esbuild `sidecar.js` → 拷贝 control-plane 产物 → payload/office 资产拷贝/门控）。刻意缺省开关（`--skip-node` / `--skip-pnpm` / `--skip-python` / `--skip-office-assets` / `--skip-host-packages` / `--skip-vendor`）只表达「本次不要求该项」，且必须产生缺位、不继承旧产物；组装 Swift `.app`：`pnpm run build:swift-app`（`macos/scripts/build-swift-app.mjs`：swift build → 拷贝 sidecar + `dist/web` → 架构一致性断言（lipo）→ `Info.plist` 渲染 + `plutil -lint` → 嵌套签名 → 主签名 → zip/dmg）。离线/复用：`--skip-build` / `--skip-sidecar`；分步：`--no-sign` / `--no-zip` / `--no-dmg`；计划校验：`--dry-run`（不写盘，但会断言已解析计划/feed 形状）；构建产物新鲜度：`node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare` 在构建后跑（已提交产物与 src 一致；release workflow 的构建/校验步同义）。
 
 ## 3. 载荷与更新链闭包
 
@@ -30,8 +30,21 @@
 
 - [ ] Swift 安装态官方 bundle 清单。对 `.app` 运行 `node scripts/upstream/verify/verify-opt-in-bundles.mjs --app <App>.app`，核验 dsh 安装锚可解析的 bundle、声明的 patch 文件和可见性字段。Swift 发布和 dry-run 装配后都执行该命令。
 
-- [ ] 编译 sidecar 冒烟：`pnpm run test:sidecar:compiled`（等价 `DSH_CHAMBER_SIDECAR_COMPILED=1 node scripts/gates/checks/compiled-sidecar-smoke.mjs`，需已构建 sidecar；`SMOKE PASS` 打印才算过）；打包脚本套件：`pnpm run test:macos`（darwin 打包脚本 + `harness.commit` 锁断言；含 `build-sidecar.test.mjs` / `build-swift-app.test.mjs` / `after-pack-adhoc-sign` 等）与 `pnpm run test:swift`（`.app`/桥/本地化锁步）；根模块数复核（`build.files` 的 `*.ts` glob 展开的非测试根模块）：`ls packages/desktop/*.ts | grep -v '\.test\.ts$' | wc -l`；与上一发布基线比较，新增/删减的根模块必须已在 design/登记面说明（数字不以文档为准，**不手抄**）；产物名义与清单：`node scripts/release/preflight/release-artifacts.mjs <版本> --check-dir macos/release`（native 产物名/清单；Electron 名族是 ARCHIVED 复活基线）。
-- [ ] 签名与架构复核（装配期已 fail-closed）：`codesign --verify --deep --strict <App>.app`；zip 解包后的 `.app` 复验；bundle 内无逃逸 symlink（构建期 `assertNoEscapingSymlinks` 直判，逃逸即失败）。`.app` 可执行与 payload Node 的 `lipo` 比对在构建期断言（不一致的包能签名、运行时才崩——因此不在发布后补查）；安装态启动：打包态 `.app` 能起窗、sidecar ready 帧、控制面 `/health`；原生装配门 `node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web`。
+- [ ] SwiftPM Release 构建完成并准备好编译后的 control-plane 后，在本机磁盘临时目录执行 `pnpm run test:macos`。打包脚本套件要求零跳过，覆盖真实 DMG 往返、拷贝、签名和 dry-run 负例。用 `ls packages/desktop/*.ts | grep -v '\.test\.ts$' | wc -l` 复核 `build.files` 覆盖的非测试根模块，在所属设计登记增减。用 `node scripts/release/preflight/release-artifacts.mjs <版本> --check-dir macos/release` 核验产物清单。
+- [ ] 针对候选 .app 执行下列命令。设置 `APP` 为待验证的 .app 绝对路径。验收要求包内 Node 可执行、`COMPILED SIDECAR SMOKE PASS` 与 N-1 至 N-7 全部通过。
+
+  ```sh
+  RESOURCES="$APP/Contents/Resources"
+  SIDECAR="$RESOURCES/sidecar"
+  BUNDLED_NODE="$SIDECAR/primary-runtime/dependencies/node/bin/node"
+  test -f "$BUNDLED_NODE"
+  test -x "$BUNDLED_NODE"
+  DSH_CHAMBER_SIDECAR_DIR="$SIDECAR" pnpm run test:sidecar:compiled
+  node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly \
+    --sidecar-dir "$SIDECAR" --web-dist "$RESOURCES/dist/web"
+  ```
+
+- [ ] 签名与架构复核。`codesign --verify --deep --strict <App>.app`，解包 ZIP 后再复验。装配器检查逃逸符号链接及 .app 可执行文件和包内 Node 的架构。真机检查 .app 起窗、sidecar ready 帧和控制面 `/health`。
 
 ## 5. 签名、公证、本地化与权限
 

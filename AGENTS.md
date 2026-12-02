@@ -34,13 +34,13 @@ This file is an action guide, not a record: purpose, hard facts, and the flows w
 
 ### Before changing the Swift native shell (`macos/`)
 
-- Assemble the sidecar payload and the app with `pnpm run build:sidecar` then `pnpm run build:swift-app` (flags, capability prerequisites and the full payload chain: `docs/DEVELOPMENT.md` §4 and `docs/checklists/release/packaging-closure-checklist.md`; push CI builds only the `--skip-node` assembly). Native artifacts are the release artifacts — the Electron leg is frozen, so no Electron artifacts ship. A signed build must pass `codesign --verify --deep --strict` and the bundle must stay free of symlinks that escape it.
-- `pnpm run test:macos` is the macOS-only leg (darwin lock assertions plus the packaging-script suites); it runs in the ci.yml `test-macos-pack` job (the Swift build/test core is `test-macos`), never on the ubuntu leg.
+- For ordinary verification use `pnpm run test:swift` and `pnpm run test:macos-lock` on macOS. The `test-macos` CI job runs both and checks bridge contracts.
+- Release validation runs `pnpm run test:macos` for native packaging fixtures and verifies the assembled app and bundled sidecar. The build commands and prerequisites are in `docs/DEVELOPMENT.md` §4 and `docs/checklists/release/packaging-closure-checklist.md`. A signed build must pass `codesign --verify --deep --strict` and the bundle must stay free of symlinks that escape it.
 
 ### Before a pull request
 
 Read `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md`; complete the template with concrete, current evidence for the final PR HEAD. A change that alters a design contract, a cross-package boundary, or shipped behavior adds a short **Rejected alternatives** section to the owning design doc under [`docs/design/`](./docs/design/INDEX.md) (domain subdirectories) — a **review duty, not a gate**; a green gate never means this one was satisfied.
-Pick evidence with `node scripts/gates/runners/run-checks.mjs <static|tests|typecheck|full>` (`--list` shows the plan): a local pass is the same evidence for every gate the selected mode contains (darwin-only gates are absent from a linux run). Gates outside the modes are enumerated in `scripts/gates/registry/gate-surfaces.json`.
+Pick evidence with `node scripts/gates/runners/run-checks.mjs <static|tests|typecheck|full>` (`--list` shows the plan). A local pass covers the selected mode on the current platform. The gate registry defines the daily modes and shared CI proof. The release checklist covers native packaging evidence.
 
 ## Runtime Boundaries
 

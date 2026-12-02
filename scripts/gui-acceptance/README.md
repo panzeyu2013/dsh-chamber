@@ -127,22 +127,10 @@ sidecar 生命周期可终止（attach 不启动、也不终止运行中的壳�
 
 **不能查**：WKWebView 的界面本身（DOM、悬停卡片、设置面、首启向导）。这些腿只属于 Electron
 `--attach`/`--dev` 或实机目检；`--attach` 原生档只探测运行中壳的控制面 HTTP，接不进它的 web view。
-报告 meta 会写明这条边界。**打包 .app 的双击启动/装载页面**同样不可无头驱动（WKWebView 没有 CDP
-端点，签名/公证产物在 CI 里也不可达，见 G19）：它是实机验收项，不在本工具箱的机器门内。
+报告 meta 标注界面覆盖范围。双击启动打包 .app 和核对 WKWebView 页面装载归真机验收。
 
-- 前置：`pnpm run build:sidecar --skip-vendor --skip-host-packages`（先 `build:control-plane`），
-  或 `DSH_CHAMBER_SIDECAR_DIR` / `--sidecar-dir` 指向现成装配。
-- 装配缺失/半成品：默认打印 `SKIP: …`（列出缺失路径与补救命令）并以退出码 0 结束，报告里记 INFO——
-  **不是静默通过**。`pnpm run test:gui-acceptance`（纯判据层）不构建 sidecar 装配，所以那里必定是这条
-  loud skip 路径；本地/发布验收先构建装配即可得到真实走查。
-- **机器门（G33）**：CI 的 `test-macos-pack` 在 `Compiled sidecar smoke` 之后跑
-  `pnpm run build:renderer` + `node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly
-  --web-dist packages/desktop/dist/web`——它**要求**上一步刚构建的 sidecar 装配在场（缺失即 FAIL，退出码 1），
-  并且 N-6 必须真的对 renderer 产物执行（找不到 web dist 同样 FAIL）：启动链与"壳 index + 声明资源"
-  两条机器验证都不会因为丢了构建前置而变绿。renderer 构建放在该步内，是因为这个 job 在它之前没有任何
-  步骤产出 renderer（`ensure:artifacts` 只自举 sidecar/host 产物），而 `--web-dist` 必须指向真实产物。
-  该步骤名同时进 `verify-release-ci-proof.mjs` 的必跑表，删掉它 release proof 会红。原生壳 spawn 出的
-  sidecar 启动链由此在无 GUI 环境被机械验证，而 .app 双击与 WKWebView 界面仍归实机。
+- 手工探测用 `--sidecar-dir` 指定装配目录，`--web-dist` 指定对应 Web 产物。默认探测遇到装配缺失会输出 `SKIP:`，报告计为 INFO。
+- 发布机器门（G33）在编译后冒烟之后，用候选 .app 内的 sidecar 与 Web 产物执行 `--require-assembly`。缺装配或 N-6 所需的 Web index 判失败。 [打包闭包](../../docs/checklists/release/packaging-closure-checklist.md#4-闭包复核命令发布前逐条跑)
 
 ## 已登记容忍与策略（判据的例外都写在这里，不藏在代码里）
 
@@ -310,7 +298,7 @@ sidecar 生命周期可终止（attach 不启动、也不终止运行中的壳�
   残留也是 FAIL。"不写数据"因此是被断言的事实，而不是 README 里的承诺。**读不到快照**（没取到，或存值
   JSON 解析失败）一律按"未检查"处理并 FAIL——"证明不了没写"不会被读成"没写"；同理 `W-4a` 的来源节几何
   读不到（非有限数）即 FAIL，因为那条腿的判据本来就是几何。
-- **Electron CDP 走查**需要 display/打包态，**不进 CI**；进 CI 的是 `checks.mjs` 的纯判据单测（加上悬停行选择逻辑对假 DOM 跑的迷你用例）与 **native 装配机器门**（`--flavor native --require-assembly`，无 GUI、无 CDP，只驱动 sidecar 装配；见上文"机器门（G33）"）。
+- 普通 CI 跑 `checks.mjs` 的纯判据和测试夹具。发布工作流对实际装配执行 native 机器门。Electron CDP 走查归档为需要 GUI 的独立参考。
 
 ## 与其它工具的关系
 

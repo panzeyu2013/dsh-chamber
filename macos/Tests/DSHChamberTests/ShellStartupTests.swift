@@ -18,7 +18,7 @@ final class ShellStartupTests: XCTestCase {
     // MARK: - StartupSettings
 
     private func tempUserData() throws -> String {
-        let dir = NSTemporaryDirectory() + "dsh-chamber-startup-\(UUID().uuidString)"
+        let dir = testTemporaryDirectory.appendingPathComponent("dsh-chamber-startup-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path'
 import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createControlPlane } from '../src/index.ts'
+import { freeDshPortBase } from './support/spawn-fixtures.ts'
 import { fetchJson, waitFor } from './support/utils.ts'
 
 const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)))
@@ -52,14 +53,16 @@ async function main() {
     return 0
   }
   console.log(`ok: using dsh workspace ${dshWorkspacePath}`)
+  const dshPortBase = await freeDshPortBase()
   const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-smoke-'))
   const logger = {
     log: (...args: unknown[]) => console.log('[smoke:plane]', ...args),
     warn: (...args: unknown[]) => console.warn('[smoke:plane]', ...args),
     error: (...args: unknown[]) => console.error('[smoke:plane]', ...args),
   }
-  const plane = createControlPlane({ port: 0, stateDir, dshWorkspacePath, logger })
+  let plane: ReturnType<typeof createControlPlane> | undefined
   try {
+    plane = createControlPlane({ port: 0, dshPortBase, stateDir, dshWorkspacePath, logger })
     await plane.start()
     const base = `http://127.0.0.1:${plane.port}`
 
@@ -139,16 +142,18 @@ async function main() {
     const health1 = await fetchJson(base, '/health')
     if (health1.body?.dsh?.status !== 'stopped') throw new Error(`health regressed: ${JSON.stringify(health1)}`)
     console.log('ok: health reports stopped')
-
-    await plane.stop()
-    console.log('SMOKE PASS')
-    return 0
   } finally {
-    rmSync(stateDir, { recursive: true, force: true })
+    try {
+      await plane?.stop()
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
   }
+  console.log('SMOKE PASS')
+  return 0
 }
 
-main().then(code => process.exit(code)).catch(error => {
+main().then(code => { process.exitCode = code }).catch(error => {
   console.error(`FAIL: ${String(error)}`)
-  process.exit(1)
+  process.exitCode = 1
 })

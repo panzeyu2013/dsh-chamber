@@ -403,7 +403,9 @@ composer 的拖入/回形针入稿有两条分支（上游 `apps/desktop/src/pre
 
 ### 8.1 验证门（P0 判定：G1–G5 + C1/C2）
 
-P0 判据与失败处置见 [gui-acceptance-checklist.md](../../checklists/acceptance/gui-acceptance-checklist.md) §4.2；A 桥 P0 与自动化门清单单源 = `scripts/gates/registry/gate-surfaces.json`（`run-checks.mjs static` + `test:desktop` + `test:macos`/XCTest）。
+P0 判据与失败处置见 [原生验收](../../checklists/acceptance/gui-acceptance-checklist.md#42-原生-flavorswift腿)。[日常门禁登记](../../../scripts/gates/registry/gate-surfaces.json) 覆盖源码侧的桥接、XCTest 和 Darwin 目录锁。[发版工作流](../../../.github/workflows/release.yml) 运行打包脚本套件，使用候选 .app 内的 Node、sidecar 和 Web 资源完成编译后冒烟与 N-1 至 N-7，缺件阻断发版。真实 DMG 和签名兼容性问题在发版或发版 dry run 暴露。
+
+**被否方案**。普通 push 和 PR 另建一份 `--skip-node` sidecar 再做装配验收，会重复编译、拷贝和占用一台 macOS runner，且依赖构建机上的 Node。候选 .app 验收覆盖实际分发的 Node 和资源布局。
 
 ### 8.2 测试分层
 

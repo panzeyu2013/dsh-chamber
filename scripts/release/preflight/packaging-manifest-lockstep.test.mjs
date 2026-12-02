@@ -19,7 +19,7 @@ import {
   PNPM_BIN_FILES,
   VENDOR_DSH_FILES,
 } from '../../../packages/desktop/scripts/build-sidecar.mjs'
-import { MODES } from '../../gates/runners/run-checks.mjs'
+import { GROUPS, MACOS_FILES } from '../../../packages/desktop/scripts/test.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (relative) => readFileSync(path.join(repoRoot, relative), 'utf8')
@@ -94,13 +94,14 @@ test('extraResources 过滤器与 build-sidecar 的 VENDOR_DSH_FILES / PNPM_BIN_
     'pnpm 的 package.json + bin/pnpm.{cjs,mjs} + dist 过滤器必须等于 PNPM_BIN_FILES 派生集')
 })
 
-test('run-checks 的 macOS/Swift 腿只在 darwin 追加（ubuntu 腿绝不跑 plutil/codesign 套件）', () => {
-  const darwin = process.platform === 'darwin'
-  assert.equal(MODES.tests.includes('test:macos'), darwin,
-    'check:tests 必须在 darwin 上复现 ci.yml test-macos 的 test:macos 入口')
-  assert.equal(MODES.full.includes('test:macos'), darwin, 'check:full 同上')
-  assert.ok(!MODES.static.includes('test:macos'), 'static 腿无平台条件，不得混入 macOS 套件')
-  assert.ok(!MODES.typecheck.includes('test:macos'), 'typecheck 腿不得混入 macOS 套件')
+test('真实 DMG 和 sidecar 夹具由发版打包入口执行，目录锁有独立入口', () => {
   assert.equal(rootPkg.scripts['test:macos'], 'pnpm --filter @dsh-chamber/desktop run test:macos',
-    'root test:macos 必须转发到 desktop 的 MACOS_FILES 入口')
+    'root test:macos 必须转发到 desktop 的 macOS 打包套件')
+  assert.match(desktopPkg.scripts['test:macos'], /node \.\/scripts\/test\.mjs --macos$/u)
+  assert.ok(MACOS_FILES.includes('scripts/build-swift-app-dmg.test.mjs'))
+  assert.ok(MACOS_FILES.includes('scripts/build-sidecar.test.mjs'))
+  assert.ok(!MACOS_FILES.includes('chamber-lock.test.ts'))
+  assert.equal(rootPkg.scripts['test:macos-lock'], 'node scripts/lib/test-ram.mjs node packages/desktop/chamber-lock.test.ts')
+  const dailyFiles = Object.values(GROUPS).flat().map(entry => typeof entry === 'string' ? entry : entry.file)
+  assert.deepEqual(dailyFiles.filter(file => MACOS_FILES.includes(file)), [])
 })

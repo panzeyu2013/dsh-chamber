@@ -1,5 +1,5 @@
 /**
- * gate-registry.mjs — the ONE machine source for "which gate runs where".
+ * gate-registry.mjs — the machine source for daily gates and shared release proof.
  *
  * The same gate set is written by hand in four places today (run-checks modes, ci.yml
  * steps, release.yml validation steps, the release-proof required-step table) and the
@@ -36,7 +36,7 @@ export const GATE_REGISTRY_PATH = fileURLToPath(new URL('./gate-surfaces.json', 
  *  The Windows/Linux desktop legs are ARCHIVED with the Electron flavor
  *  (frozen-surface registry) and do not exist in ci.yml. */
 export const CI_PACKAGE_JOB_IDS = Array.from({ length: CI_PACKAGE_SHARD_COUNT }, (_, index) => `test-packages-${index + 1}`)
-export const CI_JOB_IDS = ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos', 'test-macos-pack']
+export const CI_JOB_IDS = ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos']
 
 /** Modes the runner recognises; 'full' is derived, never stored. */
 const GATE_MODES = Object.freeze(['static', 'typecheck', 'tests'])
@@ -172,7 +172,7 @@ export function deriveModes(registry, { platform = process.platform } = {}) {
 /**
  * The release preflight's "FULL unit battery" — package unit-test gates plus package
  * typecheck gates, derived from the same registry instead of a hand-copied list.
- * Platform-specific gates (e.g. test:swift / test:macos) are excluded: the battery
+ * Platform-specific gates (e.g. test:swift / test:macos-lock) are excluded: the battery
  * is the unit suite, not the macOS legs.
  * @param {object} registry - validated gate-surfaces registry.
  * @returns {{ unitTests: string[], typechecks: string[] }} command names in registry order, deduped.

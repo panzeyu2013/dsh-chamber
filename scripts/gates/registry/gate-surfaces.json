@@ -1016,23 +1016,23 @@
         "release": false
       },
       "platform": "darwin",
-      "reason": "macOS-only assembly leg; release validation has no macOS job (native artifacts are proven by build-swift)"
+      "reason": "Release uses exact-commit XCTest evidence from test-macos on main."
     },
     {
-      "id": "macos.lock-packaging",
-      "title": "Darwin lock + packaging-script suites",
-      "command": "test:macos",
+      "id": "macos.directory-lock",
+      "title": "Darwin directory lock",
+      "command": "test:macos-lock",
       "modes": [
         "tests"
       ],
-      "tier": "assembly",
+      "tier": "test",
       "surfaces": {
         "local": true,
         "ci": true,
         "release": false
       },
       "platform": "darwin",
-      "reason": "macOS-only assembly leg; release validation has no macOS job"
+      "reason": "Release uses exact-commit directory-lock evidence from test-macos on main."
     },
     {
       "id": "macos.renderer-build",
@@ -1045,58 +1045,10 @@
       "surfaces": {
         "local": true,
         "ci": true,
-        "release": false
+        "release": true
       },
       "platform": "darwin",
-      "reason": "macOS-only assembly leg; release validation has no macOS job"
-    },
-    {
-      "id": "macos.sidecar-build",
-      "title": "Build sidecar assembly",
-      "command": "pnpm run build:sidecar --skip-node --skip-vendor --skip-host-packages",
-      "modes": [
-        "tests"
-      ],
-      "tier": "assembly",
-      "surfaces": {
-        "local": true,
-        "ci": true,
-        "release": false
-      },
-      "platform": "darwin",
-      "reason": "macOS-only assembly leg; release validation has no macOS job"
-    },
-    {
-      "id": "macos.sidecar-smoke",
-      "title": "Compiled sidecar smoke",
-      "command": "test:sidecar:compiled",
-      "modes": [
-        "tests"
-      ],
-      "tier": "assembly",
-      "surfaces": {
-        "local": true,
-        "ci": true,
-        "release": false
-      },
-      "platform": "darwin",
-      "reason": "macOS-only assembly leg; release validation has no macOS job"
-    },
-    {
-      "id": "macos.gui-acceptance",
-      "title": "Native assembly acceptance (GUI)",
-      "command": "node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web",
-      "modes": [
-        "tests"
-      ],
-      "tier": "assembly",
-      "surfaces": {
-        "local": true,
-        "ci": true,
-        "release": false
-      },
-      "platform": "darwin",
-      "reason": "macOS-only assembly leg; release validation has no macOS job"
+      "coveredBy": "ci.yml test-linux-build and release.yml validation/build-swift"
     }
   ]
 }

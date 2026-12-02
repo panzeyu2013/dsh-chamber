@@ -16,7 +16,7 @@ final class ShellLogTests: XCTestCase {
     private var tempDir: URL!
 
     override func setUpWithError() throws {
-        tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+        tempDir = testTemporaryDirectory
             .appendingPathComponent("shell-log-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }

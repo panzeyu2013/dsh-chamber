@@ -76,11 +76,10 @@ pnpm install --frozen-lockfile
 pnpm run typecheck:browser
 pnpm run build:renderer
 # ARCHIVED（Electron 冻结；包归属 @dsh-chamber/desktop）：pnpm --filter @dsh-chamber/desktop run build:preload
-pnpm run build:sidecar
-pnpm run test:swift      # darwin
-pnpm run test:macos      # darwin
 pnpm run check:full
 ~~~
+
+真机需要候选 .app 时，按 [打包闭包](../release/packaging-closure-checklist.md) 准备产物。
 
 期望：锁文件无 diff；新包/chunk budget 通过；A 桥计数与命名空间以 `packages/desktop/bridge-manifest.json` 的 counts 为准（`browser` 命名空间按 design 28 §3 进 `bridge-swift-only-additions.json` 白名单并重生成 manifest 三件），shim surface 计数以 `node scripts/gates/checks/verify-shim-payload-shape.mjs` 的 `EXPECTED_SURFACE` 为准；打包闭包根模块数复核命令见 [packaging-closure-checklist.md](../release/packaging-closure-checklist.md) §4。
 

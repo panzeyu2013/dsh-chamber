@@ -15,7 +15,7 @@
 |目检|机械腿跑完后按 §3 逐条看图|人|截图 + 一句结论|
 |打包态/真机|发布前，或涉及安装包、更新、深链、通知、运行时事务|见 §4（真机项）/ design|见 §4|
 
-前置：`--dev` 需先有构建产物；沙箱内需 `--electron-arg=--no-sandbox`；GUI 腿不整体进 CI：`ci.yml` 的 macOS job 与 `check:full` 的 macOS 腿只跑 native 机械档（`run.mjs --flavor native --require-assembly`），Electron 界面腿（`--attach`/`--dev`，**ARCHIVED**）与目检腿不进 CI；只读、不点变更控件（点击白名单例外见工具箱 README；右栏 v3 的 W-13…W-30 是真机判据，见 §4.2）。`--live` 的 `SH-7` 是纯 HTTP 腿，不需要 GUI。
+普通 CI 执行源码测试，发布和发布 dry run 执行 native 装配机器门。原生 WKWebView 界面和右栏 W-13 至 W-30 走真机验收（§4.2）。`--live` 的 SH-7 使用纯 HTTP。Electron CDP 走查为归档参考。
 
 ## 1. 机械 A：只读运行态（`--live`）
 
@@ -49,7 +49,7 @@
 
 **机械腿（本仓可跑）**
 
-- 装配：先 `node packages/desktop/scripts/prepare-python-payload.mjs --target mac-arm64 --with-node --with-pnpm` + `node packages/desktop/scripts/prepare-office-assets.mjs`；再 `pnpm run build:sidecar`（可选 `--dry-run`/显式 `--skip-*`/发布腿 `--require-*`）→ 装配目录齐 sidecar.js / dist/control-plane / vendor / pnpm / primary-runtime（payload：node·pnpm·python）/ office-skills（1 文件：office/SKILL.md），单 Node 在 primary-runtime 内；留命令与退出码；本机 .app：`pnpm run build:swift-app --no-sign`（本地不签；正式签名腿按 release 流程）→ `.app` + `.dmg` 产出；`.app` 内含 `Contents/Resources/dist/web/index.html`、`sidecar/primary-runtime/dependencies/node/bin/node` 可执行、`sidecar/office-skills/office/SKILL.md`、`Sparkle.framework`；留产物路径 + `du`/`hdiutil attach` 结论；Swift 套件 `pnpm run test:swift` → executed>0、failures==0、**skipped==0**（G23 no-skip 纪律），留 runner 收尾行；macOS JS 腿 `pnpm run test:macos` → darwin 锁断言 + 打包脚本套件，skipped>0 即红，留退出码；headless 装配验收：`node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web`（先 `pnpm run build:renderer`；指向装配目录用 `--sidecar-dir <绝对路径>`）→ N-1…N-7（ready/B 桥/health/Origin 围栏/壳 index 与声明资源/SIGTERM；机器门档下 N-6 缺 web dist 即 FAIL，默认档才 INFO），留 `.tmp/gui-acceptance/gui-native-report.*`。
+- 装配与验收按 [打包闭包](../release/packaging-closure-checklist.md#4-闭包复核命令发布前逐条跑) 操作。发版执行 `pnpm run test:macos` 并在候选 .app 上核对 N-1 至 N-7（ready、B 桥、health、Origin 围栏、壳 index 和声明资源、SIGTERM）。保留 `.tmp/gui-acceptance/gui-native-report.*`。日常源代码门使用 `pnpm run test:swift` 和 `pnpm run test:macos-lock`。
 - B 桥载荷 parity：`pnpm run verify:shim-payload`（macOS 腿）→ preload ↔ shim 的成员/通道/载荷键一致，留脚本收尾行。
 
 **只能真机（工具箱不可替代）**：更新通道订阅（design 25 §7：稳定构建开/关订阅后的后台检查与 beta 发现、beta 构建默认只收正式版、打开订阅后继续 beta、final 收口后偏好保留、构建缺两条通道 feed URL 时开关禁用+原因；逐项记录 `[shell] Sparkle 更新通道=…` 日志与设置行状态）、`.app` 双击/首启、WKWebView 页面装载与 §5.2 视口、W1–W7 矩阵、C1/C2（含 S-10 隐藏态/App Nap 与心跳）、刷新率三工况（S-48）、通知音效回落、键盘桥（S-54）、macOS 14.4 首启（S-50）、Developer ID/公证/stapler/spctl 与首个 build-swift 发布腿（凭据）。逐条判据在 design 25 §8（§8.1 门定义、§8.5 实机矩阵）与 `scripts/perf/README.md`，本节只固定怎么跑与留什么。**右栏浏览器 v3 载体验收（W-13…W-30）按 [`remote-browser-acceptance.md`](./remote-browser-acceptance.md) §E2 真机执行**：本工具箱不实现（native 壳无 CDP；`--dev`/`--attach`/`--require-embed`/`--embed-port`/`--ssh-fixture` 属归档 Electron CDP 腿，native driver 拒绝这些参数）；主 frame 导航门、app-host 定义、`NSAllowsArbitraryLoadsInWebContent`（只放宽 Web 内容）、下载 cancel、证书/权限/对话框策略由 design 28 §5 规定。

@@ -17,7 +17,7 @@ final class PrivateFSTests: XCTestCase {
     private var scratchDir: URL!
 
     override func setUpWithError() throws {
-        scratchDir = FileManager.default.temporaryDirectory
+        scratchDir = testTemporaryDirectory
             .appendingPathComponent("privatefs-" + UUID().uuidString)
         try FileManager.default.createDirectory(
             at: scratchDir, withIntermediateDirectories: true,

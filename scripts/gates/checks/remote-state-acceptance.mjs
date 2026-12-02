@@ -23,13 +23,15 @@
  * 退出码：0 = 无真失败且无 blocked（或 --allow-blocked 显式放行 blocked）/
  *        1 = 有真失败，或存在 blocked 且未放行 / 2 = 用法错误。
  */
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { isCliEntry } from '../../lib/cli.mjs'
 import { resolveNodeBinary, resolveSidecarDir } from '../../lib/sidecar-assembly.mjs'
 import { spawnCaptured, testShardIncludes } from '../../lib/test-manifest.mjs'
+import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -188,18 +190,16 @@ function acceptanceExitCode(totals, { allowBlocked = false } = {}) {
  * 三种假绿。退出判据再用合成 totals 正反断言：fail=1、blocked-only 默认=1、
  * --allow-blocked 才=0、干净=0。
  */
-async function selfTest(node) {
-  const dir = resolve(ROOT, '.tmp/acceptance/self-test')
-  mkdirSync(dir, { recursive: true })
+async function selfTest(node, dir) {
   writeFileSync(join(dir, 'synthetic-fails.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('synthetic failure', () => { assert.equal(1, 2) })\n")
   writeFileSync(join(dir, 'synthetic-passes.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('synthetic pass', () => { assert.equal(1, 1) })\n")
   // 环境阻塞型的形状：模块解析失败（ERR_MODULE_NOT_FOUND）——判 blocked，不是 pass
   // （它不得冒充通过），也不是 fail（它不是产品失败）。
   writeFileSync(join(dir, 'synthetic-blocked.test.mjs'), "import './__missing-for-self-test__.mjs'\n")
   const [bad, good, blocked] = await Promise.all([
-    runOne(node, '.tmp/acceptance/self-test', 'synthetic-fails.test.mjs'),
-    runOne(node, '.tmp/acceptance/self-test', 'synthetic-passes.test.mjs'),
-    runOne(node, '.tmp/acceptance/self-test', 'synthetic-blocked.test.mjs'),
+    runOne(node, dir, 'synthetic-fails.test.mjs'),
+    runOne(node, dir, 'synthetic-passes.test.mjs'),
+    runOne(node, dir, 'synthetic-blocked.test.mjs'),
   ])
   const failExit = acceptanceExitCode({ pass: 0, fail: 1, blocked: 0 })
   const blockedExit = acceptanceExitCode({ pass: 0, fail: 0, blocked: 1 })
@@ -213,8 +213,8 @@ async function selfTest(node) {
   const packageRun = await spawnCaptured(process.execPath, [fixture], { cwd: dir }).promise
   const reuse = indexPackageResults([{ entry: { file: fixture, packageRoot: dir }, result: packageRun, verdict: { ok: true } }])
   const [identical, differentArgs] = await Promise.all([
-    runOne(process.execPath, '.tmp/acceptance/self-test', fixture, [], undefined, reuse),
-    runOne(process.execPath, '.tmp/acceptance/self-test', fixture, ['--no-warnings'], undefined, reuse),
+    runOne(process.execPath, dir, fixture, [], undefined, reuse),
+    runOne(process.execPath, dir, fixture, ['--no-warnings'], undefined, reuse),
   ])
   const ok = bad.verdict === 'fail' && bad.exit !== 0 && good.verdict === 'pass'
     && blocked.verdict === 'blocked'
@@ -224,7 +224,7 @@ async function selfTest(node) {
   console.log(ok
     ? `acceptance self-test: ok（合成失败判 fail/exit ${bad.exit}；通过和阻塞判据正确；死引用负控正确；同调用复用、参数变化独立执行）`
     : `acceptance self-test: FAIL（失败用例判 ${bad.verdict}/exit ${bad.exit}，通过用例判 ${good.verdict}，阻塞用例判 ${blocked.verdict}，退出判据 ${failExit}/${blockedExit}/${blockedAllowedExit}/${cleanExit}，死引用负控 ${deadDetected}/${liveKept}）`)
-  process.exit(ok ? 0 : 1)
+  return ok ? 0 : 1
 }
 
 async function runProbe(node, s) {
@@ -329,11 +329,21 @@ export async function runAcceptance({
 }
 
 if (isCliEntry(import.meta.url)) {
-  if (process.argv.includes('--self-test')) await selfTest(argValue('--node') ?? defaultNode())
-  else process.exitCode = await runAcceptance({
+  const verifyRunner = process.argv.includes('--self-test')
+  const list = process.argv.includes('--list')
+  if ((verifyRunner || !list) && !inheritsTestRam()) {
+    process.exitCode = await superviseTestEntry()
+  } else if (verifyRunner) {
+    const dir = mkdtempSync(join(tmpdir(), 'remote-state-self-test-'))
+    try {
+      process.exitCode = await selfTest(argValue('--node') ?? defaultNode(), dir)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  } else process.exitCode = await runAcceptance({
     node: argValue('--node'), only: argValue('--only'), outPath: argValue('--out'),
     jobs: process.argv.includes('--jobs') ? Number(argValue('--jobs')) : 1,
     wantJson: process.argv.includes('--json'), allowBlocked: process.argv.includes('--allow-blocked'),
-    list: process.argv.includes('--list'),
+    list,
   })
 }

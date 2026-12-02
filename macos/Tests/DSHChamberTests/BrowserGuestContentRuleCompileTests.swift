@@ -17,7 +17,7 @@ import XCTest
 final class BrowserGuestContentRuleCompileTests: XCTestCase {
     /// 文件后备 store：每个用例独立临时目录（不依赖 app bundle 的默认 store）。
     private func makeStore() throws -> WKContentRuleListStore {
-        let directory = FileManager.default.temporaryDirectory
+        let directory = testTemporaryDirectory
             .appendingPathComponent("chamber-content-rule-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

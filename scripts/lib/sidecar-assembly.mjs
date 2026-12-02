@@ -10,7 +10,7 @@
  * swift-impl-contract)：没有独立的 `dsh-chamber-helper` 了——Swift 用
  * `<payload node> <sidecar>/sidecar.js` 启动侧车，托管 dsh 使用同一个
  * process.execPath。运行时二进制只在它是普通文件时才算数（不是目录/悬空链接）；
- * dev 与 `build:sidecar --skip-node` 的 CI 装配继续使用调用者自己的 node。
+ * 显式开发装配 `build:sidecar --skip-node` 可以使用调用者的 node。
  *
  * 归因（design 25 §4.3 A5，随「单 Node」裁决再反转）：payload 里的可执行文件
  * 就叫 `node`（不重命名），监控按**应用派生的子进程关系**归属，而不再依赖特制
@@ -67,7 +67,7 @@ export function resolveSidecarDir(env = process.env, cwd = process.cwd()) {
 /**
  * Node binary for an assembly: the payload Node ({@link payloadNodePath}) when
  * that is a regular file (the shipped shape), else the interpreter running the
- * caller (dev / CI builds made with `build:sidecar --skip-node`).
+ * caller (development assemblies made with `build:sidecar --skip-node`).
  * @param {string} sidecarDir - assembly directory.
  * @param {string} execPath - current node executable.
  * @returns {string} node executable path.

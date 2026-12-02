@@ -275,12 +275,12 @@ final class BridgeClientLineReadTests: XCTestCase {
     /// 复位、会话状态发布先于 run() 全都在这一路径上；第二个会话的帧必须送达，
     /// 旧会话的帧不得重放。
     func testRestartAfterStopDeliversNewSessionFramesOnly() throws {
-        let scriptPath = NSTemporaryDirectory() + "dsh-restart-\(UUID().uuidString).sh"
-        let counterPath = NSTemporaryDirectory() + "dsh-restart-count-\(UUID().uuidString)"
+        let scriptPath = testTemporaryDirectory.appendingPathComponent("dsh-restart-\(UUID().uuidString).sh").path
+        let counterPath = testTemporaryDirectory.appendingPathComponent("dsh-restart-count-\(UUID().uuidString)").path
         let script = """
-        n=$(cat \(counterPath) 2>/dev/null || echo 0)
+        n=$(cat "$1" 2>/dev/null || echo 0)
         n=$((n+1))
-        echo $n > \(counterPath)
+        echo "$n" > "$1"
         printf '{"notify":"ready","payload":{"port":%s,"shellVersion":"s%s"}}\\n' "$n" "$n"
         exec sleep 30
         """
@@ -289,7 +289,7 @@ final class BridgeClientLineReadTests: XCTestCase {
             try? FileManager.default.removeItem(atPath: scriptPath)
             try? FileManager.default.removeItem(atPath: counterPath)
         }
-        let bridge = BridgeClient(nodePath: "/bin/sh", arguments: [scriptPath], environment: [:])
+        let bridge = BridgeClient(nodePath: "/bin/sh", arguments: [scriptPath, counterPath], environment: [:])
         var ready: [(Int, String)] = []
         bridge.onReady = { port, version in ready.append((port, version)) }
 
@@ -524,10 +524,10 @@ final class BridgeClientLineReadTests: XCTestCase {
 
     /// 旧代际的 edge 应答不得写进新会话 stdin（应答代际取自帧过门处）。
     func testStaleEdgeReplyIsNotWrittenToNewSession() throws {
-        let outPath = NSTemporaryDirectory() + "dsh-edge-\(UUID().uuidString).txt"
+        let outPath = testTemporaryDirectory.appendingPathComponent("dsh-edge-\(UUID().uuidString).txt").path
         defer { try? FileManager.default.removeItem(atPath: outPath) }
         // 子进程把 stdin 原样抄进文件：任何写进 stdin 的协议帧都会出现在文件里。
-        let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", "/bin/cat > \(outPath)"],
+        let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", "/bin/cat > \"$1\"", "cat", outPath],
                                   environment: [:])
         var reply: ((AnyCodable?, String?) -> Void)?
         bridge.onEdgeRequest = { _, _, captured in reply = captured }
@@ -786,7 +786,7 @@ final class BridgeClientLineReadTests: XCTestCase {
     /// 边界）必须完整送达。
     func testLargeSingleLineFrameArrivesThroughRealReadPath() throws {
         let blobBytes = 2 * 1024 * 1024
-        let scriptPath = NSTemporaryDirectory() + "dsh-large-\(UUID().uuidString).sh"
+        let scriptPath = testTemporaryDirectory.appendingPathComponent("dsh-large-\(UUID().uuidString).sh").path
         let script = """
         printf '{"notify":"ready","payload":{"port":17520,"shellVersion":"1.0","blob":"'
         head -c \(blobBytes) /dev/zero | tr '\\000' x

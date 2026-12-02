@@ -15,7 +15,8 @@
  *
  * Platform split (same precedent as packages/control-plane/scripts/test.mjs):
  * `test` runs GROUPS below; `test:frozen` runs FROZEN_GROUPS via --frozen (the
- * Electron-only tests, Electron freeze); `test:macos` runs MACOS_FILES via --macos.
+ * Electron-only tests, Electron freeze); `test:macos` runs the macOS release
+ * packaging suites via --macos. The Darwin lock has a standalone root script.
  * WIN32_FILES / --win32 is retained for the ARCHIVED Windows leg (no package
  * script while that leg is frozen; the flag still runs the set if the archived CI
  * leg is restored). win-acl.test.ts exercises the icacls argument builders /
@@ -35,7 +36,7 @@
  * key set, the shared shell-ipc-settings.ts deviceInfo description format and the
  * A-bridge ∥ dshDesktop channel-domain separation, so freezing it would silently
  * drop those live/shared assertions.
- * macOS leg skip discipline: the packaging suites
+ * Release packaging skip discipline: the macOS suites
  * carry five environment-conditional `t.skip` sites (codesign/hdiutil, the
  * SwiftPM .build/release product, the resolved Sparkle artifact). A skipped case
  * there is exactly the silent-coverage-loss this runner exists to stop, so the
@@ -317,14 +318,13 @@ export const WIN32_FILES = [
   'test/forward/ssh-forward-args.test.ts',
 ]
 
-/** macOS CI leg (`test:macos` / `--macos`): darwin lock assertions + packaging-script suites. */
+/** macOS release packaging suites (`test:macos` / `--macos`). */
 export const MACOS_FILES = [
   'scripts/build-swift-app-dmg.test.mjs',
   'scripts/build-swift-app-assembly.test.mjs',
   'scripts/build-swift-app-signing.test.mjs',
   'scripts/build-swift-app.test.mjs',
   'scripts/build-sidecar.test.mjs',
-  'chamber-lock.test.ts',
 ]
 
 /**
@@ -356,6 +356,7 @@ function main() {
       platformFiles: { win32: WIN32_FILES, macos: MACOS_FILES, rest: flatFiles(GROUPS) },
       zeroTestAllowlist: ZERO_TEST_ALLOWLIST,
       allowPlatformFilesOutsideGroups: true,
+      useTestRam: false,
     })
     return
   }
@@ -366,8 +367,7 @@ function main() {
     platformFiles: { win32: WIN32_FILES, macos: MACOS_FILES, frozen: flatFiles(FROZEN_GROUPS) },
     zeroTestAllowlist: ZERO_TEST_ALLOWLIST,
     requireNoSkipsLegs: ['macos'],
-    // The macos leg is a STANDALONE set: the darwin lock assertion and the two
-    // packaging-script suites are deliberately not in GROUPS (macos-only leg).
+    // Release packaging has its own file list so the default suite never assembles fixtures.
     allowPlatformFilesOutsideGroups: true,
   })
 }

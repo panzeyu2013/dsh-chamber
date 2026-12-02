@@ -71,11 +71,13 @@ The release procedure verifies distributable packages, Sparkle feeds, signing, n
 
 ## 5. CI & releases
 
-Select checks based on the changed surfaces before committing. The workflow and gate registry define each CI platform and check. Swift builds, tests, and native assembly run on macOS. [Pre-commit verification](../CONTRIBUTING.md#提交前验证) · [CI workflow](../.github/workflows/ci.yml) · [Gate registry](../scripts/gates/registry/gate-surfaces.json)
+Select checks based on the changed surfaces before committing. Ordinary macOS CI runs XCTest, the directory-lock test, and bridge contract checks. The release workflow runs native sidecar assembly and the DMG round trip. The gate registry defines the everyday verification modes. [Pre-commit verification](../CONTRIBUTING.md#提交前验证) · [CI workflow](../.github/workflows/ci.yml) · [Gate registry](../scripts/gates/registry/gate-surfaces.json)
 
 CI runs the Linux static and type checks, shared builds, and four package test shards in parallel. Package tests and remote-state acceptance use the same repository-relative path to assign files, so acceptance can reuse the result of a package test for the same file. Run `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4` to reproduce one CI shard or `pnpm run check:full` for full local verification. To measure CI duration, record the execution time of each job and find the critical path through their dependencies. [Runner](../scripts/gates/runners/run-checks.mjs)
 
-Use the release checklist to prepare the version and bilingual release notes and verify the exact commit and packaging closure. The workflow builds the Swift desktop package and the separate Gateway distribution. [Release checklist](./checklists/release/release-checklist.md) · [Release workflow](../.github/workflows/release.yml)
+Test processes use the run's RAM space for `TMPDIR` and the Node compile cache. Each macOS run gets 256 MiB by default. Use `DSH_TEST_RAM_MIB=512 pnpm run check:full` for a larger workload. Linux defaults to `/dev/shm`. Set `DSH_TEST_RAM_DIR` to another tmpfs that allows fixture execution. Swift fixtures use `testTemporaryDirectory` to read `TMPDIR` explicitly because macOS Foundation can return the system temporary directory. Reusable SwiftPM, dependency, and renderer build outputs live in their build directories. The caller supplies the temporary directory when executing a test file directly. [RAM test entry point](../scripts/lib/test-ram.mjs)
+
+Use the release checklist to prepare the version and bilingual release notes and verify the exact commit and packaging closure. The workflow builds the Swift desktop package and the separate Gateway distribution. A release dry run tests real assemblies. Formal releases proceed through signing, notarization, and update feed verification. [Release checklist](./checklists/release/release-checklist.md) · [Release workflow](../.github/workflows/release.yml)
 
 ## 6. Repository layout
 

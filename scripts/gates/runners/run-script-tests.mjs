@@ -34,6 +34,7 @@ import { walkFiles } from '../../lib/walk.mjs'
 // concurrency knob (--jobs / DSH_TEST_JOBS) the package manifests use, so one
 // DSH_TEST_JOBS budget governs the whole tests mode.
 import { MANIFEST_DUMP_ENV, resolveJobs, runEntries, writeManifestDump } from '../../lib/test-manifest.mjs'
+import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -78,6 +79,7 @@ export const GROUPS = {
     // Shared package-test runner (its zero-case guard is a repository gate
     // helper, so it runs with the gate suites).
     'scripts/lib/test-manifest.test.mjs',
+    'scripts/lib/test-ram.test.mjs',
     // The shared SDK-copy typecheck engine (the two gate entry points are
     // run-checks typecheck steps; the engine's path/diagnostic split is where a
     // silently-wrong filter would hide).
@@ -324,6 +326,10 @@ async function main() {
     writeManifestDump({ packageRoot: REPO_ROOT, entries })
     return
   }
+  if (!inheritsTestRam()) {
+    process.exitCode = await superviseTestEntry()
+    return
+  }
   const { failed } = await runEntries(
     entries.map(entry => ({ ...entry, group: '', label: '[script-tests] ' + entry.file })),
     { packageRoot: REPO_ROOT, jobs: jobResolution.jobs },
@@ -336,4 +342,9 @@ async function main() {
 }
 
 const entry = process.argv[1]
-if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) main()
+if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error('[script-tests] ' + error.message)
+    process.exitCode = 1
+  })
+}

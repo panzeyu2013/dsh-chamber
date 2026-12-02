@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { syncGatewayChamberPlugins } from '../../gateway-plugin-sync.ts'
@@ -60,11 +61,9 @@ async function closedPort(): Promise<number> {
   return port
 }
 
-/** sockaddr_un has a 104-byte path budget; os.tmpdir() is /var/folders/<deep>/T on macOS,
- *  so a long mkdtemp prefix would make this test fail with ENAMETOOLONG instead of the
- *  behaviour under test. Short root + an explicit budget assertion. */
+/** A short prefix leaves room for the socket under the platform's TMPDIR. */
 function tempSocketDir(): string {
-  const dir = mkdtempSync('/tmp/gwuds-')
+  const dir = mkdtempSync(join(tmpdir(), 'gw-'))
   assert.ok(Buffer.byteLength(join(dir, 'gw.sock')) < 100, 'UDS path must fit the sockaddr_un budget')
   return dir
 }

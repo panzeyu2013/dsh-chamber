@@ -36,17 +36,9 @@ import { loadGateRegistry, CI_JOB_IDS, CI_PACKAGE_JOB_IDS } from '../../gates/re
 import { argv, env, exit } from 'node:process'
 import { fileURLToPath } from 'node:url'
 
-/** Jobs that must have concluded `success` on the proven run: the linux chain
- *  (release.yml's mechanical superset is validated against it) and the two macOS
- *  legs — the native `.app`/dmg/zip ship from the SAME tag (release.yml's
- *  build-swift), and `test-macos-pack` is the job that exercises the darwin lock
- *  and the two packaging-script suites those artifacts are produced by; `test-macos`
- *  carries the Swift build/test core (plus the executed-assembly gates and native dry
- *  runs split out of the packaging job — the split moved STEPS to a parallel job, it
- *  did not drop any coverage), so a release that skipped either would ship native
- *  artifacts no push-path gate ever validated. The Windows/Linux desktop legs are ARCHIVED with the
- *  Electron flavor (frozen-surface registry), so they are not
- *  part of the proof set. */
+/** Required push evidence on the release SHA: the Linux chain and macOS
+ * XCTest, Darwin lock and bridge lockstep. The release job builds and verifies
+ * its own native packaging outputs. */
 export const REQUIRED_JOBS = [...CI_JOB_IDS]
 
 /**
@@ -84,19 +76,7 @@ const NON_GATE_STEPS = {
     'Assert lockfile not rewritten',
     'Swift tests (release configuration, XCTSkip == 0)',
     'Bridge manifest + shim surface + payload shape lockstep',
-  ],
-  // The executed-assembly gates and the native dry runs run in their own job (a
-  // second macOS runner, in parallel with the Swift core above) — but they stay
-  // REQUIRED steps: a green job whose executed-assembly gate was deleted (or
-  // classifier-skipped on a prose-only push) must still fail the proof. The
-  // WKWebView UI itself stays a real-machine item (no CDP). The Electron compiled-
-  // artifact smoke and the Electron packaging rehearsal left this table with the
-  // Electron freeze.
-  'test-macos-pack': [
-    'Swift build (release, packaging leg)',
-    'Assert lockfile not rewritten',
-    'Packaging suites and executed native assembly gates',
-    'Packaging dry runs (sidecar + .app)',
+    'Darwin directory lock',
   ],
 }
 
@@ -104,7 +84,7 @@ const NON_GATE_STEPS = {
  * Proof-required GATE steps, derived from the gate registry: an entry with
  * `proof: true` and a ci placement must appear (and conclude success) on that job.
  * The table above keeps only the non-gate load-bearing steps (plumbing, compiler
- * faces, packaging rehearsals); adding a proof gate is a registry edit, not a
+ * faces, composite test steps); adding a proof gate is a registry edit, not a
  * third hand-maintained list.
  */
 function proofGateSteps(job) {

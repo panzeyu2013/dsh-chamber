@@ -20,8 +20,8 @@ final class SidecarStartupFailureTests: XCTestCase {
     }
 
     private func makeTempDir() -> String {
-        let dir = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("dsh-sidecar-failure-\(UUID().uuidString)")
+        let dir = testTemporaryDirectory
+            .appendingPathComponent("dsh-sidecar-failure-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         tempDirs.append(dir)
         return dir

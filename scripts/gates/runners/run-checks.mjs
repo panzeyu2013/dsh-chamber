@@ -9,18 +9,13 @@
  * test derives the push path's gates from ci.yml and requires release
  * validation to run them).
  *
- * A step is normally a package script name (`pnpm run <step>`). The executed-
- * assembly gate (the compiled-sidecar smoke) has no root package.json alias on
- * purpose — it is a script under scripts/gates/ — so a step may also be written
- * as an explicit command line: `node <script> [args]` or `pnpm <args>`. Both
- * forms are spawned directly by this runner; nothing is interpreted by a shell.
- * The Electron compiled-artifact smoke is not in this set (it stays archived under
- * scripts/gates/ for revival).
+ * Steps are package scripts or explicit `node <script> [args]` / `pnpm <args>`
+ * commands. The runner spawns them directly.
  *
  * Each package manifest resolves once. Repository gates and package files
- * share a bounded pool. On macOS a portion of that budget runs Swift and
- * packaging tests in parallel with the pool. The final assembly chain waits
- * for both lanes before writing sidecar and renderer outputs.
+ * share a bounded pool. On macOS up to three slots run Swift XCTest, followed
+ * by the directory-lock test and renderer verification after both lanes settle.
+ * Release packaging runs through the explicit macOS packaging suite.
  *
  * Usage:
  *   node scripts/gates/runners/run-checks.mjs <static|tests|typecheck|full>
@@ -54,6 +49,7 @@ import { inspectWebDist } from '../../../packages/desktop/scripts/pack-input-gua
 import { ensureArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
 import { deriveModes, loadGateRegistry, validateGateRegistry } from '../registry/gate-registry.mjs'
 import { runPreparedSwiftTests, swiftTestArgs } from './run-swift-tests.mjs'
+import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
 import {
   MANIFEST_DUMP_ENV, MANIFEST_DUMP_PREFIX, TIMING_ENV, parseManifestDump, resolveJobs, runEntries, spawnCaptured,
   parseTestShard, testShardIncludes,
@@ -90,12 +86,12 @@ export const ARTIFACT_MODES = new Set(['static', 'typecheck', 'tests', 'full'])
 const GATE_STEPS = new Set([...MODES.static, ...MODES.typecheck])
 
 /**
- * Package-test steps: registry tier 'test', mode 'tests', declared as a bare root
- * script (the darwin assembly gates stay serial).
+ * Package-test steps are the platform-neutral test manifests. The standalone
+ * Darwin directory-lock test runs as a direct Node step.
  */
 const PACKAGE_TEST_STEPS = new Set(
   GATE_REGISTRY.gates
-    .filter(gate => gate.tier === 'test' && gate.modes.includes('tests')
+    .filter(gate => gate.tier === 'test' && gate.modes.includes('tests') && gate.platform === undefined
       && !gate.command.startsWith('node ') && !gate.command.startsWith('pnpm '))
     .map(gate => gate.command),
 )
@@ -494,7 +490,7 @@ export async function runMode(mode, options = {}) {
   try {
     const cores = availableParallelism()
     const nativeDefault = steps.includes('test:swift') && !process.env.DSH_TEST_JOBS && !process.env.CI
-      ? Math.min(24, cores + Math.min(6, Math.floor(cores / 3)))
+      ? Math.min(24, cores + Math.min(3, Math.floor(cores / 3)))
       : undefined
     jobs = totalJobs(options.jobs ?? nativeDefault)
   } catch (error) {
@@ -520,8 +516,7 @@ export async function runMode(mode, options = {}) {
   const keepGoing = options.keepGoing === true
   const failed = []
   let ran = 0
-  // --jobs is the one knob every runner reads; DSH_TEST_JOBS carries it to the
-  // darwin steps that still spawn their own manifest.
+  // --jobs is the budget for both the package file pool and XCTest shards.
   const env = options.jobs === undefined ? process.env : { ...process.env, DSH_TEST_JOBS: String(options.jobs) }
   const timing = process.env[TIMING_ENV] !== undefined && process.env[TIMING_ENV] !== ''
   const writeStdout = options.writeStdout ?? ((text) => process.stdout.write(text))
@@ -548,11 +543,10 @@ export async function runMode(mode, options = {}) {
   const isManifestStep = step => step === 'test:scripts' || PACKAGE_TEST_STEPS.has(step)
   const gateSteps = steps.filter(step => GATE_STEPS.has(step) && !isManifestStep(step))
   const packageSteps = steps.filter(isManifestStep)
-  const nativeTestSteps = steps.filter(step => step === 'test:swift' || step === 'test:macos')
-  const assemblySteps = steps.filter(step => !GATE_STEPS.has(step)
-    && !PACKAGE_TEST_STEPS.has(step) && !nativeTestSteps.includes(step))
-  const nativeJobs = nativeTestSteps.length > 0 && jobs >= 4 ? Math.min(6, Math.floor(jobs / 2)) : 0
-  const swiftJobs = Math.max(1, Math.floor(nativeJobs / 2))
+  const hasSwiftTests = steps.includes('test:swift')
+  const orderedSteps = steps.filter(step => !GATE_STEPS.has(step)
+    && !PACKAGE_TEST_STEPS.has(step) && step !== 'test:swift')
+  const nativeJobs = hasSwiftTests && jobs >= 4 ? Math.min(3, Math.floor(jobs / 2)) : 0
   const poolJobs = jobs - nativeJobs
 
   const capture = (invocation, stepJobs) => {
@@ -606,13 +600,10 @@ export async function runMode(mode, options = {}) {
   const runNativeTests = async () => {
     // `swift test list` uses the same release build plan as `swift test` and
     // leaves both the test bundle and its executable ready for read-only use.
-    const args = [...swiftTestArgs(), 'list']
-    const result = await capture({ command: 'swift', args }, nativeJobs)
-    if (result.status !== 0 || result.error != null) return [{ step: 'test:swift', result }]
-    return Promise.all(nativeTestSteps.map(step => step === 'test:swift'
-      ? swiftJobs === 1 ? captureStep(step, 1, ['--skip-build'])
-        : runPreparedSwiftTests(result.stdout ?? '', swiftJobs, invocation => capture(invocation, 1)).then(result => ({ step, result }))
-      : captureStep(step, nativeJobs - swiftJobs)))
+    const discovery = await capture({ command: 'swift', args: [...swiftTestArgs(), 'list'] }, nativeJobs)
+    if (discovery.status !== 0 || discovery.error != null) return { step: 'test:swift', result: discovery }
+    const result = await runPreparedSwiftTests(discovery.stdout ?? '', nativeJobs, invocation => capture(invocation, 1))
+    return { step: 'test:swift', result }
   }
   const nativeTests = nativeJobs > 0 && failed.length === 0 ? runNativeTests() : null
 
@@ -693,12 +684,11 @@ export async function runMode(mode, options = {}) {
     }
   }
 
-  if (nativeTests !== null) reportOrderedSteps(await nativeTests)
-  else await runOrderedSteps(nativeTestSteps)
+  if (nativeTests !== null) reportOrderedSteps([await nativeTests])
+  else if (hasSwiftTests) await runOrderedSteps(['test:swift'])
 
-  // The assembly chain writes outputs other tests can inspect. Run it after
-  // both verification lanes have settled.
-  await runOrderedSteps(assemblySteps)
+  // Renderer builds regenerate shared inputs. Run them after the readers settle.
+  await runOrderedSteps(orderedSteps)
   if (lockfileGateFailure(lockfileBefore, snapshotLockfile()) !== null) {
     failed.push('pnpm-lock.yaml')
     log('run-checks: pnpm-lock.yaml 在 ' + mode + ' 期间被改写——安装/测试步骤不得改锁文件'
@@ -723,8 +713,13 @@ async function main() {
     console.error('  DSH_TEST_JOBS=N is equivalent to --jobs N for the tests-mode global pool')
     process.exit(2)
   }
+  const list = argv.includes('--list')
+  if (!list && !inheritsTestRam()) {
+    process.exitCode = await superviseTestEntry()
+    return
+  }
   const { failed, ran } = await runMode(mode, {
-    list: process.argv.includes('--list'),
+    list,
     keepGoing: process.argv.includes('--continue'),
     fresh: process.argv.includes('--fresh'),
     remoteState: argv.includes('--remote-state'),
@@ -733,7 +728,8 @@ async function main() {
   })
   if (failed.length > 0) {
     console.error(`\nrun-checks ${mode}: ${failed.length} of ${ran} step(s) failed: ${failed.join(', ')}`)
-    process.exit(1)
+    process.exitCode = 1
+    return
   }
   console.log(`\nrun-checks ${mode}: ${ran} step(s) passed`)
 }
@@ -751,6 +747,6 @@ const isEntry = (() => {
 if (isEntry) {
   main().catch((error) => {
     console.error('run-checks: ' + String(error?.stack ?? error))
-    process.exit(1)
+    process.exitCode = 1
   })
 }

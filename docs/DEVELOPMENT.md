@@ -71,11 +71,13 @@ codesign --verify --deep --strict macos/release/dsh-chamber.app
 
 ## 5. CI 与发布
 
-提交前按改动面选验证。CI 的平台与门禁以工作流和验证门登记为准，Swift 构建、测试及原生装配在 macOS 执行。 [提交前验证](../CONTRIBUTING.md#提交前验证) · [CI 工作流](../.github/workflows/ci.yml) · [验证门登记](../scripts/gates/registry/gate-surfaces.json)
+提交前按改动面选验证。普通 CI 在 macOS 跑 XCTest、目录锁和桥接契约，原生 sidecar 装配和 DMG 往返由发布工作流执行。日常模式的成员以验证门登记为准。 [提交前验证](../CONTRIBUTING.md#提交前验证) · [CI 工作流](../.github/workflows/ci.yml) · [验证门登记](../scripts/gates/registry/gate-surfaces.json)
 
 CI 并行执行 Linux 静态与类型检查、共享构建和四份包测试。包测试与远端状态验收按仓库相对路径分片，保证同一文件的验收可以复用包测试结果。复现单份 CI 用 `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4`，完整本地门禁用 `pnpm run check:full`。衡量 CI 耗时时，分别记录各作业从开始到结束的时间，并按作业依赖取关键路径。 [运行器](../scripts/gates/runners/run-checks.mjs)
 
-发布按清单准备版本和双语发布说明，验证精确提交及打包闭包。工作流产出 Swift 桌面包和独立 Gateway 分发包。 [发布清单](./checklists/release/release-checklist.md) · [发布工作流](../.github/workflows/release.yml)
+测试进程的 `TMPDIR` 与 Node 编译缓存使用本轮 RAM 空间。macOS 默认分配 256 MiB，较大的测试可以用 `DSH_TEST_RAM_MIB=512 pnpm run check:full` 扩容。Linux 默认使用 `/dev/shm`，可用 `DSH_TEST_RAM_DIR` 指定另一个允许执行测试夹具的 tmpfs。Swift 测试夹具通过 `testTemporaryDirectory` 显式读取 `TMPDIR`，因为 macOS Foundation 可能返回系统临时目录。SwiftPM、依赖和 renderer 等可复用的构建产物保存在各自的构建目录。直接执行单个测试文件时，临时目录由调用者提供。 [RAM 测试入口](../scripts/lib/test-ram.mjs)
+
+发布按清单准备版本和双语发布说明，验证精确提交及打包闭包。工作流产出 Swift 桌面包和独立 Gateway 分发包。发版 dry run 使用真实装配执行测试，正式发布继续签名、公证与验证更新源。 [发布清单](./checklists/release/release-checklist.md) · [发布工作流](../.github/workflows/release.yml)
 
 ## 6. 仓库结构
 

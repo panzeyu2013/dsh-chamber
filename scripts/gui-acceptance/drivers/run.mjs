@@ -39,7 +39,7 @@ const { values } = parseArgs({
     'sidecar-dir': { type: 'string' },
     // N-6 input: without it the native leg can only judge the shell index when
     // the assembly itself carries dist/web, and under --require-assembly a
-    // missing web dist is now a FAIL, so CI must hand over the renderer output.
+    // missing web dist is a FAIL; the release job supplies the app's Web assets.
     'web-dist': { type: 'string' },
     // G33: native machine gate — an absent assembly is a FAIL, not a SKIP, so a
     // CI step that lost its build prerequisite cannot exit 0 on a skip.
@@ -90,7 +90,7 @@ if (values.help) {
                              sidecarDir/dist/web → sidecarDir/../dist/web；
                              --require-assembly 下探测不到即 N-6 FAIL
   --require-assembly         native 模式机器门：装配缺失记 FAIL（而非 SKIP）并退出 1，
-                             供 CI 的 native 装配启动门使用（缺前置不得变绿）
+                             供发版的 native 装配启动门使用（缺前置判失败）
   --out <dir>                产物目录（默认 .tmp/gui-acceptance）
   --plane <origin>           控制面 origin（默认 http://127.0.0.1:17500）
   --instance <origin>        本地 dsh 实例 origin（默认 http://127.0.0.1:17510，用于凭据围栏项）

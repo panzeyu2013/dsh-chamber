@@ -12,7 +12,7 @@ final class HostPathCatalogTests: XCTestCase {
     private var scratch: URL!
 
     override func setUpWithError() throws {
-        scratch = FileManager.default.temporaryDirectory
+        scratch = testTemporaryDirectory
             .appendingPathComponent("host-path-catalog-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     }

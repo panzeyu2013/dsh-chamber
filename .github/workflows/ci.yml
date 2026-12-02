@@ -201,16 +201,17 @@ jobs:
       - name: Smoke test (explicit SKIP, never an implicit pass)
         if: steps.classify.outputs.code == 'true'
         run: |
-          set -euo pipefail
-          pnpm run smoke | tee /tmp/dsh-chamber-smoke.log
-          if grep -q '^SMOKE PASS$' /tmp/dsh-chamber-smoke.log; then
-            echo "smoke exercised the control plane against a real dsh runtime"
-          elif grep -q '^SKIP: ' /tmp/dsh-chamber-smoke.log; then
-            echo "::notice title=smoke SKIPPED (not exercised)::$(grep -m1 '^SKIP: ' /tmp/dsh-chamber-smoke.log)"
-          else
-            echo "::error title=smoke produced neither a pass nor a skip::pnpm run smoke exited 0 without printing 'SMOKE PASS' or 'SKIP: <reason>'"
-            exit 1
-          fi
+          node scripts/lib/test-ram.mjs bash -euo pipefail -c '
+            pnpm run smoke | tee "$TMPDIR/smoke.log"
+            if grep -q "^SMOKE PASS$" "$TMPDIR/smoke.log"; then
+              echo "smoke exercised the control plane against a real dsh runtime"
+            elif grep -q "^SKIP: " "$TMPDIR/smoke.log"; then
+              echo "::notice title=smoke SKIPPED (not exercised)::$(grep -m1 "^SKIP: " "$TMPDIR/smoke.log")"
+            else
+              echo "::error title=smoke produced neither a pass nor a skip::pnpm run smoke exited 0 without printing SMOKE PASS or SKIP:"
+              exit 1
+            fi
+          '
       - name: Renderer build
         if: steps.classify.outputs.code == 'true'
         run: pnpm run build:renderer
@@ -246,10 +247,12 @@ jobs:
         if: steps.classify.outputs.code == 'true'
         run: |
           pnpm run build:dsh-runtime
-          mkdir -p /tmp/dsh-gateway-pack /tmp/dsh-gateway-install
-          pnpm --filter @dsh-chamber/gateway pack --pack-destination /tmp/dsh-gateway-pack
-          npm install --ignore-scripts --prefix /tmp/dsh-gateway-install /tmp/dsh-gateway-pack/*.tgz
-          /tmp/dsh-gateway-install/node_modules/.bin/gateway --help
+          node scripts/lib/test-ram.mjs bash -ec '
+            mkdir -p "$TMPDIR/pack" "$TMPDIR/install"
+            pnpm --filter @dsh-chamber/gateway pack --pack-destination "$TMPDIR/pack"
+            npm install --ignore-scripts --cache "$TMPDIR/npm-cache" --prefix "$TMPDIR/install" "$TMPDIR"/pack/*.tgz
+            "$TMPDIR/install/node_modules/.bin/gateway" --help
+          '
 
   test-packages:
     name: test-packages-${{ matrix.shard }}
@@ -280,16 +283,8 @@ jobs:
           PACKAGE_SHARD: ${{ matrix.shard }}
         run: node scripts/gates/runners/run-checks.mjs tests --remote-state --shard "$PACKAGE_SHARD/4"
 
-  # macOS Swift shell leg (design 25): the SwiftPM package and the JS↔Swift
-  # bridge manifest lockstep are macOS-only surfaces — without this job a
-  # Swift/bridge regression lands unnoticed until a release. The packaging half
-  # of the leg (the macOS-only desktop suites, the executed-assembly gates and
-  # the dry runs) runs on a parallel runner in
-  # test-macos-pack; this job keeps the Swift build/test core so a Swift-only
-  # push gets its verdict without queueing behind packaging work. Deliberately
-  # NOT a release job: the .app/sidecar assembly with the real Node download and
-  # the signing/notarization chain stay in release.yml (network + credentials). A
-  # prose-only push skips the whole leg through the same classifier as test.
+  # macOS development gate: SwiftPM XCTest, the Darwin lock and bridge lockstep.
+  # release.yml runs the native packaging suites and verifies its shipped assembly.
   test-macos:
     runs-on: macos-latest
     steps:
@@ -299,9 +294,7 @@ jobs:
           fetch-depth: 1
       - name: Verify workflow action pins
         run: node scripts/gates/checks/verify-workflow-action-pins.mjs
-      # Same classifier as test: a prose-only branch push skips the
-      # macOS runner (Swift build + packaging suites) entirely. Releases prove
-      # THIS job's success on main through verify-release-ci-proof.mjs.
+      # Release validation proves that these steps ran on the release SHA on main.
       - name: Classify the change (prose-only pushes skip the macOS/Swift leg)
         id: classify
         env:
@@ -329,9 +322,9 @@ jobs:
         if: steps.classify.outputs.code == 'true'
         run: |
           set -euo pipefail
-          swift test --package-path macos -c release --disable-sandbox list >"$RUNNER_TEMP/chamber-xctest.list" &
+          node scripts/lib/test-ram.mjs swift test --package-path macos -c release --disable-sandbox list >"$RUNNER_TEMP/chamber-xctest.list" &
           SWIFT_PID=$!
-          trap 'kill "$SWIFT_PID" 2>/dev/null || true' EXIT
+          trap 'kill "$SWIFT_PID" 2>/dev/null || true; wait "$SWIFT_PID" 2>/dev/null || true' EXIT
           git submodule update --init --depth 1 -- vendor/harness-checkout
           node scripts/dev/bootstrap/ensure-harness-vendor.mjs
           pnpm install --frozen-lockfile
@@ -353,91 +346,12 @@ jobs:
       - name: Bridge manifest + shim surface + payload shape lockstep
         if: steps.classify.outputs.code == 'true'
         run: |
-          node packages/desktop/bridge-manifest.test.ts
-          node packages/desktop/bridge-shim.test.ts
-          node packages/desktop/bridge-shim-surface.test.ts
-          node scripts/gates/checks/verify-shim-payload-shape.mjs
-
-  # macOS packaging half of the leg, split out of `test-macos` so the two run on
-  # their own runners in parallel: the native-sidecar assembly gates and the
-  # native dry runs share no state with the Swift build/test core and only need
-  # the SwiftPM output for `test:macos`. This job restores the app build cache
-  # and rebuilds its own `macos/.build` instead of queueing
-  # behind `swift test`. The Electron packaging rehearsal that used to live here
-  # is ARCHIVED with the Electron flavor (docs/progress/electron-frozen.md): this
-  # leg validates the SHIPPED native assembly only. Every step below is pinned as
-  # REQUIRED_JOB_STEPS of THIS job by verify-release-ci-proof.mjs, so deleting or
-  # renaming one still fails the release proof.
-  test-macos-pack:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          # Code changes initialize the pinned submodule after classification.
-          fetch-depth: 1
-      - name: Verify workflow action pins
-        run: node scripts/gates/checks/verify-workflow-action-pins.mjs
-      # The same change classifier as the core mac leg: a prose-only push skips
-      # the packaging chain too (ci.yml owns no tag path; the proof watches this
-      # job on main).
-      - name: Classify the change (prose-only pushes skip the macOS packaging leg)
-        id: classify
-        env:
-          CI_BEFORE: ${{ github.event.before }}
-          CI_AFTER: ${{ github.sha }}
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
-      - if: steps.classify.outputs.code == 'true'
-        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
-        with:
-          version: 11.28.5
-      - if: steps.classify.outputs.code == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24.22.3
-          cache: pnpm
-      # 与正式发布共享同一 SwiftPM app 构建配置。
-      - uses: ./.github/actions/swift-package-cache
+          node scripts/lib/test-ram.mjs bash -ec '
+            node packages/desktop/bridge-manifest.test.ts
+            node packages/desktop/bridge-shim.test.ts
+            node packages/desktop/bridge-shim-surface.test.ts
+            node scripts/gates/checks/verify-shim-payload-shape.mjs
+          '
+      - name: Darwin directory lock
         if: steps.classify.outputs.code == 'true'
-        with:
-          profile: app
-      - name: Swift build (release, packaging leg)
-        if: steps.classify.outputs.code == 'true'
-        run: |
-          set -euo pipefail
-          swift build --package-path macos -c release \
-            -Xlinker -rpath -Xlinker @executable_path/../Frameworks &
-          SWIFT_PID=$!
-          trap 'kill "$SWIFT_PID" 2>/dev/null || true' EXIT
-          git submodule update --init --depth 1 -- vendor/harness-checkout
-          node scripts/dev/bootstrap/ensure-harness-vendor.mjs
-          pnpm install --frozen-lockfile
-          pnpm run ensure:artifacts
-          pnpm run build:renderer
-          pnpm --filter @dsh-chamber/desktop run build:control-plane
-          wait "$SWIFT_PID"
-          trap - EXIT
-      - name: Assert lockfile not rewritten
-        if: steps.classify.outputs.code == 'true'
-        run: git diff --exit-code -- pnpm-lock.yaml
-      # Packaging suites use private fixture directories. They can run while
-      # the other lane assembles and exercises the compiled sidecar and web dist.
-      - name: Packaging suites and executed native assembly gates
-        if: steps.classify.outputs.code == 'true'
-        run: |
-          set -euo pipefail
-          DSH_TEST_JOBS=2 pnpm --filter @dsh-chamber/desktop run test:macos &
-          PACKAGING_PID=$!
-          trap 'kill "$PACKAGING_PID" 2>/dev/null || true' EXIT
-          pnpm run build:sidecar --skip-node --skip-vendor --skip-host-packages
-          DSH_CHAMBER_SIDECAR_COMPILED=1 node scripts/gates/checks/compiled-sidecar-smoke.mjs
-          node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web
-          wait "$PACKAGING_PID"
-          trap - EXIT
-      # Packaging dry runs (no network / no real Node download): the sidecar
-      # assembly plan and the .app assembly plan validate their inputs.
-      - name: Packaging dry runs (sidecar + .app)
-        if: steps.classify.outputs.code == 'true'
-        run: |
-          pnpm run build:sidecar --dry-run
-          pnpm run build:swift-app --dry-run --skip-build
+        run: pnpm run test:macos-lock

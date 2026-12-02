@@ -19,7 +19,7 @@
 //       记录 ok/error 计数与任何超时；不止二值判定——按命名空间
 //       对代表通道断言具体 wire 形状（与 sidecar-stdio.test.ts 同形状），
 //       「对每个调用都回泛化错误」的通道不能再静默通过；
-//    3. ready notify：onReady(port, shellVersion)，port == 传入的 --port；
+//    3. ready notify：onReady(port, shellVersion)，返回系统分配的实际端口；
 //    4. 反向验证：settings-set(合法最小 patch) → pushSettingsChanged →
 //       node-edges rendererPush → notify rendererPush（channel
 //       'dsh-chamber:settings-changed'，payload 带 patch 后设置）——onNotify
@@ -34,7 +34,7 @@
 //    - sidecar：env DSH_CHAMBER_SHELL_SIDECAR → 否则自 cwd 向上（≤6 层，AppDelegate.
 //      findSidecarUpwards 同款循环）找 packages/desktop/sidecar-entry.ts
 //      （swift test 的 cwd 是 macos/ 包根，上溯 1 层即仓库根）→ 找不到
-//      XCTSkip。spawn 参数 --user-data-dir <mkdtemp> --port 17920。
+//      XCTSkip。spawn 参数 --user-data-dir <mkdtemp> --port 0。
 //
 //  61 通道清单：直接迭代生成物 BridgeManifest.invokeChannels（由
 //  ipc-events.ts + main 侧注册事实生成；其余 8 个是主进程→渲染器单向 push
@@ -130,19 +130,18 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
 
     /// 每用例独立 mkdtemp user-data-dir。
     private static func makeTempUserDataDir() throws -> String {
-        let dir = NSTemporaryDirectory() + "dsh-chamber-edge-\(UUID().uuidString)"
+        let dir = testTemporaryDirectory.appendingPathComponent("dsh-chamber-edge-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    /// 组装 BridgeClient：sidecar-entry.ts + --user-data-dir <tmp> --port <port>。
+    /// sidecar 使用独立数据目录和系统分配的端口。
     /// 每例独立 new BridgeClient；stop 由用例 defer（或显式调用）。
-    private func makeBridge(userDataDir: String, port: Int,
-                            defaultEdgeResponder: Bool = true) throws -> BridgeClient {
+    private func makeBridge(userDataDir: String, defaultEdgeResponder: Bool = true) throws -> BridgeClient {
         let launcher = try makeLauncher()
         let arguments = [launcher.sidecarPath,
                          "--user-data-dir", userDataDir,
-                         "--port", String(port)]
+                         "--port", "0"]
         return BridgeClient(nodePath: launcher.nodePath,
                             arguments: arguments,
                             environment: launcher.environment,
@@ -315,10 +314,9 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
     /// 挂 onReady 预置回调（先于 start——ready 在 sidecar 起动后 <1s 就到）→
     /// start → 等 ready（≤30s）→ 断言 port/shellVersion 后返回载荷。
     private func startBridgeAndWaitReady(_ bridge: BridgeClient,
-                                         expectedPort: Int,
                                          file: StaticString = #filePath,
                                          line: UInt = #line) throws -> (port: Int, shellVersion: String) {
-        let ready = expectation(description: "sidecar ready notify（port=\(expectedPort)）")
+        let ready = expectation(description: "sidecar ready notify")
         let facts = SyncBox<(Int, String)>()
         // 回调只能兑现一次：XCTest 默认 assertForOverFulfill，二次兑现会抛未捕获异常
         // 直接崩掉整个测试进程（而不是让本用例失败）。
@@ -335,7 +333,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
             XCTFail("ready 回调未带回载荷（sidecar 未就绪？）", file: file, line: line)
             return (0, "")
         }
-        XCTAssertEqual(port, expectedPort, "ready 载荷 port 应与 --port 一致", file: file, line: line)
+        XCTAssertTrue((1...65_535).contains(port), "ready 应带回实际监听端口", file: file, line: line)
         XCTAssertFalse(shellVersion.isEmpty, "ready 载荷 shellVersion 应为非空字符串", file: file, line: line)
         return (port, shellVersion)
     }
@@ -548,7 +546,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
     func testSixtyChannelSmokeUnderDefaultEdgeResponder() async throws {
         let userDataDir = try Self.makeTempUserDataDir()
         defer { try? FileManager.default.removeItem(atPath: userDataDir) }
-        let bridge = try makeBridge(userDataDir: userDataDir, port: 17920)
+        let bridge = try makeBridge(userDataDir: userDataDir)
         defer { bridge.stop() }
 
         // defaultEdgeResponder=true → init 已装入默认应答器；onNotify 预挂
@@ -559,7 +557,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
             notifyRecorder.record(event)
         }
 
-        _ = try startBridgeAndWaitReady(bridge, expectedPort: 17920)
+        _ = try startBridgeAndWaitReady(bridge)
 
         let channels = Self.invokeChannels
         // 通道数不在此硬编码：单一事实源是生成物（BridgeManifestConsistencyTests 钉
@@ -593,7 +591,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
     func testSettingsSetRendererPushNotifyAndGracefulSigtermExit() async throws {
         let userDataDir = try Self.makeTempUserDataDir()
         defer { try? FileManager.default.removeItem(atPath: userDataDir) }
-        let bridge = try makeBridge(userDataDir: userDataDir, port: 17920)
+        let bridge = try makeBridge(userDataDir: userDataDir)
         defer { bridge.stop() }
 
         // onNotify 预挂（先于 invoke——push 与响应同 tick 写 stdout，可能先到）。
@@ -613,7 +611,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
             pushPayload.set(payload ?? .null)
             push.fulfill()
         }
-        _ = try startBridgeAndWaitReady(bridge, expectedPort: 17920)
+        _ = try startBridgeAndWaitReady(bridge)
 
         // 最小合法 patch：quitConfirmation 默认 true → false（真实翻转；不碰
         // keepAwake/launchAtLogin/registryOrigin 等无头 ctx 下 loud 的键）。

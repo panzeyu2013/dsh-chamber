@@ -42,6 +42,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnCaptured } from '../../lib/test-manifest.mjs'
+import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
 
 /** Repository root (this file lives in scripts/gates/). */
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -56,16 +57,12 @@ export const SWIFT_PACKAGE_PATH = 'macos'
 export const SWIFT_TESTS_ROOT = `${SWIFT_PACKAGE_PATH}/Tests`
 
 /**
- * Scratch dirs for the swift child, relative to the repository root. Sparkle's
- * manifest plugin and Clang write module caches to TMPDIR/~/Library by default;
- * inside a restricted harness (and on CI sandboxes) those locations are not
- * writable, which fails the build with "unable to open output file ...
- * ModuleCache ... 'Operation not permitted'" instead of a test result. Pointing
- * them at the repo's own .tmp/ keeps the gate runnable everywhere; an explicit
- * caller value is never overwritten.
+ * Reusable module caches for the swift child, relative to the repository root.
+ * Repo-local caches also work in restricted harnesses that cannot write to
+ * ~/Library. An explicit caller value takes precedence. The RAM supervisor
+ * supplies TMPDIR for test scratch.
  */
 export const SWIFT_SCRATCH_DIRS = [
-  { env: 'TMPDIR', path: '.tmp/swift/tmp' },
   { env: 'CLANG_MODULE_CACHE_PATH', path: '.tmp/swift/clang' },
   { env: 'SWIFT_MODULE_CACHE_PATH', path: '.tmp/swift/module' },
 ]
@@ -150,6 +147,7 @@ export const SWIFT_TEST_MANIFEST = [
   'macos/Tests/DSHChamberTests/StatusItemIconTests.swift',
   'macos/Tests/DSHChamberTests/StrictJSONNumberTests.swift',
   'macos/Tests/DSHChamberTests/SwiftEdgeHostLegsTests.swift',
+  'macos/Tests/DSHChamberTests/TestScratchTests.swift',
   'macos/Tests/DSHChamberTests/ThemedBackgroundTests.swift',
   'macos/Tests/DSHChamberTests/TrustGuardTests.swift',
   'macos/Tests/DSHChamberTests/UpdateAvailabilityTests.swift',
@@ -506,6 +504,7 @@ async function main() {
     console.error(`run-swift-tests: ${SWIFT_PACKAGE_PATH}/Package.swift not found (run from a full checkout)`)
     return 1
   }
+  if (!inheritsTestRam()) return superviseTestEntry()
   const executePrepared = async discovery => {
     const report = await runPreparedSwiftTests(discovery, shards, invocation =>
       spawnCaptured(invocation.command, invocation.args, { cwd: REPO_ROOT, env: invocation.env }).promise)
@@ -556,4 +555,11 @@ async function main() {
 const isEntry = process.argv[1] !== undefined
   && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
 // process.exit 会丢掉管道尾部（runner 自己的摘要行）；用 exitCode 让事件循环自然退出。
-if (isEntry) process.exitCode = await main()
+if (isEntry) {
+  try {
+    process.exitCode = await main()
+  } catch (error) {
+    console.error('run-swift-tests: ' + error.message)
+    process.exitCode = 1
+  }
+}

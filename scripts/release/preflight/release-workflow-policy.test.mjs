@@ -153,7 +153,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.match(swiftBuild, /pnpm run build:sidecar/)
   assert.match(swiftBuild, /APP_OUT="macos\/release"/u)
   assert.match(swiftBuild, /pnpm run build:swift-app --out "\$APP_OUT"/u)
-  const swiftInputs = between('- name: Build Release Swift and sidecar inputs', '- name: Assemble and sign the native app')
+  const swiftInputs = between('- name: Build Release Swift and sidecar inputs', '- name: Test native packaging scripts')
   assert.doesNotMatch(swiftInputs, /secrets\.(?!SPARKLE_PUBLIC_ED_KEY\b)/u, 'input builds must not receive private credentials')
   assert.match(swiftInputs, /SWIFT_BUILD_PID=\$![\s\S]+pnpm install --frozen-lockfile\n\s+git diff --exit-code -- pnpm-lock\.yaml/u)
   assert.match(swiftInputs, /if \[\[ "\$DRY_RUN" != "true" && -n "\$\{SPARKLE_PUBLIC_ED_KEY:-\}" \]\]; then\n\s+bash scripts\/release\/feed\/prefetch-signing-baseline\.sh &/u,
@@ -185,9 +185,13 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the sidecar stage must be checked before the signing step')
   assert.match(swiftBuild, /--skip-build --staged-sidecar "\$SIDECAR_STAGE"/,
     'the disposable sidecar stage must be handed to the Swift assembler')
+  const fixtureTests = between('      - name: Test native packaging scripts', '      - name: Assemble and sign the native app')
+  assert.match(fixtureTests, /^        run: pnpm run test:macos$/mu)
+  assert.doesNotMatch(fixtureTests, /^\s*(?:if|continue-on-error):/mu,
+    'both dry-run and formal release must gate on the packaging fixtures')
   const verifyApp = between(
     '      - name: Verify payload, office assets and installed bundles inside the native app (mac-arm64)',
-    '      - name: Notarize signed DMG and staple both tickets (release only)',
+    '      - name: Verify bundled sidecar startup and renderer assets',
   )
   assert.ok(verifyApp.includes('BUILT_APP: ${{ steps.assemble-native.outputs.app_path }}'),
     'verification must follow the assembler output in both dry-run and release')
@@ -952,6 +956,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
       let line = raw.trim()
       if (line === '' || line.startsWith('#')) continue
       line = line.replace(/^-\s+/, '').replace(/^run:\s*/, '')
+        .replace(/^node scripts\/lib\/test-ram\.mjs /u, '')
       if (['|', '>', '|-', '>-'].includes(line)) continue
       for (const [pattern, normalize] of [
         [/^pnpm run ([A-Za-z0-9:_-]+)/, match => `pnpm run ${match[1]}`],
@@ -1030,9 +1035,11 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     assert.match(jobBlock(workflow, archivedJob), /^\s+if: \$\{\{ false \}\}$/m,
       archivedJob + ' must stay skipped by its job-level archived guard')
   }
-  const ciMacosPackJob = jobBlock(ciWorkflow, 'test-macos-pack')
-  assert.doesNotMatch(ciMacosPackJob, /electron-builder|verify-electron-artifacts\.mjs/,
-    'the Electron packaging rehearsal and artifact smoke are archived: test-macos-pack validates the native assembly only')
+  assert.doesNotMatch(ciWorkflow, /^  test-macos-pack:/mu, 'branch CI uses one macOS job')
+  const ciCommands = ciWorkflow.split('\n').filter(line => !/^\s*#/u.test(line)).join('\n')
+  assert.doesNotMatch(ciCommands,
+    /test:macos\b(?!-lock)|build:sidecar|build:swift-app|compiled-sidecar-smoke\.mjs|test:sidecar:compiled|--require-assembly|hdiutil\b/u,
+    'ordinary CI must keep native packaging and real DMG mounts on the release path')
   // The proof names every required leg explicitly, so release validation cannot pass on a commit whose linux chain or macOS legs never ran.
   assert.match(
     validation,
@@ -1250,7 +1257,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // not a green job whose `swift test` step was deleted or prose-classifier-skipped.
   for (const [name, step] of [
     ['test-macos', 'Swift tests (release configuration, XCTSkip == 0)'],
-    ['test-macos-pack', 'Packaging suites and executed native assembly gates'],
+    ['test-macos', 'Darwin directory lock'],
     ['test-linux-checks', CI_PACKAGE_CHECK_STEPS.typecheck],
     ['test-linux-build', 'Gateway package build and installed CLI smoke'],
     ...CI_PACKAGE_JOB_IDS.map(name => [name, CI_PACKAGE_CHECK_STEPS.tests]),
@@ -1290,8 +1297,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // a leg a deliberate edit, and the native artifacts ship from the same tag.
   assert.deepEqual(
     REQUIRED_JOBS,
-    ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos', 'test-macos-pack'],
-    'the proof must require the push chain plus the two macOS legs (the shipped native artifacts), each split into a contract job and a parallel packaging job; the Windows/Linux desktop legs are archived with the Electron flavor')
+    ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos'],
+    'the proof must require the Linux chain and the macOS source-level tests')
   // G25: job names alone are not a proof. Every required job pins its load-bearing steps, and
   // those names must exist verbatim in the ci.yml job the proof watches (rename => two-file edit).
   assert.deepEqual(
@@ -1302,8 +1309,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     REQUIRED_JOB_STEPS['test-macos'].includes('Swift tests (release configuration, XCTSkip == 0)'),
     'the proof must require the step that runs `swift test`')
   assert.ok(
-    REQUIRED_JOB_STEPS['test-macos-pack'].includes('Packaging suites and executed native assembly gates'),
-    'the proof must require the step that executes the shipped sidecar')
+    REQUIRED_JOB_STEPS['test-macos'].includes('Darwin directory lock'),
+    'the proof must require the native directory-lock test')
   // The Electron packaging rehearsal is ARCHIVED with the Electron flavor: neither the
   // push path nor release validation may rehearse the Electron app any more (the archived
   // publication legs stay skipped, asserted above). The native assembly steps keep their
@@ -1317,12 +1324,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the Electron preload build is archived: the push path runs the shared desktop sub-steps only')
   assert.equal(validation.includes('build:preload'), false,
     'the Electron preload build is archived: release validation runs the shared sub-steps only')
-  // G32: the native EXECUTED-assembly gate is the only step that proves the shipped artifacts
-  // actually boot; a proof watching only its ci.yml presence would stay green after the step
-  // (or its build prerequisite) was deleted. It must be in the required table, and run-checks
-  // must expose the same gate so a developer's terminal runs what the proof demands — it has no
-  // package.json alias by design, so its entry is a direct command; pin the exact string.
-  // (The Electron compiled-artifacts smoke is ARCHIVED with the Electron freeze.)
   for (const [jobName, steps] of Object.entries(REQUIRED_JOB_STEPS)) {
     const block = CI_PACKAGE_JOB_IDS.includes(jobName) ? ciPackageJob : jobBlock(ciWorkflow, jobName)
     for (const step of steps) {
@@ -1332,18 +1333,19 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
       )
     }
   }
-  const macPackaging = jobBlock(ciWorkflow, 'test-macos-pack')
-  const executedAssembly = macPackaging.slice(macPackaging.indexOf('- name: Packaging suites and executed native assembly gates'),
-    macPackaging.indexOf('- name: Packaging dry runs'))
-  assert.ok(executedAssembly.includes('DSH_TEST_JOBS=2 pnpm --filter @dsh-chamber/desktop run test:macos &'))
-  assert.ok(executedAssembly.includes('DSH_CHAMBER_SIDECAR_COMPILED=1 node scripts/gates/checks/compiled-sidecar-smoke.mjs'))
-  assert.match(executedAssembly, /node scripts\/gui-acceptance\/drivers\/run\.mjs --flavor native --require-assembly --web-dist packages\/desktop\/dist\/web\n\s+wait "\$PACKAGING_PID"/u)
-  assert.match(macPackaging, /^\s+swift build --package-path macos -c release/m,
-    'the packaging leg must build the production release configuration')
-  assert.match(macPackaging, /pnpm run build:renderer\n\s+pnpm --filter @dsh-chamber\/desktop run build:control-plane\n\s+wait "\$SWIFT_PID"/,
-    'the native assembly step must await both parallel build inputs')
+  const executedAssembly = between('      - name: Verify bundled sidecar startup and renderer assets',
+    '      - name: Notarize signed DMG and staple both tickets (release only)')
+  assert.match(executedAssembly, /BUILT_APP: \$\{\{ steps\.assemble-native\.outputs\.app_path \}\}/u,
+    'G32/G33 must probe the actual app being released')
+  assert.doesNotMatch(executedAssembly, /^\s*(?:if|continue-on-error):/mu,
+    'bundled startup and renderer checks must gate dry runs and releases')
+  assert.match(executedAssembly, /RESOURCES="\$BUILT_APP\/Contents\/Resources"\n\s+SIDECAR="\$RESOURCES\/sidecar"/u)
+  assert.match(executedAssembly, /BUNDLED_NODE="\$SIDECAR\/primary-runtime\/dependencies\/node\/bin\/node"\n\s+test -f "\$BUNDLED_NODE"\n\s+test -x "\$BUNDLED_NODE"/u)
+  assert.match(executedAssembly, /^\s+DSH_CHAMBER_SIDECAR_DIR="\$SIDECAR" pnpm run test:sidecar:compiled$/mu)
+  assert.match(executedAssembly, /node scripts\/gui-acceptance\/drivers\/run\.mjs --flavor native --require-assembly \\\n\s+--sidecar-dir "\$SIDECAR" --web-dist "\$RESOURCES\/dist\/web"/u)
   const macTests = jobBlock(ciWorkflow, 'test-macos')
-  assert.match(macTests, /swift test --package-path macos -c release --disable-sandbox list >"\$RUNNER_TEMP\/chamber-xctest\.list"/u)
+  assert.match(macTests, /- name: Darwin directory lock\n\s+if: steps\.classify\.outputs\.code == 'true'\n\s+run: pnpm run test:macos-lock/u)
+  assert.match(macTests, /node scripts\/lib\/test-ram\.mjs swift test --package-path macos -c release --disable-sandbox list >"\$RUNNER_TEMP\/chamber-xctest\.list"/u)
   assert.match(macTests, /run-swift-tests\.mjs --shards 2 --discovery-file "\$RUNNER_TEMP\/chamber-xctest\.list"/u,
     'the required test step must run class-level shards from the list produced by this job')
 

@@ -35,6 +35,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
+import { inheritsTestRam, superviseTestEntry } from './test-ram.mjs'
+import { TEST_GROUP_MESSAGE, TEST_SUPERVISOR_PID, signalTestGroup, stopTestGroups, testGroupsBelow } from './test-processes.mjs'
 
 /** node:test summary lines: spec (`ℹ tests N`) and TAP (`# tests N`). */
 const SUMMARY_LINE = /^(?:ℹ|#) (tests|pass|fail|skipped) (\d+)\s*$/gm
@@ -349,7 +351,24 @@ export function writeManifestDump(payload) {
  * @returns {{ promise: Promise<object>, kill: () => void }}
  */
 export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferBytes = MAX_CHILD_OUTPUT_BYTES, drainGraceMs = DEFAULT_DRAIN_GRACE_MS } = {}) {
-  const child = spawn(command, args, { cwd, env, stdio: ['inherit', 'pipe', 'pipe'] })
+  const managed = process.connected && process.env[TEST_SUPERVISOR_PID] === String(process.ppid)
+  const child = spawn(command, args, { cwd, env, detached: managed, stdio: ['inherit', 'pipe', 'pipe'] })
+  const groups = managed && child.pid !== undefined ? new Set([child.pid]) : null
+  const reportGroup = (group, done) => {
+    if (process.connected) process.send({ type: TEST_GROUP_MESSAGE, group, done }, () => {})
+  }
+  if (groups !== null) reportGroup(child.pid, false)
+  const terminate = signal => {
+    if (groups === null) {
+      child.kill(signal)
+      return
+    }
+    for (const group of testGroupsBelow(groups)) {
+      if (!groups.has(group)) reportGroup(group, false)
+      groups.add(group)
+      signalTestGroup(group, signal)
+    }
+  }
   let resolveResult
   const promise = new Promise((resolvePromise) => { resolveResult = resolvePromise })
   let stdout = ''
@@ -363,6 +382,18 @@ export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferByt
   let timer
   let drainGrace
   let hardKill
+  let hardKillAt = Infinity
+  const requestStop = graceMs => {
+    if (settled) return
+    if (groups === null && (child.exitCode !== null || child.signalCode !== null)) return
+    const deadline = performance.now() + graceMs
+    if (deadline >= hardKillAt) return
+    if (hardKill === undefined) terminate('SIGTERM')
+    else clearTimeout(hardKill)
+    hardKillAt = deadline
+    hardKill = setTimeout(() => terminate('SIGKILL'), graceMs)
+    hardKill.unref?.()
+  }
   const finish = (error) => {
     if (settled) return
     settled = true
@@ -375,7 +406,15 @@ export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferByt
     // even though the capture itself already returned.
     child.stdout?.destroy()
     child.stderr?.destroy()
-    resolveResult({ status: exitCode, signal: exitSignal, error: error ?? null, stdout, stderr })
+    const result = { status: exitCode, signal: exitSignal, error: error ?? null, stdout, stderr }
+    if (groups === null) {
+      resolveResult(result)
+      return
+    }
+    stopTestGroups(groups).then(() => {
+      for (const group of groups) reportGroup(group, true)
+      resolveResult(result)
+    }, cleanupError => resolveResult({ ...result, error: error ?? cleanupError }))
   }
   child.stdout.setEncoding('utf8')
   child.stderr.setEncoding('utf8')
@@ -386,7 +425,7 @@ export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferByt
     else stderr += chunk
     if (capturedBytes > maxBufferBytes) {
       overflowed = true
-      child.kill('SIGKILL')
+      terminate('SIGKILL')
     }
   }
   child.stdout.on('data', (chunk) => append(chunk, 'out'))
@@ -428,18 +467,13 @@ export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferByt
   if (timeoutMs !== undefined) {
     timer = setTimeout(() => {
       timedOut = true
-      child.kill('SIGTERM')
-      hardKill = setTimeout(() => child.kill('SIGKILL'), 5_000)
-      hardKill.unref?.()
+      requestStop(5_000)
     }, timeoutMs)
   }
   return {
     promise,
     kill() {
-      if (child.exitCode !== null || child.signalCode !== null) return
-      child.kill('SIGTERM')
-      hardKill = setTimeout(() => child.kill('SIGKILL'), 2_000)
-      hardKill.unref?.()
+      requestStop(2_000)
     },
   }
 }
@@ -798,6 +832,7 @@ export async function runEntries(entries, {
  *   resolution runs when it is omitted.
  * @param args.argv - the arguments to read leg flags and --jobs from.
  * @param args.env - environment for the DSH_TEST_JOBS fallback.
+ * @param args.useTestRam - use the default RAM supervisor for a CLI run.
  */
 export async function runTestManifest({
   label,
@@ -813,6 +848,7 @@ export async function runTestManifest({
   jobs,
   argv = process.argv,
   env = process.env,
+  useTestRam = true,
 }) {
   const selected = selectManifest({ groups, platformFiles, argv, allowPlatformFilesOutsideGroups })
   if (selected.error !== undefined) {
@@ -886,6 +922,17 @@ export async function runTestManifest({
     resolvedJobs = resolution.jobs
   }
 
+  // Manifest discovery above stays read-only. The macOS packaging and archived
+  // Windows legs have their own explicit filesystem requirements.
+  if (useTestRam && leg !== 'macos' && leg !== 'win32' && argv === process.argv && env === process.env && !inheritsTestRam()) {
+    try {
+      process.exitCode = await superviseTestEntry()
+    } catch (error) {
+      console.error('[test] ' + error.message)
+      process.exitCode = 1
+    }
+    return
+  }
   const { failed } = await runEntries(entries, { packageRoot, jobs: resolvedJobs, timeoutMs, zeroTestAllowlist, requireNoSkips: noSkips, guard })
   if (failed !== null) {
     console.error('[test] ' + failed.entry.file + ' failed (' + failed.reason + ')')

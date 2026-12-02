@@ -82,8 +82,8 @@ final class SidecarSupervisorTests: XCTestCase {
     }
 
     private func makeTempDir() -> String {
-        let dir = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("dsh-supervisor-test-\(UUID().uuidString)")
+        let dir = testTemporaryDirectory
+            .appendingPathComponent("dsh-supervisor-test-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         tempDirs.append(dir)
         return dir

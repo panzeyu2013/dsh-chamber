@@ -25,11 +25,11 @@
 
 ## 3. 精确发布提交上的全量套件（§3 = 完整单测，不在 preflight 里跑）
 
-- [ ] 在精确发布提交上完成 `pnpm run check:full`。它包含脚本测试与测试接线检查，macOS 上还包含 Release XCTest、Darwin 锁和原生装配验收。发布流程核对该 SHA 在 `main` 上的 Linux 检查与构建、四个包测试分片和两条 macOS 作业，要求包测试、远端状态验收、类型检查和原生门实际成功。`release.yml` 复用包测试、远端状态验收和类型检查的证据，另行核验发布产物。在构建后执行 `node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare`，在 PR 证据中记录未执行项。 [流程与覆盖](../../../CONTRIBUTING.md#提交前验证) · [CI 证据门](../../../scripts/release/preflight/verify-release-ci-proof.mjs)
+- [ ] 在精确发布提交上完成 `pnpm run check:full`。macOS 同时覆盖 Release XCTest、Darwin 目录锁和 renderer 校验。发布流程核对该 SHA 在 `main` 上的 Linux 检查和构建、包测试与远端状态分片，以及 `test-macos` 的 XCTest、目录锁与桥接契约，要求必跑步骤实际成功。在构建后执行 `node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare`，在 PR 证据中记录未执行项。 [流程与覆盖](../../../CONTRIBUTING.md#提交前验证) · [CI 证据门](../../../scripts/release/preflight/verify-release-ci-proof.mjs)
 
 ## 4. 构建、打包与打包态验收
 
-- [ ] 构建链按序：`pnpm run build:dsh-runtime` → `pnpm run build:host-packages` → `pnpm run build:sidecar` → `pnpm run build:swift-app`；renderer 产物按需 `pnpm run build:renderer`（打包态 `dist/web` 由 sidecar 静态伺服）。命令与旗标以 [docs/DEVELOPMENT.md](../../DEVELOPMENT.md) §4 与 [packaging-closure-checklist.md](./packaging-closure-checklist.md) 为准；打包闭包全绿：执行 [packaging-closure-checklist.md](./packaging-closure-checklist.md)（载荷、单 Node、`info.plist`/本地化、签名前置、闭包复核命令、编译 sidecar 冒烟）；产物名义校验：`node scripts/release/preflight/release-artifacts.mjs <版本> --check-dir macos/release`（native 产物命名/清单；Electron 名族为 ARCHIVED 复活基线）；原生装配门：`node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web`；真机/打包态 GUI 走查按 [gui-acceptance-checklist.md](../acceptance/gui-acceptance-checklist.md) §4.2 执行并留证据。打包态运行期装载补丁探针：按 [gui-acceptance-checklist.md](../acceptance/gui-acceptance-checklist.md) §4.3 执行（eval 可用性 + 上传 200 NDJSON + served 文本一致性 + 失败分类），gateway 形态补一步 smoke；本项为发布前必验。
+- [ ] 发布和发布 dry run 按 [打包闭包](./packaging-closure-checklist.md) 构建 sidecar / .app，执行 `pnpm run test:macos` 的真实 DMG 往返，随后在候选 .app 上执行编译后 sidecar 冒烟与 N-1 至 N-7。用 `node scripts/release/preflight/release-artifacts.mjs <版本> --check-dir macos/release` 核对产物名和清单。真机/打包态 GUI 走查按 [原生验收](../acceptance/gui-acceptance-checklist.md) §4.2 留证据。打包态运行期装载补丁探针按 §4.3 核对 eval、上传 200 NDJSON、served 文本与失败分类，gateway 形态补一步 smoke。
 - [ ] 打包态真机验收（发布阻断项，本清单登记）：无系统 node/python 的机器上 Office 能力（`load_workspace_dependencies` + docx 编辑/渲染/PDF 导出）与 primary-runtime 首装；不得以 dev 状态代替打包态；更新链（ARCHIVED 部分不执行）：Sparkle stable/beta 通道、appcast 双 feed、beta 滚动 feed 的形状与签名按 [design 25](../../design/desktop/25-macos-swift-native-shell.md) §7 与 §6 验证；Electron electron-updater feed 为 ARCHIVED（[electron-frozen.md](../../progress/electron-frozen.md)）。
 
 ## 5. 签名、公证与 appcast（正式发布 fail-closed）

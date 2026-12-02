@@ -36,8 +36,7 @@
  *
  * --dry-run：不写盘，但把**已解析的计划**（app/可执行/产物名/feed/公钥
  * 成对性、stable/beta 双通道 feed 形状）全部打印并做一致性断言
- * （dryRunPlanReport）——ci.yml 的 packaging dry run 声称 "validate their plans
- * and layouts"，必须真的校验计划而非只打印存在性。
+ * （dryRunPlanReport）。发版打包脚本套件覆盖计划校验与无写入行为。
  *
  * CFBundleVersion：Sparkle 以它（而非 CFBundleShortVersionString）做版本
  * 比较，映射见 bundleVersionFor：稳定版 X.Y.Z → X.Y.Z.999999999，beta
@@ -693,9 +692,7 @@ export function shouldCopyWebDistEntry(relativePath) {
 /**
  * --dry-run 的计划报告 + 一致性断言（纯函数：不发命令、不写盘、单测直测）。
  *
- * ci.yml 的 packaging dry run 声称 ".app assembly plan validates its inputs"；
- * 这里把已解析的 app 布局、
- * 精确产物名与 Sparkle 注入面完整输出，并对**计划本身不合法**的组合直接 throw：
+ * 输出已解析的 app 布局、精确产物名与 Sparkle 注入面，拒绝不合法的组合：
  * - feed 与公钥必须成对（半配置 = Info.plist 一半有值，壳会误判更新面）；
  * - feed 必须是 https（Sparkle/ATS 都拒绝明文；发布腿的 GitHub URL 天然满足）；
  * - feed 必须指向 .xml appcast；
