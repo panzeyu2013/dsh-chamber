@@ -151,7 +151,8 @@ test('directNodeInvocation resolves plain node root scripts and refuses flags/ot
   assert.equal(directNodeInvocation('verify:flag', facts), null, 'a node flag is not a script path')
   assert.equal(directNodeInvocation('verify:chain', facts), null, 'both stages of a chain must run through the shell')
   assert.equal(directNodeInvocation('verify:quoted', facts), null, 'quoted arguments must retain their boundaries')
-  assert.equal(directNodeInvocation('typecheck:vendor'), null, 'the actual gate must execute the compiler after generating remotes')
+  assert.deepEqual(directNodeInvocation('typecheck:vendor'),
+    { command: process.execPath, args: ['packages/renderer/scripts/verify-vendor-types.mjs'], cwd: REPO_ROOT })
   assert.equal(directNodeInvocation('typecheck', facts), null)
   assert.equal(directNodeInvocation('verify:y', facts), null)
   assert.equal(directNodeInvocation('unknown', facts), null)

@@ -2,7 +2,8 @@
 // Compile the exact in-memory Vite transforms against the real client sources.
 // The pinned TypeScript API lets both programs see the same paths and workspace
 // dependencies without modifying or copying the vendor checkout.
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,14 +24,14 @@ function message({ code, text, messageChain }) {
   return ['TS' + code + ' ' + text, ...(messageChain ?? []).map(message)].join('\n  ')
 }
 
-function compilerPaths(api, configPath) {
+function compilerPaths(api, configPath, remoteDir) {
   const { paths, pathsBasePath } = api.parseConfigFile(configPath).options
   const inherited = Object.fromEntries(Object.entries(paths).map(([name, targets]) =>
     [name, targets.map(target => resolve(pathsBasePath, target))],
   ))
 
   return {
-    ...vendorTypePaths(inherited),
+    ...vendorTypePaths(inherited, remoteDir),
     '@dsh-chamber/dsh-chamber-client-core/painted-source': [
       join(root, 'packages/dsh-chamber-client-core/src/painted-source.ts'),
     ],
@@ -73,7 +74,7 @@ function main() {
   const files = [...patched.keys()]
   if (files.length === 0) throw new Error('No TypeScript vendor transforms to verify')
 
-  const work = mkdtempSync(join(tmpdir(), 'chamber-vendor-types-'))
+  const work = mkdtempSync(join(tmpdir(), 'vendor-types-'))
   const configPath = join(work, 'tsconfig.json')
   const project = {
     extends: join(checkout, 'tsconfig.base.client.json'),
@@ -94,19 +95,24 @@ function main() {
 
   let apply = false
   const loaded = new Set()
-  const api = new API({
-    cwd: root,
-    fs: {
-      readFile(file) {
-        if (!apply || !patched.has(file)) return undefined
-        loaded.add(file)
-        return patched.get(file)
-      },
-    },
-  })
+  let api
   try {
+    api = new API({
+      cwd: root,
+      fs: {
+        readFile(file) {
+          if (!apply || !patched.has(file)) return undefined
+          loaded.add(file)
+          return patched.get(file)
+        },
+      },
+    })
+    // The generated declarations use the installed renderer dependency graph.
+    symlinkSync(join(root, 'packages/renderer/node_modules'), join(work, 'node_modules'), 'dir')
+    const generator = fileURLToPath(new URL('./gen-typert-remotes.mjs', import.meta.url))
+    execFileSync(process.execPath, [generator, '--scratch', work], { stdio: 'inherit' })
     writeFileSync(configPath, JSON.stringify(project))
-    project.compilerOptions.paths = compilerPaths(api, configPath)
+    project.compilerOptions.paths = compilerPaths(api, configPath, join(work, 'typert'))
     writeFileSync(configPath, JSON.stringify(project))
     const baseline = collectVendorDiagnostics(api.updateSnapshot({ openProjects: [configPath] }), configPath, files)
     apply = true
@@ -134,8 +140,11 @@ function main() {
       + transformed.diagnostics.length + ' matched baseline diagnostics, no new errors')
     return true
   } finally {
-    api.close()
-    rmSync(work, { recursive: true, force: true })
+    try {
+      api?.close()
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
   }
 }
 

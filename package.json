@@ -72,7 +72,7 @@
     "typecheck:layout": "tsc -p packages/dsh-chamber-client-ui-layout/tsconfig.json --noEmit",
     "typecheck:settings-bridge": "tsc -p packages/dsh-chamber-client-ui-settings-bridge/tsconfig.json --noEmit",
     "typecheck:client-web": "node scripts/dev/typecheck/typecheck-client-web.mjs",
-    "typecheck:vendor": "node packages/renderer/scripts/gen-typert-remotes.mjs && node packages/renderer/scripts/verify-vendor-types.mjs",
+    "typecheck:vendor": "node packages/renderer/scripts/verify-vendor-types.mjs",
     "typecheck:connection": "node scripts/dev/typecheck/typecheck-connection.mjs",
     "typecheck:host-graph": "pnpm --filter @dsh-chamber/dsh-chamber-seed-client-graph run typecheck",
     "typecheck:git": "tsc -p packages/dsh-chamber-client-ui-git/tsconfig.json --noEmit",

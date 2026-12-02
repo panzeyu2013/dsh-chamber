@@ -30,8 +30,9 @@
  */
 import { createRequire } from 'node:module'
 import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
 import {
   assertRemotePackageContract, EXPECTED_SELF_MOUNTED_REMOTES, REMOTE_CLIENT_ARTIFACTS, remotePackagesFromAssembly,
 } from './typert-remote-contract.mjs'
@@ -45,9 +46,13 @@ const viteEntry = requireFromRenderer.resolve('vite')
 const esbuildModule = await import(pathToFileURL(createRequire(viteEntry).resolve('esbuild')).href)
 const build = esbuildModule.build
 
-const CACHE = fileURLToPath(new URL('../.cache/', import.meta.url))
+// Type checking supplies a private workspace to keep generation out of the
+// shared source tree scanned by concurrently running gates.
+const { values } = parseArgs({ options: { scratch: { type: 'string' } } })
+const scratch = values.scratch === undefined ? undefined : resolve(values.scratch)
+const CACHE = scratch === undefined ? fileURLToPath(new URL('../.cache/', import.meta.url)) : join(scratch, 'generator')
 const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek-ai/', import.meta.url))
-const OUT_ROOT = fileURLToPath(new URL('../src/generated/typert/', import.meta.url))
+const OUT_ROOT = scratch === undefined ? fileURLToPath(new URL('../src/generated/typert/', import.meta.url)) : join(scratch, 'typert')
 const BUNDLE = join(CACHE, 'typescript/lib/typert-generator.cjs')
 const HOST_CONFIG = join(CACHE, 'host-tsconfig.json')
 
@@ -418,7 +423,7 @@ async function main() {
   // leave its previous artifact behind — an orphan would keep resolving for
   // consumers and make the freshness gate blind to it. Done after a successful
   // analysis, so a failed analysis never empties the tree.
-  rmSync(OUT_ROOT, { recursive: true, force: true })
+  if (scratch === undefined) rmSync(OUT_ROOT, { recursive: true, force: true })
   let emitted = 0
   for (const face of workspace.faces) {
     const emitter = new FaceModelEmitter(face)

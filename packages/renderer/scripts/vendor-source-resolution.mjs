@@ -52,7 +52,7 @@ export function resolveVendorSource(specifier) {
 }
 
 /** Mirror Vite's source candidates as TypeScript paths, using declarations for generated remotes. */
-export function vendorTypePaths(inherited) {
+export function vendorTypePaths(inherited, remoteDir = generated) {
   const paths = { ...inherited }
   const declaration = REMOTE_CLIENT_ARTIFACTS.declaration
   for (const name of readdirSync(vendor)) {
@@ -69,7 +69,7 @@ export function vendorTypePaths(inherited) {
     paths[scope + name + '/client'] = sourceCandidates(name, 'client', declaration)
   }
   for (const name of EXPECTED_GENERATED_REMOTES) {
-    paths[name + '/remote'] = sourceCandidates(name.slice(scope.length), 'remote', declaration)
+    paths[name + '/remote'] = [join(remoteDir, name.slice(scope.length), declaration)]
   }
   const directoriesSource = resolveVendorSource(scope + directories)
   if (directoriesSource !== undefined) paths[scope + directories] = [directoriesSource]
