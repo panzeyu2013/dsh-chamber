@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url'
 import {
   BUNDLE_ROW_DISABLES,
   FORGE_BUNDLE_PACKAGE_NAME,
-  FORGE_GITHUB_ROW,
   FORGE_GITLAB_ROW,
   WEB_APP_BUNDLE_PACKAGE_NAME,
   WEB_APP_REMOTE_CONNECTION_ROW,
@@ -67,24 +66,21 @@ const readable = (patches: readonly string[]) => () => ({ ok: true as const, pat
 // The canonical registry (the local overlay applies it every spawn)
 // ---------------------------------------------------------------------------
 
-test('the canonical registry disables the forge GitHub provider + the web-app remote-connection row', () => {
-  assert.deepEqual(BUNDLE_ROW_DISABLES, [FORGE_GITHUB_ROW, FORGE_GITLAB_ROW, WEB_APP_REMOTE_CONNECTION_ROW])
+test('the canonical registry leaves GitHub available and disables the GitLab and remote-connection rows', () => {
+  assert.deepEqual(BUNDLE_ROW_DISABLES, [FORGE_GITLAB_ROW, WEB_APP_REMOTE_CONNECTION_ROW])
   assert.equal(FORGE_GITLAB_ROW.bundle, '@deepseek-ai/dsh-experimental-forge-bundle')
   assert.equal(FORGE_GITLAB_ROW.id, 'forge-gitlab')
   assert.equal(FORGE_GITLAB_ROW.name, '@deepseek-ai/dsh-forge-gitlab')
   assert.equal(WEB_APP_REMOTE_CONNECTION_ROW.bundle, '@deepseek-ai/dsh-web-app')
   assert.equal(WEB_APP_REMOTE_CONNECTION_ROW.id, 'remote-connection')
   assert.equal(WEB_APP_REMOTE_CONNECTION_ROW.name, '@deepseek-ai/dsh-client-remote-connection')
-  assert.equal(FORGE_GITHUB_ROW.id, 'forge-github')
-  assert.equal(FORGE_GITHUB_ROW.bundle, '@deepseek-ai/dsh-experimental-forge-bundle')
-  assert.equal(FORGE_GITHUB_ROW.name, '@deepseek-ai/dsh-experimental-forge-github')
   // A malformed or ambiguous target must fail at load, not render as a no-op patch.
   assert.throws(() => assertBundleRowDisableTargets([{ ...TARGET, id: 'bad id!' }]), /invalid target/)
   assert.throws(() => assertBundleRowDisableTargets([{ ...TARGET, bundle: 'not-scoped' }]), /invalid target/)
   assert.throws(() => assertBundleRowDisableTargets([TARGET, { ...TARGET }]), /duplicate target/)
 })
 
-test('the pinned forge bundle still mounts the row the overlay must disable', t => {
+test('the pinned Forge bundle supplies both providers and only GitLab is disabled', t => {
   const patchPath = fileURLToPath(new URL('../../../../vendor/harness-checkout/packages/experimental/forge-bundle/cordis.patch.yml', import.meta.url))
   if (!existsSync(patchPath)) {
     t.skip('vendor/harness-checkout is not materialized')
@@ -92,17 +88,14 @@ test('the pinned forge bundle still mounts the row the overlay must disable', t 
   }
   const patch = readFileSync(patchPath, 'utf8')
   const rows = parsePatchRows(patch)
-  for (const target of [FORGE_GITHUB_ROW, FORGE_GITLAB_ROW]) {
+  for (const target of [TARGET, FORGE_GITLAB_ROW]) {
     const row = rows.find(candidate => candidate.id === target.id)
     assert.ok(row, 'the pinned bundle must still mount ' + target.id)
     assert.deepEqual(row.names, [target.name])
   }
   assert.deepEqual(
     resolveBundleRowDisables({ enabledBundles: [FORGE_BUNDLE_PACKAGE_NAME], readBundlePatches: readable([patch]) }),
-    [
-      { id: FORGE_GITHUB_ROW.id, name: FORGE_GITHUB_ROW.name },
-      { id: FORGE_GITLAB_ROW.id, name: FORGE_GITLAB_ROW.name },
-    ],
+    [{ id: FORGE_GITLAB_ROW.id, name: FORGE_GITLAB_ROW.name }],
   )
 })
 
@@ -111,10 +104,10 @@ test('the web-app office-row disable is conditional on the local office mount', 
   // row stays conditional (a caller that mounts no local office row must leave the bundle
   // row enabled, since it is the only mount).
   assert.deepEqual(bundleRowDisableTargetsForSpawn({ mountsLocalOfficeSkills: false }),
-    [FORGE_GITHUB_ROW, FORGE_GITLAB_ROW, WEB_APP_REMOTE_CONNECTION_ROW])
+    [FORGE_GITLAB_ROW, WEB_APP_REMOTE_CONNECTION_ROW])
   assert.deepEqual(
     bundleRowDisableTargetsForSpawn({ mountsLocalOfficeSkills: true }),
-    [FORGE_GITHUB_ROW, FORGE_GITLAB_ROW, WEB_APP_REMOTE_CONNECTION_ROW, WEB_APP_SKILL_OFFICE_ROW],
+    [FORGE_GITLAB_ROW, WEB_APP_REMOTE_CONNECTION_ROW, WEB_APP_SKILL_OFFICE_ROW],
     'the Swift sidecar mounts the local skill-office row, so the bundle duplicate must be disabled',
   )
   assert.equal(WEB_APP_SKILL_OFFICE_ROW.bundle, '@deepseek-ai/dsh-web-app')
@@ -192,7 +185,7 @@ test('H first boot: a profile without the web-app layer skips the remote-connect
     log: message => { logs.push(message) },
   })
   assert.deepEqual(disables, [], 'no profile layer yet: nothing to disable, the first spawn must not fail')
-  assert.equal(logs.length, 3, 'all canonical targets are skipped with a diagnostic')
+  assert.equal(logs.length, 2, 'all canonical targets are skipped with a diagnostic')
   assert.ok(logs.every(message => /skipped/.test(message)), logs.join(' | '))
 })
 
@@ -231,8 +224,7 @@ test('unenabled bundles are an idempotent skip: no disable, no patch read, one d
   })
   assert.deepEqual(disables, [], 'neither target bundle is enabled, so the overlay carries no disable row')
   assert.equal(reads, 0, 'a disabled bundle is never resolved or verified')
-  assert.equal(logs.length, 3)
-  assert.ok(logs.some(message => message.includes(FORGE_BUNDLE_PACKAGE_NAME) && message.includes('forge-github')), logs.join(' | '))
+  assert.equal(logs.length, 2)
   assert.ok(logs.some(message => message.includes(FORGE_BUNDLE_PACKAGE_NAME) && message.includes('forge-gitlab')), logs.join(' | '))
   assert.ok(logs.some(message => message.includes(WEB_APP_BUNDLE_PACKAGE_NAME) && message.includes('remote-connection')), logs.join(' | '))
   assert.ok(logs.every(message => /skipped/.test(message)), logs.join(' | '))
@@ -245,12 +237,11 @@ test('an enabled bundle with its row present yields the exact id-targeted disabl
     log() {},
   })
   assert.deepEqual(disables, [
-    { id: 'forge-github', name: '@deepseek-ai/dsh-experimental-forge-github' },
     { id: 'forge-gitlab', name: '@deepseek-ai/dsh-forge-gitlab' },
   ])
   assert.equal(
     renderCordisDisablePatches(disables),
-    `- id: forge-github\n  name: '@deepseek-ai/dsh-experimental-forge-github'\n  disabled: true\n- id: forge-gitlab\n  name: '@deepseek-ai/dsh-forge-gitlab'\n  disabled: true\n`,
+    `- id: forge-gitlab\n  name: '@deepseek-ai/dsh-forge-gitlab'\n  disabled: true\n`,
     'the same canonical renderer the overlay uses produces the row bytes',
   )
 })
@@ -369,6 +360,7 @@ test('multiple patch files are verified as one ordered patch list', () => {
       "- insert:\n    - id: worktree\n      name: '@deepseek-ai/dsh-experimental-worktree'\n",
       "- insert:\n    - id: forge-github\n      name: '@deepseek-ai/dsh-experimental-forge-github'\n",
     ]),
+    targets: [TARGET],
     log() {},
   })
   assert.deepEqual(disables.map(row => row.id), ['forge-github'])
@@ -418,7 +410,6 @@ test('the production reader resolves a profile-installed bundle and verifies its
     log() {},
   })
   assert.deepEqual(disables, [
-    { id: 'forge-github', name: '@deepseek-ai/dsh-experimental-forge-github' },
     { id: 'forge-gitlab', name: '@deepseek-ai/dsh-forge-gitlab' },
   ])
 })

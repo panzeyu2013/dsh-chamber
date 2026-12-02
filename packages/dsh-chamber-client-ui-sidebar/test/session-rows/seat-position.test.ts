@@ -36,6 +36,13 @@ test('the leading seat carries the upstream blank-row guard', () => {
   assert.ok(guard < seat, 'the guard must wrap the leading seat expression')
 })
 
+test('the trailing seat follows the title on an owning non-archived session row', () => {
+  const title = rows.indexOf('className={cc.sessionTitle}')
+  const actions = rows.indexOf('className={clsx(cc.rowActions, menuOpenRow', title)
+  assert.match(rows.slice(title, actions),
+    /session\.archived !== true && session\.blank !== true && server\.id === chamberInstanceId\s*&& renderSessionSeat\('sidebar\.session\.row\.trailing', \{ sessionId: session\.id \}\)/)
+})
+
 test('the leading seat is owning-source-only and passes no fallback marker', () => {
   // 外来源的 sessionId 交给 occupant 只会查空；chamber 不再有自有标记可回落，
   // 故座席只在本实例行上求值，且调用点不带 opts（fallback 参数已从契约删除）。

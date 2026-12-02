@@ -378,6 +378,8 @@ const SessionRow = memo(function SessionRow({
       <MarqueeText ref={titleRef} className={cc.sessionTitle}>
         {session.blank === true ? t('session.new') : sessionTitleText}
       </MarqueeText>
+      {session.archived !== true && session.blank !== true && server.id === chamberInstanceId
+        && renderSessionSeat('sidebar.session.row.trailing', { sessionId: session.id })}
       {/* 空白（新建）行是临时占位：kebab（含 fork/归档）作用于不存在的内容，整簇隐藏。 */}
       {session.blank !== true && (
       <span

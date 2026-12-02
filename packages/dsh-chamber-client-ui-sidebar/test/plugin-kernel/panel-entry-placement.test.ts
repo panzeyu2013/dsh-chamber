@@ -15,9 +15,8 @@
  *   mounted sources (each mounted shell publishes its real {id,order,label}) or the
  *   pin's default-composition fallback for connected-but-unmounted sources
  *   (`remote-panel-axis.ts`). The glyph is supplied by the caller and NO
- *   `renderSlot('sidebar.panellist' …)` binding is used for the foreign form: this
- *   shell cannot render another ctx's registration, so the two slot bindings stay
- *   exactly two (owning entry + rail row).
+ *   slot binding is used for the foreign form. The icon and trailing factories
+ *   render through the owning entry and rail row.
  * - Collapsed rail: the upstream global glyph row (`PanelRow`) for THIS ctx.
  *
  * Exactly one mount per form in the whole client tree.
@@ -59,7 +58,7 @@ const clientSources = clientFiles
 
 test('the global axis is rail-only and the wide entry renders inside the owning source header', () => {
   // Rail axis: guarded by the column state; Root owns exactly ONE row site.
-  assert.match(root, /!wide && panels\.length > 0 && \(/,
+  assert.match(root, /!wide && \(panels\.length > 0 \|\| panelMore !== undefined\) && \(/,
     'the global axis must be guarded by the rail state')
   assert.equal((root.match(/<PanelRow/g) ?? []).length, 1,
     'SidebarRoot owns exactly ONE row site (the rail)')
@@ -149,14 +148,18 @@ test('the axis mounts exactly once per form in the whole client tree', () => {
   // The two bindings are the ONLY ways the axis may address its slot: a
   // hand-rolled button calling renderSlot directly breaks this count, and an
   // aliased/createdElement mount would have to reuse one of the two bindings.
-  assert.equal(occurrences(/renderSlot\('sidebar\.panellist'/g), 2,
-    'exactly two slot bindings in the whole client tree (the rail row and the wide header entry)')
+  assert.equal(occurrences(/renderSlot\('sidebar\.panellist'/g), 1,
+    'the icon factory is the sole authorized panel-list renderer')
+  assert.equal(occurrences(/renderFactorySlot\('sidebar\.panel\.icon'/g), 2,
+    'the rail launcher and wide launcher both use the shared icon factory')
+  assert.equal(occurrences(/renderFactorySlot\('sidebar\.panel\.trailing'/g), 2,
+    'both launchers render their owning panel’s count')
 })
 
 test('the wide entry keeps the list contract, the compact box and the header click discipline', () => {
-  assert.match(chrome, /className=\{clsx\(cc\.actionIcon, active && cc\.actionPanelActive\)\}/,
+  assert.match(chrome, /className=\{clsx\(cc\.actionIcon, cc\.panelHeaderLauncher, active && cc\.actionPanelActive\)\}/,
     'the entry is the compact 20px header action, with the selected state as its own class')
-  assert.match(chrome, /renderSlot\('sidebar\.panellist', \{ size: 14, active \}, \{ only: id \}\)/,
+  assert.match(chrome, /renderFactorySlot\('sidebar\.panel\.icon', \{ id, size: 14, active \}\)/,
     'the glyph comes from the owner-props binding, at the header icon size')
   // Scoped to the PanelHeaderEntry body: the rail row carries the same aria
   // expression, so a chrome-wide match would not pin the wide entry.
@@ -180,6 +183,13 @@ test('the wide entry keeps the list contract, the compact box and the header cli
     'the rail row click forwards to the injected selectPanel')
   assert.match(chrome, /<Tooltip label=\{label\} delayMs=\{500\}>/,
     'the upstream rail tooltip contract')
-  assert.match(chrome, /renderSlot\('sidebar\.panellist', \{ size: 18, active \}, \{ only: id \}\)/,
+  assert.match(chrome, /renderFactorySlot\('sidebar\.panel\.icon', \{ id, size: 18, active \}\)/,
     'the rail row renders the upstream rail glyph size')
+})
+
+test('More mounts only for its painted source, in the rail or the owning header', () => {
+  assert.match(root, /const panelMore = useMemo\(\(\) => painted && hasMore/)
+  assert.match(root, /panelMore !== undefined && <PanelMoreMenu controls=\{panelMore\} compact=\{false\}/)
+  assert.match(normalize(header), /server\.id === chamberInstanceId && panelMore !== undefined && \( <PanelMoreMenu/)
+  assert.match(chrome, /renderSlot\('sidebar\.panellist\.actions', \{/)
 })

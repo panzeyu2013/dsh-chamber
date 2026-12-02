@@ -81,13 +81,19 @@ export const IPC_CHANNELS = {
   BROWSER_INPUT: 'dsh-chamber:browser-input',
   BROWSER_FORWARD_NEEDED: 'dsh-chamber:browser-forward-needed',
 
-  // Swift-only artifact delivery channels.
+  // Swift-only artifact delivery and preview channels.
   ARTIFACT_SAVE: 'dsh-chamber:artifact-save',
   ARTIFACT_REVEAL: 'dsh-chamber:artifact-reveal',
   ARTIFACT_DRAG_PREPARE: 'dsh-chamber:artifact-drag-prepare',
   ARTIFACT_DRAG_CANCEL: 'dsh-chamber:artifact-drag-cancel',
   ARTIFACT_DRAG_START: 'dsh-chamber:artifact-drag-start',
   ARTIFACT_DRAG_RELEASE: 'dsh-chamber:artifact-drag-release',
+  ARTIFACT_OFFICE_PREVIEW: 'dsh-chamber:artifact-office-preview',
+  ARTIFACT_OFFICE_PREVIEW_CLOSE: 'dsh-chamber:artifact-office-preview-close',
+
+  // Swift-only session to-do status menu.
+  SESSION_TODO_MENU_PUBLISH: 'dsh-chamber:session-todo-menu-publish',
+  SESSION_TODO_MENU_OPEN: 'dsh-chamber:session-todo-menu-open',
 
   SYSTEM_RESUME: 'dsh-chamber:system-resume',
 

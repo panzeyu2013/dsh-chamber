@@ -24,6 +24,7 @@ import {
 } from '../completion-observation.ts'
 import { notificationRunId } from '../notification-identity.ts'
 import { notificationLedger } from '../notification-ledger.ts'
+import { attachSessionTodoMenu } from '../session-todo-menu.ts'
 import type { NotificationTitleId } from '../notification-projection.ts'
 import { completionAlreadySettled, type CompleteLedger } from '../complete-ledger.ts'
 import type { FactsStepGuard } from '../facts-health.ts'
@@ -347,20 +348,19 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       owners.owns(owner) && readyAggregateSourcesRef.current.has(sourceId))
   }), [])
 
-  /** 侧边栏插件打开请求：请求单向（插件→App），终态经 outcome 回报（行内错误呈现）。 */
-  useEffect(() => {
-    const unsubscribe = chamberBridge.onOpenSession(({ sourceId, sessionId }) => {
-      void openSession(sourceId, sessionId, true).then(
-        () => { chamberBridge.reportOpenSessionOutcome({ sourceId, sessionId }) },
-        (err) => {
-          const message = errorMessage(err)
-          console.error(`[renderer] openSession failed (${sourceId}/${sessionId}):`, err)
-          chamberBridge.reportOpenSessionOutcome({ sourceId, sessionId, message })
-        },
-      )
-    })
-    return unsubscribe
-  }, [openSession])
+  /** 会话打开终态经 outcome 回报，供侧栏呈现行内错误。 */
+  useEffect(() => chamberBridge.onOpenSession(({ sourceId, sessionId }) => {
+    void openSession(sourceId, sessionId, true).then(
+      () => { chamberBridge.reportOpenSessionOutcome({ sourceId, sessionId }) },
+      (err) => {
+        const message = errorMessage(err)
+        console.error(`[renderer] openSession failed (${sourceId}/${sessionId}):`, err)
+        chamberBridge.reportOpenSessionOutcome({ sourceId, sessionId, message })
+      },
+    )
+  }), [openSession])
+  useEffect(() => attachSessionTodoMenu(sshBridgeReady, () => sourceLifecyclesRef.current),
+    [sshBridgeReady, sourceLifecyclesRef])
 
   /** 侧边栏插件点击来源头部的激活请求：切换到该来源 shell（未挂载先挂载，N-ctx）。 */
   useEffect(() => {

@@ -175,12 +175,13 @@ test('the session row also writes the covered drop-zone MIME', () => {
   })
 })
 
-seeIt('the pinned sidebar still declares the trailing holes (E fallout lock)', () => {
+seeIt('the trailing factory and pin store match the pinned sidebar', () => {
   const vendorContract = readFileSync(VENDOR_SIDEBAR + 'contract/slots.ts', 'utf8')
   assert.match(vendorContract, /'sidebar\.panel\.trailing': \{/u, 'pinned factory hole (vendor)')
   assert.match(vendorContract, /'sidebar\.panellist\.trailing':/u, 'pinned inline list hole (vendor)')
   assert.match(vendorContract, /SidebarPanelTrailingOwnerProps/u, 'pinned owner props type (vendor)')
-  const panelIcon = readFileSync(VENDOR_SIDEBAR + 'PanelIcon.tsx', 'utf8')
-  assert.match(panelIcon, /export function PanelTrailing\(/u,
-    'the pinned factory component is still PanelTrailing; a rename means revisiting the E decision record')
+  for (const file of ['PanelIcon.tsx', 'panel-pins.ts']) {
+    assert.equal(readFileSync(new URL('../../src/client/' + file, import.meta.url), 'utf8'),
+      readFileSync(VENDOR_SIDEBAR + file, 'utf8'), file + ' follows its upstream copy')
+  }
 })

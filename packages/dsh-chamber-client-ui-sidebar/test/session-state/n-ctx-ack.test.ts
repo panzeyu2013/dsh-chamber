@@ -23,10 +23,6 @@
  *     the page-level unary `sessionStatus/mark`, whose action vocabulary is read/unread
  *     only (never the vendor `acknowledge` action); no document focus/visibility
  *     listener feeds either path.
- *  C. E decision (2026-11-23, recommended default = skip): the pinned vendor still
- *     declares both trailing holes; chamber's own slot contract/owner props/factory/
- *     component are out of scope (design 05 §2 / 06 §4.7). The vendor-side lock lives
- *     in `seeVendor` below.
  */
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
@@ -176,17 +172,12 @@ test('chamber performs no synthesized ack: the single reading write is the expli
   }
 })
 
-test('E resolved: the trailing holes are NOT mirrored by chamber (recommended default = skip)', () => {
-  const CONTRACT = stripComments(read('../../src/client/contract/slots.ts'))
-  const INDEX = stripComments(read('../../src/client/index.ts'))
-  assert.equal(/'sidebar\.panel\.trailing'/u.test(CONTRACT), false, 'no factory declaration')
-  assert.equal(/'sidebar\.panellist\.trailing'/u.test(CONTRACT), false, 'no inline list declaration')
-  assert.equal(/SidebarPanelTrailingOwnerProps/u.test(CONTRACT), false, 'no trailing owner props')
-  assert.equal(/name: 'sidebar\.panel\.trailing'/u.test(INDEX), false, 'no factory registration')
-  assert.equal(/from '\.\/panel-trailing\.tsx'/u.test(INDEX), false, 'no unreachable component import')
-  assert.equal(/PanelTrailing|renderFactorySlot\(/u.test(INDEX), false, 'no trailing render path')
-  assert.equal(existsSync(readPath('../../src/client/panel-trailing.tsx')), false,
-    'the self-built behavior mirror stays deleted')
+test('the owning sidebar registers the inline trailing seat through its factory', () => {
+  const contract = stripComments(read('../../src/client/contract/slots.ts'))
+  const index = stripComments(read('../../src/client/index.ts'))
+  assert.match(contract, /'sidebar\.panel\.trailing': \{/u)
+  assert.match(index, /name: 'sidebar\.panel\.trailing', scope: 'root', inline: true/u)
+  assert.match(index, /children: \{ 'sidebar\.panellist\.trailing': \{ kind: 'list', scope: 'root', inline: true \} \}/u)
 })
 
 const VENDOR_CONTRACT = readPath('../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-sidebar/src/client/contract/slots.ts')
@@ -202,7 +193,7 @@ const seeVendor = (name: string, body: () => void): void => {
   })
 }
 
-seeVendor('pinned vendor still declares the trailing holes (E fallout lock)', () => {
+seeVendor('the pinned sidebar exposes the trailing factory and owner share', () => {
   const vendorContract = readFileSync(VENDOR_CONTRACT, 'utf8')
   assert.match(vendorContract, /'sidebar\.panel\.trailing': \{/u, 'pinned factory hole')
   assert.match(vendorContract, /'sidebar\.panellist\.trailing':/u, 'pinned inline list hole')
@@ -211,8 +202,7 @@ seeVendor('pinned vendor still declares the trailing holes (E fallout lock)', ()
     '../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-sidebar/src/client/PanelIcon.tsx',
     import.meta.url,
   )), 'utf8')
-  assert.match(panelIcon, /export function PanelTrailing\(/u,
-    'the pinned upstream component is still PanelTrailing; a rename means revisiting the E fallout')
+  assert.match(panelIcon, /export function PanelTrailing\(/u)
 })
 
 test('2-shell premise: the per-shell vendor status row is composite-covered', () => {

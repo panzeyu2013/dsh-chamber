@@ -118,6 +118,7 @@ export const SWIFT_TEST_MANIFEST = [
   'macos/Tests/DSHChamberTests/MessageHandlerTests.swift',
   'macos/Tests/DSHChamberTests/NativeTextLanguageOverrideTests.swift',
   'macos/Tests/DSHChamberTests/NativeTextTests.swift',
+  'macos/Tests/DSHChamberTests/SessionTodoStatusMenuTests.swift',
   'macos/Tests/DSHChamberTests/NavigationDecisionTests.swift',
   'macos/Tests/DSHChamberTests/NotifyRouteTests.swift',
   'macos/Tests/DSHChamberTests/PackagedLayoutTests.swift',

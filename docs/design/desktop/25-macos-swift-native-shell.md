@@ -143,7 +143,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
   - **挂出时机**：documentStart 定义内部管路（resolve/emit/rehydrate，带窗口随机令牌），**`dsh-chamber:info` 成功后**才暴露 `dshChamber`；info 未就绪/失败期 invoke 回 `ipc_not_ready`（1 次 + 10 次 50ms 重试），渲染端走既有 surface 缺失链自愈；全败分支与 preload 同形（surface 在、标量 null）。
   - Swift 在每份文档首次暴露 `dshChamber` 后派发 `dsh-chamber:bridge-exposed`。页面挂载时立即检查桥，收到事件时复查 `desktopSsh`，确实可用后开始注册表和通知订阅。未发现桥时，定时探测继续为浏览器和旧载体提供兼容路径。**Rejected alternatives**　缩短轮询间隔仍会留下等待窗口，并增加无桥页面的定时唤醒。 [页面探测](../../../packages/renderer/src/app-hooks/use-ssh-bridge-probe.ts)
   - 方法面：按 manifest 生成 `dshChamber.<ns>.<method>(args)` → postMessage({id, method, payload})，以 id 关联 Promise（info 的 10×50ms 重试照搬——仅 reject 时重试）。事件面按 bridge manifest 映射到 shim 订阅表，Swift `evaluateJavaScript("__dshChamberEmit(event,payload)")` 派发（通道名/载荷以 IPC_CHANNELS/05 §7.4 为权威）。防护：Object.defineProperty 非可配置挂载防页面覆盖。
-- Swift `WKScriptMessageHandler` 护栏（只做传输层，语义校验在 sidecar）：① 主 frame；② **壳文档判定**（origin === 当前控制面 origin **且** pathname == "/" 且无 query——与 Electron `isTrustedRendererUrl` 对齐；port 只在 ready 帧后放开）；③ 信封结构/尺寸上限（≤4 MiB）、method ∈ manifest 白名单；④ 不响应「新窗口/导航」（WKUIDelegate 建窗返回 nil + decidePolicyFor 阻断离开 origin；外链交 NSWorkspace——含 mailto:/vscode:// 等非 http(s) scheme 导航策略）。语义校验（payload schema、来源指纹、generation、ACK 队列等）全部留在 sidecar 原处理器。
+- Swift `WKScriptMessageHandler` 护栏：① 主 frame；② **壳文档判定**（origin === 当前控制面 origin **且** pathname == "/" 且无 query，与 Electron `isTrustedRendererUrl` 对齐，port 只在 ready 帧后放开）；③ 信封结构/尺寸上限（≤4 MiB），方法须在 manifest 白名单内；④ WKUIDelegate 建窗返回 nil，导航由 `decidePolicyFor` 围栏和 NSWorkspace 外链处理。每个通道由其处理器校验载荷和所有权。仅 Swift 的原生能力见 §5.8–§5.10。
 
 #### 4.4.2 B 桥（Swift ↔ sidecar，本机受信通道）
 
@@ -249,7 +249,7 @@ macOS WebKit 在**视口层**实现弹性越界：指针停在不可滚动 chrom
 
 **应用点与生效时机**（入口：启动期 `AppDelegate.swift#applicationWillFinishLaunching`（last-known，早于 didFinishLaunching 的主菜单构造）与事实变化 `AppDelegate.swift#pageFactsDidChange`）：
 
-- **自建文案即时**：页面语言变化 → `NativeText.swift#setLanguageOverride` 先换运行期语言覆盖（显式加载目标语言 .lproj；CFBundle 的 preferredLocalizations 是进程启动期解析并缓存的，只写 `AppleLanguages` 不会让运行期取串换语言——这是「重建菜单」真正换文案的前提），再由 `AppDelegate.swift#installMainMenu` 重建主菜单（接线一律按 tag：appSectionTag…helpSectionTag/servicesItemTag，绝不按本地化后的标题查找）；托盘标题由 `AppDelegate.swift#refreshStatusItemTitles` 在事实变化时按 key 重取；对话框/失败页在下一次取串时跟随。
+- **自建文案即时**：页面语言变化 → `NativeText.swift#setLanguageOverride` 先换运行期语言覆盖（显式加载目标语言 .lproj；CFBundle 的 preferredLocalizations 是进程启动期解析并缓存的，只写 `AppleLanguages` 不会让运行期取串换语言——这是「重建菜单」真正换文案的前提），再由 `AppDelegate.swift#installMainMenu` 重建主菜单（接线一律按 tag：appSectionTag…helpSectionTag/servicesItemTag，绝不按本地化后的标题查找）；状态菜单由 `SessionTodoStatusMenu.swift#menuNeedsUpdate` 在打开时按当前语言构建；对话框/失败页在下一次取串时跟随。
 - **进程级 = 下次启动生效**：框架与 Sparkle 标准窗的本地化在进程启动时按 bundle 偏好集合解析、运行期不可变；`AppDelegate.swift#applyLanguage` 把页面语言写进本 app 域的 `AppleLanguages`，仅当页面语言族与系统语言族不同才写，且所有权以本壳写入的确切值为准（记录键 `native-shell.appleLanguagesWritten`）：app 域已有值且 ≠ 记录 ⇒ 视为用户/系统设置，不覆盖；回收仅当「当前值 == 记录」才删，值被外部改过就作废记录、绝不删值；旧布尔标记 `native-shell.appleLanguagesOwned` 只清理。系统设置「语言与地区 → 应用程序」写的是同一个 app 域键；已知边界：用户显式设置的语言恰等于上次写入值时无法区分（同键双写者固有歧义）。系统语言读取显式排除本 app 写过的覆盖（`AppDelegate.swift#systemLanguageIdentifiers`）。
 - **右键菜单同属进程级**（语言随 `AppleLanguages`；平台默认项集不可定制）。
 
@@ -342,6 +342,24 @@ composer 的拖入/回形针入稿有两条分支（上游 `apps/desktop/src/pre
 拖出以真实的左键按下和拖动事件开启 AppKit 文件复制会话。准备中的文件不会补发已结束的手势。文件暂存采用每窗口 64 MiB 合计上限，取消或卸载释放未交付文件，已交付文件保留 60 秒供接收方读取。文档换代、崩溃和正常退出撤销未完成的交付。暂存文件只能来自该文档提供的授权内容和当前窗口创建的句柄。
 
 **被否方案**：从 Swift 根据远程文件名读取文件会绕开原来源的授权载体。通过 A 桥传原文件会把受桥信封限制的大数据复制和编码。持续借用本地文件路径还会增加覆盖、链接及生存期判定。保留原始读取与 WebKit 文件写入，用同一种暂存交付覆盖本地和 SSH。
+
+<a id="session-todo-status-menu"></a>
+
+### 5.10 菜单栏会话待办
+
+菜单栏打开时，AppKit 展示同一页面最近发布的待办快照。页面复用[会话待办投影和设置](../client/06-sidebar-enhancements.md#8-会话待办区sidebar-todo-area)，前台时排除正在查看的会话，窗口隐藏、遮挡或应用失焦时包含该会话。等待交互排在完成未读之前，陈旧事实带状态待同步标记。菜单列出前八项及来源，剩余条目通过打开主窗查看。快照为空时仅显示窗口与退出操作。
+
+`sessionTodoMenu.publish` 由当前可信壳文档发送，通道见 [Swift-only A 桥白名单](../../../packages/desktop/bridge-swift-only-additions.json)。快照只存于 Swift 内存，跨文档导航、WebContent 终止、sidecar 失效和窗口关闭时清除。点击时 AppKit 复核条目仍归当前文档，恢复主窗，经 `sessionTodoMenu.onOpen` 转交来源 ID、来源指纹和会话 ID。页面验证来源仍在当前注册表中且会话可打开后调用 `chamberBridge.requestOpenSession`。条目随宿主投影增删。
+
+**被否方案**。由 Swift 轮询宿主会引入第二套会话状态和后台请求。复用系统通知回执会把菜单可用性绑到通知授权和投递历史。独立的菜单快照以现有待办投影更新，由当前文档负责打开会话。
+
+### 5.11 Office 快速查看
+
+Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文档」，支持 `.docx`、`.xlsx` 与 `.pptx`。本地、SSH 和网关的文件均由该会话所属实例的 `workspaceFiles.readBytes` 授权读取。前端把原始字节封装为同源 Blob，受宿主的整文件上限和 64 MiB 的预览上限约束。
+
+`artifactTransfer.previewOffice` 接收当前壳文档的 Blob URL、文件名和请求 ID。AppKit 使用 `WKDownload` 写入私有临时目录，校验写入长度后把只读副本交给 `QLPreviewView`。面板显示后立即解除 Blob URL。同一窗口最多持有一个预览。关闭面板、更换预览、切换来源、重载壳文档或 sidecar 失去就绪时取消下载并清除临时副本。文件菜单与工具栏都保留所属来源的取消信号，工具栏还追踪当前文档操作组件的生命周期。实现见 [OfficeQuickLookPreview.swift](../../../macos/Sources/DSHChamber/OfficeQuickLookPreview.swift) 和 [office-preview.tsx](../../../packages/dsh-chamber-client-ui-open-in/src/client/office-preview.tsx)。
+
+**Rejected alternatives**。纹理转发需要 Electron 的接收端和文档编辑生命周期。原生进程直接读取路径无法统一验证本地与远程会话的读权限。JSON 桥传文件内容会引入整文件的编码与拷贝。Quick Look 使用会话读接口和现有 WebKit 文件传输。
 
 ## 6. 数据、状态兼容与共存
 

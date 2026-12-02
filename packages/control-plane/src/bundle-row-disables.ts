@@ -1,8 +1,8 @@
 /**
  * Bundle-layer id-targeted disables for the local `--patch` overlay (P5b-0).
  *
- * WHY. A row chamber must force OFF can be mounted by an upstream BUNDLE layer (the forge
- * bundle's GitHub provider) rather than by a chamber seed, so there is no insert row to
+ * WHY. A row chamber must force OFF can be mounted by an upstream BUNDLE layer rather
+ * than by a chamber seed, so there is no insert row to
  * omit: only an id-targeted `disabled` can turn it off. But an id-targeted patch addresses
  * the row by a STRING, and the dsh loader treats an unmatched id or a name mismatch as a
  * per-entry warning that skips the patch — a misspelled id would leave the row enabled
@@ -48,32 +48,7 @@ export const FORGE_BUNDLE_PACKAGE_NAME = '@deepseek-ai/dsh-experimental-forge-bu
 /** The web-app bundle: the managed web profile's always-enabled surface bundle. */
 export const WEB_APP_BUNDLE_PACKAGE_NAME = '@deepseek-ai/dsh-web-app'
 
-/**
- * The forge bundle's GitHub provider row. RECORDED DIFFERENCE (2026-11-29 review): the PR/MR
- * main panels are rendered by the vendor ui-conversation / ui-sidebar-right rows, but the
- * chamber's self-built sidebar renders `sidebar.panellist` and `sidebar.session.row.hover` but
- * does not adopt the `sidebar.session.row.trailing` family (design 09 §3.5), and
- * the PR surface has no real-machine acceptance yet. Keeping the provider rows off keeps the
- * un-accepted surface out of the default path; retire this target when the sidebar adopts
- * those seats AND the surface passes acceptance.
- *
- * P5b keeps GitHub off: with the provider disabled
- * the worktree UI/tool stay complete (it only injects the GitHub host half), and the
- * trailing-glyph/PR surface is deferred. The bundle mounts the row itself, so the only
- * channel is this id-targeted disable.
- */
-export const FORGE_GITHUB_ROW: BundleRowDisableTarget = {
-  bundle: FORGE_BUNDLE_PACKAGE_NAME,
-  id: 'forge-github',
-  name: '@deepseek-ai/dsh-experimental-forge-github',
-}
-
-/**
- * The forge bundle's GitLab provider row (alpha.1 新增第 7 行). Same posture as GitHub:
- * with the provider disabled the worktree UI/tool stay complete; the GitLab host half
- * (change-request surface) is not shipped. The row is mounted by the bundle patch, so the
- * only channel is this id-targeted disable.
- */
+/** GitHub PR review follows the operator's Forge bundle selection. GitLab MR review is deferred. */
 export const FORGE_GITLAB_ROW: BundleRowDisableTarget = {
   bundle: FORGE_BUNDLE_PACKAGE_NAME,
   id: 'forge-gitlab',
@@ -112,7 +87,6 @@ export const WEB_APP_REMOTE_CONNECTION_ROW: BundleRowDisableTarget = {
 
 /** The canonical bundle-row disable registry (the local overlay applies it every spawn). */
 export const BUNDLE_ROW_DISABLES: readonly BundleRowDisableTarget[] = [
-  FORGE_GITHUB_ROW,
   FORGE_GITLAB_ROW,
   WEB_APP_REMOTE_CONNECTION_ROW,
 ]

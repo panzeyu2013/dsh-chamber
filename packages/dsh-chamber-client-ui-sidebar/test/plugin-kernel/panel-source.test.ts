@@ -15,7 +15,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createPanelSource, type SlotsReader } from '../../src/client/panel-source.ts'
+import { createPanelSource, visiblePanelEntries, type SlotsReader } from '../../src/client/panel-source.ts'
+import { createPanelPins } from '../../src/client/panel-pins.ts'
 
 /** Ledger fake: one list of entries per slot key, wrapped in the ledger's `{ options }` shape exactly as stored. */
 const makeSlots = (entries: Array<{ id?: string; order?: number; label?: string | (() => string) }>): SlotsReader => ({
@@ -33,6 +34,22 @@ test('projection maps ledger entries to {id, order, label} sorted by order', () 
   const source = synced([{ id: 'beta', order: 20, label: 'Beta' }, { id: 'alpha', order: 10, label: 'Alpha' }])
   assert.deepEqual(source.source.getSnapshot().map(panel => [panel.id, panel.order, panel.label]),
     [['alpha', 10, 'Alpha'], ['beta', 20, 'Beta']])
+})
+
+test('unpinning is source-local and the launcher remains reachable when More goes away', () => {
+  const entries = synced([{ id: 'schedules', order: 1 }, { id: 'forge-review', order: 2 }, { id: 'plugins', order: 3 }])
+    .source.getSnapshot()
+  const local = createPanelPins()
+  const remote = createPanelPins()
+  const visible = (pins: typeof local, hasMore = true) =>
+    visiblePanelEntries(entries, pins.unpinned.getSnapshot(), hasMore).map(panel => panel.id)
+  local.setPinned('forge-review', false)
+  local.setPinned('plugins', false)
+  assert.deepEqual(visible(local), ['schedules', 'plugins'])
+  assert.deepEqual(visible(remote), ['schedules', 'forge-review', 'plugins'])
+  assert.deepEqual(visible(local, false), visible(remote))
+  local.setPinned('forge-review', true)
+  assert.deepEqual(visible(local), visible(remote))
 })
 
 test('ties retain registration order and a missing label falls back to the id', () => {

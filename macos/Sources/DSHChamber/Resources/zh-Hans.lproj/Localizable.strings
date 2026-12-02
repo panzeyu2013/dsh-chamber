@@ -75,6 +75,13 @@
 /* ===== 状态栏托盘 ===== */
 "tray.showWindow" = "显示窗口";
 "tray.quitApp" = "退出 %@";
+"tray.todo.title" = "会话待办";
+"tray.todo.approval" = "等待审批";
+"tray.todo.planReview" = "等待方案评审";
+"tray.todo.question" = "等待回答";
+"tray.todo.completed" = "完成未读";
+"tray.todo.stale" = "状态待同步";
+"tray.todo.more" = "打开窗口查看其余 %lld 项";
 
 /* ===== 退出确认 ===== */
 "quit.confirmTitle" = "退出 %@？";

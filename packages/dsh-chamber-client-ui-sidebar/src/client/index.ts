@@ -48,7 +48,9 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/session-row-state'
 import { createGoalActivationTracker } from './goal-activation.ts'
 import { createPanelSelectPending } from './panel-select-pending.ts'
-import { createPanelSource, type SlotsReader } from './panel-source.ts'
+import { createPanelSource, visiblePanelEntries, type SlotsReader } from './panel-source.ts'
+import { createPanelPins } from './panel-pins.ts'
+import { PanelIcon, PanelTrailing } from './PanelIcon.tsx'
 import { createShortcutBridge, readShortcutFace, type ShortcutSlots } from './shortcut-bridge.ts'
 import { publishShortcutRequest } from '@dsh-chamber/dsh-chamber-client-core/shortcut-requests'
 import { createPurgeTracker } from '@dsh-chamber/dsh-chamber-client-core/purged-tracker'
@@ -80,6 +82,7 @@ import {
 export type {
   SidebarBrandMarkOwnerProps, SidebarBrandNameOwnerProps, SidebarFooterActionOwnerProps,
   SidebarPanelIconOwnerProps, SidebarPanelMetadata,
+  SidebarPanelActionEntry, SidebarPanelActionsOwnerProps, SidebarPanelTrailingOwnerProps,
   SidebarRootComponentProps, SidebarRootInjected,
   SidebarSessionActionOwnerProps, SidebarSettingsOwnerProps, SidebarWorkspaceGitContext, SidebarWorkspaceGitOwnerProps,
 } from './contract/slots.ts'
@@ -158,6 +161,11 @@ export function apply(ctx: ClientContext): void {
   // The loose vendor Context face declares only register/bind; the real locale face is observable.
   const localeFace = ctx.locale as unknown as { subscribe(listener: () => void): () => void }
   ctx.effect(() => localeFace.subscribe(syncPanels), 'dsh-chamber: sidebar panel labels')
+  const pins = createPanelPins()
+  const entryActions = {
+    getSnapshot: () => ctx.slots.entriesOfSlot('sidebar.panellist.actions').length > 0,
+    subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.panellist.actions', listener),
+  }
 
   const shortcutBridge = createShortcutBridge({
     readFace: () => readShortcutFace(ctx.slots as unknown as ShortcutSlots),
@@ -174,8 +182,11 @@ export function apply(ctx: ClientContext): void {
     // 直调：没有 `selectPanel` 的布局属配置错误（本壳只与声明了该方法的布局同载），
     // 必须响亮失败而不是静默丢点击。
     selectPanel: (id) => { ctx.layout.selectPanel(id) },
+    setPinned: pins.setPinned,
     hooks: {
       panels: panels.source,
+      entryPins: pins.unpinned,
+      entryActions,
       // Page shortcut catalog: the layout fork registers `sidebar.left.toggle`,
       // ui-workspace registers `session.new`; the seat shows each effective binding.
       shortcuts: (ctx as ClientContext & {
@@ -201,13 +212,21 @@ export function apply(ctx: ClientContext): void {
   // 同程序内二次声明即类型冲突。分歧恰是 chamber 列表自己的洞（`sidebar.workspace.git`）。
   ctx.effect(
     () => ctx.slots.inject('sidebar', function* () {
+      yield ctx.slots.registerFactory({
+        name: 'sidebar.panel.icon', scope: 'root', inline: true,
+        children: { 'sidebar.panellist': { kind: 'list', scope: 'root' } },
+      }, PanelIcon)
+      yield ctx.slots.registerFactory({
+        name: 'sidebar.panel.trailing', scope: 'root', inline: true,
+        children: { 'sidebar.panellist.trailing': { kind: 'list', scope: 'root', inline: true } },
+      }, PanelTrailing)
       yield ctx.slots.register({
       name: 'sidebar',
       locale: NS,
       children: {
         'sidebar.brand.mark': { kind: 'single', scope: 'root' },
         'sidebar.brand.name': { kind: 'single', scope: 'root' },
-        'sidebar.panellist': { kind: 'list', scope: 'root' },
+        'sidebar.panellist.actions': { kind: 'list', scope: 'root' },
         'sidebar.workspaces': { kind: 'single', scope: 'root' },
         // 每工作区 Git 洞：slot 级 inject 工厂与 git 无关（只闭包 sidebar 持有的
         // occurrence context）；chamber Git 插件消费绑定的 `useWorkspaceGitContext`。
@@ -225,9 +244,9 @@ export function apply(ctx: ClientContext): void {
             },
           },
         },
-        // 座席转移（补丁 13）：官方会话行组件不再声明这两席，本壳代为声明；
-        // ui-schedule 等上游 occupant 的 inject 因此落到这个 sidebar 注册上。
+        // 补丁 13 把会话行座席从官方 Rows 转交给本壳。
         'sidebar.session.row.leading': { kind: 'list', scope: 'root' },
+        'sidebar.session.row.trailing': { kind: 'list', scope: 'root', inline: true },
         'sidebar.session.row.hover': { kind: 'list', scope: 'root' },
         'sidebar.settings': { kind: 'single', scope: 'root' },
         'sidebar.footer.action': { kind: 'list', scope: 'root' },
@@ -257,12 +276,19 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => {
     const instanceId = (ctx as any).chamberInstanceId as string | undefined
     if (instanceId === undefined) return () => {}
-    const publish = (): void => { publishPanelAxis(instanceId, panels.source.getSnapshot()) }
+    const publish = (): void => {
+      publishPanelAxis(instanceId, visiblePanelEntries(panels.source.getSnapshot(), pins.unpinned.getSnapshot(),
+                                                       entryActions.getSnapshot()))
+    }
     // 首次发布填补「订阅生效前」的窗口（syncPanels() 已在上面跑过一次）。
     publish()
     const off = panels.source.subscribe(publish)
+    const offPins = pins.unpinned.subscribe(publish)
+    const offActions = entryActions.subscribe(publish)
     return () => {
       off()
+      offPins()
+      offActions()
       retirePanelAxis(instanceId)
     }
   }, 'dsh-chamber: page panel-axis publication')

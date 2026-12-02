@@ -6,7 +6,7 @@
 //  图片几何；共享的 NSApp.applicationIconImage（自然几何 256px@2x ⇒ 128pt）实机曾被观测到
 //  在启动期回到自然尺寸（触发点未定位），一旦布局读到它，按钮长成 22×128、菜单栏只露中间一条。
 //  这里锁源码侧两件事：①纯函数产出的图 size 与每个 rep 的 size 都是 18pt、且与源图无共享
-//  关系；②installStatusItem 只交付这张自持图，不再改写共享图标的 size。真机观感（菜单栏
+//  关系；②菜单安装只交付这张自持图。真机观感（菜单栏
 //  不出现被裁的大图）由实机验收负责——运行时竞态无法在单测里重现，不在此假装复现。
 //
 import XCTest
@@ -61,7 +61,7 @@ final class StatusItemIconTests: XCTestCase {
     func testInstallStatusItemHandsTheButtonTheOwnedImageAndNeverMutatesTheSharedIcon() throws {
         let body = try Self.installStatusItemBody()
         XCTAssertFalse(body.isEmpty, "installStatusItem 源码体未取到")
-        XCTAssertTrue(body.contains("button.image = StatusItemIcon.make(from: NSApp.applicationIconImage)"),
+        XCTAssertTrue(body.contains("item.button?.image = StatusItemIcon.make(from: NSApp.applicationIconImage)"),
                       "托盘图标必须走 StatusItemIcon.make（自持 18pt）")
         XCTAssertNil(body.range(of: #"\.size\s*=\s*NSSize"#, options: .regularExpression),
                      "体内不得出现任何「改图片 size」的赋值（换名字的等价回归也要红）")
@@ -84,11 +84,11 @@ final class StatusItemIconTests: XCTestCase {
             .deletingLastPathComponent()   // DSHChamberTests
             .deletingLastPathComponent()   // Tests
             .deletingLastPathComponent()   // macos
-        let text = try String(contentsOf: macosDir.appendingPathComponent("Sources/DSHChamber/AppDelegate.swift"),
+        let text = try String(contentsOf: macosDir.appendingPathComponent("Sources/DSHChamber/SessionTodoStatusMenu.swift"),
                               encoding: .utf8)
-        guard let start = text.range(of: "private func installStatusItem()") else { return "" }
+        guard let start = text.range(of: "func install()") else { return "" }
         let rest = text[start.upperBound...]
-        let end = rest.range(of: "\n\n    /// ")?.lowerBound ?? rest.endIndex
+        let end = rest.range(of: "\n    }")?.lowerBound ?? rest.endIndex
         // 只匹配未注释代码：先切掉行尾 // 之后的内容，再整段去掉块注释
         return rest[..<end]
             .split(separator: "\n", omittingEmptySubsequences: false)

@@ -148,6 +148,24 @@ test('the document-start bridge embeds the current pinned shortcut protocol', ()
   execFileSync(process.execPath, [generator, '--check'])
 })
 
+test('a menu-bar selection is delivered only to its owning document', async () => {
+  const previous = document('eaf2edfe-7318-46c8-96b9-e9ff421e63d9')
+  const page = document('fc12c99c-adcd-461b-ace3-767134fc1300')
+  const { info } = await boot(page)
+  const surface = (page.window.dshChamber as {
+    sessionTodoMenu: { onOpen(listener: (target: unknown) => void): () => void }
+  }).sessionTodoMenu
+  const received: unknown[] = []
+  const unsubscribe = surface.onOpen(target => received.push(target))
+  const emit = page.window.__dshChamberEmit as (...args: unknown[]) => void
+  const target = { sourceId: 'local', sourceFingerprint: 'local', sessionId: 's1' }
+  emit(TOKEN, 'dsh-chamber:session-todo-menu-open', target, previous.posted[0]?.documentId)
+  assert.deepEqual(received, [])
+  emit(TOKEN, 'dsh-chamber:session-todo-menu-open', target, info.documentId)
+  assert.deepEqual(received, [target])
+  unsubscribe()
+})
+
 test('a late reply from a prior document cannot settle a reused request id', async () => {
   const old = document('eaf2edfe-7318-46c8-96b9-e9ff421e63d9')
   const fresh = document('f93f9692-6b76-4dd7-b84d-2d42513199d6')

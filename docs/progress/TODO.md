@@ -157,8 +157,6 @@
 **U4 重命名**：本仓行内 `ServerSectionRenameForm`（双击，拖拽/pending-click 围着它写）vs 上游 `shell.overlay`
 `SessionRenameDialog`；换模态属交互层重写。
 
-**U6 侧栏 More**：上游 entry-customization 向 `sidebar.panellist.actions` 注册面板 More（只有 Browse/Create 两项；折叠视图行只属上游 conversation region 分支）；本壳未声明该洞、不渲染，registry 对上游 `panel-pins.ts` 登记 `dropped`。候选 A 采纳（声明洞 + 渲染 More + 消费面板 pin；侧栏新增内容须先交用户裁决）；B 维持不采纳（当前；gateway 官方侧栏仍显示）。证据：`packages/dsh-chamber-client-ui-sidebar/src/client/index.ts` 子洞表、registry `dropped`。
-
 #### 15.2 维持的差异与裁决
 
 - **品牌/文案/workspace 卡**：mark 保持 chamber `BrandWordmark`（rail 用上游 FishLogo）、name 洞空回退；搜索 aria 用 `search.sessions.aria`、workspace 复制用 `action.copy`；workspace 卡维持标题+路径+创建时间，不加会话数行。
@@ -497,6 +495,6 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 ### 7. 本代 pin 基线后续（未排期）
 
 - **`ui-responsive` 双图行为测试**：现有覆盖 = covered/factory/register 的源文本锁 + `AUDITED_FIRST_SCREEN_FACES` + provider 表；缺「本代 pin 图与删除该行的降级图下 `ctx.get('uiResponsive')` 均非空」的运行期用例（需要能构造真 cordis ctx 的测试载体）。
-- **forge trailing 座席与 PR 面验收**：`bundle-row-disables` 保留 forge-github/forge-gitlab 两条 id-targeted disable（有记录差异，退役触发写在源文件注释）；采纳侧栏 `sidebar.session.row.trailing` 一族并完成真机 PR/MR 验收后删除。
-- **office 原生预览卡片说明（Swift）**：插件页把 office frame-forwarding bundle 列为可开，但 Swift 壳无纹理接收面；需要在卡片上给出「Swift 不可用」的说明（当前只有台账 disposition，无 UI 文案）。
+- **Forge 扩展**。GitLab MR 支持仍待排期，托管 overlay 保留 `forge-gitlab` 的行禁用。GitHub 的真机步骤见 [GUI 验收清单](../checklists/acceptance/gui-acceptance-checklist.md)。
+- **office 原生预览卡片说明（Swift）**：插件页把 office frame-forwarding bundle 列为可开，但 Swift 壳无纹理接收面；需要在卡片上给出「Swift 不可用」的说明（Swift 快速查看入口和文档适用范围见 [原生壳设计](../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)）。
 - **Linux glibc 引擎的 CI 覆盖**：`build-sidecar` 已按 Kit 新代映射 `libreoffice-kit-linux-<arch>-glibc`，但该断言只在 `test:macos` 腿（darwin）覆盖；Linux 装配腿冻结，复活时把引擎名正例纳入 Linux CI。

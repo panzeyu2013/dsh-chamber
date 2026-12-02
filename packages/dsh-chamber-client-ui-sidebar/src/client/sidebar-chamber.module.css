@@ -748,13 +748,18 @@
   display: inline-flex;
 }
 
-.sourceHeader:hover .sourceActions {
+.sourceHeader:hover .sourceActions,
+.sourceActions:has(.panelMoreTrigger[aria-expanded='true']) {
   display: inline-flex;
 }
 
 .sourceHeader:hover .sourceStatus,
-.sourceHeader:has(.sourceActionsVisible) .sourceStatus {
+.sourceHeader:has(.sourceActionsVisible, .panelMoreTrigger[aria-expanded='true']) .sourceStatus {
   display: none;
+}
+
+.panelMoreTrigger[aria-expanded='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .workspaceList {
@@ -1271,6 +1276,21 @@
 
 .actionIcon > svg {
   display: block;
+}
+
+.actionIcon.panelHeaderLauncher {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: auto;
+  min-width: 20px;
+  gap: 2px;
+  padding-inline: 3px;
+  line-height: 1;
+}
+
+.panelHeaderTrailing {
+  display: contents;
 }
 
 .actionIcon:hover:not(:disabled) {

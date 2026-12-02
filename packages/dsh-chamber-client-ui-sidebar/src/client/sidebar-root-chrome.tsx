@@ -3,12 +3,13 @@
  *  error boundary and the source-dot accent helper — presentational pieces that
  *  own no shell state. */
 
-import { Component, type CSSProperties, type ReactNode } from 'react'
+import { Component, useId, useState, type CSSProperties, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconEllipsisOutlineRegular, IconPinFillRegular, Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PanelSelectorHook, SidebarPanelMetadata, SidebarRootComponentProps } from './contract/slots.ts'
 import { sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { FIXED_PANEL_ID } from './panel-pins.ts'
 import css from './SidebarRoot.module.css'
 import cc from './sidebar-chamber.module.css'
 
@@ -61,26 +62,31 @@ export function PanelRow({
   label,
   usePanelInfo,
   selectPanel,
-  renderSlot,
+  renderFactorySlot,
 }: {
   id: SidebarPanelMetadata['id']
   label: string
   usePanelInfo: PanelSelectorHook
   selectPanel: (id: SidebarPanelMetadata['id']) => void
-  renderSlot: SidebarRootComponentProps['renderSlot']
+  renderFactorySlot: SidebarRootComponentProps['renderFactorySlot']
 }) {
   const active = usePanelInfo(info => info.activePanelId === id)
+  const trailing = useId()
   return (
     <Tooltip label={label} delayMs={500}>
       <button
         type="button"
         className={clsx(css.panelRow, active && css.panelActive)}
         aria-label={label}
+        aria-describedby={trailing}
         aria-current={active ? 'page' : undefined}
         onClick={() => { selectPanel(id) }}
       >
         <span className={css.panelGlyph} aria-hidden="true">
-          {renderSlot('sidebar.panellist', { size: 18, active }, { only: id })}
+          {renderFactorySlot('sidebar.panel.icon', { id, size: 18, active })}
+        </span>
+        <span id={trailing} className={css.panelBadge}>
+          {renderFactorySlot('sidebar.panel.trailing', { id, wide: false, active })}
         </span>
       </button>
     </Tooltip>
@@ -104,22 +110,24 @@ export function PanelHeaderEntry({
   id,
   label,
   usePanelInfo,
-  renderSlot,
+  renderFactorySlot,
   onSelect,
 }: {
   id: SidebarPanelMetadata['id']
   label: string
   usePanelInfo: PanelSelectorHook
-  renderSlot: SidebarRootComponentProps['renderSlot']
+  renderFactorySlot: SidebarRootComponentProps['renderFactorySlot']
   onSelect: (id: SidebarPanelMetadata['id']) => void
 }) {
   const active = usePanelInfo(info => info.activePanelId === id)
+  const trailing = useId()
   return (
     <Tooltip label={label} side="bottom" delayMs={500}>
       <button
         type="button"
-        className={clsx(cc.actionIcon, active && cc.actionPanelActive)}
+        className={clsx(cc.actionIcon, cc.panelHeaderLauncher, active && cc.actionPanelActive)}
         aria-label={label}
+        aria-describedby={trailing}
         aria-current={active ? 'page' : undefined}
         onClick={(event) => {
           event.stopPropagation()
@@ -127,11 +135,62 @@ export function PanelHeaderEntry({
         }}
       >
         <span className={css.panelGlyph} aria-hidden="true">
-          {renderSlot('sidebar.panellist', { size: 14, active }, { only: id })}
+          {renderFactorySlot('sidebar.panel.icon', { id, size: 14, active })}
+        </span>
+        <span id={trailing} className={cc.panelHeaderTrailing}>
+          {renderFactorySlot('sidebar.panel.trailing', { id, wide: true, active })}
         </span>
       </button>
     </Tooltip>
   )
+}
+
+export interface PanelMoreControls {
+  panels: readonly SidebarPanelMetadata[]
+  unpinned: readonly string[]
+  selectPanel: SidebarRootComponentProps['selectPanel']
+  setPinned: SidebarRootComponentProps['setPinned']
+  renderSlot: SidebarRootComponentProps['renderSlot']
+  usePanelInfo: PanelSelectorHook
+}
+
+export function PanelMoreMenu({ controls, compact, t, canOpen }: {
+  controls: PanelMoreControls
+  compact: boolean
+  t: SidebarRootComponentProps['t']
+  canOpen?: () => boolean
+}) {
+  const { panels, unpinned, usePanelInfo, selectPanel, setPinned, renderSlot } = controls
+  const [open, setOpen] = useState(false)
+  const activeId = usePanelInfo(info => info.activePanelId)
+  const onDismiss = (): void => { setOpen(false) }
+  const label = t('panels.more')
+  const entries = panels.filter(({ id }) => id !== FIXED_PANEL_ID).map(({ id, label }) => ({
+    id, label, pinned: !unpinned.includes(id), active: activeId === id,
+  }))
+  const pinned = entries.filter(entry => entry.pinned)
+  return <span className={css.panelMore} onClick={event => event.stopPropagation()}>
+    <Menu open={open} onClose={onDismiss} portal autoFocus compact align={compact ? 'end' : 'start'}
+      listClassName={css.panelMoreMenu}
+      submenuBackLabel={t('panels.more')}
+      footer={pinned.length === 0 ? undefined : [{
+        id: 'panel-unpin', label: t('panels.unpin'), icon: <IconPinFillRegular size={14} />,
+        submenu: pinned.map(({ id, label }) => ({ id, label })),
+      }]}
+      onSelect={id => { setPinned(id, false); onDismiss() }}
+      anchor={<Tooltip label={label} side="bottom" delayMs={500}>
+        <button type="button" className={clsx(compact ? cc.actionIcon : css.panelRow, cc.panelMoreTrigger)}
+          aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => {
+            if (open || canOpen?.() !== false) setOpen(!open)
+          }}>
+          <IconEllipsisOutlineRegular size={compact ? 14 : 18} />
+        </button>
+      </Tooltip>}>
+      {open && renderSlot('sidebar.panellist.actions', {
+        entries, onOpen: selectPanel, onPinnedChange: setPinned, onDismiss,
+      })}
+    </Menu>
+  </span>
 }
 
 /**

@@ -19,7 +19,7 @@
  * 断言面（生成物 == 提交物绿 + 通道数守恒）：
  *   ① 重生成 JSON == 提交物 packages/desktop/bridge-manifest.json（文本级）；
  *   ② 重生成 Swift == 提交物 macos/Sources/DSHChamber/Generated/BridgeManifest.swift；
- *   ③ 通道数守恒：counts {invoke:70, push:13, total:83} 与两列表长度自洽；
+ *   ③ 通道数守恒：固定的通道数与两列表长度自洽；
  *   ④ 无死键：manifest 键集 == ipc-events.ts IPC_CHANNELS 表键集（83 全覆盖、
  *      键/通道无重复、invoke/push 无交集 —— 生成器内部同样校验并 loud
  *      失败，此处以测试侧复刻解析把该事实变成可见断言）；
@@ -127,20 +127,19 @@ test('② 重生成 Swift 与提交物 BridgeManifest.swift 逐字节一致', ()
   )
 })
 
-test('③ 通道数守恒：counts {invoke:70, push:13, total:83} 与两列表长度自洽', () => {
+test('③ 通道数守恒：固定的通道数与两列表长度自洽', () => {
   const { manifest } = regenerated()
   // 当前仓库事实（77 = 64 + 13，与 ipc-surface-mirror.test.ts 的集合断言
   // 同一批事实；64 = 62 个命名空间 invoke 成员 + info + native-theme-set）；
   // 通道增删时须与两提交物同步更新。
-  assert.deepEqual(manifest.counts, { invoke: 70, push: 13, total: 83 })
+  assert.deepEqual(manifest.counts, { invoke: 73, push: 14, total: 87 })
   assert.equal(manifest.invoke.length, manifest.counts.invoke)
   assert.equal(manifest.push.length, manifest.counts.push)
   assert.equal(manifest.invoke.length + manifest.push.length, manifest.counts.total)
 })
 
-test('④ 无死键：manifest 键/通道集 == ipc-events.ts IPC_CHANNELS 表（83 全覆盖、无重复、无交集）', () => {
+test('④ manifest 与 IPC_CHANNELS 一一对应且没有交集', () => {
   const table = ipcChannelTable()
-  assert.equal(table.length, 83, 'IPC_CHANNELS 应恰为 83 键（当前事实）')
   const { manifest } = regenerated()
   const covered = [...manifest.invoke, ...manifest.push]
   assert.equal(covered.length, table.length, '两向条目总数必须 == 常量表键数（无死键/无幻影键）')
@@ -164,7 +163,7 @@ test('④ 无死键：manifest 键/通道集 == ipc-events.ts IPC_CHANNELS 表�
   }
 })
 
-test('⑤ 方向抽查：invoke/push 归属与 main 侧注册事实一致（含 Swift-only browser 4 push 的精确集）', () => {
+test('⑤ 方向抽查：invoke/push 归属与主进程及 Swift 注册一致', () => {
   const { manifest } = regenerated()
   const directionOf = (channel: string): 'invoke' | 'push' | 'unknown' => {
     if (manifest.invoke.some(entry => entry.channel === channel)) return 'invoke'
@@ -175,6 +174,7 @@ test('⑤ 方向抽查：invoke/push 归属与 main 侧注册事实一致（含 
   assert.equal(directionOf('dsh-chamber:info'), 'invoke')
   assert.equal(directionOf('desktop_ssh_instances_get'), 'invoke')
   assert.equal(directionOf('dsh-chamber:runtime-restart'), 'invoke')
+  assert.equal(directionOf('dsh-chamber:session-todo-menu-publish'), 'invoke')
   // ……与键↔通道配对。
   const info = manifest.invoke.find(entry => entry.channel === 'dsh-chamber:info')
   assert.equal(info?.key, 'INFO')
@@ -197,11 +197,12 @@ test('⑤ 方向抽查：invoke/push 归属与 main 侧注册事实一致（含 
     'dsh-chamber:browser-open-requested',
     'dsh-chamber:browser-input',
     'dsh-chamber:browser-forward-needed',
+    'dsh-chamber:session-todo-menu-open',
   ].sort()
   assert.deepEqual(
     manifest.push.map(entry => entry.channel).sort(),
     goldenPushChannels,
-    'push 通道集必须 == main 侧 9 个推送注册点 + Swift-only browser 4 个推送的精确集',
+    'push 通道集必须与主进程及 Swift 的推送一致',
   )
   for (const channel of goldenPushChannels) {
     assert.equal(directionOf(channel), 'push')

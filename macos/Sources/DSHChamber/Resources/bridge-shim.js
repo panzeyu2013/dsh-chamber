@@ -186,7 +186,8 @@
     BROWSER_STATE: 'dsh-chamber:browser-state',
     BROWSER_OPEN_REQUESTED: 'dsh-chamber:browser-open-requested',
     BROWSER_INPUT: 'dsh-chamber:browser-input',
-    BROWSER_FORWARD_NEEDED: 'dsh-chamber:browser-forward-needed'
+    BROWSER_FORWARD_NEEDED: 'dsh-chamber:browser-forward-needed',
+    SESSION_TODO_MENU_OPEN: 'dsh-chamber:session-todo-menu-open'
   }
 
   /** The four info scalars, mirroring the preload bridge's top-level fields. */
@@ -322,11 +323,12 @@
 
   var listeners = new Map() // eventName -> Array<Function>
 
-  /** Called by Swift as window.__dshChamberEmit(token, event, payload). Payload
+  /** Swift may scope a push to the document that initiated it. Payload
    *  is JSON or null; listeners receive undefined for null (matching how the
    *  preload-side push handlers see an absent payload). */
-  function emitToListeners(token, event, payload) {
+  function emitToListeners(token, event, payload, expectedDocumentId) {
     requireNativeToken(token)
+    if (expectedDocumentId !== undefined && expectedDocumentId !== documentId) return
     var callbacks = listeners.get(event)
     if (callbacks === undefined || callbacks.length === 0) return
     var value = payload === null ? undefined : payload
@@ -1250,7 +1252,14 @@
     dragPrepare: function (request) { return invoke('dsh-chamber:artifact-drag-prepare', request) },
     dragCancel: function (request) { return invoke('dsh-chamber:artifact-drag-cancel', { request: request }) },
     dragStart: function (handle) { return invoke('dsh-chamber:artifact-drag-start', { handle: handle }) },
-    dragRelease: function (handle) { return invoke('dsh-chamber:artifact-drag-release', { handle: handle }) }
+    dragRelease: function (handle) { return invoke('dsh-chamber:artifact-drag-release', { handle: handle }) },
+    previewOffice: function (request) { return invoke('dsh-chamber:artifact-office-preview', request) },
+    closeOfficePreview: function (request) { return invoke('dsh-chamber:artifact-office-preview-close', { request: request }) }
+  }
+
+  var sessionTodoMenu = {
+    publish: function (snapshot) { return invoke('dsh-chamber:session-todo-menu-publish', snapshot) },
+    onOpen: function (callback) { return subscribe(PUSH_EVENTS.SESSION_TODO_MENU_OPEN, callback) }
   }
 
   async function readArtifactResponse(url) {
@@ -1337,7 +1346,8 @@
     badge: badge,
     forward: forward,
     browser: browser,
-    artifactTransfer: artifactTransfer
+    artifactTransfer: artifactTransfer,
+    sessionTodoMenu: sessionTodoMenu
   }
 
   // ---- info hydration ----------------------------------------------------

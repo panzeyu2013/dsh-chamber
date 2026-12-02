@@ -137,6 +137,18 @@
       "key": "ARTIFACT_DRAG_RELEASE"
     },
     {
+      "channel": "dsh-chamber:artifact-office-preview",
+      "key": "ARTIFACT_OFFICE_PREVIEW"
+    },
+    {
+      "channel": "dsh-chamber:artifact-office-preview-close",
+      "key": "ARTIFACT_OFFICE_PREVIEW_CLOSE"
+    },
+    {
+      "channel": "dsh-chamber:session-todo-menu-publish",
+      "key": "SESSION_TODO_MENU_PUBLISH"
+    },
+    {
       "channel": "desktop_ssh_instances_get",
       "key": "SSH_INSTANCES_GET"
     },
@@ -315,6 +327,10 @@
       "key": "BROWSER_FORWARD_NEEDED"
     },
     {
+      "channel": "dsh-chamber:session-todo-menu-open",
+      "key": "SESSION_TODO_MENU_OPEN"
+    },
+    {
       "channel": "dsh-chamber:system-resume",
       "key": "SYSTEM_RESUME"
     },
@@ -336,8 +352,8 @@
     }
   ],
   "counts": {
-    "invoke": 70,
-    "push": 13,
-    "total": 83
+    "invoke": 73,
+    "push": 14,
+    "total": 87
   }
 }

@@ -10,11 +10,11 @@
  * (ui-settings) followed by optional `sidebar.footer.action`.
  */
 import type {
-  HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, SnapshotSelectorHook,
+  HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, SnapshotSelectorHook,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls ui-layout's SlotMap merge so PropsRuntime<'sidebar'> resolves.
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-// Type-only: pulls ui-workspace's SlotMap merge for the two session-row seats this
+// Type-only: pulls ui-workspace's SlotMap merge for the session-row seats this
 // shell now declares (patch 13) — the keys must exist in SlotMap to be declared.
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -23,6 +23,18 @@ import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
 import type { ShortcutBridgeReady } from '../shortcut-bridge.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface SlotFactoryMap {
+    'sidebar.panel.icon': {
+      scope: 'root'
+      props: SidebarPanelIconOwnerProps & { readonly id: string }
+      children: { 'sidebar.panellist': { kind: 'list'; scope: 'root' } }
+    }
+    'sidebar.panel.trailing': {
+      scope: 'root'
+      props: SidebarPanelTrailingOwnerProps & { readonly id: string }
+      children: { 'sidebar.panellist.trailing': { kind: 'list'; scope: 'root'; inline: true } }
+    }
+  }
   interface SlotMap {
     /** Brand mark at the sidebar's top-left; the shell supplies the chamber wordmark fallback. */
     'sidebar.brand.mark': { kind: 'single'; scope: 'root'; owner: SidebarBrandMarkOwnerProps }
@@ -35,6 +47,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      *  a compact action in the owning source's header, while the collapsed rail
      *  keeps the upstream global glyph row. */
     'sidebar.panellist': { kind: 'list'; scope: 'root'; owner: SidebarPanelIconOwnerProps }
+    'sidebar.panellist.trailing': { kind: 'list'; scope: 'root'; inline: true; owner: SidebarPanelTrailingOwnerProps }
+    'sidebar.panellist.actions': { kind: 'list'; scope: 'root'; owner: SidebarPanelActionsOwnerProps }
     /** The workspace/session browsing region: declared by this package's
      *  'sidebar' entry, so ui-workspace may register without error, but the
      *  chamber shell renders its own multi-source list and never calls the hole. */
@@ -124,6 +138,25 @@ export interface SidebarPanelIconOwnerProps {
   active: boolean
 }
 
+export interface SidebarPanelTrailingOwnerProps {
+  readonly wide: boolean
+  readonly active: boolean
+}
+
+export interface SidebarPanelActionEntry {
+  readonly id: string
+  readonly label: string
+  readonly pinned: boolean
+  readonly active?: boolean
+}
+
+export interface SidebarPanelActionsOwnerProps {
+  readonly entries: readonly SidebarPanelActionEntry[]
+  readonly onOpen: (id: string) => void
+  readonly onPinnedChange: (id: string, pinned: boolean) => void
+  readonly onDismiss: () => void
+}
+
 /** Root-scope panel-selection selector hook (the framework-bound `usePanelInfo`
  *  seat): a row subscribes only to its own active state. */
 export type PanelSelectorHook = SnapshotSelectorHook<PanelInfo>
@@ -191,9 +224,12 @@ export type SidebarRootInjected = {
   /** Select the main panel addressed by a sidebar row (the keyed `main` entry
    *  of the owning ctx's layout). */
   selectPanel: (id: MainPanelId) => void
+  setPinned: (id: string, pinned: boolean) => void
   /** Private reactive sources bound to framework selector hooks. */
   hooks: {
     panels: HostObservable<readonly SidebarPanelMetadata[]>
+    entryPins: HostObservable<readonly string[]>
+    entryActions: HostObservable<boolean>
     /** The page shortcut catalog (`ctx.shortcuts.catalog`): effective keycap/aria per registered command. */
     shortcuts: HostObservable<readonly SidebarShortcutEntry[]>
   }
@@ -216,13 +252,14 @@ export type SidebarRootComponentProps =
   & PropsRenderSlots<
     | 'sidebar.brand.mark'
     | 'sidebar.brand.name'
-    | 'sidebar.panellist'
+    | 'sidebar.panellist.actions'
     | 'sidebar.workspaces'
     | 'sidebar.workspace.git'
     | 'sidebar.settings'
     | 'sidebar.footer.action'
     | 'sidebar.session.action'
     | 'sidebar.session.row.leading'
+    | 'sidebar.session.row.trailing'
     | 'sidebar.session.row.hover'
   >
-  & InjectFace<SidebarRootInjected> & PropsLocale<'sidebar'>
+  & PropsRenderFactories & InjectFace<SidebarRootInjected> & PropsLocale<'sidebar'>

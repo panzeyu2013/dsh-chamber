@@ -32,7 +32,7 @@ import { collapseSearch, expandSearch, type SourceSearchState } from '@dsh-chamb
 import { sourceBootGapNote } from './source-boot-gap.ts'
 import { IconMonitorOutline16 } from './icons.tsx'
 import { sourceAccentStyle, useSidebarSection } from './sidebar-context.ts'
-import { ForeignPanelHeaderEntry, PanelHeaderEntry } from './sidebar-root-chrome.tsx'
+import { ForeignPanelHeaderEntry, PanelHeaderEntry, PanelMoreMenu } from './sidebar-root-chrome.tsx'
 import { defaultForeignPanelEntries, foreignPanelGlyph } from './remote-panel-axis.tsx'
 import { sourceHeaderActivatable, sourceHeaderTitle, sourceStatusKind, sourceStatusLabelKey } from './server-section-model.ts'
 import cc from './sidebar-chamber.module.css'
@@ -78,7 +78,8 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
     panels,
     usePanelInfo,
     selectPanel,
-    renderSlot,
+    renderFactorySlot,
+    panelMore,
   } = useSidebarSection()
   /**
    * 来源头部的键盘焦点揭示态（design 08 §3.2）：静息时图标簇 `display:none`，只靠
@@ -359,7 +360,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                         id={panel.id}
                         label={panel.label}
                         usePanelInfo={usePanelInfo}
-                        renderSlot={renderSlot}
+                        renderFactorySlot={renderFactorySlot}
                         onSelect={(id) => {
                           if (suppressClickRef.current) return
                           clearPendingClick()
@@ -367,6 +368,13 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                         }}
                       />
                     ))}
+                    {server.id === chamberInstanceId && panelMore !== undefined && (
+                      <PanelMoreMenu controls={panelMore} compact t={t} canOpen={() => {
+                        if (suppressClickRef.current) return false
+                        clearPendingClick()
+                        return true
+                      }} />
+                    )}
                     {/* 非活动来源自己的面板轴入口（页面级发布 / 未挂载默认组合回落）。每个来源的
                         section 都在本壳里渲染，但上面的 owning 分支只能承载本壳 ctx 的条目；别的
                         来源的面板属于它们自己的 ctx（面板 id 指向各自实例 layout 的 main 键），

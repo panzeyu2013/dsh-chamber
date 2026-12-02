@@ -145,6 +145,42 @@
       "method": "dragRelease",
       "reason": "AppKit/WebKit artifact delivery on the Swift shell.",
       "design": "design 25 §5.9"
+    },
+    {
+      "channel": "dsh-chamber:artifact-office-preview",
+      "key": "ARTIFACT_OFFICE_PREVIEW",
+      "direction": "invoke",
+      "namespace": "artifactTransfer",
+      "method": "previewOffice",
+      "reason": "Present a bounded same-document Office copy in Quick Look.",
+      "design": "design 25 §5.11"
+    },
+    {
+      "channel": "dsh-chamber:artifact-office-preview-close",
+      "key": "ARTIFACT_OFFICE_PREVIEW_CLOSE",
+      "direction": "invoke",
+      "namespace": "artifactTransfer",
+      "method": "closeOfficePreview",
+      "reason": "Close the Office preview when the owning source or document is dismissed.",
+      "design": "design 25 §5.11"
+    },
+    {
+      "channel": "dsh-chamber:session-todo-menu-publish",
+      "key": "SESSION_TODO_MENU_PUBLISH",
+      "direction": "invoke",
+      "namespace": "sessionTodoMenu",
+      "method": "publish",
+      "reason": "Deliver the current page's bounded attention snapshot to its AppKit status menu.",
+      "design": "design 25 §5.10"
+    },
+    {
+      "channel": "dsh-chamber:session-todo-menu-open",
+      "key": "SESSION_TODO_MENU_OPEN",
+      "direction": "push",
+      "namespace": "sessionTodoMenu",
+      "method": "onOpen",
+      "reason": "Send an AppKit status-menu selection to the existing renderer session navigation.",
+      "design": "design 25 §5.10"
     }
   ]
 }

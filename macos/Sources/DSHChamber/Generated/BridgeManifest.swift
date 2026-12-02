@@ -1,7 +1,7 @@
 // BridgeManifest.swift — GENERATED, do not edit.
 //
 // 通道 manifest（design 25 §4.4.3）：Swift 侧 IPC 白名单单源
-// （83 通道 = 70 invoke + 13 push）。
+// （87 通道 = 73 invoke + 14 push）。
 // 重新生成（工作目录 packages/desktop）：node scripts/emit-bridge-manifest.mjs
 // 落位：macos/Sources/DSHChamber/Generated/ —— target 内随编译接线
 // （bridge-manifest.test.ts 守重生成 == 提交物）。
@@ -11,7 +11,7 @@
 
 /// IPC 通道 manifest —— 生成物，勿手改；增删通道请先改 IPC_CHANNELS 并重新生成。
 enum BridgeManifest {
-    /// invoke 通道：renderer invoke → main 的 handle 注册面（ipcMain|deps.ipc），共 70 条。
+    /// invoke 通道：renderer invoke → main 的 handle 注册面（ipcMain|deps.ipc），共 73 条。
     static let invokeChannels: Set<String> = [
         "dsh-chamber:info",
         "dsh-chamber:settings-get",
@@ -47,6 +47,9 @@ enum BridgeManifest {
         "dsh-chamber:artifact-drag-cancel",
         "dsh-chamber:artifact-drag-start",
         "dsh-chamber:artifact-drag-release",
+        "dsh-chamber:artifact-office-preview",
+        "dsh-chamber:artifact-office-preview-close",
+        "dsh-chamber:session-todo-menu-publish",
         "desktop_ssh_instances_get",
         "desktop_ssh_instances_health",
         "desktop_ssh_save_connection",
@@ -85,7 +88,7 @@ enum BridgeManifest {
         "dsh-chamber:runtime-restore-pre-rollback",
     ]
 
-    /// push 通道：main → renderer（webContents.send|rendererPush 推送面），共 13 条。
+    /// push 通道：main → renderer（webContents.send|rendererPush 推送面），共 14 条。
     static let pushChannels: Set<String> = [
         "dsh-chamber:settings-changed",
         "dsh-chamber:notification-open",
@@ -95,6 +98,7 @@ enum BridgeManifest {
         "dsh-chamber:browser-open-requested",
         "dsh-chamber:browser-input",
         "dsh-chamber:browser-forward-needed",
+        "dsh-chamber:session-todo-menu-open",
         "dsh-chamber:system-resume",
         "dsh-chamber:renderer-stall-evidence",
         "desktop_ssh_status_changed",

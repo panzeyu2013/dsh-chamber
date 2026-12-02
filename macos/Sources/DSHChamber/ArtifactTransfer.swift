@@ -11,6 +11,8 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
         case cancel = "dsh-chamber:artifact-drag-cancel"
         case start = "dsh-chamber:artifact-drag-start"
         case release = "dsh-chamber:artifact-drag-release"
+        case previewOffice = "dsh-chamber:artifact-office-preview"
+        case closeOfficePreview = "dsh-chamber:artifact-office-preview-close"
     }
 
     private final class Save {
@@ -47,6 +49,7 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
     private var saved: [(documentId: String, url: URL)] = []
     private var drags: [UUID: Drag] = [:]
     private var activeDrag: (request: UUID, sequence: Int)?
+    private let officePreview = OfficeQuickLookPreview()
     private let spool = FileManager.default.temporaryDirectory
         .appendingPathComponent("dsh-chamber-artifact-drag", isDirectory: true)
     private static let maxDragBytes = Int64(64 * 1024 * 1024)
@@ -106,6 +109,18 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
             if operation == .start { return .success(.bool(await startDrag(request))) }
             releaseDrag(request)
             return .success(.null)
+        case .previewOffice:
+            guard let raw = EdgePayload.string(body["url"]),
+                  let source = ArtifactSource(raw, origin: origin), source.url.scheme == "blob",
+                  let request = identifier(body["request"]) else { return .failure(.invalidSource) }
+            let name = exportName(EdgePayload.string(body["name"]), suggested: "")
+            return await officePreview.show(in: view, source: source, name: name,
+                                            documentId: documentId, request: request).map { .null }
+        case .closeOfficePreview:
+            if let request = identifier(body["request"]) {
+                officePreview.close(documentId: documentId, request: request)
+            }
+            return .success(.null)
         }
     }
 
@@ -113,9 +128,12 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
         mouseDown = nil
         mouseDragged = false
         saved.removeAll()
+        officePreview.invalidate()
         save?.download?.cancel()
         for request in Array(drags.keys) { releaseDrag(request) }
     }
+
+    func invalidateOfficePreview() { officePreview.invalidate() }
 
     private func identifier(_ value: AnyCodable?) -> UUID? {
         EdgePayload.string(value).flatMap(UUID.init(uuidString:))

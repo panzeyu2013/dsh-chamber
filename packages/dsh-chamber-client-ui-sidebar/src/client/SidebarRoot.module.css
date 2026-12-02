@@ -490,6 +490,7 @@
 }
 
 .panelRow {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -529,6 +530,24 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.panelBadge {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-end: -2px;
+  pointer-events: none;
+}
+
+.panelMore {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.panelMoreMenu {
+  width: 288px;
+  max-width: calc(100vw - 24px);
 }
 
 .collapsed .panelList {

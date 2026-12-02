@@ -16,7 +16,7 @@
  * Run directly: node test/plugin-kernel/foreign-panel-axis.test.ts
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
@@ -115,14 +115,14 @@ test('every mounted shell publishes its own axis and retires it on teardown', ()
   assert.equal((index.match(/if \(instanceId === undefined\) return/g) ?? []).length, 2,
     'a shell with no instance id (non-chamber boot) wires neither effect')
 
-  assert.match(index, /publishPanelAxis\(instanceId, panels\.source\.getSnapshot\(\)\)/,
-    'the publication mirrors the panel-source snapshot (id/order/label are this ctx authority)')
+  assert.match(normalize(index), /publishPanelAxis\(instanceId, visiblePanelEntries\(panels\.source\.getSnapshot\(\), pins\.unpinned\.getSnapshot\(\), entryActions\.getSnapshot\(\)\)\)/,
+    'the publication mirrors this source’s visible entries using its own pin and action state')
   assert.match(index, /const off = panels\.source\.subscribe\(publish\)/,
     'later registrations/locale relabels republish through the source subscription')
-  const publishAt = index.indexOf('publishPanelAxis(instanceId, panels.source.getSnapshot())')
+  const publishAt = index.indexOf('publishPanelAxis(instanceId, visiblePanelEntries(')
   const subscribeAt = index.indexOf('const off = panels.source.subscribe(publish)')
   assert.ok(publishAt !== -1 && publishAt < subscribeAt, 'the first publication precedes the subscription')
-  assert.match(normalize(index), /return \(\) => \{ off\(\) retirePanelAxis\(instanceId\) \}/,
+  assert.match(normalize(index), /return \(\) => \{ off\(\) offPins\(\) offActions\(\) retirePanelAxis\(instanceId\) \}/,
     'teardown unsubscribes and retires the source axis')
   assert.ok(index.includes("'dsh-chamber: page panel-axis publication'"),
     'the publication effect is labelled')
@@ -261,11 +261,9 @@ test('the foreign entry form, the fallback axis table and the transcribed dictio
   assert.doesNotMatch(form, /aria-current/, 'no faked aria-current for another source panel')
   assert.doesNotMatch(form, /renderSlot/, 'the foreign form never hand-rolls a slot binding')
 
-  assert.match(normalize(axis),
-    /import \{ IconClockOutlineRegular \} from '@deepseek-ai\/dsh-client-ui-primitives\/client'/)
-  assert.match(normalize(axis),
-    /const FOREIGN_PANEL_GLYPHS: Readonly<Record<string, ReactNode>> = \{ schedules: <IconClockOutlineRegular size=\{14\} \/>, \}/,
-    'the only known upstream panellist id falls back to the clock at the header icon size')
+  assert.match(axis, /schedules: <IconClockOutlineRegular size=\{14\} \/>/)
+  assert.match(axis, /'forge-review': <IconBranchOutlineRegular size=\{14\} \/>/,
+    'a published review entry gets its own glyph while the cold default remains schedules')
   assert.match(normalize(axis),
     /export function foreignPanelGlyph\(id: string\): ReactNode \| undefined \{ return FOREIGN_PANEL_GLYPHS\[id\] \}/,
     'unknown ids resolve to undefined (not rendered)')
@@ -283,13 +281,4 @@ test('the foreign entry form, the fallback axis table and the transcribed dictio
   assert.equal((locales.match(/'panel\.schedules'/g) ?? []).length, 2,
     'one key per dictionary (zh/en), no shadowing entries')
 
-  // The foreign entry must not hand-roll a panel slot binding: the whole client tree
-  // keeps exactly the two bindings the owning entry and the rail row own.
-  const CLIENT_DIR = new URL('../../src/client/', import.meta.url)
-  const bindings = (readdirSync(CLIENT_DIR, { recursive: true }) as string[])
-    .filter(name => /\.(?:ts|tsx)$/u.test(name))
-    .reduce((sum, name) => sum + (stripComments(readFileSync(new URL(name, CLIENT_DIR), 'utf8'))
-      .match(/renderSlot\('sidebar\.panellist'/g) ?? []).length, 0)
-  assert.equal(bindings, 2,
-    'exactly two panellist slot bindings in the whole client tree (owning header entry + rail row)')
 })

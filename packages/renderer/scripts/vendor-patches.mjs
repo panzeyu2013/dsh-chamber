@@ -417,7 +417,7 @@ export const VENDOR_PATCHES = Object.freeze([
     ]),
     noRetireForm: 'no stable upstream text shape: the fix is upstream relocating the seat declarations out of the workspace-browser registration (or an API that lets another owner take a declared child over), which cannot be asserted as text today. C9 drift failure + maintainer ruling, not an automated retire check.',
     vendorFile: 'dsh-client-ui-workspace/src/client/index.ts',
-    reason: 'shared row seats are declared by the official workspace browser, which the chamber shell never mounts (I-4). ui-slots rejects a duplicate owner. Remove the three declarations and the component that renders them, while retaining the workspace store, injected actions and other child seats on the registration. The chamber sidebar declares leading and hover on its own rows. See design 06 §10 and design 09 §3.6.',
+    reason: 'shared row seats are declared by the official workspace browser. The chamber sidebar owns and renders all three seats on its own rows. Remove the upstream declarations and view to give ui-slots a single owner, retaining the workspace store, injected actions and remaining child seats. See design 06 §4.7 and design 09 §3.6.',
     edits: Object.freeze([
       Object.freeze({
         expect: "        'sidebar.session.row.leading': { kind: 'list', scope: 'root', inline: true },\n"

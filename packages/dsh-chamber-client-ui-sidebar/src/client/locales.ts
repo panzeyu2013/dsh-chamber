@@ -3,6 +3,8 @@
 export const zh = {
   'session.new': '新会话',
   'panels.label': '全局面板',
+  'panels.more': '更多',
+  'panels.unpin': '取消固定入口',
   // 非活动来源/未挂载来源的面板轴回落 tooltip（ui-schedule 的时钟入口）：转录上游
   // ui-schedule task-manager-locales.ts 的 `panel` 文案（zh 第 215 行「自动化任务」；
   // 词表本身在 vendor 只读树，本包不 import 上游插件字典）。
@@ -256,6 +258,8 @@ export type SidebarKey = keyof typeof zh
 export const en = {
   'session.new': 'New Session',
   'panels.label': 'Global panels',
+  'panels.more': 'More',
+  'panels.unpin': 'Unpin a launcher',
   // 同上，逐字转录上游 ui-schedule task-manager-locales.ts `panel`（en 第 49 行）。
   'panel.schedules': 'Automation tasks',
   'session.new.label': 'New session',

@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, IconDownloadOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Translate } from '../shared/coordinator.ts'
+import { registerOfficePreview, type Notify, type OfficePreviewBridge, type ReadOriginal } from './office-preview.tsx'
 
-interface ArtifactBridge {
+interface ArtifactBridge extends Partial<OfficePreviewBridge> {
   save(request: { url: string; name: string; mode: 'saveAs' }): Promise<{ status: 'saved' | 'cancelled' }>
   dragPrepare(request: { request: string; url: string; name: string }): Promise<string>
   dragCancel(request: string): Promise<void>
@@ -13,8 +14,6 @@ interface ArtifactBridge {
   dragRelease(handle: string): Promise<void>
 }
 
-type ReadOriginal = (sessionId: string, path: string, signal: AbortSignal) => Promise<Blob>
-type Notify = (message: string, success: boolean) => void
 type Preparation = {
   request: string
   abort: AbortController
@@ -172,6 +171,7 @@ export function registerArtifactExport(ctx: Context, t: Translate): void {
       return new Blob([new Uint8Array(result.value.data)])
     }
     const notify: Notify = (text, success) => child.contextMenus.notify(text, success)
+    registerOfficePreview(child, bridge, read, notify, t)
     child.slots.inject(DELIVERY_FILE_SLOT, () => child.slots.register({
       name: DELIVERY_FILE_SLOT,
       id: 'chamber-artifact-export',

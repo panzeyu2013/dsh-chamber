@@ -82,11 +82,11 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
   // seed-open-in / client-web 的 own 含 scripts/test.mjs（测试清单统一委托共享 runner）；
   // client-web 另以 own 登记 extra-chunk-owners.ts（design 09 动态 chunk 边界）。
   // layout（chamber-named 副本）的 frame 面按深引 vendor 源、不镜像；死 tsdown.config.ts 由 P6 删除后归
-  // dropped；ui-sidebar 的 src/client/panel-pins.ts 不镜像（本壳不声明 sidebar.panellist.actions，无消费面）。
+  // dropped；ui-sidebar 的 PanelIcon 和 panel-pins 逐字复用。
   // 计数以本文件下方 verifierForks 的 deepEqual 为唯一来源，注释不重复计数。
   assert.equal(
     createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 16),
-    '95c0fe9c5b9939d3',
+    '03b989baea754948',
     '分类桶形状变了（桶间搬家或增删文件）——必须同批改本断言的哈希；当前形状：' + JSON.stringify(shape),
   )
   assert.deepEqual(
@@ -176,7 +176,7 @@ test('verifierForks 与迁移前内嵌 FORKS 同形：顺序、路径、分类�
   ])
   assert.deepEqual(
     forks.map((fork) => [Object.keys(fork.patched).length, Object.keys(fork.own).length, fork.ownPrefix.length, fork.dropped.length]),
-    [[10, 4, 4, 4], [9, 4, 1, 5], [9, 8, 1, 10], [5, 4, 1, 9], [5, 5, 1, 12], [11, 1, 3, 8]],
+    [[10, 4, 4, 4], [9, 4, 1, 5], [9, 8, 1, 10], [5, 4, 1, 9], [5, 5, 1, 12], [13, 1, 3, 6]],
   )
   assert.equal(forks[3].versionAnchor, 'chamber')
   assert.equal(forks[4].versionAnchor, 'chamber')

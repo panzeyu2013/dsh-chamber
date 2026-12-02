@@ -25,7 +25,8 @@ import { ServerSection } from './ServerSection.tsx'
 import { sourceHeaderActivatable, sourceHeaderTitle } from './server-section-model.ts'
 import { SidebarGhostTickContext, SidebarSectionContext, sourceAccentStyle, type SidebarSectionContextValue } from './sidebar-context.ts'
 import { SidebarPaintedContext } from './sidebar-painted.ts'
-import { ChamberListBoundary, PanelRow, sourceDotStyle, type PanelsHook } from './sidebar-root-chrome.tsx'
+import { ChamberListBoundary, PanelMoreMenu, PanelRow, sourceDotStyle, type PanelsHook } from './sidebar-root-chrome.tsx'
+import { visiblePanelEntries } from './panel-source.ts'
 import { useSidebarCollapse } from './sidebar-root-collapse.ts'
 import { useSidebarProjection } from './sidebar-root-projection.ts'
 import { useSidebarActions } from './sidebar-root-actions.ts'
@@ -83,7 +84,10 @@ export function SidebarRoot({
   beginSessionNavigation,
   toggleSidebar,
   selectPanel,
+  setPinned,
   usePanels,
+  useEntryPins,
+  useEntryActions,
   usePanelInfo,
   useShortcuts,
   shortcutBridge,
@@ -91,6 +95,7 @@ export function SidebarRoot({
   directoryBrowserT,
   t,
   renderSlot,
+  renderFactorySlot,
 }: SidebarRootComponentProps) {
   const subscribeShortcutReady = useCallback(
     (listener: () => void) => shortcutBridge?.subscribe(listener) ?? (() => {}),
@@ -110,7 +115,10 @@ export function SidebarRoot({
   // 面板投影：本 ctx 的注册（默认空），宽态供 owning source 的 server 头动作簇
   // （ServerSectionHeader 的 PanelHeaderEntry）、rail 态供下方的全局面板轴；
   // selector hook 把行重渲染限制在自身选中态。
-  const panels = (usePanels as PanelsHook)(snapshot => snapshot)
+  const panelEntries = (usePanels as PanelsHook)(snapshot => snapshot)
+  const unpinned = useEntryPins((ids: readonly string[]) => ids)
+  const hasMore = useEntryActions((available: boolean) => available)
+  const panels = useMemo(() => visiblePanelEntries(panelEntries, unpinned, hasMore), [panelEntries, unpinned, hasMore])
   // 页面级面板轴由每个 ServerSectionHeader 按来源订阅（不在本壳统一订阅：那会让后台壳的
   // 挂载/面板注册换掉整份 ctxValue，使 memo(ServerSection)/memo(SessionRow) 白算）。
   // 本包的 typecheck program 经 loose ambient seam 解析 slots 渲染共享：seam 的 renderSlot 是
@@ -122,10 +130,10 @@ export function SidebarRoot({
     owner: { wide: boolean },
     opts: { hookContext: SidebarWorkspaceGitContext },
   ) => ReactNode
-  // 同一次 cast 的第二个面：会话行两座席（补丁 13 转由本壳声明）。座席只渲染 occupant，
+  // 同一次 cast 的第二个面：会话行座席（补丁 13 转由本壳声明）。座席只渲染 occupant，
   // 本壳不再传 opts（自有回落标记已随 schedule 投影链退役）。
   const renderSessionSeat = renderSlot as (
-    key: 'sidebar.session.row.leading' | 'sidebar.session.row.hover',
+    key: 'sidebar.session.row.leading' | 'sidebar.session.row.trailing' | 'sidebar.session.row.hover',
     owner: { sessionId: string },
   ) => ReactNode
   // 跨切面状态由各主题 hook 持有；每个 hook 无条件按固定顺序调用，effect 顺序稳定。
@@ -237,6 +245,9 @@ export function SidebarRoot({
     onUnarchiveSession,
     onMarkSessionRead,
   })
+  const panelMore = useMemo(() => painted && hasMore ? {
+    panels: panelEntries, unpinned, usePanelInfo, selectPanel, setPinned, renderSlot,
+  } : undefined, [painted, hasMore, panelEntries, unpinned, usePanelInfo, selectPanel, setPinned, renderSlot])
   const ctxValue: SidebarSectionContextValue = useMemo(() => ({
     wide,
     t,
@@ -249,7 +260,8 @@ export function SidebarRoot({
     panels,
     selectPanel,
     usePanelInfo,
-    renderSlot,
+    renderFactorySlot,
+    panelMore,
     viewPrefs,
     ...actions,
     sessionOrderOverride,
@@ -282,7 +294,7 @@ export function SidebarRoot({
   }), [
     wide, t, chamberInstanceId, useShortcuts, shortcutSearchWired, shortcutAddWired,
     renderWorkspaceGit, renderSessionSeat, panels, selectPanel,
-    usePanelInfo, renderSlot, viewPrefs, actions,
+    usePanelInfo, renderFactorySlot, panelMore, viewPrefs, actions,
     sessionOrderOverride, workspaceOrderOverride,
     sessionDrag, setSessionDrag, workspaceDrag, setWorkspaceDrag,
     checkoutDrag, setCheckoutDrag, serverDrag, setServerDrag,
@@ -430,7 +442,7 @@ export function SidebarRoot({
       {/* 全局面板轴（仅 rail）：宽态的入口进 owning source 的 server 头动作簇
           （ServerSectionHeader 的 PanelHeaderEntry），折叠态没有分组头可言，故保留
           上游字形行——每个条目在任一时刻恰好挂载一次（design 05 §2 / design 06 §4.7）。 */}
-      {!wide && panels.length > 0 && (
+      {!wide && (panels.length > 0 || panelMore !== undefined) && (
         <nav className={css.panelList} aria-label={t('panels.label')}>
           {panels.map(panel => (
             <PanelRow
@@ -439,9 +451,10 @@ export function SidebarRoot({
               label={panel.label}
               usePanelInfo={usePanelInfo}
               selectPanel={selectPanel}
-              renderSlot={renderSlot}
+              renderFactorySlot={renderFactorySlot}
             />
           ))}
+          {panelMore !== undefined && <PanelMoreMenu controls={panelMore} compact={false} t={t} />}
         </nav>
       )}
 

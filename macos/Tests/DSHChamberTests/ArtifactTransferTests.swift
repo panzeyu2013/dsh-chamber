@@ -3,6 +3,16 @@ import XCTest
 @testable import DSHChamber
 
 final class ArtifactTransferTests: XCTestCase {
+    @MainActor
+    func testOfficePreviewLimitsItsFormats() {
+        for name in ["报告.docx", "Calculations.XLSX", "Slides.pptx"] {
+            XCTAssertTrue(OfficeQuickLookPreview.supports(name), name)
+        }
+        for name in ["document.doc", "book.xlsm", "slides.pptx.zip", "image.pdf", "archive.zip"] {
+            XCTAssertFalse(OfficeQuickLookPreview.supports(name), name)
+        }
+    }
+
     func testSourceStaysInTheOwningLoopbackRoute() throws {
         let origin = "http://127.0.0.1:41111"
         let original = origin + "/api/i/ssh-a/api/file?path=%2Ftmp%2Freport"

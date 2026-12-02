@@ -49,7 +49,7 @@ test('sidebar.workspaces is declared for registrant compatibility but never rend
   assert.equal(calls.includes('sidebar.workspaces'), false, 'no render call may be added later')
 })
 
-test('the seat transfer keeps leading/hover declared and never adopts trailing', () => {
+test('the sidebar declares each transferred session-row seat once', () => {
   // vendor patch 13 deletes the upstream three-row declaration (ui-workspace/src/client/index.ts),
   // so THIS registration is the only declarer. Losing either row silently stops the official
   // occupant's slots.inject (e.g. ui-schedule's schedule-mark) with no error.
@@ -57,10 +57,10 @@ test('the seat transfer keeps leading/hover declared and never adopts trailing',
     'the leading row must stay declared (patch 13 removed the upstream declaration)')
   assert.match(runtime, /'sidebar\.session\.row\.hover': \{ kind: 'list', scope: 'root' \}/,
     'the hover row must stay declared (patch 13 removed the upstream declaration)')
-  assert.doesNotMatch(slots, /'sidebar\.session\.row\.trailing'/,
-    'trailing is deliberately not adopted (design 06 §10 / design 09 §3.6): declaring it without a renderer would strand occupants')
-  assert.doesNotMatch(runtime, /'sidebar\.session\.row\.trailing'/,
-    'the runtime children table must not adopt trailing either')
+  assert.match(slots, /\| 'sidebar\.session\.row\.trailing'/,
+    'the root renderer consumes the upstream trailing share')
+  assert.match(runtime, /'sidebar\.session\.row\.trailing': \{ kind: 'list', scope: 'root', inline: true \}/,
+    'the inline trailing seat lets Forge register for the owning session')
 })
 
 test('sidebar.session.action is declared as an rc.3 HOC layer and rendered once with its row content', () => {

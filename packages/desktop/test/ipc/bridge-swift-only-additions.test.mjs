@@ -34,7 +34,7 @@ import {
   renderSwiftManifest,
   validateSwiftOnlyAdditions,
 } from '../../scripts/emit-bridge-manifest.mjs'
-import { comparePayloadShapes, compareRuntimePayloads } from '../../../../scripts/gates/checks/verify-shim-payload-shape.mjs'
+import { comparePayloadShapes, compareRuntimePayloads, EXPECTED_SURFACE } from '../../../../scripts/gates/checks/verify-shim-payload-shape.mjs'
 
 const IPC_SOURCE = `const IPC_CHANNELS = {
   ALPHA: 'dsh-chamber:alpha',
@@ -135,6 +135,8 @@ test('the committed artifact transfer namespace exposes only Swift invoke channe
     ['dsh-chamber:artifact-drag-cancel', 'invoke'],
     ['dsh-chamber:artifact-drag-start', 'invoke'],
     ['dsh-chamber:artifact-drag-release', 'invoke'],
+    ['dsh-chamber:artifact-office-preview', 'invoke'],
+    ['dsh-chamber:artifact-office-preview-close', 'invoke'],
   ])
 })
 
@@ -288,15 +290,15 @@ test('parseDshDesktopCarrierDomains accepts double-quoted rows but rejects a par
 
 test('the shape gate agrees on the committed Swift-only surfaces', () => {
   const swiftOnly = loadSwiftOnlyAdditions()
-  assert.equal(swiftOnly.length, 16)
+  assert.equal(swiftOnly.length, 20)
   const verdict = comparePayloadShapes({
     preloadText: REAL_PRELOAD, shimText: REAL_SHIM, manifest: REAL_MANIFEST, swiftOnly,
   })
   assert.deepEqual(verdict.mismatches, [])
   assert.deepEqual(verdict.missingFromManifest, [])
   assert.deepEqual(verdict.unexposedManifestChannels, [])
-  assert.equal(verdict.checked, 81)
-  assert.equal(verdict.namespaces, 13)
+  assert.equal(verdict.checked, EXPECTED_SURFACE.members)
+  assert.equal(verdict.namespaces, EXPECTED_SURFACE.namespaces)
 })
 
 test('the shape gate exempts a whitelisted shim-only member but still fails without it', () => {
@@ -308,7 +310,7 @@ test('the shape gate exempts a whitelisted shim-only member but still fails with
   })
   assert.deepEqual(exempted.mismatches, [])
   assert.deepEqual(exempted.unexposedManifestChannels, [], '白名单通道计入已暴露集')
-  assert.equal(exempted.checked, 81, 'the extra fixture member extends a shared namespace without changing the pin')
+  assert.equal(exempted.checked, EXPECTED_SURFACE.members, 'the extra fixture member extends a shared namespace without changing the pin')
   // 同一源不给白名单 = 旧的严格行为，必须红（豁免不是普遍放宽）。
   const strict = comparePayloadShapes({ preloadText: REAL_PRELOAD, shimText: shim, manifest })
   assert.ok(strict.unexposedManifestChannels.length >= 6, 'stricter arm sees the unexempted browser channels')
@@ -343,10 +345,10 @@ test('the runtime arm skips whitelisted shim-only members without shifting the p
     swiftOnly: [...loadSwiftOnlyAdditions(), SWIFT_ONLY_PROBE],
   })
   assert.deepEqual(runtime.mismatches, [])
-  assert.equal(runtime.checked, 81)
-  assert.equal(runtime.invoked, 68)
-  assert.equal(runtime.subscribed, 13)
-  assert.equal(runtime.namespaces, 13)
+  assert.equal(runtime.checked, EXPECTED_SURFACE.members)
+  assert.equal(runtime.invoked, EXPECTED_SURFACE.invoke)
+  assert.equal(runtime.subscribed, EXPECTED_SURFACE.push)
+  assert.equal(runtime.namespaces, EXPECTED_SURFACE.namespaces)
   assert.equal(runtime.perNamespace.badge, 1, '白名单成员不计入命名空间行数钉子')
   // 不给白名单 = 旧的严格行为，必须红。
   const strict = await compareRuntimePayloads({ preloadText: REAL_PRELOAD, shimText: shimWithProbe() })

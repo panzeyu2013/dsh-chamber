@@ -295,6 +295,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     private var browserGuests: BrowserGuestRegistry?
     private var browserIPC: BrowserIPCRouter?
     private var artifactTransfer: ArtifactTransfer?
+    weak var sessionTodoMenu: SessionTodoStatusMenu?
     private var keyboardBridge: KeyboardBridge?
     /// 侧栏材质视图（建窗时唯一一次 install；最小化/隐藏兜底要切它的 isHidden）。
     private var windowMaterial: NSVisualEffectView?
@@ -1545,13 +1546,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 单列一份而不读 `lastHostFacts`：后者在 sidecar 重启时被清空，而重启快照要推的是**当前事实**。
     private var mainWindowDeliverable = true
 
-    /// NSWindow.didBecomeKeyNotification：窗口成为 key（启动首显 / 隐藏、
-    /// 最小化后恢复 / Dock 重开都会触发）→ focused = key && 前台相位（focusedFact；
-    /// 相位已暂停时即使拿到 key 也不能算「可见且聚焦」）。附带
-    /// mainWindowAlive:true：POC 关窗不销毁窗口对象（willClose 已推 false，
-    /// 应用仍常驻 Dock），重开即“窗口重新可用于投递”——与 Electron 侧
-    /// activate 重建窗口后 mainWindowAlive 恢复 true 同刻收敛；正常 key
-    /// 往返（alive 未变）时去重后不产生额外推送。
+    /// 首显或恢复后，窗口可用于投递。聚焦由前台相位与 App 激活共同决定。
     @objc private func hostFactsWindowDidBecomeKey(_ notification: Notification) {
         mainWindowDeliverable = true
         pushHostFacts(["mainWindowAlive": true,
@@ -1563,27 +1558,19 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         logRefreshRateIfChanged()
     }
 
-    /// NSWindow.didResignKeyNotification：窗口失去 key（切走应用 / 隐藏 /
-    /// 最小化 / 关窗先于 willClose 都会触发）→ focused:false（派生式在失 key
-    /// 后恒 false；显式推值不依赖读回时序，对齐 electron-edges
-    /// isFocused = 可见且聚焦的实时查询）。
+    /// 失去 key 时立即清除 focused，并补发隐藏或最小化的可见性变化。
     @objc private func hostFactsWindowDidResignKey(_ notification: Notification) {
         pushHostFacts(["focused": false])
         // 失 key 是 orderOut 型隐藏（hide-to-tray）与最小化的伴随事件 → 可见性事实补发。
         pushShellVisibility()
     }
 
-    /// NSWindow.willCloseNotification：主窗关闭（隐藏到 Dock 常驻语义，窗口
-    /// 对象不销毁）→ mainWindowAlive:false（electron-edges mainWindowAlive =
-    /// 窗口存在且未销毁的折算：关窗期间同步门一律不过；Dock 重开后由
-    /// hostFactsWindowDidBecomeKey 推回 true）。同时上报 closed 生命周期
-    /// （design 25 §5 E19 三事件映射之一：core 复位 ready 位 + in-flight 重排）。
+    /// 窗口关闭撤销页面交付状态，并通知 core 重新排队在途投递。菜单栏隐藏走 orderOut。
     @objc private func hostFactsWindowWillClose(_ notification: Notification) {
         applicationHide.cancelRestore()
         mainWindowDeliverable = false
         cancelPendingRecoveryReload()
-        artifactTransfer?.invalidatePage()
-        hostPaths?.invalidatePage()
+        invalidateNativePageState()
         pushHostFacts(["mainWindowAlive": false])
         // willClose 时窗口对象仍在且 isVisible 可能还是 true：按「即将不在屏」强制派发。
         dispatchShellVisibility(.hidden, force: true)
@@ -1699,12 +1686,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     // MARK: - B 桥 invoke / sidecar 事件回写页面
 
-    /// web → Swift invoke（经 handler 转发）：调 B 桥后把结果交回页面
-    /// Interactive pickers and runtime installs may legitimately take minutes;
-    /// every ordinary page invoke has a short deadline and all are bounded.
     private static func invokeDeadline(for method: String) -> TimeInterval {
-        // The retired user plugin write surface was the only pick/materialize
-        // caller; runtime installs and update downloads stay the long legs.
         if method.hasPrefix("dsh-chamber:runtime-") || method.hasPrefix("dsh-chamber:update-") {
             return 720
         }
@@ -1713,11 +1695,15 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     private func handleInvoke(documentId: String, id: Int, method: String, payload: AnyCodable?) {
         browserDocuments.noteInvoke(documentId: documentId)
+        if method == SessionTodoStatusMenu.publishChannel {
+            let accepted = acceptsNativePage(documentId) && sessionTodoMenu?.publish(payload, documentId: documentId) == true
+            replyToNativeInvoke(documentId: documentId, id: id, result: .bool(accepted))
+            return
+        }
         if ArtifactTransfer.handles(method) {
             Task { @MainActor in
                 let result: Result<AnyCodable, ArtifactTransferFailure>
-                if let transfer = artifactTransfer, sidecarReady, !quitting,
-                   browserDocuments.isAlive(documentId), browserDocuments.pendingRetireDocumentId != documentId {
+                if let transfer = artifactTransfer, acceptsNativePage(documentId) {
                     result = await transfer.dispatch(method: method, payload: payload, documentId: documentId, origin: cpOrigin)
                 } else {
                     result = .failure(.unavailable)
@@ -1729,8 +1715,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             }
             return
         }
-        // Swift-only browser 命名空间：不进 sidecar，由 BrowserIPCRouter 本地分派
-        // （design 28 v3 §3；通道名常量见 BrowserIPC.swift，E1 生成 manifest 同批锁步）。
+        // Browser invokes terminate in Swift (design 28 §3).
         if let router = browserIPC, router.handles(method) {
             Task { @MainActor in
                 switch await router.dispatch(method: method, payload: payload, documentId: documentId) {
@@ -1793,13 +1778,24 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             + "\(id), \(Self.jsonLiteral(of: result)), \(Self.jsonLiteral(of: error.map(AnyCodable.string) ?? .null)))")
     }
 
-    /// 页面事件在主线程序列化后经已注入的桥交付。
-    private func emitToPage(event: String, payload: AnyCodable?) {
+    private func acceptsNativePage(_ documentId: String) -> Bool {
+        sidecarReady && !quitting && browserDocuments.isAlive(documentId)
+            && browserDocuments.pendingRetireDocumentId != documentId
+    }
+
+    func openSessionTodo(_ item: SessionTodoMenuItem, documentId: String) {
+        guard acceptsNativePage(documentId),
+              Self.isSameOriginDocument(url: webView.url?.absoluteString, expectedOrigin: cpOrigin) else { return }
+        emitToPage(event: SessionTodoStatusMenu.openChannel, payload: item.openPayload, documentId: documentId)
+    }
+
+    private func emitToPage(event: String, payload: AnyCodable?, documentId: String? = nil) {
         shellLog("[shell] notify rendererPush → 页面 emit \(event)")
         let eventJSON = Self.jsonLiteral(of: .string(event))
         let payloadJSON = payload.map { Self.jsonLiteral(of: $0) } ?? "null"
+        let documentArgument = documentId.map { ", \(Self.jsonLiteral(of: .string($0)))" } ?? ""
         webView.evaluateJavaScript(
-            "__dshChamberEmit(\(nativeTokenLiteral), \(eventJSON), \(payloadJSON))"
+            "__dshChamberEmit(\(nativeTokenLiteral), \(eventJSON), \(payloadJSON)\(documentArgument))"
         ) { _, error in
             if let error {
                 // The JS exception text is the only way to tell "the page's listener threw"
@@ -2471,8 +2467,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // documentId（新文档 shim 的 documentStart invoke 可能在 commit 前到达并把
         // currentDocumentId 改成新 id，commit 时不能再按 current 退役）。
         browserDocuments.noteNavigationStarted()
-        artifactTransfer?.invalidatePage()
-        hostPaths?.invalidatePage()
+        invalidateNativePageState()
         hangWatchdog.reset()
         // provisional 导航开始（首载 / 退避重试 / 重载统一入口）→
         // webViewLoading:true（electron-edges webViewLoading = isLoading 的
@@ -2583,6 +2578,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     func noteSidecarReady(_ ready: Bool = true) {
         sidecarReady = ready
         if !ready {
+            artifactTransfer?.invalidateOfficePreview()
+            sessionTodoMenu?.clear()
             hiddenPageStatePushes.reset()
             evaluateJS("window.__dshChamberBridgeReset && window.__dshChamberBridgeReset(\(nativeTokenLiteral))")
         }
@@ -2598,7 +2595,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
     }
 
-    /// 窗口几何变化（resize/全屏）：guest 层按容器重裁剪（native 兜底，不依赖 renderer 再推）。
     func windowDidResize(_ notification: Notification) {
         if !quitting { browserGuests?.requestClipRefresh() }
     }
@@ -2607,9 +2603,14 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// beginTerminationCleanup 调用）。置位后 late invoke 一律回 app_quitting。
     func noteQuitting() {
         quitting = true
+        invalidateNativePageState()
+        browserGuests?.closeAll()
+    }
+
+    private func invalidateNativePageState() {
         artifactTransfer?.invalidatePage()
         hostPaths?.invalidatePage()
-        browserGuests?.closeAll()
+        sessionTodoMenu?.clear()
     }
 
     /// 退出清理开始 → 抑制渲染恢复并取消已排定重载（AppDelegate 调用）。
@@ -2959,8 +2960,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // （design §4.4）；closeAll() 会清 partitions，只留给退出用。
         browserGuests?.releaseAllDocuments()
         browserDocuments.resetAfterShellCrash()
-        artifactTransfer?.invalidatePage()
-        hostPaths?.invalidatePage()
+        invalidateNativePageState()
 
         // 重载走共享的有界恢复策略（不置永久放弃位：滚动窗口自身限制 60s 内 ≤3 次）。
         // 卡死腿同用这一份预算。

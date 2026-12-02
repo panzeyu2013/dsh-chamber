@@ -373,10 +373,12 @@ final class HostPathCatalogTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: macos.appendingPathComponent("Sources/DSHChamber/MainWindowController.swift"),
                                 encoding: .utf8)
-        for callback in ["didStartProvisionalNavigation", "didCommit"] {
-            let body = try XCTUnwrap(functionBody(of: "func webView(_ webView: WKWebView, \(callback)", in: source))
-            XCTAssertTrue(body.contains("hostPaths?.invalidatePage()"), "the picker must also be invalidated at \(callback)")
-        }
+        let start = try XCTUnwrap(functionBody(of: "func webView(_ webView: WKWebView, didStartProvisionalNavigation", in: source))
+        XCTAssertTrue(start.contains("invalidateNativePageState()"))
+        let cleanup = try XCTUnwrap(functionBody(of: "private func invalidateNativePageState()", in: source))
+        XCTAssertTrue(cleanup.contains("hostPaths?.invalidatePage()"))
+        let commit = try XCTUnwrap(functionBody(of: "func webView(_ webView: WKWebView, didCommit", in: source))
+        XCTAssertTrue(commit.contains("hostPaths?.invalidatePage()"))
     }
 
     func testDragCannotReplaceAnUnfinishedPickerSnapshot() throws {

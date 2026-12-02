@@ -60,12 +60,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var signalSources: [DispatchSourceSignal] = []
     /// 原生崩溃最小诊断的安装结果（正常退出时据此清「上次异常退出」标记）。
     private var crashDiagnostics: CrashDiagnostics.Installation?
-    /// 托盘状态项（Electron Tray 对偶：显示窗口 / 退出）。
-    private var statusItem: NSStatusItem?
-    /// 托盘菜单中需要随运行期语言切换的两个文案项（installStatusItem 保存；
-    /// 语言变化时按 key 重新取串，见 refreshStatusItemTitles）。
-    private var statusItemShowItem: NSMenuItem?
-    private var statusItemQuitItem: NSMenuItem?
+    @MainActor private lazy var statusMenu = SessionTodoStatusMenu(showWindow: { [weak self] in
+        self?.showMainWindowFromStatusItem()
+    }, openSession: { [weak self] item, documentId in
+        self?.showMainWindowFromStatusItem()
+        self?.mainWindowController?.openSessionTodo(item, documentId: documentId)
+    })
     /// 本壳注册的 URL scheme（Info.plist.template CFBundleURLSchemes 同源）。
     static let deepLinkScheme = "dsh-chamber:"
     /// Help 菜单打开的项目页（仓库主页 = README/发布说明/issue 的统一入口；
@@ -470,6 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let controller = MainWindowController(cpURL: cpURL, bridge: bridge,
                                               shimSource: shimSource)
         controller.closeDelegate = self
+        controller.sessionTodoMenu = statusMenu
         // 页面事实（语言/主题）变化 → 原生席位（菜单重建 + 外观 + 进程语言）。
         controller.pageFactsSink = self
         shellLog(ShellPerf.bootLine("webViewReady"))
@@ -731,8 +732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // argv 冷启动深链（main.ts scanDeepLinkUrls 对偶）：GUI 启动通常走
         // application(_:open:)，但从终端/脚本直接传 URL 时只有 argv。
         enqueueCommandLineDeepLinks()
-        // 托盘入口（Electron Tray「显示窗口/退出」对偶）。
-        installStatusItem()
+        statusMenu.install()
     }
 
     /// 关闭最后一个窗口不退出（隐藏到 Dock 语义）
@@ -1760,14 +1760,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// 进程级本地化只有启动期可变，故框架/Sparkle 文案的切换在下次启动生效。
     func pageFactsDidChange(_ facts: ShellPageFacts, previous: ShellPageFacts?) {
         if previous?.language != facts.language {
-            // 顺序要紧：先换运行期语言覆盖，再重建菜单/刷新托盘——否则重建/重取的
-            // 仍是旧语言。托盘标题在 installStatusItem 时一次性取串，
-            // 必须在 setLanguageOverride 之后重取。
+            // 菜单栏状态项在打开时读取当前语言。主菜单需要立即重建。
             let resolved = NativeText.setLanguageOverride(facts.language)
             installMainMenu()
-            refreshStatusItemTitles()
             let wrote = Self.applyLanguage(facts.language)
-            shellLog("[shell] 页面语言 → \(facts.language.rawValue)：菜单/托盘已重建（语言覆盖资源="
+            shellLog("[shell] 页面语言 → \(facts.language.rawValue)：原生文案已更新（语言覆盖资源="
                 + (resolved ? "已解析" : "缺失，回落 bundle 解析") + "），AppleLanguages 覆盖="
                 + (wrote ? "已写" : "未写（用户设置优先/无覆盖/已回收）")
                 + "（框架/Sparkle/右键菜单下次启动生效）")
@@ -1862,43 +1859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         mainWindowController?.openExternalPage(url)
     }
 
-    /// 托盘（Electron Tray 对偶）：状态栏图标 +「显示窗口 / 退出」。关窗隐藏后这是与
-    /// Dock 并列的恢复入口。
-    private func installStatusItem() {
-        guard statusItem == nil else { return }
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = item.button {
-            // 自持 18pt 图：不改写共享的 applicationIconImage（原因见 StatusItemIcon 的注释）。
-            button.image = StatusItemIcon.make(from: NSApp.applicationIconImage)
-            button.toolTip = "dsh-chamber"
-        }
-        let menu = NSMenu()
-        let show = NSMenuItem(title: NativeText.string(.trayShowWindow),
-                              action: #selector(showMainWindowFromStatusItem(_:)),
-                              keyEquivalent: "")
-        show.target = self
-        menu.addItem(show)
-        menu.addItem(.separator())
-        let quit = NSMenuItem(title: NativeText.format(.trayQuitApp, MainWindowController.displayName),
-                              action: #selector(NSApplication.terminate(_:)),
-                              keyEquivalent: "")
-        menu.addItem(quit)
-        item.menu = menu
-        statusItem = item
-        statusItemShowItem = show
-        statusItemQuitItem = quit
-    }
-
-    /// 托盘标题刷新：托盘只在 installStatusItem 装一次，
-    /// 首装时取的串会停留在启动语言；语言变化分支在 setLanguageOverride 之后
-    /// 调用本方法，按 key 重新取串（只改这两个文案项，不动图标/结构）。
-    private func refreshStatusItemTitles() {
-        statusItemShowItem?.title = NativeText.string(.trayShowWindow)
-        statusItemQuitItem?.title = NativeText.format(.trayQuitApp,
-                                                      MainWindowController.displayName)
-    }
-
-    @objc private func showMainWindowFromStatusItem(_ sender: Any?) {
+    private func showMainWindowFromStatusItem() {
         mainWindowController?.showWindow(nil)
         // 托盘「显示窗口」是最小化窗口的恢复入口，必须 deminiaturize。
         MainWindowController.restoreWindow(mainWindowController?.window)

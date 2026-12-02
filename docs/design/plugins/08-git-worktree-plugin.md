@@ -10,7 +10,7 @@
 3. 控制面不建立 Git 索引、不运行 Git、不持有 checkout 事实；它只 seed 宿主包、挂 `--patch` 并通用反代 Remote。
 4. **checkout 不是 workspace**（不变量 I3）：创建只产生 Git 工作树，不调 `workspace.create`、不调 `session.create`、不产生注册表行；侧栏的 checkout 行由 App 从 Git layout **派生**（`kind:'checkout'`，§3）。
 5. **同池**：seed 的 `create` 与 forge 的 worktree 服务都写 `<主 checkout>/.agents/worktrees/`，遵守同一自忽略协议；seed 的 snapshot 是两者的唯一 inventory，删除/守卫统一由 seed 负责。
-6. **P5b opt-in**：forge bundle 默认不启用；用户在实例前端 Plugins → More 开启“Change requests & worktrees”，启用/关闭需重启。chamber 不预置该 bundle，也不以自定义 profile 冒充默认（§7.2）。两条 provider 行（`forge-github`/`forge-gitlab`）另由 overlay 的 id-targeted disable 关闭——有记录的差异，理由与退役触发见 `bundle-row-disables.ts` 与 §7 的 P5b 段。
+6. **P5b opt-in**。实例的插件管理中可开启官方「Change requests & worktrees」组合包。重启启用后，通过该实例的 `gh` 认证使用 GitHub PR 审阅。托管 overlay 对 `forge-gitlab` 保留禁用。见 §7.2。
 7. **node 已保证，不做回退形态**：Swift 用 sidecar 自带 node（Electron 归档参考由 control-plane 的 PATH shim / string-only 解析提供 `node`，绝不写 `process.execPath`）；远程用 bundle 默认的 `node` + 部署方 PATH。缺失 = fail-fast + 诊断，不设计 E1/E2 回退。
 8. **Swift 原生壳与 sidecar 是唯一出货形态**：P5b 在 Swift 壳内验收（§7.3；Electron 冻结归档，不再作为验收形态——见 `../progress/electron-frozen.md`）。
 9. **目录与 Git 写授权**。`workingDirectory.set` 切换会话目录，`sandboxPolicy.resolve({ session })` 从生效目录派生 `workspaceRoot`。Git common dir 位于 linked checkout 之外，由上游 worktree 服务初始化时挂载的 `@deepseek-ai/dsh-sandbox-policy-git` 按会话授权。默认 Web profile 保持上游组成。启用 forge 或 tool-worktree bundle 后，插件在 macOS/Linux 的 linked checkout 顶层提供 Git 目录写权限。在其他部署中，授权由部署方的宿主策略提供。chamber 派生行的会话仍属于源 workspace。fork、subagent、AGENTS.md 与 skills 的目录解析跟随生效目录。退役的 `working-directory/change` 日志由上游忽略，旧会话显式 enter 后回到 checkout。
@@ -277,9 +277,10 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - 专属验证门：`typecheck:git`、`typecheck:host-git`、`test:git`、`test:host-git`、 `build:renderer`；同时运行 sidebar/renderer-shell/desktop/control-plane 回归。新增 `branches`/`enter` 的 wire 契约由 host-client lockstep 锁步（方法名单/命名空间/真宿主结果↔真客户端解码；旧覆盖不含两者，属新增）。
 - 打包前必须重建 host 产物（`build:artifacts` / `build:host-packages`），再拷贝到 desktop `dist/`。
 
-### 7.2 P5b：forge bundle、GitHub 关闭与 node
-- **opt-in**：官方 `@deepseek-ai/dsh-experimental-forge-bundle`（OPTIONAL/EXPERIMENTAL）在实例前端 Plugins → More 开启 “Change requests & worktrees”；启用/关闭需重启。chamber 不在默认 profile 里预置该 bundle，也不提供页内开关。启用后其 patch 插入七个包、七个平铺 loader 行：`worktree`、`tool-worktree`、`forge`、`forge-github`、`forge-gitlab`、`forge-session`、`forge-panel`（`client-ui-forge`）。`forge-gitlab` 是上游本代新增的 GitLab 提供方行，本仓对 `forge-github` 与 `forge-gitlab` 都做 id-targeted disable（GitLab 行随 opt-in bundle 加载前被 overlay 关闭）——这是**有记录的差异**：PR/MR 主面由 vendor 的 `ui-conversation`/`ui-sidebar-right` 行渲染，但自建侧栏未采纳 forge 的 trailing hover / panellist 座席，且该面尚无真机验收，故不把未验收面放进默认路径；退役触发 = 侧栏采纳这些座席且验收通过（登记在 `bundle-row-disables.ts` 与 identity 台账 reason）。当前 pin 起该 bundle 只挂一个 `worktree` 服务（面板与 `enter_worktree`/`exit_worktree` 工具共用），原先的 `optional-forge-panel` 组与 `isolate:{worktrees:true}` 已删除，`forge` 与 `forge-panel` 行平铺到顶层。**不能与单独启用 `tool-worktree` 叠加**（同名行重复）。
-- **GitHub 关闭（P5b-0）**：chamber 的本地 `--patch` overlay 支持 **id-targeted `disabled`**（bundle 层行，含 group 内行），对 `forge-github` 注入 disabled。语义三态：**bundle 未启用 ⇒ 跳过 + 诊断（幂等，host 照常启动）**；**已启用但目标行在 bundle patch 内缺失 ⇒ 跳过 + 诊断**（旧运行时/回退，或上游退役行——没有可关的行，本地允许切换 dsh 版本，不得因此拒绝启动）；**改名（同包名换 loader id）/ 绑错包 / patch 不可读 / id 重复 ⇒ fail-closed**（id-targeted disable 会静默失效或写出歧义行，必须 loud；真实 vendor patch 测试钉住该 id）。`directory` 默认已是 `.agents/worktrees`，不必配；`config` 能力仅作远程/兜底。
+### 7.2 P5b：Forge bundle、GitHub 审阅与 node
+- **启用**。在实例前端的插件管理中开启官方 `@deepseek-ai/dsh-experimental-forge-bundle`，按界面提示重启。默认 Web profile 中该组合包处于关闭状态。Forge 与工具共用 `worktree` 服务和 `.agents/worktrees` 池。单独的 `tool-worktree` 组合会重复挂载同名工具行，启用 Forge 前需关闭该组合。
+- **审阅**。`forge-github` 使用运行 dsh 的机器上的 `gh` 和仓库权限。`forge-panel` 从所属实例的插件图加载。Chamber 侧栏用官方面板图标与计数工厂呈现审阅入口，用会话行尾和悬停座席呈现关联 PR。审阅列表、差异、评论和审阅提交由官方客户端与提供方执行。`hosts` 支持由实例配置显式加入 GitHub Enterprise 主机。
+- **托管行禁用**。`bundle-row-disables.ts` 对 `forge-gitlab` 按 loader id 禁用。组合包关闭或旧运行时缺行时记录诊断并继续启动。行改名、包名不符、重复 id 或 patch 不可读时返回错误。自行维护的远端实例遵循它自己的插件配置。
 - **上游归档清树（当前 pin 的 reclamation，与 design 24 的边界）**：当前 pin 的 `worktree` 服务在 `workspace/session-archived` 时后台清理**它自己 `create()` 且 owned 的** checkout（无未归档会话引用、Git 无 tracked/untracked 改动、无子模块/lock/detached；`git worktree remove` 非 force，分支与提交保留；失败只 warn 并保留分支），开关 `retainOnArchive` 默认 false（Plugins 页可改）。**它只认自己的创建记录**：seed 树、手工树与池外树永不被它清扫，所以 chamber 的池内行、删除确认与保护边界仍由 design 08 拥有；反之，归档任何**由 forge 服务创建**的会话会立刻移除其 checkout（用户可见的「归档」净后果因此变大），design 24 的归档管理器与提示必须按这个事实陈述，不得承诺「归档不动工作树」。
 - **node**：由 control-plane 统一保证。优先复用现有 PATH shim（`pnpm-shim.ts`）让默认 `nodeCommand:'node'` 解析到真实 node；若 shim 不在 host PATH，用 **string-only** 的 `resolvePlainNodeExecutable()`（跳过 Electron 分支；null → `node-unavailable`）。 **绝不写 `process.execPath`**（Electron 二进制不是 node）；两实例同一路径；失败 fail-fast
 + 诊断，不设计回退。node 实际创建必须含**打包态 + Finder 启动**。
@@ -320,7 +321,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **默认 `danger-full-access`**：否决。整机无沙箱。
 - **保留 registered remove / 先归档再删**：否决。checkout 不是 workspace，registered 删除只会把“删 Git 树”与“删注册/归档会话”两个域重新耦合；归档是用户对会话的选择，不应成为删除工作树的**默认前置**。改为 path-based remove + running/current 守卫；已注册路径先解注册。旧 registered 池由发布前提清空（§7.4）。**可选的**客户端归档勾选（默认关闭，§5.4）是显式用户授权，不改变默认语义，故保留。
 - **在 flags store 发布合成 checkout flag / 把派生行 id 写进 workspace order**：否决。 `retainSourceWorkspaceFlags` 会剪掉非 workspace key；派生行自带 `repoKey/familyMainId/isMain`，flag 查找回落即可。拖动用独立 `checkoutOrder` 子序， `resolveWorkspaceDrop`/`commitWorkspaceDrag` 零改动，避免把派生 id 送进宿主的 workspace order（会 404/污染注册表序）。
-- **恢复“trailing”行尾 glyph / GitHub PR 行图标**：否决。trailing 座席与行几何冲突（旧裁决不变）；P5b 关闭 GitHub provider，行图标/PR 卡暂缓。会话行**不画** checkout 分支 glyph （旧 worktree 会话显示同形，避免每行标题左移）。
+- **在 Chamber 重写 GitHub 调用**。直接调用 GitHub 会增加一套认证、权限和审阅写入路径。保留 Forge 的宿主服务和客户端，在 Chamber 侧声明并渲染所需的侧栏座席。
 - **P5b 默认启用**：否决。forge 仍是 EXPERIMENTAL，启用会改变 composer/restore 面并引入两实例配置；改为 opt-in + 重启，GitHub 行 disabled 由 overlay 保证。
 - **node 写 `process.execPath`（Electron 二进制当 node）**：否决。forge 的 `nodeCommand` 是单字符串、无 args/env；Electron 二进制跑 `--input-type=module` 必败且不是 `node-unavailable`。改为 PATH shim / string-only 真实 node，Swift 用 sidecar node。
 - **旧池自动迁移/提示**：否决。检测旧根会把“升级前清空”变成代码里的兼容分支，且旧根残留会被 snapshot 变成 missing 行（被动提示）。改为发布前提 + 只报池内。

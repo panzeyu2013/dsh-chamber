@@ -14,6 +14,7 @@ export { createWorkspaceForSource, deleteWorkspaceForSource, renameWorkspaceForS
 export type * from './wire-common.ts'
 export { classifyGraphChannelFailure, isRecord, mintRpcId, postUnary } from './wire-common.ts'
 export type * from './wire-error.ts'
+export type { InstanceUnavailableError } from './wire-error.ts'
 export { throwIfInstanceUnavailable, wrapWireError } from './wire-error.ts'
 export type * from './control-plane-client.ts'
 export { controlPlaneUrl, post, request, subscribeHostHealth, toConnectionSummary, toLocalWriterDiagnosis } from './control-plane-client.ts'

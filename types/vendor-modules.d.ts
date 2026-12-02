@@ -29,6 +29,7 @@ declare module '@deepseek-ai/cordis' {
     theme: { getTheme(): any }
     slots: {
       register(options: any, component: any): () => void
+      registerFactory(options: any, component: any): () => void
       entries(slot: string): Array<{ options: { key?: string } }>
       entriesOfSlot(slot: string): readonly { options: { id?: string; order?: number; label?: string | (() => string); key?: string; priority?: number } }[]
       subscribe(slot: string, listener: () => void): () => void
@@ -217,6 +218,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   /** Augmentation targets: each plugin merges its own keys/holes. */
   export interface LocaleNamespaceMap {}
   export interface SlotMap {}
+  export interface SlotFactoryMap {}
   export interface GlobalStandardProps {}
   export type SlotKind = 'single' | 'list' | 'keyed' | 'chain'
   export type SlotScope = 'root' | 'session-maybe' | 'session'
@@ -268,6 +270,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       children?: ReactNode
     }) => ReactNode
   }
+  export type PropsRenderFactories = {
+    renderFactorySlot: <K extends keyof SlotFactoryMap>(key: K, props: SlotFactoryMap[K] extends { props: infer P } ? P : never) => ReactNode
+  }
+  export type FactoryComponentPropsOf<K extends keyof SlotFactoryMap> = SlotFactoryMap[K] extends {
+    props: infer P; children: infer C
+  } ? P & PropsRenderSlots<keyof C & string> : never
   export function resolveSlotLabel(label: SlotLabel | undefined): string | undefined
 }
 
@@ -401,7 +409,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
     open: boolean; anchor: ReactNode; onClose: () => void; items?: readonly MenuEntry[]
     children?: ReactNode; footer?: readonly MenuEntry[]; selectedId?: string | undefined
     selectedIds?: readonly string[] | undefined; onSelect?: (id: string) => void
-    autoFocus?: boolean; align?: 'start' | 'end'; side?: 'bottom' | 'top' | 'right'
+    autoFocus?: boolean; align?: 'start' | 'end'; side?: 'bottom' | 'top' | 'right'; submenuBackLabel?: string
     portal?: boolean; closeOnPointerLeave?: boolean; dense?: boolean; compact?: boolean
     selection?: 'check' | 'fill'
     className?: string | undefined; listClassName?: string | undefined
@@ -473,6 +481,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const IconChevronRightOutlineRegular: IconComponent
   export const IconChevronsUpDownOutlineRegular: IconComponent
   export const IconClockOutlineRegular: IconComponent
+  export const IconBranchOutlineRegular: IconComponent
   export const IconCloseFillRegular: IconComponent
   export const IconCloseOutlineRegular: IconComponent
   export const IconDataOutlineRegular: IconComponent
@@ -480,6 +489,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const IconDownloadOutlineRegular: IconComponent
   export const IconEditOutlineRegular: IconComponent
   export const IconEllipsisOutlineRegular: IconComponent
+  export const IconEyeOutlineRegular: IconComponent
   export const IconFlatListOutlineRegular: IconComponent
   /** Closed-folder state glyph (upstream ui-workspace ProjectRowItem state
    *  mechanism): the workspace group's resting folder slot, paired with the

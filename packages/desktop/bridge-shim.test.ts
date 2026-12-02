@@ -90,9 +90,9 @@ test('④ vm 执行 stub：manifest 形状 + assert 正/负例', () => {
     push: string[]
     counts: { invoke: number; push: number; total: number }
   }
-  assert.ok(Array.isArray(manifest.invoke) && manifest.invoke.length === 70)
-  assert.ok(Array.isArray(manifest.push) && manifest.push.length === 13)
-  assert.equal(manifest.counts.total, 83)
+  assert.ok(Array.isArray(manifest.invoke) && manifest.invoke.length === 73)
+  assert.ok(Array.isArray(manifest.push) && manifest.push.length === 14)
+  assert.equal(manifest.counts.total, 87)
   // 正例
   vm.runInContext('__dshChamberAssertMethod("dsh-chamber:info")', context)
   vm.runInContext('__dshChamberAssertEvent("dsh-chamber:settings-changed")', context)

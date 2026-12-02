@@ -925,7 +925,11 @@ export interface ArtifactTransferSurface {
   dragCancel(request: string): Promise<void>
   dragStart(handle: string): Promise<boolean>
   dragRelease(handle: string): Promise<void>
+  previewOffice(request: { request: string; url: string; name: string }): Promise<void>
+  closeOfficePreview(request: string): Promise<void>
 }
+
+import type { SessionTodoMenuSurface } from './session-todo-menu.ts'
 
 export interface DshChamberBridge {
   controlPlaneUrl: string | null
@@ -949,6 +953,7 @@ export interface DshChamberBridge {
   /** Swift 原生 guest 载体（design 28 v3）：缺失即不注册 Browser 行。 */
   browser?: BrowserSurface
   artifactTransfer?: ArtifactTransferSurface
+  sessionTodoMenu?: SessionTodoMenuSurface
 }
 
 /** rc.2 官方 desktop carrier（window.dshDesktop）：preload.cts 的

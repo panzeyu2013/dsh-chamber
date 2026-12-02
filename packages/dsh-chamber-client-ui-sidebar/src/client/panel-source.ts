@@ -14,6 +14,15 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 // 复合 bundle 编译进本包）。
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SidebarPanelMetadata } from './contract/slots.ts'
+import { FIXED_PANEL_ID } from './panel-pins.ts'
+
+/** Apply pin choices only while the owning ctx has a More menu to reopen entries. */
+export function visiblePanelEntries(panels: readonly SidebarPanelMetadata[],
+                                    unpinned: readonly string[], hasMore: boolean): readonly SidebarPanelMetadata[] {
+  return hasMore && unpinned.length > 0
+    ? panels.filter(({ id }) => id === FIXED_PANEL_ID || !unpinned.includes(id))
+    : panels
+}
 
 /** One ledger entry as this projection reads it (loose: the slots seam). */
 interface StoredEntryLike {

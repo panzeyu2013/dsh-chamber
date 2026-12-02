@@ -17,6 +17,7 @@ import type {
 } from './contract/slots.ts'
 import type { SourceNoticeKind } from './sidebar-notices-model.ts'
 import type { SourceNotices } from './sidebar-root-notices.ts'
+import type { PanelMoreControls } from './sidebar-root-chrome.tsx'
 
 export interface RenameTarget {
   sourceId: string
@@ -199,13 +200,9 @@ export interface SidebarSectionContextValue {
     owner: { wide: boolean },
     opts: { hookContext: SidebarWorkspaceGitContext },
   ) => ReactNode
-  /** chamber patch 13: the two session-row seats this shell declares (the leading
-   *  status seat and the hover-card seat) rendered with the official occurrence
-   *  share. The shell passes no fallback: the chamber's own Schedule mark retired
-   *  with the schedule projection chain (the pin exposes no `schedule` session
-   *  projection), so a seat renders only its occupant. */
+  /** Render a session-row seat through the owning source's slot binding. */
   renderSessionSeat: (
-    key: 'sidebar.session.row.leading' | 'sidebar.session.row.hover',
+    key: 'sidebar.session.row.leading' | 'sidebar.session.row.trailing' | 'sidebar.session.row.hover',
     owner: { sessionId: string },
   ) => ReactNode
   /** Source-scoped panel entries of THIS ctx (design 05 §2): an entry belongs to
@@ -219,9 +216,8 @@ export interface SidebarSectionContextValue {
   selectPanel: (id: SidebarPanelMetadata['id']) => void
   /** Panel-selection selector hook: a row/entry subscribes only to its own active state. */
   usePanelInfo: PanelSelectorHook
-  /** This sidebar entry's own `renderSlot` binding, used to render the panel
-   *  glyph of each entry (the wide source header and the rail axis). */
-  renderSlot: SidebarRootComponentProps['renderSlot']
+  renderFactorySlot: SidebarRootComponentProps['renderFactorySlot']
+  panelMore: PanelMoreControls | undefined
 
   viewPrefs: ChamberSidebarViewPrefs
   toggleWorkspaceFold: (serverId: string, workspaceId: string) => void

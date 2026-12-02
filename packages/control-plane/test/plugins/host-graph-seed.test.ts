@@ -708,19 +708,14 @@ test('resolveLocalHostGraphOverlay: a user-owned open-in row still gets the offi
 
 // ---------------------------------------------------------------------------
 // resolveLocalHostGraphOverlay + the P5b-0 bundle-row disable: a row the forge
-// BUNDLE mounts (forge-github) is force-disabled only when the bundle is
+// BUNDLE mounts (forge-gitlab) is force-disabled only when the bundle is
 // enabled, verified against the bundle's own patch, and an enabled bundle whose
 // row cannot be proven is fail-closed.
 // ---------------------------------------------------------------------------
 
 const FORGE_BUNDLE_NAME = '@deepseek-ai/dsh-experimental-forge-bundle'
-const FORGE_GITHUB_ROW = {
-  bundle: FORGE_BUNDLE_NAME,
-  id: 'forge-github',
-  name: '@deepseek-ai/dsh-experimental-forge-github',
-}
-const FORGE_GITHUB_DISABLE_ROW = `- id: forge-github
-  name: '@deepseek-ai/dsh-experimental-forge-github'
+const FORGE_GITLAB_DISABLE_ROW = `- id: forge-gitlab
+  name: '@deepseek-ai/dsh-forge-gitlab'
   disabled: true
 `
 const FORGE_PATCH = `- insert:
@@ -732,6 +727,8 @@ const FORGE_PATCH = `- insert:
       name: '@deepseek-ai/dsh-experimental-forge'
     - id: forge-github
       name: '@deepseek-ai/dsh-experimental-forge-github'
+    - id: forge-gitlab
+      name: '@deepseek-ai/dsh-forge-gitlab'
     - id: forge-session
       name: '@deepseek-ai/dsh-experimental-forge-session'
     - id: forge-panel
@@ -756,7 +753,7 @@ function enableForgeBundle(dshHome: string, patch: string = FORGE_PATCH): void {
   writeFileSync(join(packageDir, 'cordis.patch.yml'), patch)
 }
 
-test('resolveLocalHostGraphOverlay: an ENABLED forge bundle gets the verified forge-github disable', t => {
+test('resolveLocalHostGraphOverlay: enabling Forge keeps GitHub available and disables GitLab', t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = writeBuiltSeedSource(dir, true)
@@ -772,7 +769,7 @@ test('resolveLocalHostGraphOverlay: an ENABLED forge bundle gets the verified fo
   assert.equal(overlay, join(dir, HOST_GRAPH_PATCH_FILENAME))
   assert.equal(
     readFileSync(overlay as string, 'utf8'),
-    EXPECTED_OVERLAY + FORGE_GITHUB_DISABLE_ROW,
+    EXPECTED_OVERLAY + FORGE_GITLAB_DISABLE_ROW,
     'the disable rides the same --patch overlay, after every insert row and above every bundle layer',
   )
 })
@@ -808,11 +805,11 @@ test('resolveLocalHostGraphOverlay: a RENAMED row id (same package) in an ENABLE
       stateDir: dir,
       dshHome,
       entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
-      bundleRowDisables: [{ ...FORGE_GITHUB_ROW, id: 'forge-githb' }],
+      bundleRowDisables: [{ bundle: FORGE_BUNDLE_NAME, id: 'forge-gilab', name: '@deepseek-ai/dsh-forge-gitlab' }],
       log() {},
       warn() {},
     }),
-    /binds package '@deepseek-ai\/dsh-experimental-forge-github'.*instead of 'forge-githb'.*fail-closed/,
+    /binds package '@deepseek-ai\/dsh-forge-gitlab'.*instead of 'forge-gilab'.*fail-closed/,
   )
 })
 
@@ -860,7 +857,7 @@ test('resolveLocalHostGraphOverlay: an enabled bundle disable rides a disable-on
     warn() {},
   })
   assert.equal(overlay, join(dir, HOST_GRAPH_PATCH_FILENAME))
-  assert.equal(readFileSync(overlay as string, 'utf8'), FORGE_GITHUB_DISABLE_ROW)
+  assert.equal(readFileSync(overlay as string, 'utf8'), FORGE_GITLAB_DISABLE_ROW)
 })
 
 test('resolveLocalHostGraphOverlay: a row already owned by the profile patch yields no overlay AND clears the leftover file', t => {

@@ -222,6 +222,7 @@ export const GROUPS = {
   'session-intent': [
     'test/session-intent/pending-open-queue.test.ts',
     'test/session-intent/deep-link-activation.test.ts',
+    'test/session-intent/session-todo-menu.test.ts',
   ],
   // wiring: 跨文件源码文本接线契约（App/InstanceView/侧栏桥）
   wiring: [

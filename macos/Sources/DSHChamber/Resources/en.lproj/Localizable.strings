@@ -67,6 +67,13 @@
 /* ===== 状态栏托盘 ===== */
 "tray.showWindow" = "Show Window";
 "tray.quitApp" = "Quit %@";
+"tray.todo.title" = "Session To-Do";
+"tray.todo.approval" = "Awaiting approval";
+"tray.todo.planReview" = "Awaiting plan review";
+"tray.todo.question" = "Awaiting answer";
+"tray.todo.completed" = "Completed · Unread";
+"tray.todo.stale" = "Status may be out of date";
+"tray.todo.more" = "Show Window for %lld More";
 
 /* ===== 退出确认 ===== */
 "quit.confirmTitle" = "Quit %@?";
