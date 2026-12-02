@@ -59,6 +59,7 @@ const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek
 const FILES = {
   trajectoryAssembler: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
   followOpen: VENDOR + 'dsh-api-session-controller/src/client/sessions/session.ts',
+  chatApply: VENDOR + 'dsh-client-ui-chat/src/client/apply.ts',
   sessionTransport: VENDOR + 'dsh-api-session-controller/src/client/transport.ts',
   foldHidden: VENDOR + 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
   markdown: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
@@ -78,6 +79,7 @@ const FILES = {
   exportIndex: VENDOR + 'dsh-session-log-export/src/client/index.ts',
   assembly: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
   reading: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
+  chatNavigation: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
   chatScroll: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
   workspaceNavigation: VENDOR + 'dsh-client-ui-workspace/src/client/navigation.ts',
   workspaceIndex: VENDOR + 'dsh-client-ui-workspace/src/client/index.ts',
@@ -103,6 +105,7 @@ const IDS = {
   themePresenter: '/x/vendor/harness-checkout/packages/client/ui-layout/src/client/theme-presenter.ts',
   trajectoryAssembler: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/conversation/assembler.ts',
   followOpen: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/session.ts',
+  chatApply: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/apply.ts',
   sessionTransport: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/transport.ts',
   foldHidden: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/searchable-hidden.ts',
   markdown: '/x/node_modules/@deepseek-ai/dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
@@ -127,6 +130,7 @@ const IDS = {
   workspaceNavigation: '/x/vendor/harness-checkout/packages/client/ui-workspace/src/client/navigation.ts',
   workspaceIndex: '/x/vendor/harness-checkout/packages/client/ui-workspace/src/client/index.ts',
   readingReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-reading.ts',
+  chatNavigation: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-navigation.ts',
   chatScroll: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/use-chat-scroll.ts',
   iconSpriteReal: '/x/vendor/harness-checkout/packages/client/ui-theme/src/client/icon-sprite.ts',
   documentStylesReal: '/x/vendor/harness-checkout/packages/client/ui-renderer/src/client/styles/document-styles.ts',
@@ -237,6 +241,42 @@ function evaluateSlice(code, { from, to, loader = 'ts', params = {}, binding, tr
   const names = Object.keys(params)
   return new Function(...names, js + NL + 'return ' + binding)(...names.map((name) => params[name]))
 }
+
+test('the conversation viewport reads its three dimensions before applying changed style tokens', () => {
+  const raw = readFileSync(FILES.conversationContent, 'utf8')
+  const patched = applyVendorPatches(IDS.conversationContentReal, raw)
+  assert.ok(patched)
+  const fixture = (code, from) => {
+    const calls = []
+    const style = { setProperty: name => calls.push(name) }
+    const seat = { get offsetHeight() { calls.push('seat'); return 120 } }
+    const scroller = {
+      style,
+      get clientHeight() { calls.push('height'); return 600 },
+      get clientWidth() { calls.push('width'); return 900 },
+    }
+    const observer = evaluateSlice(code, {
+      from, to: '    seatObserver.current.observe(seat)', binding: 'seatObserver.current',
+      params: {
+        seat, scroller, content: { style }, seatObserver: { current: null },
+        ResizeObserver: class { constructor(deliver) { this.deliver = deliver } },
+      },
+    })
+    return { calls, run: observer.deliver }
+  }
+  const baseline = fixture(raw, '    let width: number | undefined')
+  baseline.run()
+  assert.deepEqual(baseline.calls.slice(0, 3), ['seat', '--dsh-composer-height', 'height'])
+  const candidate = fixture(patched.code, '    let composerHeight: number | undefined')
+  candidate.run()
+  assert.deepEqual(candidate.calls, [
+    'seat', 'height', 'width',
+    '--dsh-composer-height', '--dsh-conversation-viewport-height', '--dsh-conversation-viewport-width',
+  ])
+  candidate.calls.length = 0
+  candidate.run()
+  assert.deepEqual(candidate.calls, ['seat', 'height', 'width'])
+})
 
 test('document theme writes only changed styles while preserving the palette and metadata', () => {
   const raw = readFileSync(FILES.themePresenter, 'utf8')
@@ -820,9 +860,10 @@ test('immediate publications bypass the scheduler and cancel the pending frame (
  * viewport reports a reader-attributed offset (inside or beyond the follow
  * tolerance) and the settle decides whether the tail is re-pinned.
  */
-function readingHarness(code, { movedByReader, top, floor, animation, canObserveOpening = false, savedPosition = null, initialized = true }) {
+function readingHarness(code, { movedByReader, top, floor, animation, canObserveOpening = false,
+  savedPosition = null, initialized = true, anchorAvailable = () => true }) {
   const metrics = { top, floor, height: 500 }
-  const calls = { scrollToBottom: 0, openingObservations: 0, restored: [], states: [] }
+  const calls = { scrollToBottom: 0, openingObservations: 0, restored: [], saved: [], states: [] }
   const landingMeasurements = []
   let sampleTimer = null
   const scroll = { metrics, movedByReader }
@@ -843,9 +884,10 @@ function readingHarness(code, { movedByReader, top, floor, animation, canObserve
       calls.openingObservations += 1
       return canObserveOpening
     },
-    restore: (position) => {
+    restore: (position, allowFallback = true) => {
       calls.restored.push(position)
-      return { metrics, turn: 1, position }
+      if (anchorAvailable()) return { metrics, turn: 1, position }
+      return allowFallback ? { metrics: { ...metrics, top: metrics.floor }, turn: null, position: null } : null
     },
     interruptFollow: () => { follow.animating = false },
     scrollToBottom: (_follow, _behavior, measured) => {
@@ -858,7 +900,7 @@ function readingHarness(code, { movedByReader, top, floor, animation, canObserve
     latestTurn: 1,
     readVisibleTurn: () => 1,
   }
-  const store = { read: () => savedPosition, save: () => {} }
+  const store = { read: () => savedPosition, save: position => calls.saved.push(position) }
   const ChatReading = evaluateSlice(code, {
     from: 'export class ChatReading {',
     to: 'export function useChatReading',
@@ -922,6 +964,107 @@ test('a remount with loaded history can land at the tail on the first size deliv
   const control = readingHarness(source, { top: 1400, floor: 1400, movedByReader: false, canObserveOpening: true })
   control.reading.restore(true)
   assert.equal(control.calls.scrollToBottom, 1, 'the pinned implementation reads native geometry in the commit')
+})
+
+test('a staged opening keeps the saved key until its row arrives or the window settles', () => {
+  const source = readFileSync(FILES.reading, 'utf8')
+  const { code } = applyVendorPatches(IDS.readingReal, source)
+  const savedPosition = { anchorKey: 'earlier-row', anchorTop: -12, scrollTop: 700 }
+  let available = false
+  const options = { top: 700, floor: 1400, movedByReader: false, initialized: false,
+    savedPosition, anchorAvailable: () => available }
+  const pending = readingHarness(code, options)
+  assert.equal(pending.reading.restore(false, true), false)
+  assert.deepEqual(pending.calls.saved, [])
+  assert.deepEqual(pending.calls.states, [])
+  available = true
+  assert.equal(pending.reading.restore(false, true), true)
+  assert.deepEqual(pending.calls.saved, [savedPosition])
+
+  available = false
+  const missing = readingHarness(code, options)
+  assert.equal(missing.reading.restore(false, true), false)
+  assert.equal(missing.reading.restore(false, false), true)
+  assert.deepEqual(missing.calls.saved, [null])
+
+  const control = readingHarness(source, options)
+  control.reading.restore(false, true)
+  assert.deepEqual(control.calls.saved, [null], 'upstream would clear the key on the partial page')
+})
+
+test('reader input releases a pending opening restore before another staged commit', () => {
+  const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
+  const input = { isOpen: true, historyStaged: true, order: ['latest'], lastIsUser: false,
+    steeringId: null, submissionId: null }
+  const content = { current: { input, applied: null, opened: false, historyReadyOnMount: false } }
+  const calls = []
+  const { processContent, releaseOpeningRestore } = evaluateSlice(code, {
+    from: '  const releaseOpeningRestore = useCallback',
+    to: '  useLayoutEffect(() => {',
+    binding: '({ processContent, releaseOpeningRestore })',
+    params: {
+      content, useCallback: callback => callback,
+      reading: {
+        followingTail: false,
+        restore: () => { calls.push('restore'); return false },
+        refreshActiveTurn: () => calls.push('refresh'),
+      },
+      navigation: { reset: () => calls.push('reset'), contentCommitted: () => false, reconcile: () => {} },
+    },
+  })
+  processContent()
+  assert.equal(content.current.opened, false)
+  releaseOpeningRestore()
+  content.current.input = { ...input, historyStaged: false, order: ['earlier-row', 'latest'] }
+  processContent()
+  assert.equal(content.current.opened, true)
+  assert.deepEqual(calls, ['restore', 'reset', 'refresh'])
+})
+
+test('local history backfill blocks automatic paging and still allows a manual request', () => {
+  const source = readFileSync(FILES.chatNavigation, 'utf8')
+  const { code } = applyVendorPatches(IDS.chatNavigation, source)
+  const setup = (module) => {
+    const frames = []
+    let requests = 0
+    const input = { isOpen: true, hasMore: true, loadingOlder: false, historyLoadStatus: 'idle',
+      historyStaged: true, loadOlder: () => { requests += 1 } }
+    const ChatNavigation = evaluateSlice(module, {
+      from: 'export class ChatNavigation',
+      to: '/**\n * Retain one navigation owner',
+      binding: 'ChatNavigation',
+      params: { requestAnimationFrame: callback => frames.push(callback) },
+    })
+    const navigation = new ChatNavigation({
+      confirmHistoryStart: () => true, stopPreserving: () => {}, cancelHistoryPrepend: () => {},
+    }, { followingTail: false, pauseFollowing: () => {} }, input, () => {})
+    const paint = () => { for (const callback of frames.splice(0)) callback() }
+    return { navigation, input, paint, requests: () => requests }
+  }
+  const h = setup(code)
+  h.navigation.requestHistoryCheck()
+  h.paint()
+  assert.equal(h.requests(), 0)
+  h.navigation.setInput({ ...h.input, historyStaged: false })
+  h.navigation.requestHistoryCheck()
+  h.navigation.setInput(h.input)
+  h.paint()
+  assert.equal(h.requests(), 0, 'a queued automatic check also respects the next staged commit')
+
+  h.navigation.setInput({ ...h.input, historyStaged: false })
+  h.navigation.requestHistoryCheck()
+  h.paint()
+  assert.equal(h.requests(), 1)
+
+  const manual = setup(code)
+  manual.navigation.loadEarlier()
+  manual.paint()
+  assert.equal(manual.requests(), 1)
+
+  const control = setup(source)
+  control.navigation.requestHistoryCheck()
+  control.paint()
+  assert.equal(control.requests(), 1, 'upstream mistakes the temporary top for the history edge')
 })
 
 test('passive commits share a scheduled landing that resize and reader input can consume', () => {
@@ -1210,7 +1353,7 @@ test('every registered vendor patch has exactly one artifact present marker', ()
 })
 
 test('the session history artifact marker requires both limits to reach the open call', () => {
-  const what = 'bounded first remote session window and ordinary reopen window'
+  const what = VENDOR_PATCH_MARKERS.find(marker => marker.vendorFile.endsWith('/sessions/session.ts')).what
   const missing = source => checkVendorPatchBundle([source]).some(failure => failure.what === what)
   const requests = 'const a={...p,maxMessages:240},b={maxMessages:18,turnWindow:{minMessages:14,minTurns:2}};'
   const opening = args => requests + 'async function f(){await e.open(' + args + ')}'
@@ -1796,6 +1939,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
   const sources = [
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts', key: 'foldHidden', real: IDS.foldHidden, loader: 'ts', route: '' },
     { vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts', key: 'followOpen', real: IDS.followOpen, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/apply.ts', key: 'chatApply', real: IDS.chatApply, loader: 'ts', route: '' },
     { vendorFile: 'dsh-api-session-controller/src/client/transport.ts', key: 'sessionTransport', real: IDS.sessionTransport, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembler.ts', key: 'trajectoryAssembler', real: IDS.trajectoryAssembler, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx', key: 'markdown', real: IDS.markdownReal, loader: 'tsx', route: '' },
@@ -1804,6 +1948,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatView.tsx', key: 'chatView', real: IDS.chatViewReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts', key: 'reading', real: IDS.readingReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts', key: 'chatScroll', real: IDS.chatScroll, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts', key: 'chatNavigation', real: IDS.chatNavigation, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-file-upload/src/client/runtime.ts', key: 'upload', real: IDS.uploadReal, loader: 'ts', route: 'api/session.uploadFileBinary' },
     { vendorFile: 'dsh-session-log-export/src/client/controller.ts', key: 'exportController', real: IDS.exportController, loader: 'ts', route: 'api/session.export' },
     { vendorFile: 'dsh-session-log-export/src/client/index.ts', key: 'exportIndex', real: IDS.exportIndex, loader: 'ts', route: '' },
@@ -3476,7 +3621,10 @@ function stagedHarness(code, options = {}) {
     'setTimeout', 'clearTimeout', 'ConversationUpdateError',
     js + NL + 'return BoundConversation',
   )(
-    () => ({ getSnapshot: () => ({}), set: () => {}, update: (mutate) => mutate({}) }),
+    (initial) => {
+      let snapshot = initial
+      return { getSnapshot: () => snapshot, set: value => { snapshot = value } }
+    },
     (callback) => {
       nextFrame += 1
       if (queueFrames) frames.set(nextFrame, callback)
@@ -3580,6 +3728,25 @@ function reconstructedSeqs(calls) {
   }
   return seqs
 }
+
+test('the observed staged window settles even when the last slice has no view publication', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = stagedHarness(code)
+  const pending = () => harness.binding.snapshot.getSnapshot().chamberStagedHistory
+  harness.binding.start()
+  assert.equal(pending(), false)
+  harness.emit({ kind: 'replace' }, stagedEntries(8))
+  assert.equal(pending(), true)
+  harness.runAll()
+  assert.equal(pending(), false)
+  assert.equal(harness.pending(), 0)
+
+  harness.emit({ kind: 'replace' }, stagedEntries(8))
+  assert.equal(pending(), true)
+  harness.dropFollow()
+  assert.equal(pending(), false)
+  assert.equal(harness.pending(), 0)
+})
 
 test('the staged window publishes every entry exactly once, in order, cutting only on step boundaries (executed patched body)', () => {
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
@@ -4075,13 +4242,12 @@ function sessionOptionsSnapshot(code) {
     params: {},
     binding: '({ PAGE_MESSAGES, HISTORY_PAGE_OPTIONS, JUMP_PAGE_MESSAGES, JUMP_PAGE_OPTIONS, '
       + 'chamberOpenHistory: typeof chamberOpenHistory === "undefined" ? undefined : chamberOpenHistory, '
-      + 'chamberFirstRemoteHistory: typeof chamberFirstRemoteHistory === "undefined" ? undefined : chamberFirstRemoteHistory, '
-      + 'chamberOpenedRemoteSessions: typeof chamberOpenedRemoteSessions === "undefined" ? undefined : chamberOpenedRemoteSessions })',
+      + 'chamberFirstRemoteHistory: typeof chamberFirstRemoteHistory === "undefined" ? undefined : chamberFirstRemoteHistory })',
   })
 }
 
 /** Execute the patched Session.doOpen body and record the follow request it opens. */
-function sessionOpenHarness(code, transport) {
+function sessionOpenHarness(code, transport, hasSavedReadingPosition) {
   const start = code.indexOf('  private async doOpen(generation: number): Promise<void> {')
   const end = code.indexOf('  /** Apply one contiguous journal update')
   assert.notEqual(start, -1, 'doOpen slice start marker not found')
@@ -4111,16 +4277,16 @@ function sessionOpenHarness(code, transport) {
     }
     async open(options, firstOptions) { this.openOptions = options; this.firstOptions = firstOptions }
   }
-  const { HISTORY_PAGE_OPTIONS, chamberOpenHistory, chamberFirstRemoteHistory, chamberOpenedRemoteSessions } = sessionOptionsSnapshot(code)
+  const { HISTORY_PAGE_OPTIONS, chamberOpenHistory, chamberFirstRemoteHistory } = sessionOptionsSnapshot(code)
   const Probe = new Function(
     'SessionEventStream', 'isRemoteFailure', 'HISTORY_PAGE_OPTIONS',
-    'chamberOpenHistory', 'chamberFirstRemoteHistory', 'chamberOpenedRemoteSessions', js + NL + 'return SessionOpenProbe',
-  )(FakeSessionEventStream, () => true, HISTORY_PAGE_OPTIONS, chamberOpenHistory,
-    chamberFirstRemoteHistory, chamberOpenedRemoteSessions)
+    'chamberOpenHistory', 'chamberFirstRemoteHistory', js + NL + 'return SessionOpenProbe',
+  )(FakeSessionEventStream, () => true, HISTORY_PAGE_OPTIONS, chamberOpenHistory, chamberFirstRemoteHistory)
   const remotes = {}
   const makeSession = () => {
     const probe = new Probe(remotes, { markDirty: () => {} }, () => 'session-address')
-    probe.actx = { chamberTransport: transport }
+    const scope = { chamberTransport: transport, chamberHasSavedReadingPosition: hasSavedReadingPosition }
+    probe.actx = { get: key => scope[key] }
     probe.sessionId = 'session'
     return probe
   }
@@ -4191,7 +4357,7 @@ test('the patched Session follow activates ordinary opens and keeps progress pro
   }
 })
 
-test('only the first remote open uses the compact page; ordinary follow and history keep their budgets', async () => {
+test('remote reopens at the tail stay compact while saved reading, repair and older pages keep their budgets', async () => {
   const source = readFileSync(FILES.followOpen, 'utf8')
   const patched = applyVendorPatches(IDS.followOpen, source)
   assert.notEqual(patched, undefined, 'the session follow patch applies')
@@ -4206,15 +4372,33 @@ test('only the first remote open uses the compact page; ordinary follow and hist
     'the first follow asks for 240 messages while keeping turnWindow:{minMessages:50,minTurns:2}')
 
   assert.equal(open.streams[0].firstOptions, undefined)
+  const chat = applyVendorPatches(IDS.chatApply, readFileSync(FILES.chatApply, 'utf8'))
+  const services = new Map()
+  const readingPositions = evaluateSlice(chat.code, {
+    from: '  const chatScrollPositions = new Map<',
+    to: '  const chatSettings =',
+    loader: 'ts',
+    params: { ctx: { provide: (key, value) => services.set(key, value) } },
+    binding: 'chatScrollPositions',
+  })
+  const hasSavedReadingPosition = services.get('chamberHasSavedReadingPosition')
+  const compactWindow = { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } }
   for (const transport of ['ssh', 'http']) {
-    const remote = sessionOpenHarness(patched.code, transport)
+    const remote = sessionOpenHarness(patched.code, transport, hasSavedReadingPosition)
     await remote.probe.doOpen(0)
-    assert.deepEqual(remote.streams[0].firstOptions,
-      { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } })
+    assert.deepEqual(remote.streams[0].firstOptions, compactWindow)
     assert.deepEqual(remote.streams[0].openOptions, expectedFollow)
     // A fresh object with the same remotes models a Session whose object was pruned.
     await remote.makeSession().doOpen(0)
-    assert.equal(remote.streams[1].firstOptions, undefined)
+    assert.deepEqual(remote.streams[1].firstOptions, compactWindow)
+    readingPositions.set('session', { anchorKey: 'message-4', anchorTop: 12, scrollTop: 230 })
+    await remote.makeSession().doOpen(0)
+    assert.equal(remote.streams[2].firstOptions, undefined)
+    readingPositions.delete('session')
+    remote.probe.openGeneration = 1
+    await remote.probe.doOpen(1)
+    assert.equal(remote.streams[3].firstOptions, undefined)
+    assert.deepEqual(remote.streams[3].openOptions, expectedFollow)
   }
 
   // 2) The shared history constant keeps 500, so loadOlder prepends and turn jumps are unchanged.

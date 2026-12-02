@@ -4,6 +4,42 @@
 
 export const COMPOSER_OPENING_EDITS = Object.freeze([
   Object.freeze({
+    expect: `    let width: number | undefined
+    seatObserver.current = new ResizeObserver(() => {
+      scroller.style.setProperty('--dsh-composer-height', \`\${seat.offsetHeight}px\`)
+      scroller.style.setProperty(
+        '--dsh-conversation-viewport-height',
+        \`\${scroller.clientHeight}px\`,
+      )
+      // The body is an ancestor of the whole transcript: write its property only when the width changes,
+      // not on every report of the composer's height.
+      if (scroller.clientWidth === width) return
+      width = scroller.clientWidth
+      content.style.setProperty('--dsh-conversation-viewport-width', \`\${width}px\`)
+    })`,
+    replace: `    let composerHeight: number | undefined
+    let viewportHeight: number | undefined
+    let viewportWidth: number | undefined
+    seatObserver.current = new ResizeObserver(() => {
+      // Read a single layout before updating any of the inherited properties.
+      const nextComposerHeight = seat.offsetHeight
+      const nextHeight = scroller.clientHeight
+      const nextWidth = scroller.clientWidth
+      if (composerHeight !== nextComposerHeight) {
+        composerHeight = nextComposerHeight
+        scroller.style.setProperty('--dsh-composer-height', \`\${composerHeight}px\`)
+      }
+      if (viewportHeight !== nextHeight) {
+        viewportHeight = nextHeight
+        scroller.style.setProperty('--dsh-conversation-viewport-height', \`\${viewportHeight}px\`)
+      }
+      if (viewportWidth !== nextWidth) {
+        viewportWidth = nextWidth
+        content.style.setProperty('--dsh-conversation-viewport-width', \`\${viewportWidth}px\`)
+      }
+    })`,
+  }),
+  Object.freeze({
     expect: `function NoConversationWidthControls() {`,
     replace: `const warmHistoryReadyByDefault = (): boolean => true
 const subscribeToNoWarmHistory = (): (() => void) => () => {}
@@ -111,6 +147,31 @@ export const STREAM_PUBLICATION_EDITS = Object.freeze([
 
 export const STAGED_HISTORY_EDITS = Object.freeze([
   Object.freeze({
+    expect: 'class BoundConversation implements ConversationBinding {',
+    replace: `declare module '../contract/snapshot.ts' {
+  interface ConversationSnapshot {
+    readonly chamberStagedHistory?: boolean
+  }
+}
+
+class BoundConversation implements ConversationBinding {`,
+  }),
+  Object.freeze({
+    expect: `    if (changed) this.snapshot.set(this.currentSnapshot())
+    this.openTurn.set(this.assembler.openTurn())`,
+    replace: `    if (changed || this.snapshot.getSnapshot().chamberStagedHistory !== (this.staged !== null)) {
+      this.snapshot.set(this.currentSnapshot())
+    }
+    this.openTurn.set(this.assembler.openTurn())`,
+  }),
+  Object.freeze({
+    expect: `      activeTargets: this.assembler.activityTargets(),
+    }`,
+    replace: `      activeTargets: this.assembler.activityTargets(),
+      chamberStagedHistory: this.staged !== null,
+    }`,
+  }),
+  Object.freeze({
     expect: `  private folded = false`,
     replace: `  private folded = false
   /** chamber patch: staged window fill state (open-time fold cost). */
@@ -143,6 +204,7 @@ export const STAGED_HISTORY_EDITS = Object.freeze([
       this.foldFullWindow()
       return
     }
+    this.startStaged(plan.chunks, loaded.hasMore)
     try {
       this.publishing(() => {
         this.assembler.rebuildRegistry(plan.tail, true)
@@ -153,7 +215,6 @@ export const STAGED_HISTORY_EDITS = Object.freeze([
     } catch (error) {
       this.recoverFullWindow(error)
     }
-    this.startStaged(plan.chunks, loaded.hasMore)
   }
   /** chamber patch: fold the complete window once (the upstream shape). */
   private foldFullWindow(): void {
@@ -285,13 +346,18 @@ export const STAGED_HISTORY_EDITS = Object.freeze([
       return
     }
     const last = staged.index === staged.chunks.length - 1
-    this.staged = { chunks: staged.chunks, index: staged.index + 1 }
+    this.staged = last ? null : { chunks: staged.chunks, index: staged.index + 1 }
     try {
-      this.publish(this.assembler.prepend(chunk, last ? this.stagedHasMore : true))
+      this.publishStagedWindow(this.assembler.prepend(chunk, last ? this.stagedHasMore : true))
     } catch (error) {
       this.recoverFullWindow(error)
     }
     this.scheduleStagedStep()
+  }
+  private publishStagedWindow(publication: ConversationPublication): void {
+    // A slice may contain no visible nodes and still finish the staged window.
+    if (publication === 'none') this.publishSnapshot(false)
+    else this.publish(publication)
   }
   private cancelStagedSchedule(): void {
     if (this.stagedTimer !== undefined) clearTimeout(this.stagedTimer)
@@ -308,7 +374,24 @@ export const STAGED_HISTORY_EDITS = Object.freeze([
   // chamber patch: staged-window (open-time fold cost) - staged-replace
   Object.freeze({
     expect: "  private replace(window: SessionEventWindow): void {\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n  }",
-    replace: "  private replace(window: SessionEventWindow): void {\n    this.cancelStaged()\n    this.revision = window.revision\n    // chamber patch: a replace is the cold-open path (the session window arrives\n    // after the binding already follows an empty window); stage it exactly like a fold.\n    const plan = this.stagedEnabled() ? this.stagedPlan(window.entries) : null\n    if (plan === null) {\n      this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n      return\n    }\n    try {\n      this.publish(this.assembler.replaceWindow(plan.tail, true))\n    } catch (error) {\n      this.recoverFullWindow(error)\n    }\n    this.folded = true\n    this.startStaged(plan.chunks, window.hasMore)\n  }",
+    replace: `  private replace(window: SessionEventWindow): void {
+    this.cancelStaged()
+    this.revision = window.revision
+    // A cold opening replaces the empty window before the view has its history.
+    const plan = this.stagedEnabled() ? this.stagedPlan(window.entries) : null
+    if (plan === null) {
+      this.publishStagedWindow(this.assembler.replaceWindow(window.entries, window.hasMore))
+      return
+    }
+    this.startStaged(plan.chunks, window.hasMore)
+    try {
+      const publication = this.assembler.replaceWindow(plan.tail, true)
+      this.folded = true
+      this.publishStagedWindow(publication)
+    } catch (error) {
+      this.recoverFullWindow(error)
+    }
+  }`,
   }),
   // chamber patch: staged-window (open-time fold cost) - staged-follow-cancel
   Object.freeze({
@@ -348,16 +431,33 @@ export const READER_SCROLL_EDITS = Object.freeze([
   Object.freeze({
     expect: `  restore(): void {
     const saved = this.store.read()
-    if (saved === null) { this.followTail(); return }`,
-    replace: `  restore(historyReadyOnMount = false): void {
+    if (saved === null) { this.followTail(); return }
+    const landing = this.viewport.restore(saved)
+    if (landing === null) return`,
+    replace: `  restore(historyReadyOnMount = false, historyStaged = false): boolean {
     const saved = this.store.read()
     if (saved === null) {
       // A remounted view with loaded history can land after native layout and before paint.
       // Initialize the rail from its loaded turns without reading layout in the commit.
       if (historyReadyOnMount && this.viewport.requestOpeningObservation()) this.refreshActiveTurn()
       else this.followTail()
-      return
-    }`,
+      return true
+    }
+    const landing = this.viewport.restore(saved, !historyStaged)
+    if (landing === null) return !historyStaged`,
+  }),
+  Object.freeze({
+    expect: `    this.refreshActiveTurn()
+  }
+
+  /**
+   * Adopt a known landing without rediscovering its anchor.`,
+    replace: `    this.refreshActiveTurn()
+    return true
+  }
+
+  /**
+   * Adopt a known landing without rediscovering its anchor.`,
   }),
   Object.freeze({
     expect: "export class ChatReading {\n  private sampleTimer: number | null = null",
@@ -446,6 +546,18 @@ export const READER_SCROLL_EDITS = Object.freeze([
 ])
 
 export const SCROLL_DELIVERY_EDITS = Object.freeze([
+  Object.freeze({
+    expect: `  restore(position: ChatScrollPosition): ViewportLanding | null {
+    const row = this.anchor(position.anchorKey)
+    if (row !== null) return this.align(row, position.anchorTop, null)
+    const metrics = this.metrics()`,
+    replace: `  restore(position: ChatScrollPosition, allowFallback = true): ViewportLanding | null {
+    const row = this.anchor(position.anchorKey)
+    if (row !== null) return this.align(row, position.anchorTop, null)
+    // Falling back mid-replay can clamp to the temporary tail and clear the saved key.
+    if (!allowFallback) return null
+    const metrics = this.metrics()`,
+  }),
   Object.freeze({
     expect: '  /** Discards a closing measurement that no size observation consumed by the end of its frame. */\n'
       + '  private closingFrame: number | null = null',
@@ -555,6 +667,15 @@ export const VIEWPORT_READING_EDITS = Object.freeze([
 
 export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
   Object.freeze({
+    expect: '  const historyWasPartial = useSession(s => s.historyWasPartial)',
+    replace: '  const historyWasPartial = useSession(s => s.historyWasPartial)\n'
+      + '  const historyStaged = useConversation(snapshot => snapshot.chamberStagedHistory === true)',
+  }),
+  Object.freeze({
+    expect: "    isOpen: openState === 'open',\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,",
+    replace: "    isOpen: openState === 'open', historyStaged,\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,",
+  }),
+  Object.freeze({
     expect: "import { useChatScroll } from './use-chat-scroll.ts'",
     replace: "import { ChatPrependAnchor, useChatScroll } from './use-chat-scroll.ts'",
   }),
@@ -658,6 +779,19 @@ const THEME_PRESENTER_PATCH = Object.freeze({
 
 export const SESSION_INTERACTION_PATCHES = Object.freeze([
   Object.freeze({
+    idSuffixes: Object.freeze(['dsh-client-ui-chat/src/client/apply.ts', 'packages/client/ui-chat/src/client/apply.ts']),
+    vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
+    reason: 'The chat plugin owns saved reading positions. Expose only their presence to the session controller in the same source context so an evicted remote session can use a small opening page when returning to the tail.',
+    noRetireForm: 'Retire with the remote opening-page patch in session.ts.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()',
+        replace: '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()\n'
+          + "  ctx.provide('chamberHasSavedReadingPosition', (sessionId: SessionId): boolean => chatScrollPositions.has(sessionId))",
+      }),
+    ]),
+  }),
+  Object.freeze({
     idSuffixes: Object.freeze(['dsh-client-ui-renderer/src/client/document-viewport.ts', 'packages/client/ui-renderer/src/client/document-viewport.ts']),
     vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
     reason: 'ADMITTED (2026-12-01 maintainer ruling: document viewport snapshots). two oversized-session switches sampled 129 ms in documentElement.clientWidth below the upstream external-store getter. All N-ctx mounts in one document read the same dimensions. Share one snapshot and measure on resize or a root content-box change, rather than forcing layout in React renders. A detached or unobserved document still reads on demand.',
@@ -751,11 +885,41 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
     ]),
   }),
   Object.freeze({
+    idSuffixes: Object.freeze(['dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts', 'packages/client/ui-chat/src/client/chat/use-chat-navigation.ts']),
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
+    reason: 'THIRD ADMITTED CLASS (behavioral defect): restoring a saved row near the top of a temporary staged window triggered an automatic older-page request. Its arrival replaced that window and shifted the reader back to the tail. Block automatic paging until the local window settles. Explicit history requests still take priority.',
+    noRetireForm: 'Retire with staged history once the temporary head cannot start automatic paging.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "  readonly isOpen: boolean\n}",
+        replace: "  readonly isOpen: boolean\n  readonly historyStaged?: boolean\n}",
+      }),
+      Object.freeze({
+        expect: "    if (!this.input.isOpen || this.input.historyLoadStatus === 'error') return",
+        replace: "    if (!this.input.isOpen || this.input.historyLoadStatus === 'error') return\n"
+          + "    if (this.historyIntent !== 'manual' && this.input.historyStaged) return",
+      }),
+      Object.freeze({
+        expect: "    if (input.historyLoadStatus === 'error') return",
+        replace: "    if (input.historyLoadStatus === 'error') return\n"
+          + "    if (this.historyIntent !== 'manual' && input.historyStaged) return",
+      }),
+    ]),
+  }),
+  Object.freeze({
     idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts", "packages/client/ui-chat/src/client/chat/use-chat-scroll.ts"]),
     vendorFile: "dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts",
     reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Remember whether this ChatView mounted with loaded history so the paired reader and viewport edits can wait for a fresh size delivery before the first paint of an unanchored remount. See the ChatReading entry for the paired measurements.",
     noRetireForm: "Retire the prepend edits with the paired ChatReading edits when upstream retains reader ownership and the visible anchor across staged inserts. Retire automatic tail scheduling when passive commits stop forcing a synchronous layout and input can still preempt the pending follow.",
     edits: Object.freeze([
+      Object.freeze({
+        expect: "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
+        replace: "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly historyStaged: boolean\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
+      }),
+      Object.freeze({
+        expect: '    isOpen, order, firstSeq, lastKey, lastIsUser, steeringId, submissionId, submissionSteers, running,',
+        replace: '    isOpen, historyStaged, order, firstSeq, lastKey, lastIsUser, steeringId, submissionId, submissionSteers, running,',
+      }),
       Object.freeze({
         expect: `  const content = useRef<{ input: ChatScrollInput; applied: ChatScrollInput | null; opened: boolean }>({
     input, applied: null, opened: false,
@@ -768,8 +932,77 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   }>({ input, applied: null, opened: false, historyReadyOnMount: isOpen })`,
       }),
       Object.freeze({
-        expect: '      navigation.reset()\n      reading.restore()',
-        replace: '      navigation.reset()\n      reading.restore(content.current.historyReadyOnMount)',
+        expect: '  const processContent = useCallback(() => {',
+        replace: `  const releaseOpeningRestore = useCallback(() => {
+    const current = content.current
+    if (current.opened || !current.input.isOpen) return
+    current.opened = true
+    navigation.reset()
+    reading.refreshActiveTurn()
+  }, [reading, navigation])
+
+  const processContent = useCallback(() => {`,
+      }),
+      Object.freeze({
+        expect: `    content.current.applied = current
+    if (current.isOpen && !content.current.opened) {
+      content.current.opened = true
+      navigation.reset()
+      reading.restore()
+      return
+    }`,
+        replace: `    content.current.applied = current
+    if (previous !== null && (steeringInput || submissionInput)) releaseOpeningRestore()
+    if (current.isOpen && !content.current.opened) {
+      if (!reading.restore(content.current.historyReadyOnMount, current.historyStaged)) return
+      content.current.opened = true
+      navigation.reset()
+      return
+    }`,
+      }),
+      Object.freeze({
+        expect: '  }, [reading, navigation])\n\n  useLayoutEffect(() => {',
+        replace: '  }, [reading, navigation, releaseOpeningRestore])\n\n  useLayoutEffect(() => {',
+      }),
+      Object.freeze({
+        expect: '      scrollEnd: (outer) => {\n        reading.onScrollEnd(outer)',
+        replace: '      scrollEnd: (outer) => {\n        if (!content.current.opened) return\n        reading.onScrollEnd(outer)',
+      }),
+      Object.freeze({
+        expect: '  }, [viewport, reading, navigation, processContent, cancelPendingFollow])',
+        replace: '  }, [viewport, reading, navigation, processContent, cancelPendingFollow, releaseOpeningRestore])',
+      }),
+      Object.freeze({
+        expect: `    firstSeq, loadingOlder, hasMore, historyLoadStatus, isOpen, loadOlder, consumeOlder, loadThrough,
+  }), [firstSeq, loadingOlder, hasMore, historyLoadStatus, isOpen, loadOlder, consumeOlder, loadThrough])`,
+        replace: `    firstSeq, loadingOlder, hasMore, historyLoadStatus, isOpen, historyStaged, loadOlder, consumeOlder, loadThrough,
+  }), [firstSeq, loadingOlder, hasMore, historyLoadStatus, isOpen, historyStaged, loadOlder, consumeOlder, loadThrough])`,
+      }),
+      Object.freeze({
+        expect: '    viewport, reading, processContent, navigationInput, isOpen, order, lastKey, lastIsUser,',
+        replace: '    viewport, reading, processContent, navigationInput, isOpen, historyStaged, order, lastKey, lastIsUser,',
+      }),
+      Object.freeze({
+        expect: `  const returnToBottom = useCallback(() => {
+    cancelPendingFollow()
+    navigation.cancel()
+    reading.followTail()
+  }, [navigation, reading, cancelPendingFollow])`,
+        replace: `  const loadEarlier = useCallback(() => {
+    releaseOpeningRestore()
+    navigation.loadEarlier()
+  }, [navigation, releaseOpeningRestore])
+
+  const returnToBottom = useCallback(() => {
+    releaseOpeningRestore()
+    cancelPendingFollow()
+    navigation.cancel()
+    reading.followTail()
+  }, [navigation, reading, cancelPendingFollow, releaseOpeningRestore])`,
+      }),
+      Object.freeze({
+        expect: '    loadEarlier: navigation.loadEarlier,',
+        replace: '    loadEarlier,',
       }),
       Object.freeze({
         expect: "import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'",
@@ -781,7 +1014,7 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       }),
       Object.freeze({
         expect: "      intent: () => { cancelPendingFollow(); reading.interruptFollow() },",
-        replace: "      intent: (beforeUpwardWheel) => {\n        cancelPendingFollow()\n        if (content.current.opened) reading.beginReaderScroll(beforeUpwardWheel)\n      },",
+        replace: "      intent: (beforeUpwardWheel) => {\n        cancelPendingFollow()\n        releaseOpeningRestore()\n        if (content.current.opened) reading.beginReaderScroll(beforeUpwardWheel)\n      },",
       }),
       Object.freeze({
         expect: `      if (current.deferCompletedTurns && reading.followInputFold(false)) return
@@ -842,37 +1075,25 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/sessions/session.ts", "packages/api/session-controller/src/client/sessions/session.ts"]),
     vendorFile: "dsh-api-session-controller/src/client/sessions/session.ts",
-    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). In a same-machine Swift WKWebView test with 380 ms nominal RTT and 384 Kibit/s downstream, three cold SSH session opens went from 1.93–2.12 s to 1.03–1.19 s before the first body, with snapshots going from about 540,435 to 167,461 UTF-16 code units. The two-turn preference, explicit older pages, normal reopen limit and journal cursor still apply. A single oversized message or tool result still costs its full bytes.",
-    noRetireForm: "Retire once the vendor offers byte-aware first history or a bounded first-page policy that preserves ordinary reopens and explicit older reads.",
+    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. Saved reading positions, stream recovery, explicit older pages, and turn seeks keep their original budgets. One oversized message or tool result still costs its full bytes.",
+    noRetireForm: "Retire once the vendor offers bounded opening history for newly bound views while preserving saved reading, repair and explicit older reads.",
     edits: Object.freeze([
       Object.freeze({
         expect: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }",
         replace: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }\n"
           + "const chamberOpenHistory = { ...HISTORY_PAGE_OPTIONS, maxMessages: 240 }\n"
-          + "const chamberFirstRemoteHistory = { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } }\n"
-          + "// The remotes belong to the manager, so pruning a Session object does not lose this memory.\n"
-          + "const chamberOpenedRemoteSessions = new WeakMap<SessionRemotes, Set<SessionId>>()",
+          + "const chamberFirstRemoteHistory = { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } }",
       }),
       Object.freeze({
         expect: "      await events.open(HISTORY_PAGE_OPTIONS)\n      if (generation !== this.openGeneration || this.events !== events) return",
-        replace: "      const transport = (this.actx as { readonly chamberTransport?: unknown } | undefined)?.chamberTransport\n"
-          + "      const remote = transport === 'ssh' || transport === 'http'\n"
-          + "      let opened = chamberOpenedRemoteSessions.get(this.remote)\n"
-          + "      if (remote && opened === undefined) {\n"
-          + "        opened = new Set()\n"
-          + "        chamberOpenedRemoteSessions.set(this.remote, opened)\n"
-          + "      }\n"
-          + "      const firstRemote = remote && generation === 0 && !opened?.has(this.sessionId)\n"
-          + "      await events.open(chamberOpenHistory, firstRemote ? chamberFirstRemoteHistory : undefined)\n"
-          + "      if (generation !== this.openGeneration || this.events !== events) return\n"
-          + "      if (opened !== undefined) {\n"
-          + "        opened.delete(this.sessionId)\n"
-          + "        opened.add(this.sessionId)\n"
-          + "        if (opened.size > 512) {\n"
-          + "          const oldest = opened.values().next()\n"
-          + "          if (!oldest.done) opened.delete(oldest.value)\n"
-          + "        }\n"
-          + "      }",
+        replace: `      const transport = this.actx?.get('chamberTransport')
+      const remote = transport === 'ssh' || transport === 'http'
+      const hasSavedReadingPosition = this.actx?.get('chamberHasSavedReadingPosition') as ((sessionId: SessionId) => boolean) | undefined
+      // A Session recreated after eviction starts at the tail too, unless Chat
+      // saved a reader position. Stream replacement keeps its ordinary window.
+      const compact = generation === 0 && remote && !hasSavedReadingPosition?.(this.sessionId)
+      await events.open(chamberOpenHistory, compact ? chamberFirstRemoteHistory : undefined)
+      if (generation !== this.openGeneration || this.events !== events) return`,
       }),
     ]),
   }),

@@ -4,14 +4,10 @@
  * The module is dependency-free and DOM-only, so the tests run under plain
  * node:test against a minimal fake DOM. The behaviour under test:
  *
- * - PARK: the raw `anchor.scrollTop` is copied when the incoming container is
- *   first found, synchronously and before the checkVisibility gate. A
- *   settled shell's first attempt runs inside the view-transition apply
- *   callback, so the transition's new-state snapshot already captures the
- *   parked position — the incoming sidebar must never reveal at its own
- *   stale/zero scrollTop ("whole sidebar resets to the top, then jumps").
- *   A cold-booted shell's container mounts while hidden; the rAF-tight retry
- *   parks it within a frame of mounting.
+ * - The painted sidebar is sampled after rendering. Selection reads only
+ *   the saved anchor.
+ * - A mounted destination uses its first layout delivery to park the raw
+ *   scroll offset. The fallback covers late mounts and hidden containers.
  * - REFINE: the row-anchored computation stays gated on checkVisibility
  *   (rects are not trustworthy while hidden) and corrects sub-row content
  *   deltas once visible.
@@ -20,7 +16,7 @@
  */
 import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { captureSidebarScrollAnchor, restoreSidebarScroll, type SidebarScrollAnchor } from '../../src/sidebar-scroll-sync.ts'
+import { getSidebarScrollAnchor, observeSidebarScrollAnchor, restoreSidebarScroll, type SidebarScrollAnchor } from '../../src/sidebar-scroll-sync.ts'
 
 const INSTANCE_VIEW_SELECTOR = '.instance-view'
 const SCROLL_CONTAINER_SELECTOR = '[data-chamber-sidebar-scroll]'
@@ -36,6 +32,8 @@ interface FakeRow {
 }
 
 interface FakeContainer {
+  isConnected: boolean
+  parentElement: FakeView | null
   rows: FakeRow[]
   scrollTop: number
   contentHeight: number
@@ -57,7 +55,9 @@ interface FakeContainer {
 
 interface FakeView {
   dataset: { instance: string }
+  parentElement: null
   container: FakeContainer | null
+  matches(selector: string): boolean
   querySelector(selector: string): FakeContainer | null
 }
 
@@ -77,6 +77,8 @@ function makeRow(id: string | null, top: number, height = 40, ghost = false): Fa
 function makeContainer(rows: FakeRow[], visible: boolean): FakeContainer {
   const events = new EventTarget()
   return {
+    isConnected: true,
+    parentElement: null,
     rows,
     scrollTop: 0,
     contentHeight: 1000,
@@ -110,13 +112,17 @@ function makeContainer(rows: FakeRow[], visible: boolean): FakeContainer {
 }
 
 function makeView(instanceId: string, container: FakeContainer | null): FakeView {
-  return {
+  const view: FakeView = {
     dataset: { instance: instanceId },
+    parentElement: null,
     container,
+    matches: selector => selector === INSTANCE_VIEW_SELECTOR,
     querySelector(selector: string): FakeContainer | null {
       return selector === SCROLL_CONTAINER_SELECTOR ? this.container : null
     },
   }
+  if (container !== null) container.parentElement = view
+  return view
 }
 
 /** maxScroll of the fake container (contentHeight - clientHeight). */
@@ -126,6 +132,8 @@ const views: FakeView[] = []
 interface FakeDocument {
   visibilityState: string
   querySelectorAll(selector: string): FakeView[]
+  addEventListener: EventTarget['addEventListener']
+  removeEventListener: EventTarget['removeEventListener']
   elementFromPoint?(x: number, y: number): { closest(selector: string): FakeRow | null } | null
 }
 interface FakeWindow {
@@ -146,9 +154,12 @@ function installFakeDom(t: { after: (fn: () => void) => void }): { fakeDocument:
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
   }
+  const events = new EventTarget()
   const fakeDocument: FakeDocument = {
     visibilityState: 'visible',
     querySelectorAll: (selector) => (selector === INSTANCE_VIEW_SELECTOR ? views : []),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
   }
   // The module reads these through the DOM-typed globals; the test accesses
   // them through the local handles below (plain objects, not Document/Window).
@@ -164,6 +175,13 @@ function installFakeDom(t: { after: (fn: () => void) => void }): { fakeDocument:
     escape: (value: string): string => value,
   }
   return { fakeDocument }
+}
+
+function observePaintedSidebar(t: { after(fn: () => void): void }): void {
+  const stop = observeSidebarScrollAnchor('x')
+  t.after(stop)
+  mock.timers.tick(FRAME_MS)
+  mock.timers.tick(1)
 }
 
 const anchor = (overrides: Partial<SidebarScrollAnchor> = {}): SidebarScrollAnchor => ({
@@ -296,6 +314,85 @@ test('a newer restore supersedes an in-flight chain', (t) => {
   assert.equal(container.scrollTop, 100 - 0 + 500 - 30)
 })
 
+test('a mounted sidebar parks at layout delivery and respects input before delivery', (t) => {
+  installFakeDom(t)
+  const observers = new Set<() => void>()
+  class TestResizeObserver {
+    private readonly callback: () => void
+    constructor(callback: () => void) { this.callback = callback }
+    observe(): void { observers.add(this.callback) }
+    disconnect(): void { observers.delete(this.callback) }
+  }
+  const previous = globalThis.ResizeObserver
+  globalThis.ResizeObserver = TestResizeObserver as unknown as typeof ResizeObserver
+  t.after(() => { globalThis.ResizeObserver = previous })
+
+  const container = makeContainer([makeRow('a', 100)], true)
+  views.push(makeView('x', container))
+  restoreSidebarScroll('x', anchor(), 60_000)
+  assert.equal(container.scrollTop, 0, 'selection does not park before layout')
+  const staleDelivery = [...observers][0]!
+  container.dispatchEvent(new Event('pointerdown'))
+  assert.equal(observers.size, 0)
+
+  restoreSidebarScroll('x', anchor(), 60_000)
+  staleDelivery()
+  assert.equal(container.scrollTop, 0, 'a superseded delivery does not write')
+  const currentDelivery = [...observers][0]!
+  currentDelivery()
+  assert.equal(container.scrollTop, 570)
+  assert.equal(observers.size, 0)
+
+  restoreSidebarScroll('x', anchor({ scrollTop: 200 }), 60_000)
+  const pendingDelivery = [...observers][0]!
+  restoreSidebarScroll('x', null)
+  pendingDelivery()
+  assert.equal(container.scrollTop, 570, 'a search-owned reveal cancels the queued scroll restore')
+  assert.equal(observers.size, 0)
+})
+
+test('a changed list invalidates its row and a remount releases its old observation', (t) => {
+  installFakeDom(t)
+  const targets = new Map<object, MutationObserverInit>()
+  let deliver: (() => void) | undefined
+  class TestMutationObserver {
+    constructor(callback: () => void) { deliver = callback }
+    observe(target: object, options: MutationObserverInit): void { targets.set(target, options) }
+    disconnect(): void { targets.clear() }
+  }
+  const previous = globalThis.MutationObserver
+  globalThis.MutationObserver = TestMutationObserver as unknown as typeof MutationObserver
+  t.after(() => { globalThis.MutationObserver = previous })
+
+  const old = makeContainer([makeRow('old', -10)], true)
+  old.scrollTop = 200
+  const view = makeView('x', old)
+  views.push(view)
+  assert.equal(getSidebarScrollAnchor('x'), null, 'an unobserved list does not reset the destination')
+  observePaintedSidebar(t)
+  assert.equal(getSidebarScrollAnchor('x')?.id, 'old')
+  assert.deepEqual(targets.get(view), { childList: true })
+  assert.deepEqual(targets.get(old), { childList: true, subtree: true })
+
+  old.rows = [makeRow('new', -10)]
+  deliver!()
+  assert.deepEqual(getSidebarScrollAnchor('x'), { id: null, offset: 0, scrollTop: 200 })
+  mock.timers.tick(FRAME_MS)
+  mock.timers.tick(1)
+  assert.equal(getSidebarScrollAnchor('x')?.id, 'new')
+
+  old.isConnected = false
+  const replacement = makeContainer([], true)
+  replacement.parentElement = view
+  view.container = replacement
+  deliver!()
+  assert.deepEqual([...targets.keys()], [view], 'replacement at the top needs no subtree observer')
+  assert.equal(getSidebarScrollAnchor('x'), null)
+  mock.timers.tick(FRAME_MS)
+  mock.timers.tick(1)
+  assert.deepEqual(getSidebarScrollAnchor('x'), { id: null, offset: 0, scrollTop: 0 })
+})
+
 test('applies are clamped to the container max scroll', (t) => {
   installFakeDom(t)
   const container = makeContainer([makeRow('a', 100)], true)
@@ -303,6 +400,8 @@ test('applies are clamped to the container max scroll', (t) => {
 
   restoreSidebarScroll('x', anchor({ scrollTop: MAX_SCROLL + 300 }), 60_000)
   assert.equal(container.scrollTop, MAX_SCROLL)
+  assert.deepEqual(getSidebarScrollAnchor('x'), { id: null, offset: 0, scrollTop: MAX_SCROLL },
+    'an immediate return uses the clamped offset without a misleading semantic anchor')
 })
 
 test('a null anchor id copies the raw scroll only (no rows visible outgoing)', (t) => {
@@ -354,8 +453,13 @@ test('capture picks the topmost visible row and skips ghosts', (t) => {
   container.scrollTop = 120
   views.push(makeView('x', container))
 
-  const captured = captureSidebarScrollAnchor('x')
+  observePaintedSidebar(t)
+  const captured = getSidebarScrollAnchor('x')
   assert.deepEqual(captured, { id: 'a', offset: 140, scrollTop: 120 })
+  Object.defineProperty(container, 'scrollTop', {
+    get() { assert.fail('selection must not read live scroll geometry') },
+  })
+  assert.equal(getSidebarScrollAnchor('x'), captured)
 })
 
 test('deep capture uses the row hit at the viewport edge without a prefix geometry scan', (t) => {
@@ -368,7 +472,8 @@ test('deep capture uses the row hit at the viewport edge without a prefix geomet
   views.push(makeView('x', container))
   fakeDocument.elementFromPoint = () => ({ closest: () => hit })
 
-  assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'anchor', offset: -12, scrollTop: 1512 })
+  observePaintedSidebar(t)
+  assert.deepEqual(getSidebarScrollAnchor('x'), { id: 'anchor', offset: -12, scrollTop: 1512 })
 })
 
 test('a deep gap uses logarithmic geometry reads and skips the first ghost', (t) => {
@@ -387,7 +492,8 @@ test('a deep gap uses logarithmic geometry reads and skips the first ghost', (t)
   container.scrollTop = 25_000
   views.push(makeView('x', container))
 
-  assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'row-901', offset: 35, scrollTop: 25_000 })
+  observePaintedSidebar(t)
+  assert.deepEqual(getSidebarScrollAnchor('x'), { id: 'row-901', offset: 35, scrollTop: 25_000 })
   assert.ok(rectReads <= 12, `a deep gap must not measure its row prefix (measured ${rectReads})`)
 })
 
@@ -406,7 +512,8 @@ test('FLIP capture preserves document order when a transformed row crosses later
   container.getAnimations = () => [{ effect: { target: moved } }]
   views.push(makeView('x', container))
 
-  assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'moved', offset: -6, scrollTop: 100 })
+  observePaintedSidebar(t)
+  assert.deepEqual(getSidebarScrollAnchor('x'), { id: 'moved', offset: -6, scrollTop: 100 })
   assert.ok(rectReads <= 12, `only moving rows and the stationary binary path need geometry (measured ${rectReads})`)
 })
 
@@ -418,7 +525,8 @@ test('a FLIP exit clone cannot capture or restore a live row anchor', (t) => {
   container.scrollTop = 500
   views.push(makeView('x', container))
 
-  assert.deepEqual(captureSidebarScrollAnchor('x'), { id: 'a', offset: 100, scrollTop: 500 })
+  observePaintedSidebar(t)
+  assert.deepEqual(getSidebarScrollAnchor('x'), { id: 'a', offset: 100, scrollTop: 500 })
   restoreSidebarScroll('x', anchor(), 60_000)
   assert.equal(container.scrollTop, 570)
 })
@@ -429,7 +537,8 @@ test('capture falls back to a raw scroll when no row is visible', (t) => {
   container.scrollTop = 42
   views.push(makeView('x', container))
 
-  const captured = captureSidebarScrollAnchor('x')
+  observePaintedSidebar(t)
+  const captured = getSidebarScrollAnchor('x')
   assert.deepEqual(captured, { id: null, offset: 0, scrollTop: 42 })
 })
 
@@ -438,7 +547,8 @@ test('a sidebar at its top stays there without measuring geometry', (t) => {
   const container = makeContainer([makeRow('first', 0)], false)
   container.getBoundingClientRect = () => assert.fail('scroll at the top needs no geometry')
   views.push(makeView('x', container))
-  const captured = captureSidebarScrollAnchor('x')
+  observePaintedSidebar(t)
+  const captured = getSidebarScrollAnchor('x')
   assert.deepEqual(captured, { id: null, offset: 0, scrollTop: 0 })
   container.scrollTop = 120
   restoreSidebarScroll('x', captured!)

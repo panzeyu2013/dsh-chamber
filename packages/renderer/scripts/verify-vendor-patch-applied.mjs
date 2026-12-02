@@ -70,9 +70,14 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts',
-    what: 'bounded first remote session window and ordinary reopen window',
+    what: 'compact tail entry and ordinary stream repair for remote sessions',
     // Match both renamed constants and their positions in the actual open call.
     present: /\b([A-Za-z_$][\w$]*)\s*=\s*\{\s*\.\.\.[\w$]+,\s*maxMessages:\s*240\s*\}[\s\S]{0,160}?([A-Za-z_$][\w$]*)\s*=\s*\{\s*maxMessages:\s*18,\s*turnWindow:\s*\{\s*minMessages:\s*14,\s*minTurns:\s*2\s*\}\s*\}[\s\S]{0,20000}?\bawait\s+[\w$]+\.open\(\s*\1,\s*[\w$]+\s*\?\s*\2\s*:\s*(?:void 0|undefined)\s*\)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
+    what: 'the chat context exposes the presence of a saved reading position',
+    present: /\.provide\(["']chamberHasSavedReadingPosition["'],\s*\(?([\w$]+)\)?\s*=>\s*[\w$]+\.has\(\1\)\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts',
@@ -214,6 +219,11 @@ export const VENDOR_PATCH_MARKERS = [
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
     what: 'the reader samples input before automatic follow can re-pin the tail',
     present: /(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*this\.readerScrollStart\s*!==\s*null\s*&&[^;]*?Math\.min\(this\.readerScrollStart,[^)]*\.metrics\.floor\)[\s\S]{0,400}?this\.follow\.sample\([^)]*\)\s*&&\s*!\1\b[\s\S]{0,120}?if\s*\(\s*[A-Za-z_$][\w$]*\s*\)\s*this\.followTail\s*\(["']instant["'],\s*[\w$]+\.metrics\)/,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
+    what: 'automatic history paging waits for local backfill while manual requests can proceed',
+    present: /this\.historyIntent\s*!==\s*["']manual["']\s*&&\s*[\w$]+\.historyStaged/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',

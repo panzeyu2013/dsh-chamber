@@ -6,12 +6,16 @@
  * topmost visible row + offset + raw scrollTop are captured, then applied to the
  * incoming shell.
  *
- * Restore copies scrollTop when the target mounts, then refines once when the
- * anchor can be measured. Input and newer selections cancel that refinement.
+ * A painted sidebar records its anchor as it scrolls and lays out. Restore
+ * transfers that snapshot during the target's layout and refines once the row
+ * can be measured. Input and newer selections cancel a pending restore.
  * Ghost rows are never anchors.
  *
- * Dependency-free, DOM-only, no React import.
  */
+
+import { afterNextPaint } from './frame-coalescer.ts'
+import { shouldRunBackgroundPhase } from './background-phase.ts'
+import { subscribeShellVisibility } from './shell-visibility.ts'
 
 export interface SidebarScrollAnchor {
   /** `data-chamber-row` of the topmost visible row; null = fallback to scrollTop. */
@@ -127,13 +131,7 @@ function firstAnchorAtEdge(container: HTMLElement, visibleTop: number): Measured
   return movingAnchor
 }
 
-/**
- * Capture the outgoing (currently displayed) shell's sidebar scroll anchor; null
- * when its container is not mounted (nothing to sync — the caller skips restore).
- */
-export function captureSidebarScrollAnchor(instanceId: string): SidebarScrollAnchor | null {
-  const container = findScrollContainer(instanceId)
-  if (container === null) return null
+function measureSidebarScrollAnchor(container: HTMLElement): SidebarScrollAnchor {
   const scrollTop = Math.max(0, container.scrollTop)
   if (scrollTop === 0) return { id: null, offset: 0, scrollTop }
   const containerRect = container.getBoundingClientRect()
@@ -158,6 +156,100 @@ export function captureSidebarScrollAnchor(instanceId: string): SidebarScrollAnc
   return { ...measured, scrollTop }
 }
 
+const TOP_ANCHOR: SidebarScrollAnchor = { id: null, offset: 0, scrollTop: 0 }
+const anchors = new WeakMap<HTMLElement, SidebarScrollAnchor>()
+
+/** Read the painted sidebar's last observation without asking for layout. */
+export function getSidebarScrollAnchor(instanceId: string): SidebarScrollAnchor | null {
+  const container = findScrollContainer(instanceId)
+  return container === null ? null : anchors.get(container) ?? null
+}
+
+/** Observe only the painted sidebar, and inspect its rows only when scrolled. */
+export function observeSidebarScrollAnchor(instanceId: string): () => void {
+  let container: HTMLElement | null = null
+  let cancelSample: (() => void) | undefined
+  let watchingRows = false
+  const visible = (): boolean => shouldRunBackgroundPhase(document.visibilityState)
+  const stopSample = (): void => {
+    cancelSample?.()
+    cancelSample = undefined
+  }
+  const updateMutationTargets = (rebound = false): void => {
+    if (mutation === undefined) return
+    const nextWatch = container !== null && (anchors.get(container)?.scrollTop ?? 0) > 0 && visible()
+    if (nextWatch === watchingRows && !rebound) return
+    watchingRows = nextWatch
+    mutation.disconnect()
+    if (container === null) return
+    // Observe only direct children on the path to the view so list removal
+    // releases the old scrollport even when it never receives another scroll.
+    for (let parent = container.parentElement; parent !== null; parent = parent.parentElement) {
+      mutation.observe(parent, { childList: true })
+      if (parent.matches(INSTANCE_VIEW_SELECTOR)) break
+    }
+    if (watchingRows) mutation.observe(container, { childList: true, subtree: true })
+  }
+  const schedule = (): void => {
+    if (container === null || !visible()) return
+    cancelSample ??= afterNextPaint(() => {
+      cancelSample = undefined
+      if (!container?.isConnected || !visible()) return
+      anchors.set(container, measureSidebarScrollAnchor(container))
+      updateMutationTargets()
+    })
+  }
+  const refresh = (): void => {
+    if (container === null || !visible()) return
+    const anchor = anchors.get(container)
+    // A layout change can retire the sampled row before the next paint.
+    if (anchor?.id != null) anchors.set(container, { id: null, offset: 0, scrollTop: anchor.scrollTop })
+    schedule()
+  }
+  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(refresh) : undefined
+  const mutation = typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    if (container?.isConnected === false) bind(findScrollContainer(instanceId))
+    else if (watchingRows) refresh()
+  }) : undefined
+  const bind = (next: HTMLElement | null): void => {
+    if (next === container) return
+    stopSample()
+    resize?.disconnect()
+    container = next
+    updateMutationTargets(true)
+    if (next === null) return
+    resize?.observe(next)
+    schedule()
+  }
+  const onScroll = (event: Event): void => {
+    const target = event.target
+    if (!visible() || !(target instanceof HTMLElement) || !target.matches(SCROLL_CONTAINER_SELECTOR)
+      || target.closest<HTMLElement>(INSTANCE_VIEW_SELECTOR)?.dataset.instance !== instanceId) return
+    bind(target)
+    // Keep the raw offset current while the row snapshot waits for paint.
+    const scrollTop = Math.max(0, target.scrollTop)
+    if (anchors.get(target)?.scrollTop === scrollTop) return
+    anchors.set(target, { id: null, offset: 0, scrollTop })
+    updateMutationTargets()
+    if (scrollTop > 0) schedule()
+  }
+  const onVisibility = (): void => {
+    updateMutationTargets()
+    if (visible()) refresh()
+    else stopSample()
+  }
+  bind(findScrollContainer(instanceId))
+  document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+  document.addEventListener('visibilitychange', onVisibility)
+  const unsubscribe = subscribeShellVisibility(onVisibility)
+  return () => {
+    bind(null)
+    document.removeEventListener('scroll', onScroll, true)
+    document.removeEventListener('visibilitychange', onVisibility)
+    unsubscribe()
+  }
+}
+
 /** Only the latest cross-source selection may still refine its scroll anchor. */
 let cancelRestore: (() => void) | undefined
 
@@ -175,12 +267,14 @@ export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAn
   const startedAt = Date.now()
   let cancelRetry: (() => void) | undefined
   let input: AbortController | undefined
+  let listeningContainer: HTMLElement | null = null
   let parkedContainer: HTMLElement | null = null
   let parkedTop = 0
   let wasVisible = false
 
   const finish = (): void => {
     cancelRetry?.()
+    cancelRetry = undefined
     input?.abort()
     if (cancelRestore === finish) cancelRestore = undefined
   }
@@ -199,6 +293,20 @@ export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAn
     const timer = window.setTimeout(attempt, RETRY_MS)
     cancelRetry = () => window.clearTimeout(timer)
   }
+  const watchInput = (container: HTMLElement): void => {
+    if (listeningContainer === container) return
+    input?.abort()
+    input = new AbortController()
+    listeningContainer = container
+    const options = { passive: true, signal: input.signal }
+    for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+      container.addEventListener(event, finish, options)
+    }
+    // Momentum and scrollbar changes can arrive without another wheel event.
+    container.addEventListener('scroll', () => {
+      if (wasVisible && Math.abs(container.scrollTop - parkedTop) > 1) finish()
+    }, options)
+  }
   const attempt = (): void => {
     if (cancelRestore !== finish) return
     cancelRetry = undefined
@@ -209,25 +317,18 @@ export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAn
     }
     if (anchor.scrollTop === 0 && anchor.id === null) {
       if (container.scrollTop !== 0) container.scrollTop = 0
+      anchors.set(container, TOP_ANCHOR)
       finish()
       return
     }
     const containerChanged = container !== parkedContainer
     if (containerChanged) {
-      input?.abort()
-      input = new AbortController()
+      watchInput(container)
       parkedContainer = container
       wasVisible = false
       if (container.scrollTop !== anchor.scrollTop) container.scrollTop = anchor.scrollTop
       parkedTop = container.scrollTop
-      const options = { passive: true, signal: input.signal }
-      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-        container.addEventListener(event, finish, options)
-      }
-      // Momentum and scrollbar changes can arrive without a new pointer event.
-      container.addEventListener('scroll', () => {
-        if (wasVisible && Math.abs(container.scrollTop - parkedTop) > 1) finish()
-      }, options)
+      anchors.set(container, { id: null, offset: 0, scrollTop: parkedTop })
     }
     if (container.checkVisibility?.({ visibilityProperty: true }) === false) {
       retry(false)
@@ -238,6 +339,7 @@ export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAn
     if (!containerChanged && !wasVisible && Math.abs(parkedTop - anchor.scrollTop) > 1) {
       container.scrollTop = anchor.scrollTop
       parkedTop = container.scrollTop
+      anchors.set(container, { id: null, offset: 0, scrollTop: parkedTop })
     }
     wasVisible = true
     if (anchor.id === null) {
@@ -251,11 +353,37 @@ export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAn
     }
     const current = container.scrollTop
     const target = row.getBoundingClientRect().top - container.getBoundingClientRect().top + current - anchor.offset
+    let restored = current
     if (Math.abs(target - current) > 1) {
-      container.scrollTop = Math.max(0, Math.min(target, container.scrollHeight - container.clientHeight))
+      restored = Math.max(0, Math.min(target, container.scrollHeight - container.clientHeight))
+      container.scrollTop = restored
     }
+    const aligned = Math.abs(target - restored) <= 1
+    anchors.set(container, aligned
+      ? { id: anchor.id, offset: anchor.offset + target - restored, scrollTop: restored }
+      : { id: null, offset: 0, scrollTop: restored })
     finish()
   }
   cancelRestore = finish
-  attempt()
+  const container = findScrollContainer(instanceId)
+  if (container === null || typeof ResizeObserver !== 'function') {
+    attempt()
+    return
+  }
+  watchInput(container)
+  // A newly observed container is delivered after layout and before painting.
+  // The timer covers a target whose hidden layout suppresses that delivery.
+  const onLayout = (): void => {
+    if (cancelRetry !== cancelInitial) return
+    cancelInitial()
+    attempt()
+  }
+  const resize = new ResizeObserver(onLayout)
+  const timer = window.setTimeout(onLayout, RETRY_MS)
+  const cancelInitial = (): void => {
+    resize.disconnect()
+    window.clearTimeout(timer)
+  }
+  cancelRetry = cancelInitial
+  resize.observe(container)
 }
