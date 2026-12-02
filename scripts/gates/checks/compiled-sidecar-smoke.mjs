@@ -19,8 +19,8 @@
  *   DSH_CHAMBER_SIDECAR_DIR=<dir>    assembly dir; defaults to
  *                                    packages/desktop/release/sidecar
  *
- * A disabled run is a LOUD skip (`SKIP: ...`) — never a silent pass. CI builds
- * the assembly first (see ci.yml's test-macos job), so there the gate runs.
+ * A disabled run reports `SKIP:`. The release workflow supplies the assembled
+ * app's sidecar directory after verifying that the bundled Node is executable.
  *
  * Packaged-.app launch is deliberately NOT attempted here: assembling and
  * launching a signed/notarized .app needs release credentials and a GUI session
@@ -29,15 +29,13 @@
  * acceptance item.
  */
 
-import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { createInterface } from 'node:readline'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { resolveNodeBinary, resolveSidecarDir } from '../../lib/sidecar-assembly.mjs'
-import { SIDECAR_COMPILED_ENV, freeLoopbackPort, sidecarLaunchArgs, sidecarLaunchEnv } from '../../lib/sidecar-launch.mjs'
+import { SIDECAR_COMPILED_ENV, launchSidecarProbe, sidecarLaunchArgs } from '../../lib/sidecar-launch.mjs'
 
 /** Assembly-sidecar marker consumed by control-plane-module.isPackagedSidecarRuntime. */
 export const COMPILED_ENV = SIDECAR_COMPILED_ENV
@@ -66,114 +64,34 @@ export function smokeDecision({ enabled, entryPath, entryExists, controlPlanePat
 }
 
 
-/** Minimal NDJSON driver over the sidecar's stdio (same frames the Swift B bridge sends). */
-function createDriver(child, stderrRef) {
-  const rl = createInterface({ input: child.stdout })
-  const pending = new Map()
-  const notifiers = new Map()
-  let nextId = 1
-  rl.on('line', (line) => {
-    if (line.length === 0) return
-    let frame
-    try {
-      frame = JSON.parse(line)
-    } catch {
-      return
-    }
-    if (typeof frame.notify === 'string') {
-      const waiter = notifiers.get(frame.notify)
-      if (waiter !== undefined) {
-        notifiers.delete(frame.notify)
-        waiter(frame.payload ?? {})
-      }
-      return
-    }
-    if (typeof frame.id === 'number') {
-      const settle = pending.get(frame.id)
-      if (settle !== undefined) {
-        pending.delete(frame.id)
-        settle(frame)
-      }
-    }
-  })
-  const fail = (message) => {
-    const tail = stderrRef().slice(-800)
-    throw new Error(message + (tail === '' ? '' : `\n---- sidecar stderr tail ----\n${tail}`))
-  }
-  return {
-    waitNotify(name, timeoutMs) {
-      return new Promise((resolveNotify, reject) => {
-        const timer = setTimeout(() => {
-          notifiers.delete(name)
-          reject(new Error(`timed out after ${timeoutMs}ms waiting for the '${name}' frame`))
-        }, timeoutMs)
-        notifiers.set(name, (payload) => {
-          clearTimeout(timer)
-          resolveNotify(payload)
-        })
-      })
-    },
-    invoke(method, payload, timeoutMs) {
-      return new Promise((resolveInvoke, reject) => {
-        const id = nextId
-        nextId += 1
-        const timer = setTimeout(() => {
-          pending.delete(id)
-          reject(new Error(`timed out after ${timeoutMs}ms waiting for ${method}`))
-        }, timeoutMs)
-        pending.set(id, (frame) => {
-          clearTimeout(timer)
-          resolveInvoke(frame)
-        })
-        child.stdin.write(JSON.stringify({ id, method, payload }) + '\n')
-      })
-    },
-    fail,
-  }
-}
-
-/** Run the smoke; throws on any failure. */
-async function runSmoke({ nodeBinary, entryPath, controlPlanePath }) {
+/** Boot the actual sidecar and check its protocol until graceful shutdown. */
+async function runSmoke({ nodeBinary, entryPath }) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'dsh-compiled-sidecar-'))
-  const port = await freeLoopbackPort()
-  let child
-  let stderr = ''
+  const probe = launchSidecarProbe({ nodeBinary, entryPath, userDataDir, args: sidecarLaunchArgs({ userDataDir }) })
+  const { driver, failure } = probe
+  let port
   try {
-    child = spawn(nodeBinary, [entryPath, ...sidecarLaunchArgs({ userDataDir, port })], {
-      cwd: dirname(entryPath),
-      env: sidecarLaunchEnv(),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-    child.stderr.on('data', (chunk) => {
-      stderr += String(chunk)
-    })
-    const exit = new Promise((resolveExit) => {
-      child.on('exit', (code) => resolveExit(code))
-    })
-    const driver = createDriver(child, () => stderr)
     const ready = await driver.waitNotify('ready', 30_000)
-    if (typeof ready.port !== 'number') {
-      driver.fail(`ready frame carried no port: ${JSON.stringify(ready)}`)
+    port = ready.port
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw failure(`ready frame carried an invalid port: ${JSON.stringify(ready)}`)
     }
     const info = await driver.invoke('dsh-chamber:info', null, 10_000)
-    if (info.ok !== true) driver.fail(`dsh-chamber:info rejected: ${JSON.stringify(info)}`)
+    if (info.ok !== true) throw failure(`dsh-chamber:info rejected: ${JSON.stringify(info)}`)
     const platform = info.result !== null && typeof info.result === 'object' ? info.result.platform : undefined
     if (platform !== process.platform) {
-      driver.fail(`dsh-chamber:info platform mismatch: ${String(platform)} != ${process.platform}`)
+      throw failure(`dsh-chamber:info platform mismatch: ${String(platform)} != ${process.platform}`)
     }
     const settings = await driver.invoke('dsh-chamber:settings-get', null, 10_000)
-    if (settings.ok !== true) driver.fail(`dsh-chamber:settings-get rejected: ${JSON.stringify(settings)}`)
-    child.kill('SIGTERM')
-    const code = await Promise.race([
-      exit,
-      new Promise((resolveTimeout) => setTimeout(() => resolveTimeout('timeout'), 10_000)),
-    ])
-    if (code !== 0) driver.fail(`SIGTERM exit was ${String(code)}, expected 0 (graceful)`)
-    return { entryPath, controlPlanePath, port, info }
-  } finally {
-    if (child !== undefined && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    rmSync(userDataDir, { recursive: true, force: true })
+    if (settings.ok !== true) throw failure(`dsh-chamber:settings-get rejected: ${JSON.stringify(settings)}`)
+  } catch (error) {
+    await probe.stop().catch(cleanup => {
+      throw new AggregateError([error, cleanup], error.message + '\n' + cleanup.message)
+    })
+    throw error
   }
+  await probe.stop()
+  return port
 }
 
 async function main() {
@@ -197,9 +115,9 @@ async function main() {
   }
   const nodeBinary = resolveNodeBinary(sidecarDir)
   try {
-    const result = await runSmoke({ nodeBinary, entryPath, controlPlanePath })
+    const port = await runSmoke({ nodeBinary, entryPath })
     console.log(
-      `COMPILED SIDECAR SMOKE PASS: ${result.entryPath} booted (node=${nodeBinary}, port=${result.port}) and answered dsh-chamber:info + settings-get`,
+      `COMPILED SIDECAR SMOKE PASS: ${entryPath} booted (node=${nodeBinary}, port=${port}) and answered dsh-chamber:info + settings-get`,
     )
     return 0
   } catch (error) {
@@ -210,4 +128,4 @@ async function main() {
 
 const isEntry = process.argv[1] !== undefined
   && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
-if (isEntry) process.exit(await main())
+if (isEntry) process.exitCode = await main()

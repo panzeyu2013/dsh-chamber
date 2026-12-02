@@ -6,6 +6,7 @@
  * the real page expressions against a fake DOM — their row selection decides whether W-4b judges the
  * product or itself.
  */
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -47,6 +48,7 @@ import { FIXTURE_MARKER, FIXTURE_MESSAGE_TYPE, FIXTURE_XFO_PATH, probeTcpReachab
 import { runLiveAcceptance } from './probe.mjs'
 // Native flavor mode helpers: the native walkthrough drives the sidecar assembly the packaged Swift shell spawns (WKWebView has no CDP).
 import {
+  launchNativeSidecar,
   nativePreflight,
   nativeSidecarArgs,
   nativeSidecarEnv,
@@ -1005,6 +1007,25 @@ test('view prefs fingerprint: only the persisted fields decide "did this leg wri
   assert.match(viewPrefsDelta({ present: false }, { ...base, foldedKeys: 1 }), /foldedKeys/)
 })
 // Native flavor mode (native.mjs)
+
+test('native probe uses the reported port and rejects premature exit before SIGTERM', async t => {
+  const sidecarDir = mkdtempSync(path.join(tmpdir(), 'dsh-native-stop-'))
+  t.after(() => rmSync(sidecarDir, { recursive: true, force: true }))
+  writeFileSync(path.join(sidecarDir, 'sidecar.js'), [
+    'process.stdin.once("data", () => process.exit(7))',
+    'console.log(JSON.stringify({ notify: "ready", payload: { port: 9876 } }))',
+  ].join('\n'))
+  const handle = await launchNativeSidecar({ sidecarDir, outDir: sidecarDir })
+  t.after(() => handle.stop().catch(() => {}))
+  const args = handle.child.spawnargs
+  assert.equal(args[args.indexOf('--port') + 1], '0')
+  assert.equal(handle.port, 9876)
+  const exited = once(handle.child, 'exit')
+  handle.child.stdin.end('exit fixture')
+  await exited
+  await assert.rejects(handle.stop(), /sidecar SIGTERM requires a running child and exit 0; observed exit 7/u)
+  assert.equal(existsSync(args[args.indexOf('--user-data-dir') + 1]), false)
+})
 
 test('native sidecar preflight: a missing or partial assembly is a named loud skip, a complete one passes', () => {
   const missing = nativePreflight({ sidecarDir: '/nonexistent/native-sidecar' })

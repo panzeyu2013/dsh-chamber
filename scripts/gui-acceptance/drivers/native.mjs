@@ -27,29 +27,26 @@
  * lifecycle to terminate — so the report never claims a launch that did not
  * happen (an unobserved ready frame is not a PASS).
  *
- * CI: with no sidecar assembly built, the mode prints `SKIP:` and exits 0. Run
- * `pnpm run build:sidecar --skip-vendor --skip-host-packages` (plus
- * `build:control-plane`) first to give it a real artifact.
+ * A manual probe with no sidecar assembly prints `SKIP:` and exits 0. For
+ * release validation pass the assembled app's sidecar and Web directories.
  *
  * G33: `--require-assembly` (runNativeAcceptance({ requireAssembly: true })) is
  * the machine-gate form: when the assembly is absent the preflight becomes a
- * FAIL instead of a loud SKIP, so a CI step cannot lose its build prerequisite
- * and still exit 0. ci.yml's "Native assembly acceptance" step uses it. N-6
+ * FAIL instead of a loud SKIP, so a release step fails if its build prerequisite
+ * is missing. release.yml's bundled sidecar check uses this mode. N-6
  * follows the same rule: when no web dist can be found the shell index + declared
  * assets leg cannot execute, and the machine gate records it as FAIL naming the
  * missing index.html instead of INFO (the default form keeps INFO) — a green CI
  * run must mean that leg really ran. What it still cannot check (WKWebView UI,
  * the .app double-click path) stays a documented real-machine item either way.
  */
-import { spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRecorder, isShellIndex, parseShellAssets, renderMarkdown, safeJson } from '../checks/checks.mjs'
 import { DEFAULT_SIDECAR_DIR, resolveNodeBinary, resolveSidecarDir } from '../../lib/sidecar-assembly.mjs'
-import { freeLoopbackPort, sidecarLaunchArgs, sidecarLaunchEnv } from '../../lib/sidecar-launch.mjs'
+import { launchSidecarProbe, sidecarLaunchArgs, sidecarLaunchEnv } from '../../lib/sidecar-launch.mjs'
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -128,7 +125,7 @@ export function resolveNativeWebDistDir({ sidecarDir = DEFAULT_SIDECAR_DIR, webD
  * have no real object to judge. The packaged .app passes the flag unconditionally
  * (AppDelegate); this leg passes it whenever a ready web dist was resolved, so
  * N-6 drives the same static-serving chain.
- * @param {{ userDataDir: string, port: number, webDistDir?: string|null }} input - launch inputs.
+ * @param {{ userDataDir: string, port?: number, webDistDir?: string|null }} input - launch inputs.
  * @returns {string[]} argv.
  */
 export function nativeSidecarArgs({ userDataDir, port, webDistDir = null }) {
@@ -146,45 +143,6 @@ export function nativeSidecarEnv(base = process.env) {
   return sidecarLaunchEnv(base)
 }
 
-
-/** A small NDJSON driver for the sidecar stdio (subset of the G4 smoke driver). */
-function createBridgeDriver(child) {
-  const lines = createInterface({ input: child.stdout })
-  const pending = new Map()
-  const notifiers = new Map()
-  let nextId = 1
-  lines.on('line', (line) => {
-    if (line.length === 0) return
-    let frame
-    try { frame = JSON.parse(line) } catch { return }
-    if (typeof frame.notify === 'string') {
-      const waiter = notifiers.get(frame.notify)
-      if (waiter !== undefined) { notifiers.delete(frame.notify); waiter(frame.payload ?? {}) }
-      return
-    }
-    if (typeof frame.id === 'number') {
-      const settle = pending.get(frame.id)
-      if (settle !== undefined) { pending.delete(frame.id); settle(frame) }
-    }
-  })
-  return {
-    waitNotify(name, timeoutMs) {
-      return new Promise((resolveNotify, reject) => {
-        const timer = setTimeout(() => { notifiers.delete(name); reject(new Error(`timed out waiting for '${name}'`)) }, timeoutMs)
-        notifiers.set(name, (payload) => { clearTimeout(timer); resolveNotify(payload) })
-      })
-    },
-    invoke(method, payload, timeoutMs) {
-      return new Promise((resolveInvoke, reject) => {
-        const id = nextId
-        nextId += 1
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error(`timed out waiting for ${method}`)) }, timeoutMs)
-        pending.set(id, (frame) => { clearTimeout(timer); resolveInvoke(frame) })
-        child.stdin.write(JSON.stringify({ id, method, payload }) + '\n')
-      })
-    },
-  }
-}
 
 /** Minimal HTTP GET returning { status, headers, body }. */
 async function get(origin, target, headers = {}) {
@@ -204,49 +162,29 @@ export async function launchNativeSidecar({ sidecarDir, outDir, timeoutMs = 30_0
   const absSidecarDir = path.resolve(sidecarDir)
   mkdirSync(outDir, { recursive: true })
   const userDataDir = mkdtempSync(path.join(tmpdir(), 'dsh-native-acceptance-'))
-  const port = await freeLoopbackPort()
   const logPath = path.join(outDir, 'native-sidecar.log')
-  const child = spawn(resolveNodeBinary(absSidecarDir), [path.join(absSidecarDir, 'sidecar.js'), ...nativeSidecarArgs({ userDataDir, port, webDistDir })], {
-    cwd: absSidecarDir,
+  const probe = launchSidecarProbe({
+    nodeBinary: resolveNodeBinary(absSidecarDir),
+    entryPath: path.join(absSidecarDir, 'sidecar.js'),
+    userDataDir,
+    args: nativeSidecarArgs({ userDataDir, webDistDir }),
     env: nativeSidecarEnv(),
-    stdio: ['pipe', 'pipe', 'pipe'],
   })
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  const driver = createBridgeDriver(child)
-  let stderr = ''
-  child.stderr.on('data', (chunk) => { stderr += chunk })
-  const exit = new Promise((resolveExit) => child.on('exit', (code, signal) => resolveExit({ code, signal })))
-  const stop = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return { code: child.exitCode, signal: child.signalCode }
-    child.kill('SIGTERM')
-    let timer
-    const outcome = await Promise.race([
-      exit,
-      new Promise((resolveTimeout) => {
-        timer = setTimeout(() => resolveTimeout({ code: 'timeout', signal: null }), 10_000)
-      }),
-    ]).finally(() => clearTimeout(timer))
-    if (outcome.code !== 0) {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-      throw new Error(`native sidecar SIGTERM exit was ${String(outcome.code)} signal ${String(outcome.signal)}, expected 0\n---- stderr tail ----\n${stderr.slice(-800)}`)
-    }
-    rmSync(userDataDir, { recursive: true, force: true })
-    return outcome
-  }
-  let ready
+  const { child, driver, stop } = probe
   try {
-    ready = await driver.waitNotify('ready', timeoutMs)
+    const ready = await driver.waitNotify('ready', timeoutMs)
+    const port = ready.port
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw probe.failure(`native sidecar ready frame carried an invalid port: ${JSON.stringify(ready)}`)
+    }
+    writeFileSync(logPath, `native sidecar: port=${port} userData=${userDataDir}\n`)
+    return { child, port, stop, logPath, ready, driver }
   } catch (error) {
-    try { await stop() } catch { /* keep the original timeout as the reported failure */ }
+    await stop().catch(cleanup => {
+      throw new AggregateError([error, cleanup], error.message + '\n' + cleanup.message)
+    })
     throw error
   }
-  if (typeof ready.port !== 'number') {
-    try { await stop() } catch { /* the missing-port report is the primary failure */ }
-    throw new Error(`native sidecar ready frame carried no port: ${JSON.stringify(ready)}`)
-  }
-  writeFileSync(logPath, `native sidecar: port=${port} userData=${userDataDir}\n`)
-  return { child, port, stop, logPath, ready, driver, stderrRef: () => stderr }
 }
 
 /**
