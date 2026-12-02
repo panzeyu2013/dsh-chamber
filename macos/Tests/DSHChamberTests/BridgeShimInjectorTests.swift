@@ -67,7 +67,7 @@ final class BridgeShimInjectorTests: XCTestCase {
                       "shim 必须声明令牌占位符")
         XCTAssertTrue(shim.contains("function requireNativeToken(token)"))
         for entry in ["function resolveInvocation(token, replyDocumentId, id, result, err)",
-                      "function emitToListeners(token, event, payload)",
+                      "function emitToListeners(token, event, payload, expectedDocumentId)",
                       "function (token) {"] {
             XCTAssertTrue(shim.contains(entry), "内部入口必须收令牌参数：\(entry)")
         }
