@@ -341,13 +341,45 @@ test('native preparation overlaps package checks and a failing XCTest blocks ren
     },
   })
   await packageChecks
-  assert.ok(calls.some(call => call.command === 'swift' && call.args.at(-1) === 'list'))
+  const discovery = calls.find(call => call.command === 'swift' && call.args.at(-1) === 'list')
+  assert.deepEqual(discovery?.args.slice(-3), ['--jobs', '3', 'list'])
+  assert.equal(discovery.jobs, '3')
   assert.equal(calls.some(call => call.args[0] === 'xctest'), false)
   finishPreparation({ ...success, stdout: 'DSHChamberTests.AppUpdaterTests/testCase\n' })
   assert.deepEqual((await run).failed, ['test:swift'])
   assert.equal(calls.filter(call => call.args[0] === 'xctest').length, 1)
-  assert.equal(calls.find(call => call.args.at(-1) === 'list')?.jobs, '3')
+  assert.equal(calls.filter(call => call.args.at(-1) === 'list').length, 1)
   assert.equal(calls.some(call => call.args.includes('build:renderer')), false)
+})
+
+test('a failed gate suppresses XCTest dispatch after an in-flight discovery', { timeout: 5_000 }, async () => {
+  const success = { status: 0, stdout: '', stderr: '' }
+  const firstGate = MODES.full[0]
+  const { promise: prepared, resolve: finishDiscovery } = Promise.withResolvers()
+  const { promise: gateFailed, resolve: noteFailure } = Promise.withResolvers()
+  const swiftCalls = []
+  const run = runMode('full', {
+    platform: 'darwin',
+    jobs: 6,
+    log(message) {
+      if (message.startsWith('run-checks: ' + firstGate + ' failed')) noteFailure()
+    },
+    writeStderr() {},
+    ensureArtifacts: () => ({ ok: true }),
+    launchStep: async () => success,
+    runner: () => ({ promise: Promise.resolve({ ...success, status: 1 }), kill() {} }),
+    spawn(command, args) {
+      if (command === 'swift') {
+        swiftCalls.push(args.at(-1))
+        if (args.at(-1) === 'list') return prepared
+      }
+      return success
+    },
+  })
+  await gateFailed
+  finishDiscovery({ ...success, stdout: 'DSHChamberTests.AppUpdaterTests/testCase\n' })
+  assert.deepEqual((await run).failed, [firstGate])
+  assert.deepEqual(swiftCalls, ['list'])
 })
 
 test('the local renderer build is reused only when verified and the Darwin lock still runs', async t => {

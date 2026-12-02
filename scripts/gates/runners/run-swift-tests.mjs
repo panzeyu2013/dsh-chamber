@@ -28,8 +28,9 @@
  * Usage:
  *   node scripts/gates/runners/run-swift-tests.mjs            # gate (exit 1 on any skip/failure)
  *   node scripts/gates/runners/run-swift-tests.mjs --dry-run  # print the command, run nothing
+ *   node scripts/gates/runners/run-swift-tests.mjs --list     # build and print Release discovery
  *   node scripts/gates/runners/run-swift-tests.mjs --shards 2 # execute complete XCTest classes in parallel
- *   --skip-build executes the release suite after run-checks has prepared it.
+ *   --skip-build uses existing SwiftPM build outputs.
  *   --discovery-file <path> consumes stdout from the build's `swift test list`.
  *
  * The `--disable-sandbox` flag matches the repository's documented Swift test
@@ -41,7 +42,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawnCaptured } from '../../lib/test-manifest.mjs'
+import { resolveJobs, spawnCaptured } from '../../lib/test-manifest.mjs'
 import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
 
 /** Repository root (this file lives in scripts/gates/). */
@@ -297,10 +298,13 @@ export function judgeSwiftTestCorpus(root = resolve(REPO_ROOT, SWIFT_TESTS_ROOT)
  * The `swift test` argv this runner always uses: release configuration, so the
  * shipped build configuration is what gets executed.
  * @param {string} [packagePath] - package path relative to the repository root.
+ * @param {number} [jobs] - SwiftPM build concurrency, when the caller budgets it.
  * @returns {string[]} argv after the `swift` executable.
  */
-export function swiftTestArgs(packagePath = SWIFT_PACKAGE_PATH) {
-  return ['test', '--package-path', packagePath, '-c', 'release', '--disable-sandbox']
+export function swiftTestArgs(packagePath = SWIFT_PACKAGE_PATH, jobs) {
+  const args = ['test', '--package-path', packagePath, '-c', 'release', '--disable-sandbox']
+  if (jobs !== undefined) args.push('--jobs', String(jobs))
+  return args
 }
 
 /**
@@ -428,8 +432,8 @@ export function judgeSwiftTestShard(tests, result) {
   return null
 }
 
-/** Execute the release bundle built during discovery, without rebuilding it. */
-export async function runPreparedSwiftTests(discovery, jobs, capture) {
+/** Execute the discovered release bundle. Return null if the caller has stopped dispatch. */
+export async function runPreparedSwiftTests(discovery, jobs, capture, shouldRun = () => true) {
   const corpus = judgeSwiftTestCorpus()
   const problems = corpus?.problems ?? [`${SWIFT_TESTS_ROOT} not found`]
   if (problems.length > 0) return { status: 1, stderr: problems.join('\n') + '\n' }
@@ -437,6 +441,7 @@ export async function runPreparedSwiftTests(discovery, jobs, capture) {
   if (shards.length === 0) return { status: 1, stderr: 'run-swift-tests: no valid XCTest cases in SwiftPM discovery\n' }
   const env = swiftTestEnvironment()
   const location = await capture({ command: 'swift', args: ['build', ...swiftTestArgs().slice(1), '--show-bin-path'], env })
+  if (!shouldRun()) return null
   const binDir = location.stdout?.trim() ?? ''
   if (location.status !== 0 || !isAbsolute(binDir)) {
     return { status: 1, stderr: `run-swift-tests: could not locate the SwiftPM release directory\n${location.stderr ?? ''}` }
@@ -470,15 +475,25 @@ async function main() {
     return 2
   }
   const dryRun = process.argv.includes('--dry-run')
+  const list = process.argv.includes('--list')
   const discoveryFlag = process.argv.indexOf('--discovery-file', 2)
   const discoveryFile = discoveryFlag === -1 ? undefined : process.argv[discoveryFlag + 1]
-  if (discoveryFlag !== -1 && (!discoveryFile || discoveryFile.startsWith('--') || dryRun)) {
+  if (discoveryFlag !== -1 && (!discoveryFile || discoveryFile.startsWith('--') || dryRun || list)) {
     console.error('run-swift-tests: --discovery-file requires a prepared list and executes the suite')
     return 2
   }
-  const args = swiftTestArgs()
+  let buildJobs
+  if (discoveryFile === undefined && process.env.DSH_TEST_JOBS) {
+    const concurrency = resolveJobs()
+    if (concurrency.error !== undefined) {
+      console.error('run-swift-tests: ' + concurrency.error)
+      return 2
+    }
+    buildJobs = concurrency.jobs
+  }
+  const args = swiftTestArgs(undefined, buildJobs)
   if (process.argv.includes('--skip-build')) args.push('--skip-build')
-  if (shards > 1) args.push('list')
+  if (list || shards > 1) args.push('list')
   // 语料清单引脚先于任何 swift 调用：删掉/删空一个测试文件必须在这里就红，
   // 而不是被其余用例的汇总行掩盖（"executed > 0" 只证明还有别的用例在跑）。
   const corpus = judgeSwiftTestCorpus()
@@ -529,7 +544,7 @@ async function main() {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   })
-  if (typeof result.stdout === 'string' && (shards === 1 || result.status !== 0)) process.stdout.write(result.stdout)
+  if (typeof result.stdout === 'string' && (list || shards === 1 || result.status !== 0)) process.stdout.write(result.stdout)
   if (typeof result.stderr === 'string') process.stderr.write(result.stderr)
   if (result.error !== undefined) {
     console.error('run-swift-tests: could not spawn swift: ' + result.error.message)
@@ -537,8 +552,9 @@ async function main() {
   }
   if (result.status !== 0) {
     console.error(`run-swift-tests: swift test exited ${String(result.status ?? 'signal ' + String(result.signal))}`)
-    return 1
+    return list ? result.status ?? 1 : 1
   }
+  if (list) return 0
   if (shards > 1) return executePrepared(result.stdout ?? '')
   const report = parseSwiftTestReport((result.stdout ?? '') + '\n' + (result.stderr ?? ''))
   const verdict = judgeSwiftTestReport(report)

@@ -54,6 +54,7 @@ export const CI_PACKAGE_CHECK_STEPS = {
   tests: 'Package unit tests and remote-state acceptance',
   typecheck: 'Type checks — single entry (client plugins / seed host packages / gateway; root+runtime included)',
 }
+export const CI_MACOS_VERIFICATION_STEP = 'Run macOS verification'
 
 const NON_GATE_STEPS = {
   test: ['Check complete Linux workflow'],
@@ -71,13 +72,7 @@ const NON_GATE_STEPS = {
     'Assert lockfile not rewritten',
     CI_PACKAGE_CHECK_STEPS.tests,
   ]])),
-  'test-macos': [
-    'Build Release XCTest and prepare sidecar sources',
-    'Assert lockfile not rewritten',
-    'Swift tests (release configuration, XCTSkip == 0)',
-    'Bridge manifest + shim surface + payload shape lockstep',
-    'Darwin directory lock',
-  ],
+  'test-macos': [CI_MACOS_VERIFICATION_STEP],
 }
 
 /**

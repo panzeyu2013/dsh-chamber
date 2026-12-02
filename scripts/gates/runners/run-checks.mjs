@@ -21,9 +21,8 @@
  *   node scripts/gates/runners/run-checks.mjs <static|tests|typecheck|full>
  *   node scripts/gates/runners/run-checks.mjs <mode> --list     # print the plan, run nothing
  *   node scripts/gates/runners/run-checks.mjs <mode> --continue # keep going after a failure
- *   node scripts/gates/runners/run-checks.mjs <mode> --jobs 8   # one global file pool of 8
- *                                                       # for tests/full (env:
- *                                                       # DSH_TEST_JOBS)
+ *   node scripts/gates/runners/run-checks.mjs <mode> --jobs 8   # shared Node and Swift budget
+ *                                                       # (env: DSH_TEST_JOBS)
  *   node scripts/gates/runners/run-checks.mjs <mode> --fresh  # rebuild the renderer
  *   node scripts/gates/runners/run-checks.mjs tests --remote-state  # emit the CI acceptance matrix
  *   node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4
@@ -48,7 +47,7 @@ import { WEB_DIST_REBUILD_COMMAND } from '../../../packages/desktop/scripts/buil
 import { inspectWebDist } from '../../../packages/desktop/scripts/pack-input-guards.mjs'
 import { ensureArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
 import { deriveModes, loadGateRegistry, validateGateRegistry } from '../registry/gate-registry.mjs'
-import { runPreparedSwiftTests, swiftTestArgs } from './run-swift-tests.mjs'
+import { runPreparedSwiftTests, swiftTestArgs, swiftTestEnvironment } from './run-swift-tests.mjs'
 import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
 import {
   MANIFEST_DUMP_ENV, MANIFEST_DUMP_PREFIX, TIMING_ENV, parseManifestDump, resolveJobs, runEntries, spawnCaptured,
@@ -516,7 +515,7 @@ export async function runMode(mode, options = {}) {
   const keepGoing = options.keepGoing === true
   const failed = []
   let ran = 0
-  // --jobs is the budget for both the package file pool and XCTest shards.
+  // --jobs divides the budget between the file pool and Swift compilation/XCTest.
   const env = options.jobs === undefined ? process.env : { ...process.env, DSH_TEST_JOBS: String(options.jobs) }
   const timing = process.env[TIMING_ENV] !== undefined && process.env[TIMING_ENV] !== ''
   const writeStdout = options.writeStdout ?? ((text) => process.stdout.write(text))
@@ -564,11 +563,11 @@ export async function runMode(mode, options = {}) {
     return { step, result }
   }
   const reportOrderedSteps = (completed) => {
-    for (const { step, result, setup = false } of completed) {
+    for (const { step, result } of completed) {
       log(`\n=== ${stepInvocation(step, pnpm).display} ===`)
       if (result.stdout) writeStdout(result.stdout)
       if (result.stderr) writeStderr(result.stderr)
-      if (!setup) ran += 1
+      ran += 1
       if (result.status !== 0 || result.error != null) {
         failed.push(step)
         log(`run-checks: ${step} FAILED (${result.error?.message ?? 'exit ' + String(result.status ?? 'signal')})`)
@@ -590,19 +589,27 @@ export async function runMode(mode, options = {}) {
     }
   }
 
-  // Build a missing control-plane fixture before concurrent readers start.
-  // Preserve an existing artifact for the package tests' staleness checks.
-  if (nativeJobs > 0 && !existsSync(resolve(REPO_ROOT, 'packages/desktop/dist/control-plane/index.js'))) {
-    const prep = await captureStep('pnpm --filter @dsh-chamber/desktop run build:control-plane', nativeJobs)
-    reportOrderedSteps([{ ...prep, setup: true }])
-    if (failed.length > 0 && !keepGoing) return { failed, ran }
-  }
+  const shouldRunNativeTests = () => keepGoing || failed.length === 0
   const runNativeTests = async () => {
     // `swift test list` uses the same release build plan as `swift test` and
     // leaves both the test bundle and its executable ready for read-only use.
-    const discovery = await capture({ command: 'swift', args: [...swiftTestArgs(), 'list'] }, nativeJobs)
+    const startedAt = Date.now()
+    const discovery = await capture({
+      command: 'swift',
+      args: [...swiftTestArgs(undefined, nativeJobs), 'list'],
+      env: swiftTestEnvironment(stepEnv),
+    }, nativeJobs)
+    const discoveredAt = Date.now()
+    if (timing) process.stderr.write('[timing] swiftDiscoveryMs=' + String(discoveredAt - startedAt)
+      + ' jobs=' + String(nativeJobs) + '\n')
+    if (!shouldRunNativeTests()) return null
     if (discovery.status !== 0 || discovery.error != null) return { step: 'test:swift', result: discovery }
-    const result = await runPreparedSwiftTests(discovery.stdout ?? '', nativeJobs, invocation => capture(invocation, 1))
+    const result = await runPreparedSwiftTests(
+      discovery.stdout ?? '', nativeJobs, invocation => capture(invocation, 1), shouldRunNativeTests,
+    )
+    if (result === null) return null
+    if (timing) process.stderr.write('[timing] swiftPreparedMs=' + String(Date.now() - discoveredAt)
+      + ' jobs=' + String(nativeJobs) + '\n')
     return { step: 'test:swift', result }
   }
   const nativeTests = nativeJobs > 0 && failed.length === 0 ? runNativeTests() : null
@@ -684,8 +691,10 @@ export async function runMode(mode, options = {}) {
     }
   }
 
-  if (nativeTests !== null) reportOrderedSteps([await nativeTests])
-  else if (hasSwiftTests) await runOrderedSteps(['test:swift'])
+  if (nativeTests !== null) {
+    const completed = await nativeTests
+    if (completed !== null) reportOrderedSteps([completed])
+  } else if (hasSwiftTests) await runOrderedSteps(['test:swift'])
 
   // Renderer builds regenerate shared inputs. Run them after the readers settle.
   await runOrderedSteps(orderedSteps)
@@ -710,7 +719,7 @@ async function main() {
     else console.error(`run-checks: expected one of ${Object.keys(MODES).join(', ')}`)
     console.error('  node scripts/gates/runners/run-checks.mjs <mode> [--list] [--continue] [--jobs N] [--fresh]')
     console.error('  tests accepts [--remote-state] [--shard I/N] for Linux package coverage')
-    console.error('  DSH_TEST_JOBS=N is equivalent to --jobs N for the tests-mode global pool')
+    console.error('  DSH_TEST_JOBS=N is equivalent to --jobs N for the shared Node and Swift budget')
     process.exit(2)
   }
   const list = argv.includes('--list')

@@ -359,12 +359,9 @@ test('a probe that finds no Host advance never restarts the generation', async (
   await journalStream.dispose()
 })
 
-test('a notification-only flow is never probed as silent (progress, not replace/append, is delivery)', async () => {
-  // Progress is every published value, not only replace/append: a stream whose assistant
-  // output arrives as cursorless
-  // notifications is delivering, so it must not be probed as silent. This suite compresses
-  // the window (30 ms) and drives REAL notification frames: the watchdog must not
-  // probe while the train is still arriving.
+test('a notification-only flow is never probed as silent (progress, not replace/append, is delivery)', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+  t.mock.method(performance, 'now', () => Date.now())
   const timing = {
     probeAfterMs: 30,
     probeIntervalMs: 30,
@@ -372,29 +369,35 @@ test('a notification-only flow is never probed as silent (progress, not replace/
     restartCooldownMs: 30,
     readDeadlineMs: 50,
   }
-  const stream = notifyingLogicalStream(10, 7)
+  const notificationCount = 10
+  const interval = 7
+  const stream = notifyingLogicalStream(notificationCount, interval)
   const published: string[] = []
   const journalStream = new NotificationJournal(
     { $stream: () => stream },
     { ...journalOptions(published), stall: timing },
   )
-  await journalStream.open({ maxMessages: 10 })
-  assert.ok(
-    await pollUntil(() => published.filter(type => type === 'notification').length >= 3, 1_000),
-    'the notification train must start',
-  )
-  // The train is still arriving here (t < 10 * 7 ms), and the advanced window has
-  // already passed since the last notification would have been the only progress.
-  await sleep(timing.probeAfterMs + 10)
-  assert.equal(journalStream.probeCount, 0, 'a producing notification stream must not probe the Host')
-  assert.equal(stream.calls.restarts, 0, 'a probe (had it run) must not have restarted anything')
-  // The arm is not disabled: legal silence AFTER the train still probes.
-  assert.ok(
-    await pollUntil(() => journalStream.probeCount >= 1, 2_000),
-    'silence after the notification train must still reach the probe window',
-  )
-  assert.equal(stream.calls.restarts, 0, 'a no-advance probe never churns the generation')
-  await journalStream.dispose()
+  const settle = () => new Promise<void>(resolve => { setImmediate(resolve) })
+  try {
+    await journalStream.open({ maxMessages: 10 })
+    await settle()
+    for (let delivered = 1; delivered <= notificationCount; delivered += 1) {
+      t.mock.timers.tick(interval)
+      await settle()
+      assert.equal(published.filter(type => type === 'notification').length, delivered)
+      assert.equal(journalStream.probeCount, 0, 'a producing notification stream must not probe the Host')
+    }
+
+    t.mock.timers.tick(timing.probeAfterMs - 1)
+    await settle()
+    assert.equal(journalStream.probeCount, 0, 'the silence window starts at the last notification')
+    t.mock.timers.tick(1)
+    await settle()
+    assert.equal(journalStream.probeCount, 1, 'silence after the notification train must reach the probe window')
+    assert.equal(stream.calls.restarts, 0, 'a no-advance probe never churns the generation')
+  } finally {
+    await journalStream.dispose()
+  }
 })
 
 test('an advanced Host cursor replaces the generation (regression: frame unwrapping)', async () => {

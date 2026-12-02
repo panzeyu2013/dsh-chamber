@@ -11,7 +11,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { dirname } from 'node:path'
-import { findSwiftTestBundle, judgeSwiftTestCorpus, judgeSwiftTestShard, planSwiftTestShards, swiftTestCorpusProblems } from './run-swift-tests.mjs'
+import {
+  findSwiftTestBundle, judgeSwiftTestCorpus, judgeSwiftTestShard,
+  planSwiftTestShards, runPreparedSwiftTests, swiftTestCorpusProblems,
+} from './run-swift-tests.mjs'
 
 const listed = [
   'macos/Tests/DSHChamberTests/AlphaTests.swift',
@@ -60,6 +63,16 @@ test('a shard requires actual, unique completions for every discovered XCTest', 
   assert.match(judgeSwiftTestShard(tests, result('testOne', 'testOne')), /duplicate/u)
   assert.match(judgeSwiftTestShard(tests, result('testOne', 'testOther')), /unexpected/u)
   assert.match(judgeSwiftTestShard(tests, { ...result('testOne', 'testTwo'), status: 1 }), /exited 1/u)
+})
+
+test('a caller that stops during bundle lookup does not dispatch XCTest', async () => {
+  let shouldRun = true
+  const result = await runPreparedSwiftTests('DSHChamberTests.A/testOne\n', 2, ({ args }) => {
+    assert.equal(args.at(-1), '--show-bin-path')
+    shouldRun = false
+    return { status: 0, stdout: '/existing/release\n' }
+  }, () => shouldRun)
+  assert.equal(result, null)
 })
 
 test('swift corpus pin: a clean corpus has no problems', () => {

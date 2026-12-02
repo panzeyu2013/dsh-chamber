@@ -174,9 +174,13 @@ jobs:
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
-      - name: Bootstrap untracked build-time artifacts (build sources)
+      # Build each of the runtime and four seed bundles once. Smoke and the
+      # Gateway tarball below consume these same artifacts.
+      - name: Host package builds
         if: steps.classify.outputs.code == 'true'
-        run: pnpm run ensure:artifacts
+        run: |
+          pnpm run build:dsh-runtime
+          pnpm run build:host-packages
       # Runs `pnpm run smoke`; it SKIPs when the checkout carries no bundled
       # dsh runtime — normal here, since only
       # packages/desktop/vendor/dsh/pnpm-lock.yaml is committed and
@@ -219,25 +223,11 @@ jobs:
       - name: Renderer page bundle carries the SVG scope code
         if: steps.classify.outputs.code == 'true'
         run: node scripts/gates/checks/assert-scoper-artifact.mjs
-      # Host-package esbuild bundles (dsh-chamber-seed-client-graph /
-      # dsh-chamber-seed-git-worktree / dsh-chamber-seed-archive-cleanup /
-      # dsh-chamber-seed-open-in — dist/index.js): their esbuild entry/external
-      # mapping is an independent failure mode, so the push path validates them
-      # too.
-      - name: Host package builds
-        if: steps.classify.outputs.code == 'true'
-        run: pnpm run build:host-packages
-      # Desktop packaging sub-steps shared with the shipped Swift sidecar
-      # (control-plane bundle / host package) run in CI too — a PR breaking them
-      # must not wait for a release to surface (bundle:dsh stays release-only: it
-      # bakes the host platform's dsh runtime). The Electron preload build is NOT
-      # in the default chain any more: the Electron flavor is ARCHIVED
-      # (packages/desktop/electron/, docs/progress/electron-frozen.md).
+      # Swift packages the control-plane bundle and consumes the seed outputs
+      # directly. Runtime packaging is exercised by the release workflow.
       - name: Desktop build sub-steps
         if: steps.classify.outputs.code == 'true'
-        run: |
-          pnpm --filter @dsh-chamber/desktop run build:control-plane
-          pnpm --filter @dsh-chamber/desktop run build:host-graph-package
+        run: pnpm --filter @dsh-chamber/desktop run build:control-plane
       # Third-party notices must track the installed dependency set; a
       # stale committed file fails the push.
       - name: Third-party notices current
@@ -246,7 +236,6 @@ jobs:
       - name: Gateway package build and installed CLI smoke
         if: steps.classify.outputs.code == 'true'
         run: |
-          pnpm run build:dsh-runtime
           node scripts/lib/test-ram.mjs bash -ec '
             mkdir -p "$TMPDIR/pack" "$TMPDIR/install"
             pnpm --filter @dsh-chamber/gateway pack --pack-destination "$TMPDIR/pack"
@@ -316,42 +305,48 @@ jobs:
         if: steps.classify.outputs.code == 'true'
         with:
           profile: xctest
-      # SwiftPM compiles from macos/ while pnpm prepares the sidecar sources
-      # and the generated artifacts that only the executing XCTest cases need.
-      - name: Build Release XCTest and prepare sidecar sources
+      # One RAM scope covers discovery and all source-level macOS checks.
+      - name: Run macOS verification
         if: steps.classify.outputs.code == 'true'
         run: |
-          set -euo pipefail
-          node scripts/lib/test-ram.mjs swift test --package-path macos -c release --disable-sandbox list >"$RUNNER_TEMP/chamber-xctest.list" &
-          SWIFT_PID=$!
-          trap 'kill "$SWIFT_PID" 2>/dev/null || true; wait "$SWIFT_PID" 2>/dev/null || true' EXIT
-          git submodule update --init --depth 1 -- vendor/harness-checkout
-          node scripts/dev/bootstrap/ensure-harness-vendor.mjs
-          pnpm install --frozen-lockfile
-          pnpm run ensure:artifacts
-          wait "$SWIFT_PID"
-          trap - EXIT
-      - name: Assert lockfile not rewritten
-        if: steps.classify.outputs.code == 'true'
-        run: git diff --exit-code -- pnpm-lock.yaml
-      - name: Swift tests (release configuration, XCTSkip == 0)
-        if: steps.classify.outputs.code == 'true'
-        run: node scripts/gates/runners/run-swift-tests.mjs --shards 2 --discovery-file "$RUNNER_TEMP/chamber-xctest.list"
-      # JS↔Swift bridge lockstep: the committed bridge-manifest.json /
-      # BridgeManifest.swift must equal a regeneration, the shim surface must
-      # match preload, and the payload SHAPE at every method call site must
-      # match too (the manifest locks channels; the payload gate closes the
-      # wire-shape gap). Re-running the cheap ones here keeps the macOS leg
-      # self-contained when only Swift changes are pushed.
-      - name: Bridge manifest + shim surface + payload shape lockstep
-        if: steps.classify.outputs.code == 'true'
-        run: |
-          node scripts/lib/test-ram.mjs bash -ec '
+          node scripts/lib/test-ram.mjs bash -euo pipefail -c '
+            echo "::group::Build Release XCTest and prepare sidecar sources"
+            discovery_file="${TMPDIR%/}/chamber-xctest.list"
+            node scripts/gates/runners/run-swift-tests.mjs --list >"$discovery_file" &
+            swift_pid=$!
+            cleanup_discovery() {
+              if [[ $(jobs -pr) == "$swift_pid" ]]; then
+                kill "$swift_pid" 2>/dev/null || true
+              fi
+              wait "$swift_pid" 2>/dev/null || true
+            }
+            trap cleanup_discovery EXIT
+            (
+              # Keep checkout, install, and artifact generation out of test scratch.
+              export TMPDIR="${RUNNER_TEMP%/}/" TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
+              unset NODE_COMPILE_CACHE
+              git submodule update --init --depth 1 -- vendor/harness-checkout
+              node scripts/dev/bootstrap/ensure-harness-vendor.mjs
+              pnpm install --frozen-lockfile
+              pnpm run ensure:artifacts
+            )
+            wait "$swift_pid"
+            trap - EXIT
+            git diff --exit-code -- pnpm-lock.yaml
+            echo "::endgroup::"
+
+            echo "::group::Swift tests (release configuration, XCTSkip == 0)"
+            node scripts/gates/runners/run-swift-tests.mjs --shards 2 --discovery-file "$discovery_file"
+            echo "::endgroup::"
+
+            echo "::group::Bridge manifest, shim surface and payload shape"
             node packages/desktop/bridge-manifest.test.ts
             node packages/desktop/bridge-shim.test.ts
             node packages/desktop/bridge-shim-surface.test.ts
             node scripts/gates/checks/verify-shim-payload-shape.mjs
+            echo "::endgroup::"
+
+            echo "::group::Darwin directory lock"
+            pnpm run test:macos-lock
+            echo "::endgroup::"
           '
-      - name: Darwin directory lock
-        if: steps.classify.outputs.code == 'true'
-        run: pnpm run test:macos-lock

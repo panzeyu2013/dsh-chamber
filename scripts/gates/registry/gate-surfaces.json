@@ -105,7 +105,7 @@
         "release": false
       },
       "reason": "runs inside the hand-written ci.yml test-macos composite step (the shim shape is macOS-only); release validation has no macOS job. Not a generated step: the macOS leg is hand-maintained and the composite step runs it together with other payload checks.",
-      "coveredBy": "ci.yml test-macos: Bridge manifest + shim surface + payload shape lockstep"
+      "coveredBy": "ci.yml test-macos: Run macOS verification (bridge group)"
     },
     {
       "id": "payload.bridge-manifest",
@@ -121,7 +121,7 @@
         "release": false
       },
       "reason": "read-only generated-artifact freshness check (no platform, no install, never writes); it runs before the suites so drift fails check:static/check:full. CI does not invoke the command directly: the hand-written test-macos composite runs the equivalent byte lockstep suites (bridge-manifest.test.ts re-generates JSON/Swift; bridge-shim.test.ts re-generates the stub), and release validation has no macOS job.",
-      "coveredBy": "ci.yml test-macos: Bridge manifest + shim surface + payload shape lockstep"
+      "coveredBy": "ci.yml test-macos: Run macOS verification (bridge group)"
     },
     {
       "id": "docs.md-links",

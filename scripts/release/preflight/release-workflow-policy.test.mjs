@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { compareReleaseVersions, releaseChannel } from './release-semver.mjs'
 import { NATIVE_BETA_ROLLING_TAG, NATIVE_STABLE_ZIP_PATTERN } from './release-artifacts.mjs'
-import { CI_PACKAGE_CHECK_STEPS, REQUIRED_JOB_STEPS, REQUIRED_JOBS, judgeCandidates, judgeRun, pickCandidateRuns } from './verify-release-ci-proof.mjs'
+import { CI_MACOS_VERIFICATION_STEP, CI_PACKAGE_CHECK_STEPS, REQUIRED_JOB_STEPS, REQUIRED_JOBS, judgeCandidates, judgeRun, pickCandidateRuns } from './verify-release-ci-proof.mjs'
 import { CI_PACKAGE_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
 import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
@@ -13,6 +16,20 @@ function jobBlock(text, name) {
   const match = text.match(new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [a-z][a-z0-9-]*:\\n|$)`))
   assert.ok(match, `workflow must define a ${name} job`)
   return match[1]
+}
+
+function macVerificationShell(ci) {
+  const block = jobBlock(ci, 'test-macos')
+  const header = `      - name: ${CI_MACOS_VERIFICATION_STEP}\n`
+  const start = block.indexOf(header)
+  assert.ok(start >= 0 && block.indexOf(header, start + header.length) === -1,
+    'the macOS verification step must have one unambiguous proof name')
+  const [step] = block.slice(start).split(/\n {6}- /u, 1)
+  assert.doesNotMatch(block, /^ {4}["']?continue-on-error["']?\s*:/mu, 'the required macOS job must propagate failures')
+  assert.doesNotMatch(step, /^ {8}["']?continue-on-error["']?\s*:/mu, 'the required macOS step must propagate failures')
+  const command = step.match(/^      - name: [^\n]+\n        if: steps\.classify\.outputs\.code == 'true'\n        run: \|\n((?: {10}[^\n]*(?:\n|$)|\n)+)/u)
+  assert.ok(command, 'the required macOS verification step must execute a shell block')
+  return command[1].replace(/^ {10}/gmu, '')
 }
 
 const workflow = readFileSync(new URL('../../../.github/workflows/release.yml', import.meta.url), 'utf8')
@@ -90,7 +107,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   const swiftCache = readFileSync(new URL('../../../.github/actions/swift-package-cache/action.yml', import.meta.url), 'utf8')
   const swiftKey = swiftCache.split('\n').find(line => /^\s*key:/.test(line)) ?? ''
   assert.match(swiftKey, /hashFiles\('macos\/Package\.swift', 'macos\/Package\.resolved'\)/)
-  for (const part of ['inputs.profile', 'runner.arch', 'steps.identity.outputs.toolchain', 'macos/Sources/**']) {
+  for (const part of ['inputs.profile', 'runner.arch', 'steps.identity.outputs.toolchain', 'macos/Sources/**', 'macos/Tests/**']) {
     assert.ok(swiftKey.includes(part), `the SwiftPM cache key must include ${part}`)
   }
   assert.match(workflow, /uses: \.\/\.github\/actions\/swift-package-cache\n\s+with:\n\s+profile: app/)
@@ -1256,8 +1273,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // G25: job names alone are not a proof — the load-bearing steps must exist and be green,
   // not a green job whose `swift test` step was deleted or prose-classifier-skipped.
   for (const [name, step] of [
-    ['test-macos', 'Swift tests (release configuration, XCTSkip == 0)'],
-    ['test-macos', 'Darwin directory lock'],
+    ['test-macos', CI_MACOS_VERIFICATION_STEP],
     ['test-linux-checks', CI_PACKAGE_CHECK_STEPS.typecheck],
     ['test-linux-build', 'Gateway package build and installed CLI smoke'],
     ...CI_PACKAGE_JOB_IDS.map(name => [name, CI_PACKAGE_CHECK_STEPS.tests]),
@@ -1266,10 +1282,24 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     assert.equal(verdict.state, 'failed')
     assert.ok(verdict.reason.includes(`job ${name} has no "${step}" step`))
   }
-  assert.equal(
-    judgeRun(GREEN_RUN, withJob(job(CI_PACKAGE_JOB_IDS[0], 'success', 'skipped'))).state,
-    'failed',
-    'a step the classifier skipped does not prove that gate ran on the release commit')
+  for (const name of [CI_PACKAGE_JOB_IDS[0], 'test-macos']) {
+    assert.equal(judgeRun(GREEN_RUN, withJob(job(name, 'success', 'skipped'))).state, 'failed',
+      'a step the classifier skipped does not prove that gate ran on the release commit')
+  }
+  const beforeCombinedMacStep = {
+    name: 'test-macos',
+    conclusion: 'success',
+    steps: [
+      'Build Release XCTest and prepare sidecar sources',
+      'Assert lockfile not rewritten',
+      'Swift tests (release configuration, XCTSkip == 0)',
+      'Bridge manifest + shim surface + payload shape lockstep',
+      'Darwin directory lock',
+    ].map(name => ({ name, conclusion: 'success' })),
+  }
+  const oldMacProof = judgeRun(GREEN_RUN, withJob(beforeCombinedMacStep))
+  assert.equal(oldMacProof.state, 'failed')
+  assert.match(oldMacProof.reason, /has no "Run macOS verification" step/u)
   assert.equal(
     judgeRun(GREEN_RUN, withJob({ name: 'test', conclusion: 'success' })).state,
     'failed',
@@ -1305,12 +1335,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     Object.keys(REQUIRED_JOB_STEPS).sort(),
     [...REQUIRED_JOBS].sort(),
     'every required job must pin the load-bearing steps the proof checks')
-  assert.ok(
-    REQUIRED_JOB_STEPS['test-macos'].includes('Swift tests (release configuration, XCTSkip == 0)'),
-    'the proof must require the step that runs `swift test`')
-  assert.ok(
-    REQUIRED_JOB_STEPS['test-macos'].includes('Darwin directory lock'),
-    'the proof must require the native directory-lock test')
+  assert.deepEqual(REQUIRED_JOB_STEPS['test-macos'], [CI_MACOS_VERIFICATION_STEP],
+    'the proof must require the combined native verification step')
   // The Electron packaging rehearsal is ARCHIVED with the Electron flavor: neither the
   // push path nor release validation may rehearse the Electron app any more (the archived
   // publication legs stay skipped, asserted above). The native assembly steps keep their
@@ -1343,13 +1369,130 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.match(executedAssembly, /BUNDLED_NODE="\$SIDECAR\/primary-runtime\/dependencies\/node\/bin\/node"\n\s+test -f "\$BUNDLED_NODE"\n\s+test -x "\$BUNDLED_NODE"/u)
   assert.match(executedAssembly, /^\s+DSH_CHAMBER_SIDECAR_DIR="\$SIDECAR" pnpm run test:sidecar:compiled$/mu)
   assert.match(executedAssembly, /node scripts\/gui-acceptance\/drivers\/run\.mjs --flavor native --require-assembly \\\n\s+--sidecar-dir "\$SIDECAR" --web-dist "\$RESOURCES\/dist\/web"/u)
-  const macTests = jobBlock(ciWorkflow, 'test-macos')
-  assert.match(macTests, /- name: Darwin directory lock\n\s+if: steps\.classify\.outputs\.code == 'true'\n\s+run: pnpm run test:macos-lock/u)
-  assert.match(macTests, /node scripts\/lib\/test-ram\.mjs swift test --package-path macos -c release --disable-sandbox list >"\$RUNNER_TEMP\/chamber-xctest\.list"/u)
-  assert.match(macTests, /run-swift-tests\.mjs --shards 2 --discovery-file "\$RUNNER_TEMP\/chamber-xctest\.list"/u,
-    'the required test step must run class-level shards from the list produced by this job')
+  assert.match(jobBlock(ciWorkflow, 'test-macos'),
+    /uses: \.\/\.github\/actions\/swift-package-cache\n\s+if: steps\.classify\.outputs\.code == 'true'\n\s+with:\n\s+profile: xctest/u)
+  const macCommands = macVerificationShell(ciWorkflow).split('\n').map(line => line.trim())
+  assert.equal(macCommands.filter(line => line.startsWith('node scripts/lib/test-ram.mjs ')).length, 1)
+  assert.equal(macCommands[0], "node scripts/lib/test-ram.mjs bash -euo pipefail -c '")
+  let start = 0
+  for (const command of [
+    'node scripts/gates/runners/run-swift-tests.mjs --list >"$discovery_file" &',
+    'trap cleanup_discovery EXIT',
+    'export TMPDIR="${RUNNER_TEMP%/}/" TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"',
+    'unset NODE_COMPILE_CACHE',
+    'git submodule update --init --depth 1 -- vendor/harness-checkout',
+    'node scripts/dev/bootstrap/ensure-harness-vendor.mjs',
+    'pnpm install --frozen-lockfile',
+    'pnpm run ensure:artifacts',
+    'wait "$swift_pid"',
+    'trap - EXIT',
+    'git diff --exit-code -- pnpm-lock.yaml',
+    'node scripts/gates/runners/run-swift-tests.mjs --shards 2 --discovery-file "$discovery_file"',
+    'node packages/desktop/bridge-manifest.test.ts',
+    'node packages/desktop/bridge-shim.test.ts',
+    'node packages/desktop/bridge-shim-surface.test.ts',
+    'node scripts/gates/checks/verify-shim-payload-shape.mjs',
+    'pnpm run test:macos-lock',
+  ]) {
+    const index = macCommands.indexOf(command, start)
+    assert.notEqual(index, -1, 'required macOS verification command is missing or out of order: ' + command)
+    start = index + 1
+  }
 
   console.log('release workflow policy: commit-bound, published-immutable, beta-isolated, signed, GitHub-only gateway')
+})
+
+test('the macOS proof step cannot turn command failures into a successful conclusion', () => {
+  const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
+  const bodyEnd = '            pnpm run test:macos-lock\n            echo "::endgroup::"\n          \'\n'
+  assert.ok(ci.includes(bodyEnd))
+  assert.throws(() => macVerificationShell(ci.replace(bodyEnd, bodyEnd + '        continue-on-error: true\n')),
+    /required macOS step must propagate failures/u)
+  assert.throws(() => macVerificationShell(ci.replace('\n  test-macos:\n', '\n  test-macos:\n    continue-on-error: true\n')),
+    /required macOS job must propagate failures/u)
+})
+
+test('macOS CI separates preparation from test scratch and reaps discovery on failure', t => {
+  const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
+  const scratch = mkdtempSync(join(tmpdir(), 'chamber-macos-ci-'))
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const runner = join(scratch, 'runner')
+  const ram = join(scratch, 'ram')
+  mkdirSync(runner)
+  mkdirSync(ram)
+  const stubs = `
+    expectPreparationTemp() {
+      [[ "$TMPDIR" == "$RUNNER_TEMP/" && "$TMP" == "$RUNNER_TEMP" && "$TEMP" == "$RUNNER_TEMP" ]]
+      [[ -z "\${NODE_COMPILE_CACHE+x}" ]]
+    }
+    expectTestTemp() {
+      [[ "$TMPDIR" == "$PROBE_RAM/" && "$TMP" == "$PROBE_RAM" && "$TEMP" == "$PROBE_RAM" ]]
+      [[ "$NODE_COMPILE_CACHE" == "$PROBE_RAM/node-compile-cache" ]]
+    }
+    git() {
+      if [[ "$1" == submodule ]]; then expectPreparationTemp; else expectTestTemp; fi
+      echo "probe:git:$1"
+    }
+    buildDiscovery() {
+      expectTestTemp
+      if [[ "$FAIL_STAGE" == bootstrap ]]; then
+        trap 'echo "probe:discovery-stopped" >&2; exit 0' TERM
+        : > "$TMPDIR/swift-started"
+        while :; do sleep 0.02; done
+      fi
+      [[ "$FAIL_STAGE" != discovery ]] || return 7
+      echo "DSHChamberTests.FixtureTests/testDiscovery"
+    }
+    pnpm() {
+      if [[ "$*" == 'run test:macos-lock' ]]; then expectTestTemp; else expectPreparationTemp; fi
+      echo "probe:pnpm:$*"
+      if [[ "$FAIL_STAGE" == bootstrap && "$1" == install ]]; then
+        until [[ -f "$PROBE_RAM/swift-started" ]]; do sleep 0.01; done
+        return 9
+      fi
+    }
+    node() {
+      if [[ "$1" == scripts/lib/test-ram.mjs ]]; then
+        shift
+        export TMPDIR="$PROBE_RAM/" TMP="$PROBE_RAM" TEMP="$PROBE_RAM"
+        export NODE_COMPILE_CACHE="$PROBE_RAM/node-compile-cache"
+        "$@"
+        return
+      fi
+      if [[ "$1" == scripts/dev/bootstrap/ensure-harness-vendor.mjs ]]; then
+        expectPreparationTemp
+      else
+        expectTestTemp
+      fi
+      if [[ "$*" == 'scripts/gates/runners/run-swift-tests.mjs --list' ]]; then
+        buildDiscovery
+        return
+      fi
+      echo "probe:node:$1"
+      if [[ "$1" == scripts/gates/runners/run-swift-tests.mjs ]]; then
+        [[ "$(<"$5")" == "DSHChamberTests.FixtureTests/testDiscovery" ]]
+        [[ "$FAIL_STAGE" != xctest ]] || return 13
+      fi
+    }
+    export -f expectPreparationTemp expectTestTemp git buildDiscovery pnpm node
+  `
+  const execute = stage => spawnSync('bash', ['-euo', 'pipefail', '-c', stubs + macVerificationShell(ci)], {
+    env: { ...process.env, RUNNER_TEMP: runner, PROBE_RAM: ram, FAIL_STAGE: stage },
+    encoding: 'utf8',
+    timeout: 5_000,
+  })
+  const success = execute('none')
+  assert.equal(success.status, 0, success.stderr)
+  assert.match(success.stdout, /^probe:pnpm:run test:macos-lock$/mu)
+  const discovery = execute('discovery')
+  assert.equal(discovery.status, 7, discovery.stderr)
+  assert.doesNotMatch(discovery.stdout, /^probe:node:scripts\/gates\/runners\/run-swift-tests\.mjs$/mu)
+  const suite = execute('xctest')
+  assert.equal(suite.status, 13, suite.stderr)
+  assert.doesNotMatch(suite.stdout, /^probe:node:packages\/desktop\/bridge-manifest\.test\.ts$/mu)
+  const bootstrap = execute('bootstrap')
+  assert.equal(bootstrap.status, 9, bootstrap.stderr)
+  assert.match(bootstrap.stderr, /^probe:discovery-stopped$/mu)
 })
 
 test('the preflight forces the vendor-admission gate into release mode (no manual-only step)', () => {

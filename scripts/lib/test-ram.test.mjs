@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { runInTestRam, removeOwnedScratch } from './test-ram.mjs'
+import { macRam, removeOwnedScratch, runInTestRam } from './test-ram.mjs'
 
 function fixture(t) {
   const base = mkdtempSync(join(tmpdir(), 'test-ram-'))
@@ -23,6 +23,37 @@ function processIsLive(pid) {
     return false
   }
 }
+
+test('macOS initialization detaches only the device from its attach result if verification fails', () => {
+  const calls = []
+  assert.throws(() => macRam((command, args) => {
+    calls.push([command, ...args])
+    if (args[0] === 'attach') {
+      return '<key>dev-entry</key><string>/dev/disk97s1</string>\n'
+        + '<key>dev-entry</key><string>/dev/disk97</string>\n'
+    }
+    if (args[0] === 'info') return 'invalid plist'
+    if (args[0] === '-convert') throw new Error('conversion failed')
+    return ''
+  }), /conversion failed/u)
+  assert.deepEqual(calls.map(([command, verb]) => [command, verb]), [
+    ['/usr/bin/hdiutil', 'attach'],
+    ['/usr/sbin/diskutil', 'info'],
+    ['/usr/bin/plutil', '-convert'],
+    ['/usr/bin/hdiutil', 'detach'],
+  ])
+  assert.equal(calls.at(-1).at(-1), '/dev/disk97')
+})
+
+test('an ambiguous attach result fails before any disk can be formatted or detached', () => {
+  const calls = []
+  assert.throws(() => macRam((_command, args) => {
+    calls.push(args[0])
+    return '<key>dev-entry</key><string>/dev/disk97</string>\n'
+      + '<key>dev-entry</key><string>/dev/disk98</string>\n'
+  }), /did not return one whole disk/u)
+  assert.deepEqual(calls, ['attach'])
+})
 
 test('the RAM scope removes failed-test scratch, preserves the exit status and never follows symlinks', async t => {
   const ram = fixture(t)

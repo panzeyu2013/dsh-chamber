@@ -12,6 +12,7 @@ import {
 const RAM_ROOT = 'DSH_TEST_RAM_ROOT'
 const RUN_TOKEN = 'DSH_TEST_RAM_TOKEN'
 const DEFAULT_RAM_MIB = 256
+const HDIUTIL = '/usr/bin/hdiutil'
 const DISKUTIL = '/usr/sbin/diskutil'
 const RAM_MARKER = '.chamber-test-run'
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP']
@@ -41,12 +42,12 @@ function systemOutput(command, args, input) {
   return result.stdout
 }
 
-function plistCommand(command, args) {
-  const data = systemOutput(command, args)
-  return JSON.parse(systemOutput('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], data))
+function plistCommand(run, command, args) {
+  const data = run(command, args)
+  return JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], data))
 }
 
-function macRam() {
+export function macRam(run = systemOutput) {
   const requestedMiB = process.env.DSH_TEST_RAM_MIB ?? String(DEFAULT_RAM_MIB)
   const capacity = Number(requestedMiB) * 1024 ** 2
   if (!/^[1-9]\d*$/u.test(requestedMiB) || !Number.isSafeInteger(capacity) || capacity >= totalmem()) {
@@ -56,21 +57,21 @@ function macRam() {
   const mount = join('/Volumes', name)
   if (existsSync(mount)) throw new Error('test RAM mount point is already in use: ' + mount)
 
-  const image = plistCommand('/usr/bin/hdiutil', ['attach', '-nomount', '-plist', 'ram://' + capacity / 512])
-  const disks = image['system-entities']?.map(entity => entity['dev-entry'])
-    .filter(device => typeof device === 'string' && /^(?:\/dev\/)?disk\d+$/u.test(device))
-    .map(device => device.startsWith('/') ? device : '/dev/' + device) ?? []
+  const attachment = run(HDIUTIL, ['attach', '-nomount', '-plist', 'ram://' + capacity / 512])
+  // Record the whole disk from this attach's XML before invoking any more
+  // commands. In particular, a plist conversion failure must still detach it.
+  const disks = [...attachment.matchAll(/<key>dev-entry<\/key>\s*<string>(?:\/dev\/)?(disk\d+)<\/string>/gu)]
   if (disks.length !== 1) throw new Error('RAM image attachment did not return one whole disk')
-  const [device] = disks
-  const close = () => { systemOutput(DISKUTIL, ['eject', device]) }
+  const device = '/dev/' + disks[0][1]
+  const close = () => { run(HDIUTIL, ['detach', device]) }
   try {
-    const info = plistCommand(DISKUTIL, ['info', '-plist', device])
+    const info = plistCommand(run, DISKUTIL, ['info', '-plist', device])
     if (info.DeviceNode !== device || info.WholeDisk !== true || info.VirtualOrPhysical !== 'Virtual'
       || info.BusProtocol !== 'Disk Image' || info.TotalSize !== capacity) {
       throw new Error('RAM image failed device verification: ' + device)
     }
-    systemOutput(DISKUTIL, ['eraseDisk', 'APFS', name, 'GPT', device])
-    const volume = plistCommand(DISKUTIL, ['info', '-plist', mount])
+    run(DISKUTIL, ['eraseDisk', 'APFS', name, 'GPT', device])
+    const volume = plistCommand(run, DISKUTIL, ['info', '-plist', mount])
     if (volume.MountPoint !== mount || volume.FilesystemType !== 'apfs') {
       throw new Error('RAM image did not mount as APFS at ' + mount)
     }
