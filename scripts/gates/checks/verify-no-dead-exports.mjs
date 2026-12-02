@@ -556,87 +556,70 @@ export function discoverClientPlugins(repoRoot = REPO_ROOT) {
   return plugins.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/**
- * Importer names of one package's entry (see the header for the consumer rule).
- * Every file under packages/ and scripts/ is scanned, including the package's
- * own sources; build output is always excluded.
- * @param {{ scope?: 'production' | 'test', ownEntryFiles?: string[],
- *   skipOwnReExports?: boolean }} [options] - `production` (default) excludes
- *   test files; `test` reads ONLY them (the V1 test-only rule); `ownEntryFiles`
- *   adds more judged entries whose own re-export lines must not self-satisfy
- *   (client seams); `skipOwnReExports` extends the own-entry skip to the
- *   `export {…} from` loop for those files (the barrel-only hole stays for the
- *   package root: closing it is a separate barrel-policy decision).
- * @returns {Set<string>}
- */
-export function collectPackageConsumers(pkg, repoRoot = REPO_ROOT, options = {}) {
-  const scope = options.scope ?? 'production'
-  const imported = new Set()
+/** Read and parse each consumer once for a complete gate invocation. */
+export function indexPackageConsumers(repoRoot = REPO_ROOT) {
+  const index = { production: [], test: [] }
   const files = [
     ...walkFiles(join(repoRoot, 'packages'), () => true),
     ...walkFiles(join(repoRoot, 'scripts'), () => true),
   ]
-  // The package's own root entry declares the surface; a named re-export inside it
-  // cannot be its own consumer (that self-satisfaction would mask every barrel-only
-  // name - the gate then only ever catches `export *` barrels). Other files in the
-  // same package still count: an internal importer is a real consumer of the name.
-  const ownEntryFiles = new Set([
-    join(pkg.dir, 'src', 'index.ts'),
-    join(pkg.dir, 'src', 'index.tsx'),
-    ...(options.ownEntryFiles ?? []),
-  ])
   for (const absolute of files) {
     if (!/\.(?:ts|tsx|mts|mjs)$/u.test(absolute)) continue
     const rel = relative(repoRoot, absolute).split(sep).join('/')
     if (rel.includes('/dist/') || rel.includes('/lib/')) continue
     const inTest = rel.includes('/test/') || rel.includes('/tests/')
       || /\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|mjs)$/u.test(rel)
-    if (scope === 'production' ? inTest : !inTest) continue
-    let raw
-    try {
-      raw = readFileSync(absolute, 'utf8')
-    } catch {
-      continue
+    const references = index[inTest ? 'test' : 'production']
+    const add = (source, names, kind) => {
+      if (names.length === 0) return
+      const relativePath = source.startsWith('.')
+      const target = relativePath ? resolve(dirname(absolute), source) : source
+      references.push({ absolute, target, relativePath, names, kind })
     }
-    const text = stripComments(raw)
-    const inPackage = (source) => {
-      if (source === pkg.spec || source.startsWith(pkg.spec + '/')) return true
-      if (!source.startsWith('.')) return false
-      const resolved = resolve(dirname(absolute), source)
-      return resolved === pkg.dir || resolved.startsWith(pkg.dir + sep)
-    }
-    const declaresOwnSurface = ownEntryFiles.has(absolute)
-    for (const entry of collectImports(text)) {
-      if (!inPackage(entry.source)) continue
-      if (declaresOwnSurface) continue
-      for (const name of entry.names) imported.add(name)
-    }
+    const text = stripComments(readFileSync(absolute, 'utf8'))
+    for (const { source, names } of collectImports(text)) add(source, names, 'named')
+    let code
     const memberAccesses = (binding) => {
       const pattern = new RegExp('\\b' + binding.replace(/[$]/gu, '\\$&') + '\\.([A-Za-z0-9_$]+)\\b', 'gu')
-      for (const match of text.matchAll(pattern)) imported.add(match[1])
+      code ??= stripCommentsAndStrings(text)
+      return [...code.matchAll(pattern)].map((match) => match[1])
     }
     for (const match of text.matchAll(/import\s+(?:type\s+)?(?:\*\s+as\s+([A-Za-z0-9_$]+)|([A-Za-z0-9_$]+))\s+from\s+['"]([^'"]+)['"]/gu)) {
-      if (!inPackage(match[3])) continue
       const binding = match[1] ?? match[2]
-      if (binding !== undefined) memberAccesses(binding)
+      if (binding !== undefined) add(match[3], memberAccesses(binding))
     }
     for (const match of text.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"]([^'"]+)['"]/gsu)) {
-      if (!inPackage(match[2])) continue
-      if (options.skipOwnReExports === true && declaresOwnSurface) continue
-      for (const name of match[1].split(',').map((item) => item.trim().replace(/^type\s+/u, '').split(/\s+as\s+/u)[0].trim()).filter(Boolean)) imported.add(name)
+      const names = match[1].split(',').map((item) => item.trim().replace(/^type\s+/u, '').split(/\s+as\s+/u)[0].trim()).filter(Boolean)
+      add(match[2], names, 'reexport')
     }
-    const dynamicBindings = []
     for (const match of text.matchAll(/const\s+([A-Za-z0-9_$]+)\s*(?::[^=]*)?=\s*await[\s\S]{0,400}?import\(\s*['"]([^'"]+)['"]\s*\)/gu)) {
-      if (inPackage(match[2])) dynamicBindings.push(match[1])
+      add(match[2], memberAccesses(match[1]))
     }
     for (const match of text.matchAll(/const\s*\{([^}]*)\}\s*=\s*await\s+import\(\s*['"]([^'"]+)['"]\s*\)/gsu)) {
-      if (!inPackage(match[2])) continue
-      for (const name of match[1].split(',').map((item) => item.trim().split(':').pop().split(/\s+as\s+/u)[0].trim()).filter(Boolean)) imported.add(name)
+      const names = match[1].split(',').map((item) => item.trim().split(':').pop().split(/\s+as\s+/u)[0].trim()).filter(Boolean)
+      add(match[2], names)
     }
     for (const match of text.matchAll(/await\s+import\(\s*['"]([^'"]+)['"]\s*\)\s*\.\s*([A-Za-z0-9_$]+)/gu)) {
-      if (inPackage(match[1])) imported.add(match[2])
+      add(match[1], [match[2]])
     }
-    for (const binding of dynamicBindings) memberAccesses(binding)
+  }
+  return index
+}
+
+/** Query one package's production or test consumers under the existing entry rules. */
+export function collectPackageConsumers(pkg, repoRoot = REPO_ROOT, options = {}) {
+  const index = options.index ?? indexPackageConsumers(repoRoot)
+  const imported = new Set()
+  const ownEntryFiles = new Set([
+    join(pkg.dir, 'src', 'index.ts'),
+    join(pkg.dir, 'src', 'index.tsx'),
+    ...(options.ownEntryFiles ?? []),
+  ])
+  for (const { absolute, target, relativePath, names, kind } of index[options.scope ?? 'production']) {
+    const base = relativePath ? pkg.dir : pkg.spec
+    if (target !== base && !target.startsWith(base + (relativePath ? sep : '/'))) continue
+    if (ownEntryFiles.has(absolute) && (kind === 'named' || (kind === 'reexport' && options.skipOwnReExports === true))) continue
+    for (const name of names) imported.add(name)
   }
   return imported
 }
@@ -1065,6 +1048,7 @@ function main() {
   }
   const failures = []
   const perPackage = []
+  const index = indexPackageConsumers()
   let totalChecked = 0
   let totalDead = 0
   let internalChecked = 0
@@ -1081,8 +1065,8 @@ function main() {
       failures.push(pkg.name + ': index re-exports a missing module: ' + missing.map((module) => module.file).join(', '))
       continue
     }
-    const imported = collectPackageConsumers(pkg)
-    const testImported = collectPackageConsumers(pkg, REPO_ROOT, { scope: 'test' })
+    const imported = collectPackageConsumers(pkg, REPO_ROOT, { index })
+    const testImported = collectPackageConsumers(pkg, REPO_ROOT, { index, scope: 'test' })
     const deadExemptions = DEAD_EXPORT_EXEMPTIONS.filter((entry) => entry.package === pkg.name)
     const testOnlyAllowlist = TEST_ONLY_EXPORT_ALLOWLIST.filter((entry) => entry.package === pkg.name)
     // An allowlisted test-only export is not a dead face, but the test-only rule
@@ -1150,7 +1134,7 @@ function main() {
       }
       modules.push({ package: pkg.name, file: relative(REPO_ROOT, file).split(sep).join('/'), names, selfUsed })
     }
-    const imported = collectPackageConsumers({ name: pkg.name, dir, spec: pkg.spec })
+    const imported = collectPackageConsumers({ name: pkg.name, dir, spec: pkg.spec }, REPO_ROOT, { index })
     const seams = ENTRYLESS_SEAMS.filter((entry) => entry.package === pkg.name)
     const { dead, checked } = entrylessDeadExports(modules, imported, seams)
     entrylessChecked += checked
@@ -1207,7 +1191,7 @@ function main() {
       continue
     }
     const judgedEntries = [plugin.clientEntry, ...plugin.subpaths.map((entry) => entry.file)]
-    const imported = collectPackageConsumers(plugin, REPO_ROOT, { ownEntryFiles: judgedEntries, skipOwnReExports: true })
+    const imported = collectPackageConsumers(plugin, REPO_ROOT, { index, ownEntryFiles: judgedEntries, skipOwnReExports: true })
     const clientRead = readModules(plugin, REPO_ROOT, plugin.clientEntry)
     const subpathReads = plugin.subpaths.map((entry) => readModules(plugin, REPO_ROOT, entry.file))
     const missing = [...clientRead.modules, ...subpathReads.flatMap((read) => read.modules)]

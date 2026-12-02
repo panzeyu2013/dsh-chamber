@@ -10,7 +10,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -20,15 +21,47 @@ import {
   clientSeamCoverage,
   clientSeamVerdict,
   collectImports,
+  collectPackageConsumers,
   deadExports,
   discoverClientPlugins,
   extractRuntimeExports,
+  indexPackageConsumers,
   parseIndexModules,
   staleExemptions,
   testOnlyExports,
 } from './verify-no-dead-exports.mjs'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../..')
+
+test('one import index serves production, test and plugin entry rules', t => {
+  const root = mkdtempSync(join(tmpdir(), 'chamber-export-consumers-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const put = (name, body) => {
+    const path = join(root, name)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, body)
+  }
+  put('packages/consumer/src/main.ts', `
+    import { named as alias } from '@example/target/client'
+    import * as service from '../../target/src/service.js'
+    import settings from '@example/target'
+    import { unrelated } from '@example/target-tools'
+    export { publicReexport } from '@example/target'
+    service.relative(); settings.defaultMember()
+    const { lazy } = await import('@example/target')
+  `)
+  put('packages/consumer/test/example.test.ts', `import { testOnly } from '@example/target'`)
+  put('packages/target/src/index.ts', `import { ownInternal } from './internal.js'`)
+  put('packages/target/src/client.ts', `export { ownReexport } from './internal.js'`)
+  const pkg = { dir: join(root, 'packages', 'target'), spec: '@example/target' }
+  const index = indexPackageConsumers(root)
+  const expected = ['defaultMember', 'lazy', 'named', 'publicReexport', 'relative']
+  assert.deepEqual([...collectPackageConsumers(pkg, root, { index })].sort(), [...expected, 'ownReexport'].sort())
+  assert.deepEqual([...collectPackageConsumers(pkg, root, { index, scope: 'test' })], ['testOnly'])
+  assert.deepEqual([...collectPackageConsumers(pkg, root, {
+    index, ownEntryFiles: [join(pkg.dir, 'src', 'client.ts')], skipOwnReExports: true,
+  })].sort(), expected)
+})
 
 test('the gate self-test runs clean (exemption seams and retired write-face names have a negative control)', () => {
   // Without this the gate's own --self-test has no automated caller: ENTRYLESS_SEAMS and
