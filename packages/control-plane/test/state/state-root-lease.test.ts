@@ -614,9 +614,10 @@ test('bootWallClockMs 是开机时刻，不是当前时间（独立 oracle：/pr
   // double-write). Pin the value against an independent source instead.
   const line = readFileSync('/proc/stat', 'utf8').split('\n').find(entry => entry.startsWith('btime '))
   assert.ok(line, 'Linux /proc/stat exposes btime')
-  const seconds = Number(line.slice('btime '.length).trim())
-  assert.equal(bootWallClockMs(), seconds * 1000)
-  assert.ok(Date.now() - seconds * 1000 > 60_000, 'this test needs a machine up for over a minute')
+  const bootEpoch = Number(line.slice('btime '.length).trim()) * 1000
+  assert.equal(bootWallClockMs(), bootEpoch)
+  // Exercise the choice of clock source even when CI has just booted.
+  assert.equal(bootWallClockMs(bootEpoch + 60_000), bootEpoch)
 })
 
 test('身份：/proc/<pid>/stat 以最后一个 ) 为字段边界（comm 含空格与括号）', () => {

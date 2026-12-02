@@ -52,6 +52,7 @@ function classifyNodeGate(explicit: boolean, usable: boolean): NodeGate {
 }
 const nodeAvailable = nodeUsable(nodePath)
 const nodeGate = classifyNodeGate(explicitNodeBin, nodeAvailable)
+const sidecarTest = nodeGate === 'skip' ? test.skip : test
 const NODE_GATE_HARD_FAIL = `NODE_BIN 显式提供但不可用：${nodePath}（配置错误必须硬失败，绝不静默 skip）`
 
 interface Driver {
@@ -434,13 +435,12 @@ test('D1b 门禁：显式 NODE_BIN 不可用 = 硬失败；隐式缺 node = 一�
   assert.equal(classifyNodeGate(true, true), 'run')
   assert.equal(classifyNodeGate(false, true), 'run')
   if (nodeGate === 'skip') {
-    // 隐式 node 缺失：唯一一条 loud skip（其余用例仍走各自的早退），绝不静默绿。
+    // 报告隐式运行时缺失的原因；真实 sidecar 用例各自计入跳过数。
     t.skip('隐式运行时 process.execPath 不可用——整组 skip（未显式提供 NODE_BIN）')
   }
 })
 
-test('W-13 ① info 真实载荷', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-13 ① info 真实载荷', async () => {
   const r = await driver.invoke('dsh-chamber:info', null)
   assert.equal(r.ok, true)
   const result = r.result as Record<string, unknown>
@@ -450,8 +450,7 @@ test('W-13 ① info 真实载荷', async () => {
   assert.equal(typeof result.version, 'string')
 })
 
-test('W-13 ② settings-set → rendererPush 推送采样', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-13 ② settings-set → rendererPush 推送采样', async () => {
   // dev sidecar 也会解析出内建 dsh workspace，启动事务与 settings-set
   // 并行推 runtime 状态——按 channel 从缓冲里取 settings-changed，断言本用例
   // 驱动的这次推送，而非「注册后第一个 push 恰好是它」的时序假设。
@@ -464,8 +463,7 @@ test('W-13 ② settings-set → rendererPush 推送采样', async () => {
   assert.equal((push as { channel?: unknown }).channel, 'dsh-chamber:settings-changed')
 })
 
-test('W-13 ③ 代表通道逐条具体形状（三审 #12：不再「ok 或任意 error」弱断言）', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-13 ③ 代表通道逐条具体形状（三审 #12：不再「ok 或任意 error」弱断言）', async () => {
   // 无头 ctx 下这些通道有确定形状：绝不允许「任何非空 error 都算过」——
   // 那会让整组通道报错也通过。
   const settings = await driver.invoke('dsh-chamber:settings-get', null, 4000)
@@ -504,15 +502,13 @@ test('W-13 ③ 代表通道逐条具体形状（三审 #12：不再「ok 或任�
   assert.equal(typeof status.error === 'string' && status.error.length > 0, true)
 })
 
-test('W-13 ④ 未知通道 loud', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-13 ④ 未知通道 loud', async () => {
   const r = await driver.invoke('zzz.definitely-unknown', null)
   assert.equal(r.ok, false)
   assert.equal(r.error, 'sidecar-unknown-channel')
 })
 
-test('W-13 ⑥ 保留入站：__host.deepLink / __host.rendererLifecycle 分派到 core', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-13 ⑥ 保留入站：__host.deepLink / __host.rendererLifecycle 分派到 core', async () => {
   // design 25 §4.5/§5 E19：Swift application(_:open:) → core enqueueDeepLink；
   // 渲染器三事件映射 → core onRendererLifecycle。传输层应答 ok 即证明
   // sidecar-entry 的汇接线就位（语义在 core，其单测在 node-edges.test.ts）。
@@ -538,8 +534,7 @@ test('W-13 ⑥ 保留入站：__host.deepLink / __host.rendererLifecycle 分派�
   assert.equal(bad.error, 'sidecar-edges:unknown-renderer-lifecycle:zzz')
 })
 
-test('W-15 目录锁复验：记录 pid == 父 pid（Swift 壳持锁）→ 正常启动', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-15 目录锁复验：记录 pid == 父 pid（Swift 壳持锁）→ 正常启动', async () => {
   // 本测试进程即被 spawn 的 sidecar 的父进程 → 预置记录 pid = process.pid，
   // 等价于「Swift 壳先持锁再 spawn」的形态；sidecar 必须视为我方父进程，放行。
   const harness = spawnWithLockRecord(process.pid)
@@ -548,8 +543,7 @@ test('W-15 目录锁复验：记录 pid == 父 pid（Swift 壳持锁）→ 正�
   assert.equal(await harness.exit, 0)
 })
 
-test('W-15 目录锁复验：记录 pid 为其他存活进程 → loud exit 3', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-15 目录锁复验：记录 pid 为其他存活进程 → loud exit 3', async () => {
   // 同用户的无关存活进程（非本进程、非 sidecar 父进程）→ 判为另一实例占用。
   const squatter = spawn('/bin/sleep', ['30'], { stdio: 'ignore' })
   try {
@@ -561,8 +555,7 @@ test('W-15 目录锁复验：记录 pid 为其他存活进程 → loud exit 3', 
   }
 })
 
-test('W-13 ⑦ 保留入站：__host.quitFacts 返回 core 决策（E1/E9/E20）', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-13 ⑦ 保留入站：__host.quitFacts 返回 core 决策（E1/E9/E20）', async () => {
   // 默认设置（windowCloseBehavior='hide-to-tray'、quitConfirmation=true、
   // 无本地实例在跑）→ hideOnClose true、无需确认。
   const dflt = await driver.invoke('__host.quitFacts', {
@@ -587,8 +580,7 @@ test('W-13 ⑦ 保留入站：__host.quitFacts 返回 core 决策（E1/E9/E20）
   assert.equal(bad.error, 'sidecar-edges:quit-facts-invalid-input')
 })
 
-test('W-22 更新控制器：真实态 + blocked-available 契约', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-22 更新控制器：真实态 + blocked-available 契约', async () => {
   // Swift flavor 用 update-headless.ts 的真实控制器：初始 idle +
   // installBlockedReason = 原生壳 reason（不是 loud stub）；download/restart
   // 在核心层显式拒绝（不依赖 UI 隐藏）。
@@ -611,8 +603,7 @@ test('W-22 更新控制器：真实态 + blocked-available 契约', async () => 
   assert.deepEqual(restart.result, { ok: false, error: '原生壳不支持自动更新安装（请手动下载新版本）' })
 })
 
-test('v4 beta 订阅：spawn flag 门 + settings-set 接受/拒绝 + 实时通道投影', async () => {
-  if (!nodeAvailable) return
+sidecarTest('v4 beta 订阅：spawn flag 门 + settings-set 接受/拒绝 + 实时通道投影', async () => {
   // 无 --native-updater-beta 的构建（默认 driver）：通道 URL 对不可用 → 能力门关、
   // 开启订阅被响亮拒绝、通道保持 stable。
   const closedSettings = await driver.invoke('dsh-chamber:settings-get', null, 4000)
@@ -662,8 +653,7 @@ test('v4 beta 订阅：spawn flag 门 + settings-set 接受/拒绝 + 实时通�
   }
 })
 
-test('S-19/S-21 __host.nativeUpdatePhase：Sparkle 阶段进同一 update-state 投影并推送', async () => {
-  if (!nodeAvailable) return
+sidecarTest('S-19/S-21 __host.nativeUpdatePhase：Sparkle 阶段进同一 update-state 投影并推送', async () => {
   // 先挂 push 观察（rendererPush 是更新状态的唯一页面来源），再发入站帧；其间的
   // 其他 rendererPush（runtime 状态一类）按 channel/phase 过滤。
   const pushP = (async (): Promise<Record<string, unknown>> => {
@@ -703,8 +693,7 @@ test('S-19/S-21 __host.nativeUpdatePhase：Sparkle 阶段进同一 update-state 
   assert.equal(failedState.error, 'sparkle boom')
 })
 
-test('S3·D2 __host.systemResume 入站：core 回灌 + 装配侧重探双腿，恒 ok 不挂起', async () => {
-  if (!nodeAvailable) return
+sidecarTest('S3·D2 __host.systemResume 入站：core 回灌 + 装配侧重探双腿，恒 ok 不挂起', async () => {
   // sidecar-entry 的入站分派在 handleHostInbound（core 回灌）之后调用装配侧
   // reconnectStaleTransports 叶（main powerMonitor 第二条监听对偶）。本用例
   // 证明双腿接线后帧仍按普通 host method 结算（无实例/未绑定 plane 时叶 no-op）。
@@ -712,8 +701,7 @@ test('S3·D2 __host.systemResume 入站：core 回灌 + 装配侧重探双腿，
   assert.deepEqual(r, { ok: true, result: undefined, error: undefined })
 })
 
-test('W-13 ⑤ SIGTERM 优雅退出 exit 0', async () => {
-  if (!nodeAvailable) return
+sidecarTest('W-13 ⑤ SIGTERM 优雅退出 exit 0', async () => {
   const code = await driver.close()
   assert.equal(code, 0)
 })
@@ -780,8 +768,7 @@ test('S3·D2 唤醒重探叶：只连 error/degraded 非终态；idle/ready/终�
   assert.doesNotThrow(() => reconnectStaleTransports(null, () => false, () => { throw new Error('no-op') }, '[sidecar]'))
 })
 
-test('D1c 退出在途：入站帧以 app_quitting 拒绝 + 清理硬顶（早于宿主 SIGKILL grace）强退', async () => {
-  if (!nodeAvailable) return
+sidecarTest('D1c 退出在途：入站帧以 app_quitting 拒绝 + 清理硬顶（早于宿主 SIGKILL grace）强退', async () => {
   // 注入：清理挂起 3s、硬顶 1s（生产硬顶 = QUIT_CLEANUP_TIMEOUT_MS 5s - 500ms
   // 余量）。时序关系与生产一致——硬顶 < 宿主 grace，且硬顶 < 挂起——进程只能由
   // 内部硬顶强退，绝不可能等到清理完成；把 4.5s 真实等待换成注入值后依旧证明
@@ -906,8 +893,7 @@ test('S2·F4 交互腿超时锁步：node 侧 = Swift 600s + 60s 缓冲（node �
 // ---------------------------------------------------------------------------
 // 非崩溃退出（Node 侧契约半面）
 // ---------------------------------------------------------------------------
-test('S2·F11 正常退出码面：stdin EOF 与 SIGTERM 同为 EXIT_GRACEFUL=0（不得表现为崩溃 1）', async () => {
-  if (!nodeAvailable) return
+sidecarTest('S2·F11 正常退出码面：stdin EOF 与 SIGTERM 同为 EXIT_GRACEFUL=0（不得表现为崩溃 1）', async () => {
   // Node 侧唯一能保证的契约半面：信号/EOF 正常退出恒以 0 面世，绝不以运行期
   // 崩溃码 1 出现——Swift Supervisor 的 60s 退避配额只应累计「非零/崩溃」退出。
   // 另一半（SidecarSupervisor 不把 exit 0/3/70 计入 attempts）在 macos/ 源内
@@ -922,8 +908,7 @@ test('S2·F11 正常退出码面：stdin EOF 与 SIGTERM 同为 EXIT_GRACEFUL=0�
 // ---------------------------------------------------------------------------
 // 入站帧长度上限
 // ---------------------------------------------------------------------------
-test('P-01 入站帧 >4MiB 被 loud 拒绝且不解析；会话继续服务（镜像 Swift 接收侧）', async () => {
-  if (!nodeAvailable) return
+sidecarTest('P-01 入站帧 >4MiB 被 loud 拒绝且不解析；会话继续服务（镜像 Swift 接收侧）', async () => {
   const harness = spawnInjectable({})
   await harness.ready
   try {

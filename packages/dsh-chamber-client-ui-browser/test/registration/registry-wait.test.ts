@@ -40,8 +40,9 @@ function fake(initial: Record<string, unknown> = {}): Harness {
   return { ctx, services, injected, disposers }
 }
 
-test('arms ctx.inject for both right-sidebar services and installs nothing eagerly', () => {
+test('arms ctx.inject for both right-sidebar services and installs nothing eagerly', (t) => {
   const harness = fake()
+  t.after(() => { for (const dispose of harness.disposers) dispose() })
   let installs = 0
   waitForSidebarHost(harness.ctx, () => { installs += 1 })
   assert.equal(installs, 0, 'an eager install is the first-boot-only regression')
@@ -50,8 +51,9 @@ test('arms ctx.inject for both right-sidebar services and installs nothing eager
   assert.deepEqual([...SIDEBAR_HOST_SERVICES], ['sidebarRight', 'sidebarRightTabs'])
 })
 
-test('installs on the context where the services appeared', () => {
+test('installs on the context where the services appeared', (t) => {
   const harness = fake()
+  t.after(() => { for (const dispose of harness.disposers) dispose() })
   const seen: RegistryWaitContext[] = []
   waitForSidebarHost(harness.ctx, (host) => { seen.push(host) })
   harness.services.set('sidebarRight', { openTabs: {} })

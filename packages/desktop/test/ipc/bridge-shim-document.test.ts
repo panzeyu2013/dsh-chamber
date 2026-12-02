@@ -405,14 +405,18 @@ test('并发 edit 串行化（镜像上游 serialize）：同 revision 第二笔
   }, '已提交的第一笔不被后到请求覆盖')
 })
 
-test('A 桥 info 全败：shortcuts 落 unreadable(read) 而非永久 loading（不覆盖任何文档）', async () => {
+test('A 桥 info 全败：shortcuts 落 unreadable(read) 而非永久 loading（不覆盖任何文档）', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const page = document('6f1f6a01-6668-4a08-9c08-000000000008')
   for (let attempt = 0; attempt < 11; attempt += 1) {
     const request = page.posted[attempt]
     assert.equal(request?.method, 'dsh-chamber:info', '仅 info 握手重试，不得先发 hydrate 请求')
     reply(page, request!, null, 'bridge not ready')
-    // 让下一轮 50ms 重试排上（最后一次不再重试）。
-    if (attempt < 10) await new Promise(resolve => setTimeout(resolve, 70))
+    if (attempt < 10) {
+      await flush()
+      t.mock.timers.tick(50)
+      await flush()
+    }
   }
   await flush()
   const carrier = carrierOf(page)

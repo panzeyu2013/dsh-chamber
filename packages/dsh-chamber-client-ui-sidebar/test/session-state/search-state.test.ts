@@ -5,7 +5,7 @@
  * wire (success → ready, failure → error, superseded → silent, disconnect aborts the in-flight job).
  */
 
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   acknowledgeSearchFocus,
@@ -160,19 +160,16 @@ test('search-state: a disconnected source drops its state on projection publish'
   assert.equal(getSearchStates().get('a'), undefined)
 })
 
-/**
- * Deadline-poll a condition instead of sleeping a fixed margin against the 250ms debounce: a
- * stalled event loop (loaded CI) must not flake the assertions.
- */
-async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
-  const start = Date.now()
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) throw new Error('waitFor timed out')
-    await new Promise(resolve => setTimeout(resolve, 20))
+function searchClock(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
+  return async (ms = 250) => {
+    t.mock.timers.tick(ms)
+    await new Promise<void>(resolve => setImmediate(resolve))
   }
 }
 
-test('search-state: one debounced job per expanded connected source, results land via the injected fetcher', async () => {
+test('search-state: one debounced job per expanded connected source, results land via the injected fetcher', async t => {
+  const advance = searchClock(t)
   chamberBridge.publish([server('a', true)])
   const seen: Array<{ sourceId: string; query: string; aborted: boolean }> = []
   setSearchFetcher(async (sourceId, query, signal) => { seen.push({ sourceId, query, aborted: signal.aborted })
@@ -182,7 +179,9 @@ test('search-state: one debounced job per expanded connected source, results lan
   assert.equal(getSearchStates().get('a')?.status, 'loading')
   assert.equal(seen.length, 0) // debounce has not fired yet (assert.equal — no assertion-signature narrowing)
 
-  await waitFor(() => getSearchStates().get('a')?.status === 'ready')
+  await advance(249)
+  assert.equal(seen.length, 0, 'the debounce has not reached 250 ms')
+  await advance(1)
   const state = getSearchStates().get('a')
   assert.equal(state?.status, 'ready')
   assert.deepEqual(state?.items, [{ sessionId: 's1', snippet: 'hit' }])
@@ -191,14 +190,16 @@ test('search-state: one debounced job per expanded connected source, results lan
   // Re-querying supersedes the finished job: a NEW job is armed for the new query.
   setSearchQuery('a', 'bar')
   assert.equal(getSearchStates().get('a')?.status, 'loading')
-  await waitFor(() => getSearchStates().get('a')?.status === 'ready')
+  await advance()
+  assert.equal(getSearchStates().get('a')?.status, 'ready')
   assert.deepEqual(seen.map(entry => entry.query), ['foo', 'bar'])
 
   collapseSearch('a')
   assert.equal(getSearchStates().get('a'), undefined)
 })
 
-test('search-state: a transient host failure remains retryable on new input', async () => {
+test('search-state: a transient host failure remains retryable on new input', async t => {
+  const advance = searchClock(t)
   chamberBridge.publish([server('a', true)])
   setSearchFetcher(async (_source, query) => {
     if (query === 'foo') throw new InstanceRpcError('gateway/internal', 'search failed temporarily')
@@ -206,19 +207,19 @@ test('search-state: a transient host failure remains retryable on new input', as
   })
   expandSearch('a')
   setSearchQuery('a', 'foo')
-  await waitFor(() => getSearchStates().get('a')?.status === 'error')
+  await advance()
+  assert.equal(getSearchStates().get('a')?.status, 'error')
   assert.deepEqual(getSearchStates().get('a')?.items, [])
   setSearchQuery('a', 'new query')
-  await waitFor(() => getSearchStates().get('a')?.status === 'ready')
+  await advance()
+  assert.equal(getSearchStates().get('a')?.status, 'ready')
   assert.deepEqual(getSearchStates().get('a')?.items, [{ sessionId: 'found', snippet: 'new query' }])
   collapseSearch('a')
 })
 
 test('search-state: the disabled-index lease only retries on this source’s new input', async (t) => {
   chamberBridge.publish([server('a', true), server('b', true)])
-  const now = Date.now.bind(Date)
-  let clockOffset = 0
-  t.mock.method(Date, 'now', () => now() + clockOffset)
+  const advance = searchClock(t)
   const calls: string[] = []
   setSearchFetcher(async (sourceId, query) => {
     calls.push(`${sourceId}:${query}`)
@@ -230,31 +231,36 @@ test('search-state: the disabled-index lease only retries on this source’s new
   })
   expandSearch('a')
   setSearchQuery('a', 'first')
-  await waitFor(() => getSearchStates().get('a')?.status === 'disabled')
+  await advance()
+  assert.equal(getSearchStates().get('a')?.status, 'disabled')
   setSearchQuery('a', 'second')
   assert.equal(getSearchStates().get('a')?.status, 'disabled')
 
-  clockOffset = 30_001
+  await advance(30_001)
   expandSearch('b')
   setSearchQuery('b', 'first')
-  await waitFor(() => getSearchStates().get('b')?.status === 'ready')
+  await advance()
+  assert.equal(getSearchStates().get('b')?.status, 'ready')
   assert.deepEqual(calls, ['a:first', 'b:first'])
 
   setSearchQuery('a', 'after expiry')
   assert.equal(getSearchStates().get('a')?.status, 'loading')
-  await waitFor(() => getSearchStates().get('a')?.status === 'disabled')
+  await advance()
+  assert.equal(getSearchStates().get('a')?.status, 'disabled')
   assert.deepEqual(calls, ['a:first', 'b:first', 'a:after expiry'])
 
   collapseSearch('a')
   expandSearch('a')
   setSearchQuery('a', 'retry')
-  await waitFor(() => getSearchStates().get('a')?.status === 'disabled')
+  await advance()
+  assert.equal(getSearchStates().get('a')?.status, 'disabled')
   assert.deepEqual(calls, ['a:first', 'b:first', 'a:after expiry', 'a:retry'])
   collapseSearch('a')
   collapseSearch('b')
 })
 
-test('search-state: replacing a source incarnation clears the old query and ignores its late response', async () => {
+test('search-state: replacing a source incarnation clears the old query and ignores its late response', async t => {
+  const advance = searchClock(t)
   chamberBridge.publish([server('a', true)])
   let settleOld: (() => void) | undefined
   let oldSignal: AbortSignal | undefined
@@ -264,7 +270,8 @@ test('search-state: replacing a source incarnation clears the old query and igno
   }))
   expandSearch('a')
   setSearchQuery('a', 'old query')
-  await waitFor(() => settleOld !== undefined)
+  await advance()
+  assert.equal(typeof settleOld, 'function')
   chamberBridge.publish([{ ...server('a', true), sourceFingerprint: 'b'.repeat(64) }])
   assert.equal(oldSignal?.aborted, true)
   assert.equal(getSearchStates().get('a'), undefined)
@@ -273,45 +280,53 @@ test('search-state: replacing a source incarnation clears the old query and igno
   setSearchFetcher(async (_sourceId, query) => ({ items: [{ sessionId: 'new', snippet: query }], hasMore: false }))
   expandSearch('a')
   setSearchQuery('a', 'new query')
-  await waitFor(() => getSearchStates().get('a')?.status === 'ready')
+  await advance()
+  assert.equal(getSearchStates().get('a')?.status, 'ready')
   assert.deepEqual(getSearchStates().get('a')?.items, [{ sessionId: 'new', snippet: 'new query' }])
   collapseSearch('a')
 })
 
-test('search-state: a superseded job exits silently while the new job owns the state (P2-6)', async () => {
+test('search-state: a superseded job exits silently while the new job owns the state (P2-6)', async t => {
+  const advance = searchClock(t)
   chamberBridge.publish([server('a', true)])
   const pending: Array<{ resolve: (value: { items: { sessionId: string; snippet: string }[]; hasMore: boolean }) => void
     reject: (err: Error) => void; signal: AbortSignal }> = []
   setSearchFetcher((_sourceId, _query, signal) => new Promise((resolve, reject) => { pending.push({ resolve, reject, signal }) }))
   expandSearch('a')
   setSearchQuery('a', 'one')
-  await waitFor(() => pending.length === 1) // debounce fired, job one in flight
+  await advance()
+  assert.equal(pending.length, 1) // debounce fired, job one in flight
   const first = pending[0]
 
   setSearchQuery('a', 'two') // supersedes: aborts + removes job one, arms job two
   assert.equal(first.signal.aborted, true)
-  await waitFor(() => pending.length === 2)
+  await advance()
+  assert.equal(pending.length, 2)
   const second = pending[1]
 
   // Job one rejects AFTER being superseded — its abort must land silently; the state stays on job two's loading.
   first.reject(new Error('Aborted'))
+  await advance(0)
   assert.equal(getSearchStates().get('a')?.status, 'loading')
 
   second.resolve({ items: [{ sessionId: 's2', snippet: 'hit-2' }], hasMore: false })
-  await waitFor(() => getSearchStates().get('a')?.status === 'ready')
+  await advance(0)
+  assert.equal(getSearchStates().get('a')?.status, 'ready')
   assert.deepEqual(getSearchStates().get('a')?.items, [{ sessionId: 's2', snippet: 'hit-2' }])
   assert.equal(getSearchStates().get('a')?.query, 'two')
 
   collapseSearch('a')
 })
 
-test('search-state: a disconnect aborts the in-flight job and drops the state', async () => {
+test('search-state: a disconnect aborts the in-flight job and drops the state', async t => {
+  const advance = searchClock(t)
   chamberBridge.publish([server('a', true)])
   const signals: AbortSignal[] = []
   setSearchFetcher((_sourceId, _query, signal) => new Promise(() => { signals.push(signal) })) // never settles: disconnect abort cleans it up
   expandSearch('a')
   setSearchQuery('a', 'foo')
-  await waitFor(() => signals.length === 1)
+  await advance()
+  assert.equal(signals.length, 1)
   assert.equal(getSearchStates().get('a')?.status, 'loading')
 
   chamberBridge.publish([server('a', false)]) // tunnel drops

@@ -128,7 +128,7 @@ test('native autoUpdater before-quit-for-update is bridged to the host (close-or
   other.emit('before-quit-for-update')
 })
 
-test('the native quit event RE-ANCHORS the stall watchdog: it must not fire mid-exit, but must still fire', async () => {
+test('the native quit event RE-ANCHORS the stall watchdog: it must not fire mid-exit, but must still fire', async t => {
   // Both properties matter: the Click-anchored deadline must not land in
   // the native quit leg (a stall push there cancels the only thing finishing
   // the quit), yet the watchdog stays the ONLY release for `restartInFlight`.
@@ -149,18 +149,19 @@ test('the native quit event RE-ANCHORS the stall watchdog: it must not fire mid-
   )
   assert.equal(await waitFor(() => controller.state().installBlockedReason === null), true,
     'the injected mac signature probe must clear the install block')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   fake.emit('update-downloaded', { version: '0.2.0' })
   assert.deepEqual(controller.restartAndInstall(), { ok: true }, 'the restart arms the fallback path')
-  await new Promise(resolve => setTimeout(resolve, 600))
+  t.mock.timers.tick(600)
   native.emit('before-quit-for-update')
   assert.deepEqual(calls, ['native-quitting'], 'the host is still told the native leg is quitting')
   // Past the CLICK-anchored deadline (1000ms), before the re-anchored one (1600ms).
-  await new Promise(resolve => setTimeout(resolve, 600))
+  t.mock.timers.tick(999)
   assert.equal(controller.state().restartFailureText, undefined,
     'the watchdog must not publish a stall while the native quit leg is in flight — its deadline moves with the event')
   // ...and it must still publish one: this is the flight's only release here.
-  assert.equal(await waitFor(() => controller.state().restartFailureText !== undefined), true,
-    'a native leg that never completes must still end in the honest stall surface')
+  t.mock.timers.tick(1)
+  assert.ok(controller.state().restartFailureText, 'a native leg that never completes must still report a stall')
   assert.ok(controller.state().restartFailureText!.includes('stalled'), 'the watchdog text says the restart stalled')
   assert.deepEqual(controller.restartAndInstall(), { ok: true },
     'the release must leave an in-place retry available (never a permanently "in progress" restart)')

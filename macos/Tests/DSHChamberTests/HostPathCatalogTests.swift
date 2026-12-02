@@ -73,13 +73,14 @@ final class HostPathCatalogTests: XCTestCase {
     func testAdoptCapsAtMaxEntriesAndTheCapIsLockedToThePage() throws {
         XCTAssertEqual(HostPathCatalogModel.maxEntries, 256,
                        "bridge-shim.js HOST_PATH_MAX_ENTRIES 同值；改任一侧必须同步另一侧")
-        let urls = try (0..<(HostPathCatalogModel.maxEntries + 5)).map { index in
-            try makeFile("f\(index).txt", bytes: 1)
+        let urls = (0..<(HostPathCatalogModel.maxEntries + 5)).map { index in
+            scratch.appendingPathComponent("f\(index).txt")
         }
         var model = HostPathCatalogModel()
         model.adopt(urls: urls)
         XCTAssertEqual(model.entries.count, HostPathCatalogModel.maxEntries)
         XCTAssertEqual(model.entries.first?.name, "f0.txt", "prefix (pasteboard order) is kept")
+        XCTAssertEqual(model.entries.last?.name, "f255.txt")
     }
 
     func testAdoptClearsOnEmptyInput() throws {

@@ -38,17 +38,21 @@ test('检查看门狗：feed 无响应 → check-network 命名失败，且迟�
   assert.equal(controller.state().failureKind, undefined, '新检查不得携带旧失败分类')
 })
 
-test('下载看门狗：有进展不误杀，静默后按 idle 判 download-network', async () => {
+test('下载看门狗：有进展不误杀，静默后按 idle 判 download-network', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() })
   const { fake, controller } = makeController({ deps: { updateIdleTimeoutMs: 400 } })
   fake.emit('update-available', { version: '9.9.9' })
   fake.downloadResult = new Promise(() => {}) // 下载不返回，只有 progress 事件在动
   void controller.download()
   for (let index = 0; index < 4; index += 1) {
     fake.emit('download-progress', { percent: 10 * index })
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    t.mock.timers.tick(100)
   }
   assert.equal(controller.state().phase, 'downloading', '有进展的下载不得被判停滞')
-  assert.equal(await waitFor(() => controller.state().phase === 'error', 120), true, '静默超过 idle 必须失败')
+  t.mock.timers.tick(299)
+  assert.equal(controller.state().phase, 'downloading', 'idle deadline has not elapsed')
+  t.mock.timers.tick(51) // The next 250 ms watchdog sweep.
+  assert.equal(controller.state().phase, 'error', '静默达到 idle 后的第一次扫描必须失败')
   assert.equal(controller.state().failureKind, 'download-network')
   assert.match(controller.state().error ?? '', /stalled for/)
 })
@@ -119,7 +123,8 @@ async function flushAsync(times = 2): Promise<void> {
   }
 }
 
-test('A2 回归：checkForUpdates 永不 settle 时看门狗超时必须让 runCheck 返回，静默链继续排下一轮', async () => {
+test('A2 回归：checkForUpdates 永不 settle 时看门狗超时必须让 runCheck 返回，静默链继续排下一轮', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const { fake, controller } = makeController({
     deps: { updateIdleTimeoutMs: 40 },
     env: {
@@ -129,14 +134,19 @@ test('A2 回归：checkForUpdates 永不 settle 时看门狗超时必须让 runC
     },
   })
   fake.checkResult = new Promise(() => {}) // 永不 settle = electron-updater 对 in-flight check 去重
-  controller.start() // 首检排 15s（unref 真实定时器，本用例不等到点）
+  controller.start()
   controller.noteActivity('focus') // 立即走同一条 runScheduledCheck 腿
-  assert.equal(await waitFor(() => fake.checkCalls === 1), true)
-  assert.equal(await waitFor(() => controller.state().phase === 'error'), true, '看门狗必须落 check-network')
+  await flushAsync()
+  assert.equal(fake.checkCalls, 1)
+  t.mock.timers.tick(40)
+  await flushAsync()
+  assert.equal(controller.state().phase, 'error', '看门狗必须落 check-network')
   assert.equal(controller.state().failureKind, 'check-network')
   // 修复前：runScheduledCheck 卡在 await runCheck()（checkForUpdates 永不 settle），
   // 下一轮永不 arm → checkCalls 永远停在 1（静默链死）。
-  assert.equal(await waitFor(() => fake.checkCalls >= 2, 250), true,
+  t.mock.timers.tick(1000)
+  await flushAsync()
+  assert.equal(fake.checkCalls, 2,
     '超时后 runCheck 必须返回，runScheduledCheck 必须继续排下一轮（修复前此处红）')
 })
 

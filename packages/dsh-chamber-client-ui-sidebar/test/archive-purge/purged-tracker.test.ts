@@ -242,10 +242,13 @@ test('tracker: a restart restores purge tombstones and reconciles deleted summar
 
 test('tracker: first-upgrade reconciliation removes eligible legacy rows without a prior saved baseline', () => {
   let saved: { purgedIds: readonly string[]; knownSessionIds: readonly string[] } | undefined
+  const clock = makeClock()
   const handle = createPurgeTracker({
     refresh: () => Promise.resolve(),
     listedSummaryIds: () => new Set(['legacy-deleted', 'new-active', 'new-blank', 'live']),
     warn: () => {},
+    schedule: clock.schedule,
+    cancel: clock.cancel,
     restore: () => saved,
     persist: state => { saved = state },
   })

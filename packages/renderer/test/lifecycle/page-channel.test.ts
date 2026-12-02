@@ -14,7 +14,7 @@
  * 先装 fake `globalThis.WebSocket` 再以 cache-busting query 做一次全新的动态 import
  * （page-schedule / evidence-log 的模块状态解法再往前一步：接缝在 import 时刻）。
  */
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
@@ -146,6 +146,11 @@ async function waitFor(condition: () => boolean, description: string, timeoutMs 
   }
 }
 
+function useRetryClock(t: TestContext): void {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.mock.method(Math, 'random', () => 0)
+}
+
 test('第一条订阅打开唯一的页面 socket 并发出 subscribe 帧', async () => {
   installFakeWebSocket()
   try {
@@ -192,7 +197,8 @@ test('item 帧原样到达 onItem，credit ack 在分发返回之后回执', asy
   }
 })
 
-test('socket 关闭后重连并重新订阅仍然存活的订阅', async () => {
+test('socket 关闭后重连并重新订阅仍然存活的订阅', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -205,14 +211,14 @@ test('socket 关闭后重连并重新订阅仍然存活的订阅', async () => {
     first.open()
     assert.deepEqual(first.frames(), [{ type: 'subscribe', id: '1', family: 'health' }])
     first.drop(1006)
-    await waitFor(() => FakeWebSocket.instances.length === 2, '重连的新 socket')
+    t.mock.timers.tick(1_000)
+    assert.equal(FakeWebSocket.instances.length, 2, '重连打开新的 socket')
     const second = FakeWebSocket.latest()
     assert.equal(second.closed, false)
     second.open()
     assert.deepEqual(second.frames(), [{ type: 'subscribe', id: '1', family: 'health' }],
       '通道重连后订阅必须重新发出，消费方不排自己的阶梯')
     second.message(JSON.stringify({ type: 'item', id: '1', event: 'health', data: 'again' }))
-    await waitFor(() => received.length === 1, '重连后的 item')
     assert.deepEqual(received, ['again'])
     sub.close()
   } finally {
@@ -311,24 +317,25 @@ test('socket 构造器抛错不得逃进调用方，也不得留下无人认领�
   }
 })
 
-test('最后一条订阅关闭后：待命的重连定时器被显式撤掉，且不得再打开 socket', async () => {
+test('最后一条订阅关闭后：待命的重连定时器被显式撤掉，且不得再打开 socket', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   // 定时器接缝：`deps.setTimeout/clearTimeout` 在调用时解析全局，所以这里包一层就能
   // 观察到「撤掉的是哪条定时器」——只断言「没再开 socket」会被回调里的零订阅再检查兜住，
   // 从而证明不了 clearTimeout 那一行（审计实测：删掉它用例仍绿）。
-  const realSetTimeout = globalThis.setTimeout
-  const realClearTimeout = globalThis.clearTimeout
+  const setTimer = globalThis.setTimeout
+  const clearTimer = globalThis.clearTimeout
   const scheduled: unknown[] = []
   const cleared = new Set<unknown>()
   try {
     ;(globalThis as { setTimeout: unknown }).setTimeout = ((handler: () => void, ms: number) => {
-      const handle = realSetTimeout(handler, ms)
+      const handle = setTimer(handler, ms)
       scheduled.push(handle)
       return handle
     }) as never
     ;(globalThis as { clearTimeout: unknown }).clearTimeout = ((handle: unknown) => {
       cleared.add(handle)
-      realClearTimeout(handle as ReturnType<typeof realSetTimeout>)
+      clearTimer(handle as ReturnType<typeof setTimer>)
     }) as never
     const mod = await loadPageChannel()
     const sub = mod.subscribePageChannel({ family: 'health', onItem: () => undefined })
@@ -340,40 +347,41 @@ test('最后一条订阅关闭后：待命的重连定时器被显式撤掉，�
     sub.close()
     assert.equal(cleared.has(ladder), true,
       '最后一条关闭必须**显式**撤掉待命的重连定时器（回调里的零订阅再检查是二道保险，不能替代它）')
-    await new Promise(resolve => { realSetTimeout(resolve, 1_600) })
+    t.mock.timers.tick(1_600)
     assert.equal(FakeWebSocket.instances.length, 1, '关闭后不得再有 socket 被重连出来（零订阅的长连接是纯泄漏）')
   } finally {
-    ;(globalThis as { setTimeout: unknown }).setTimeout = realSetTimeout
-    ;(globalThis as { clearTimeout: unknown }).clearTimeout = realClearTimeout
+    ;(globalThis as { setTimeout: unknown }).setTimeout = setTimer
+    ;(globalThis as { clearTimeout: unknown }).clearTimeout = clearTimer
     restoreHost()
   }
 })
 
-test('阶梯只在稳定运行后归零：accept-then-close 的对端不得把重连停在最快档', async () => {
+test('阶梯只在稳定运行后归零：accept-then-close 的对端不得把重连停在最快档', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
     const sub = mod.subscribePageChannel({ family: 'health', onItem: () => undefined })
     FakeWebSocket.latest().open()
-    const firstDrop = Date.now()
     FakeWebSocket.latest().drop(1006)
-    await waitFor(() => FakeWebSocket.instances.length === 2, '第一次重连', 2_500)
-    const secondAt = Date.now()
+    t.mock.timers.tick(999)
+    assert.equal(FakeWebSocket.instances.length, 1, '第一档到期前不能重连')
+    t.mock.timers.tick(1)
+    assert.equal(FakeWebSocket.instances.length, 2, '第一档在 1s 重连')
     FakeWebSocket.latest().open()
     FakeWebSocket.latest().drop(1006)
-    const secondDrop = Date.now()
-    await waitFor(() => FakeWebSocket.instances.length === 3, '第二次重连', 4_000)
-    const thirdAt = Date.now()
-    assert.ok(secondAt - firstDrop >= 900, '第一档是 1s 级：' + String(secondAt - firstDrop) + 'ms')
-    assert.ok(thirdAt - secondDrop >= 1_800,
-      '没有稳定运行的连接必须升档，第二次至少 2s 级：' + String(thirdAt - secondDrop) + 'ms')
+    t.mock.timers.tick(1_999)
+    assert.equal(FakeWebSocket.instances.length, 2, '连接未稳定时必须等待第二档')
+    t.mock.timers.tick(1)
+    assert.equal(FakeWebSocket.instances.length, 3, '第二档在 2s 重连')
     sub.close()
   } finally {
     restoreHost()
   }
 })
 
-test('握手期限：期限内没有 open 的 socket 被主动退役并按阶梯重连，不假设宿主派发 close', async () => {
+test('握手期限：期限内没有 open 的 socket 被主动退役并按阶梯重连，不假设宿主派发 close', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -387,9 +395,13 @@ test('握手期限：期限内没有 open 的 socket 被主动退役并按阶梯
     assert.deepEqual(stuck.frames(), [], '握手未完成前一个帧都不发')
     // 不调用 stuck.drop()：宿主不为 abort 掉的 CONNECTING socket 派发 close，
     // 有界性必须来自通道自己（这里同时验证了退役 → 阶梯 → 新连接 → 重新订阅）。
-    await waitFor(() => stuck.closed, '建连期限到期后关闭未握手的 socket', 5_000)
+    t.mock.timers.tick(2_999)
+    assert.equal(stuck.closed, false, '建连期限未到时保留 socket')
+    t.mock.timers.tick(1)
+    assert.equal(stuck.closed, true, '建连期限到期后关闭未握手的 socket')
     assert.deepEqual(errors, [], '握手超时不冒充订阅失败（可见性由消费方看门狗负责）')
-    await waitFor(() => FakeWebSocket.instances.length === 2, '阶梯重连开出新 socket', 4_000)
+    t.mock.timers.tick(1_000)
+    assert.equal(FakeWebSocket.instances.length, 2, '阶梯重连打开新 socket')
     FakeWebSocket.latest().open()
     const frames = FakeWebSocket.latest().frames()
     assert.equal(frames.length, 1)
@@ -426,7 +438,8 @@ test('onItem 抛错仍然确认信用，且不影响同一条 socket 上的其�
   }
 })
 
-test('重连只重新订阅仍然存活的订阅', async () => {
+test('重连只重新订阅仍然存活的订阅', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -435,7 +448,8 @@ test('重连只重新订阅仍然存活的订阅', async () => {
     FakeWebSocket.latest().open()
     subB.close()
     FakeWebSocket.latest().drop(1006)
-    await waitFor(() => FakeWebSocket.instances.length === 2, '重连', 2_500)
+    t.mock.timers.tick(1_000)
+    assert.equal(FakeWebSocket.instances.length, 2)
     const socket = FakeWebSocket.latest()
     socket.open()
     assert.deepEqual(socket.frames(), [{ type: 'subscribe', id: '1', family: 'sessionFacts', instanceId: 'dsh-a' }],
@@ -464,7 +478,8 @@ test('服务端非法帧被忽略，socket 仍然可用', async () => {
   }
 })
 
-test('永久码（capability_not_found / upstream_rejected）不重试；瞬时错误按阶梯重订阅', async () => {
+test('永久码（capability_not_found / upstream_rejected）不重试；瞬时错误按阶梯重订阅', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -475,16 +490,17 @@ test('永久码（capability_not_found / upstream_rejected）不重试；瞬时�
     socket.message(JSON.stringify({ type: 'error', id: '1', code: 'capability_not_found', message: 'non-gateway' }))
     // upstream_rejected 是另一侧的永久码：上游以 4xx 拒绝了请求本身（P2-2 的分类）。
     socket.message(JSON.stringify({ type: 'error', id: '2', code: 'upstream_rejected', message: 'upstream answered 404 instead of 200' }))
-    // 缺席窗必须显著长于「阶梯第一档 3s + ≤25% 抖动」= 3.75s：3.4s 时坏实现只有约
-    // 一半概率被抓到（审计实测 5 次 3 红 2 绿），回归检出不能靠掷硬币。
-    await new Promise(resolve => { setTimeout(resolve, 5_600) })
+    t.mock.timers.tick(5_600)
     const subscribes = (id: string) => socket.frames().filter(frame => frame.type === 'subscribe' && frame.id === id).length
     assert.equal(subscribes('1'), 1, '能力错配不得每 30s 重试一次')
     assert.equal(subscribes('2'), 1, 'upstream_rejected 同样是永久码：重试只会重复同一个拒绝')
     socket.message(JSON.stringify({ type: 'error', id: '1', code: 'upstream_failed', message: 'boom' }))
     // 未知码必须按瞬态（版本兼容）：更新的宿主可能新增一个码，本构建不能因此永久放弃。
     socket.message(JSON.stringify({ type: 'error', id: '2', code: 'some_future_code', message: 'new host code' }))
-    await waitFor(() => subscribes('1') === 2 && subscribes('2') === 2, '瞬时/未知码按阶梯重订阅', 4_500)
+    t.mock.timers.tick(2_999)
+    assert.deepEqual([subscribes('1'), subscribes('2')], [1, 1])
+    t.mock.timers.tick(1)
+    assert.deepEqual([subscribes('1'), subscribes('2')], [2, 2], '瞬时和未知码按第一档重订阅')
     capability.close()
     rejected.close()
   } finally {
@@ -648,7 +664,8 @@ test('页面 origin 为 https 时通道派生 wss://（同一 origin，不得硬
   }
 })
 
-test('ready 才触发 onOpen：socket 打开与 item 都不算，重连后的新 ready 再触发一次', async () => {
+test('ready 才触发 onOpen：socket 打开与 item 都不算，重连后的新 ready 再触发一次', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -664,10 +681,11 @@ test('ready 才触发 onOpen：socket 打开与 item 都不算，重连后的新
     socket.message(JSON.stringify({ type: 'ready', id: '1' }))
     assert.equal(opens, 1, 'ready 恰好触发一次')
     socket.drop(1006)
-    await waitFor(() => FakeWebSocket.instances.length === 2, '重连 socket', 3_000)
+    t.mock.timers.tick(1_000)
+    assert.equal(FakeWebSocket.instances.length, 2)
     const next = FakeWebSocket.latest()
     next.open()
-    await waitFor(() => next.frames().some(frame => frame.type === 'subscribe'), '重连后重订阅', 1_000)
+    assert.ok(next.frames().some(frame => frame.type === 'subscribe'), '重连后重订阅')
     next.message(JSON.stringify({ type: 'ready', id: '1' }))
     assert.equal(opens, 2, '重连后的新 ready 再触发一次')
     sub.close()
@@ -700,7 +718,8 @@ test('超过帧上限的 host→client 帧整帧丢弃，订阅保持可用', as
   }
 })
 
-test('已退役 socket 迟到的 close 不得取消当前 socket 的建连期限（挂起腿仍有界）', async () => {
+test('已退役 socket 迟到的 close 不得取消当前 socket 的建连期限（挂起腿仍有界）', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -714,7 +733,8 @@ test('已退役 socket 迟到的 close 不得取消当前 socket 的建连期限
     // 宿主把 abort 掉的 CONNECTING socket 的 close 事件迟到地派发出来：
     // 它属于**旧腿**，绝不能取消当前腿的 3s 建连期限。
     stale.drop(1006)
-    await waitFor(() => current.closed, '当前腿仍被建连期限退役', 5_000)
+    t.mock.timers.tick(3_000)
+    assert.equal(current.closed, true, '当前腿仍被建连期限退役')
     second.close()
   } finally {
     restoreHost()
@@ -888,7 +908,8 @@ test('宿主没有页面 origin 时：每条订阅只收到一次 channel_unavai
   }
 })
 
-test('可恢复的构造失败每轮重连重新告知一次（阶梯 1s）', async () => {
+test('可恢复的构造失败每轮重连重新告知一次（阶梯 1s）', async (t) => {
+  useRetryClock(t)
   // 每次构造都抛 = 可恢复类失败（CSP/瞬时故障）。消费方的 unary 兜底（App 的 /health 回读）
   // 只能靠这条 onError 触发，所以每轮重连都要给它一次机会——否则健康状态停在旧值到永远。
   class DeadWebSocket {
@@ -901,8 +922,10 @@ test('可恢复的构造失败每轮重连重新告知一次（阶梯 1s）', as
     const mod = await loadPageChannel()
     const errors: string[] = []
     const sub = mod.subscribePageChannel({ family: 'health', onItem: () => undefined, onError: code => errors.push(code) })
-    await waitFor(() => errors.length === 1, '第一轮 channel_unavailable', 1_000)
-    await waitFor(() => errors.length === 2, '第二轮重连后的 channel_unavailable（阶梯 1s）', 3_000)
+    await Promise.resolve()
+    assert.deepEqual(errors, ['channel_unavailable'])
+    t.mock.timers.tick(1_000)
+    await Promise.resolve()
     assert.deepEqual(errors, ['channel_unavailable', 'channel_unavailable'],
       '同一轮内只告知一次；下一轮重连再告知一次')
     sub.close()
@@ -918,7 +941,8 @@ test('页面入口用锚定赋值安装 I-1 运行时审计（压缩产物守卫
     '入口必须以锚点属性名承接安装结果，否则压缩后裸调用会被改名、产物里查不到')
 })
 
-test('关闭码分类：意外断开记 booked=true，控制面主动重启/正常收尾记 booked=false', async () => {
+test('关闭码分类：意外断开记 booked=true，控制面主动重启/正常收尾记 booked=false', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     resetEvidenceLogForTests()
@@ -932,7 +956,8 @@ test('关闭码分类：意外断开记 booked=true，控制面主动重启/正�
     assert.equal(abnormal[0]?.verdict, 'channel', '1006 异常断开是关于来源的证据')
     assert.equal(abnormal[0]?.booked, true)
     // 控制面主动关停（1012）：可预期收尾，不得在账本里留下假故障。
-    await waitFor(() => FakeWebSocket.instances.length === 2, '第二次 socket', 3_000)
+    t.mock.timers.tick(1_000)
+    assert.equal(FakeWebSocket.instances.length, 2)
     const second = FakeWebSocket.latest()
     second.open()
     second.drop(1012)

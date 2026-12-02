@@ -101,20 +101,22 @@ test('runManagedRestart: a 202 whose readiness poll settles is served (the seam 
   assert.deepEqual(seen, ['POST', 'GET'], 'the POST then the readiness poll both ride the injected fetch')
 })
 
-test('runManagedRestart: a 202 that never becomes ready is accepted-timeout, not served', async () => {
-  let calls = 0
+test('runManagedRestart: a 202 that never becomes ready is accepted-timeout, not served', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+  const methods: string[] = []
   const outcome = await runManagedRestart('gateway-x', tZh, {
     fetchImpl: async (_input, init) => {
-      calls += 1
+      methods.push(init?.method ?? 'GET')
       return init?.method === 'POST'
         ? new Response(null, { status: 202 })
         : jsonResponse(200, { connectionState: 'connecting' })
     },
-    pollIntervalMs: 0,
+    sleepMs: async (ms) => { t.mock.timers.tick(ms) },
+    pollIntervalMs: 5,
     timeoutMs: 10,
   })
   assert.deepEqual(outcome, { kind: 'accepted-timeout' })
-  assert.ok(calls >= 2, 'the readiness poll must ride the injected fetch (without it this returns slowly and green)')
+  assert.deepEqual(methods, ['POST', 'GET', 'GET'], 'poll the injected transport twice before the deadline')
 })
 
 test('runManagedRestart: a page-budget refusal is a localized deterministic arm, never a fetch', async () => {

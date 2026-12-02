@@ -92,7 +92,9 @@ test('saveInstances atomically replaces a valid set and disconnects removed inst
 test('unique-id registry churn retires every runtime state instead of retaining an unbounded history', t => {
   const { manager } = makeManager(t)
   const base = manager.listInstances()[0]
-  for (let index = 0; index < 128; index += 1) {
+  // Each cycle checks the retired entry immediately. Repeating hundreds of
+  // durable registry writes exercises the same invariant on a busier disk.
+  for (let index = 0; index < 16; index += 1) {
     const id = `churn-${index}`
     saveCompleted(manager, [base, { id, label: id, host: 'churn.example.com', remotePort: 22 }])
     assert.equal(manager.status(id)?.phase, 'idle', 'status materializes this incarnation')

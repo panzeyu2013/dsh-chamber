@@ -220,10 +220,13 @@ export async function launchNativeSidecar({ sidecarDir, outDir, timeoutMs = 30_0
   const stop = async () => {
     if (child.exitCode !== null || child.signalCode !== null) return { code: child.exitCode, signal: child.signalCode }
     child.kill('SIGTERM')
+    let timer
     const outcome = await Promise.race([
       exit,
-      new Promise((resolveTimeout) => setTimeout(() => resolveTimeout({ code: 'timeout', signal: null }), 10_000)),
-    ])
+      new Promise((resolveTimeout) => {
+        timer = setTimeout(() => resolveTimeout({ code: 'timeout', signal: null }), 10_000)
+      }),
+    ]).finally(() => clearTimeout(timer))
     if (outcome.code !== 0) {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
       throw new Error(`native sidecar SIGTERM exit was ${String(outcome.code)} signal ${String(outcome.signal)}, expected 0\n---- stderr tail ----\n${stderr.slice(-800)}`)

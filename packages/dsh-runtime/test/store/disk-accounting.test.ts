@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   clearActivationJournal,
@@ -224,30 +224,28 @@ test('runtimeDiskSummaryAsync on an empty base is all zeros (full 14-key project
   assert.equal(emptyFields.storePruneNeeded, false);
 });
 
-test('runtimeDiskSummaryAsync batches: yields to the event loop and reports progress via onVisited', async () => {
+test('runtimeDiskSummaryAsync batches: yields to the event loop and reports progress via onVisited', async t => {
   const base = freshBase();
-  // 120+ 目录 × 12 文件 ≈ 1.5k 节点：yieldEvery=64 → 确定性多次让渡（≥10 仍成立）。
-  for (let d = 0; d < 120; d += 1) {
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  // 65 nodes cross 16 batch boundaries while still using the real async walk.
+  for (let d = 0; d < 8; d += 1) {
     const dir = path.join(base, 'dsh-runtime', 'leftover', `dir-${d}`);
     mkdirSync(dir, { recursive: true });
-    for (let f = 0; f < 12; f += 1) writeFileSync(path.join(dir, `f-${f}`), 'x');
+    for (let f = 0; f < 7; f += 1) writeFileSync(path.join(dir, `f-${f}`), 'x');
   }
-  let visited = 0;
-  let yields = 0;
+  const batches: number[] = [];
   let macrotaskRounds = 0;
-  let keepTicking = true;
-  setImmediate(function tick() {
+  const tick = () => {
     macrotaskRounds += 1;
-    if (keepTicking) setImmediate(tick);
-  });
+    if (macrotaskRounds < 10) setImmediate(tick);
+  };
+  setImmediate(tick);
   const summary = await runtimeDiskSummaryAsync(base, undefined, {
-    yieldEvery: 64,
-    onVisited: (n) => { visited = n; yields += 1; },
+    yieldEvery: 4,
+    onVisited: n => { batches.push(n); },
   });
-  keepTicking = false;
-  assert.ok(yields >= 10, `yieldEvery=64 下 1.5k 节点应让渡 ≥10 次，实际 ${yields}`);
-  assert.ok(visited > 1000);
-  assert.ok(macrotaskRounds >= 10, 'macrotask 链在遍历期间取得 ≥10 轮进展（未被冻结）');
+  assert.deepEqual(batches, Array.from({ length: 16 }, (_, index) => (index + 1) * 4));
+  assert.equal(macrotaskRounds, 10, 'the event loop progressed throughout the walk');
   assert.ok(summary.unclassifiedBytes > 0);
   assert.equal(summary.totalBytes, summary.unclassifiedBytes,
     '无硬链接时真实总量 = 去重残渣桶');

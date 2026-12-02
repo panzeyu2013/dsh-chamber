@@ -399,12 +399,20 @@ test('⑫ S2·F7 retireNotificationsForSources 返回真实驱逐数（不再是
   assert.deepEqual(activated, ['src-keep'], '只驱逐退役来源的 click 路由；保留来源仍可点击')
 })
 
-test('⑬ S2·F7/V1 setBadge 走 edge 回执面：乐观返回不变、失败 loud、主线程忙有界重试', async () => {
+test('⑬ S2·F7/V1 setBadge 走 edge 回执面：乐观返回不变、失败 loud、主线程忙有界重试', { timeout: 5000 }, async () => {
   const logged: string[] = []
+  let reportExhausted!: () => void
+  const exhausted = new Promise<void>(resolve => { reportExhausted = resolve })
   const originalError = console.error
-  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
+  console.error = (...args: unknown[]) => {
+    const message = args.map(String).join(' ')
+    logged.push(message)
+    if (message.includes('showError 宿主腿失败')) reportExhausted()
+  }
   try {
     const attempts: Array<{ method: string; payload: unknown }> = []
+    let reportSuccess!: () => void
+    const succeeded = new Promise<void>(resolve => { reportSuccess = resolve })
     let busyRemaining = 2
     const edges = createNodeEdges({
       nonInteractiveRetryDelayMs: 5,
@@ -417,6 +425,7 @@ test('⑬ S2·F7/V1 setBadge 走 edge 回执面：乐观返回不变、失败 lo
           busyRemaining -= 1
           throw new Error('swift-edge-ui-unavailable:setBadge:main-thread-busy')
         }
+        reportSuccess()
         return null
       },
       sendNotify: () => { throw new Error('setBadge 不得再走 notify（原实现无任何失败答案）') },
@@ -425,7 +434,7 @@ test('⑬ S2·F7/V1 setBadge 走 edge 回执面：乐观返回不变、失败 lo
     assert.deepEqual(edges.setBadge(3), { applied: true })
     assert.deepEqual(attempts, [{ method: 'setBadge', payload: { count: 3 } }], '首送立即发生且走 edge')
     // 2 次 main-thread-busy（每次间隔 5ms 注入）→ 第 3 次成功；成功不得 loud。
-    await new Promise<void>((resolve) => setTimeout(resolve, 120))
+    await succeeded
     assert.equal(attempts.length, 3, '主线程忙必须重试到成功（有界排队）')
     assert.deepEqual(attempts.every((a) => a.method === 'setBadge' && (a.payload as { count: number }).count === 3), true)
     assert.deepEqual(logged, [], '重试成功不得 loud')
@@ -441,7 +450,7 @@ test('⑬ S2·F7/V1 setBadge 走 edge 回执面：乐观返回不变、失败 lo
       sendNotify: () => {},
     })
     failing.showError('打开失败', 'detail')
-    await new Promise<void>((resolve) => setTimeout(resolve, 200))
+    await exhausted
     assert.equal(alwaysBusy.length, 6, '有界队列 = 6 次尝试后放弃（不无限重试）')
     assert.equal(logged.length, 1, '放弃时 loud 一次')
     assert.match(logged[0]!, /showError 宿主腿失败（S2·V1 有界排队 6\/6 次后放弃）：swift-edge-ui-unavailable:showError:main-thread-busy/)
