@@ -54,15 +54,19 @@ export function collectVendorDiagnostics(snapshot, configPath, files) {
 
   // Third-party declarations still participate in resolution. Check the actual source
   // graph so unpatched consumers of a changed export can also report errors.
-  const checkedSources = [...checked].filter(file => !file.includes('/node_modules/'))
-  const diagnostics = checkedSources.flatMap(file => errors([
-    ...program.getSyntacticDiagnostics(file),
-    ...program.getSemanticDiagnostics(file),
-  ]))
-  return { sourceCount: checkedSources.length, diagnostics }
+  const checkedSources = new Set([...checked].filter(file => !file.includes('/node_modules/')))
+  const diagnostics = errors([
+    ...program.getSyntacticDiagnostics(),
+    ...program.getSemanticDiagnostics(),
+  ]).filter(item => checkedSources.has(item.fileName))
+  return { sourceCount: checkedSources.size, diagnostics }
 }
 
 function main() {
+  const timing = process.env.DSH_TEST_TIMING
+  const reportTiming = (phase, startedAt) => {
+    if (timing) console.error('[timing] vendorTypes ' + phase + 'Ms=' + Math.round(performance.now() - startedAt))
+  }
   const patched = new Map()
   for (const { vendorFile } of VENDOR_PATCHES) {
     if (!/\.[cm]?tsx?$/u.test(vendorFile)) continue
@@ -110,13 +114,21 @@ function main() {
     // The generated declarations use the installed renderer dependency graph.
     symlinkSync(join(root, 'packages/renderer/node_modules'), join(work, 'node_modules'), 'dir')
     const generator = fileURLToPath(new URL('./gen-typert-remotes.mjs', import.meta.url))
+    const declarationsStartedAt = performance.now()
     execFileSync(process.execPath, [generator, '--scratch', work], { stdio: 'inherit' })
+    reportTiming('declarations', declarationsStartedAt)
+
+    const baselineStartedAt = performance.now()
     writeFileSync(configPath, JSON.stringify(project))
     project.compilerOptions.paths = compilerPaths(api, configPath, join(work, 'typert'))
     writeFileSync(configPath, JSON.stringify(project))
     const baseline = collectVendorDiagnostics(api.updateSnapshot({ openProjects: [configPath] }), configPath, files)
+    reportTiming('baseline', baselineStartedAt)
+
     apply = true
+    const transformedStartedAt = performance.now()
     const transformed = collectVendorDiagnostics(api.updateSnapshot({ fileChanges: { changed: files } }), configPath, files)
+    reportTiming('transformed', transformedStartedAt)
     if (loaded.size !== files.length) throw new Error('TypeScript did not read every transformed module')
 
     // Upstream uses project references; flattening its client graph can already
