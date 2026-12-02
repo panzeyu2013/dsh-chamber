@@ -85,6 +85,7 @@ export const SWIFT_SCRATCH_DIRS = [
 export const SWIFT_TEST_MANIFEST = [
   'macos/Tests/DSHChamberTests/AnyCodableTests.swift',
   'macos/Tests/DSHChamberTests/AppUpdaterTests.swift',
+  'macos/Tests/DSHChamberTests/ArtifactTransferTests.swift',
   'macos/Tests/DSHChamberTests/AuditRegressionTests.swift',
   'macos/Tests/DSHChamberTests/BridgeClientEdgeIntegrationTests.swift',
   'macos/Tests/DSHChamberTests/BridgeClientFallbackTests.swift',

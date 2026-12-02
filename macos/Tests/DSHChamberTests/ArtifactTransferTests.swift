@@ -1,3 +1,4 @@
+import AppKit
 import WebKit
 import XCTest
 @testable import DSHChamber
@@ -38,7 +39,7 @@ final class ArtifactTransferTests: XCTestCase {
     }
 
     func testCommitKeepsChangesAndSymlinksCreatedWhileWaiting() throws {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let scratch = testTemporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let selected = scratch.appendingPathComponent("报告")
@@ -70,18 +71,12 @@ final class ArtifactTransferTests: XCTestCase {
 
     @MainActor
     func testWebKitTransfersOriginalBlobBytes() async throws {
-        let ready = expectation(description: "fixture document finished")
-        let delegate = ArtifactFixtureNavigation(ready: ready)
         let view = WKWebView()
-        view.navigationDelegate = delegate
         let origin = "http://127.0.0.1:44212"
-        view.loadHTMLString("<!doctype html><meta charset='UTF-8'>", baseURL: URL(string: origin))
-        await fulfillment(of: [ready], timeout: 10)
-        let blob = try await view.evaluateJavaScript(
-            "URL.createObjectURL(new Blob([new Uint8Array([0, 16, 255, 0])]))")
-        let source = try XCTUnwrap(ArtifactSource(try XCTUnwrap(blob as? String), origin: origin))
+        let blob = try await originalBlob(in: view, origin: origin)
+        let source = try XCTUnwrap(ArtifactSource(blob, origin: origin))
 
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = testTemporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
         let destination = directory.appendingPathComponent("artifact")
@@ -98,7 +93,50 @@ final class ArtifactTransferTests: XCTestCase {
         await fulfillment(of: [completed], timeout: 8)
         try XCTUnwrap(outcome).get()
         XCTAssertEqual(try Data(contentsOf: destination), Data([0, 16, 255, 0]))
-        withExtendedLifetime(delegate) {}
+    }
+
+    @MainActor
+    func testSaveAsPresentsOnTheVisibleWindowWithoutFocus() async throws {
+        _ = NSApplication.shared
+        let view = WKWebView()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 160),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.orderFront(nil)
+        defer { window.close() }
+
+        let origin = "http://127.0.0.1:44212"
+        let blob = try await originalBlob(in: view, origin: origin)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(window.isKeyWindow)
+
+        let scratch = testTemporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let transfer = ArtifactTransfer(view: view, temporaryDirectory: scratch)
+        let sheet = expectation(forNotification: NSWindow.willBeginSheetNotification, object: window)
+        let save = Task {
+            await transfer.dispatch(method: "dsh-chamber:artifact-save",
+                payload: .object(["url": .string(blob), "name": .string("artifact.bin"), "mode": .string("saveAs")]),
+                documentId: UUID().uuidString, origin: origin)
+        }
+        await fulfillment(of: [sheet], timeout: 8)
+        XCTAssertNotNil(window.attachedSheet)
+        transfer.invalidatePage()
+        let outcome = await save.value
+        XCTAssertEqual(outcome, .failure(.cancelled))
+    }
+
+    @MainActor
+    private func originalBlob(in view: WKWebView, origin: String) async throws -> String {
+        let ready = expectation(description: "fixture document finished")
+        let delegate = ArtifactFixtureNavigation(ready: ready)
+        defer { withExtendedLifetime(delegate) {} }
+        view.navigationDelegate = delegate
+        view.loadHTMLString("<!doctype html><meta charset='UTF-8'>", baseURL: URL(string: origin))
+        await fulfillment(of: [ready], timeout: 10)
+        let blob = try await view.evaluateJavaScript(
+            "URL.createObjectURL(new Blob([new Uint8Array([0, 16, 255, 0])]))")
+        return try XCTUnwrap(blob as? String)
     }
 }
 

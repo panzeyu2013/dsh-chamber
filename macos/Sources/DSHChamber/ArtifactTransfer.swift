@@ -50,12 +50,12 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
     private var drags: [UUID: Drag] = [:]
     private var activeDrag: (request: UUID, sequence: Int)?
     private let officePreview = OfficeQuickLookPreview()
-    private let spool = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dsh-chamber-artifact-drag", isDirectory: true)
+    private let spool: URL
     private static let maxDragBytes = Int64(64 * 1024 * 1024)
 
-    init(view: WKWebView) {
+    init(view: WKWebView, temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
         self.view = view
+        spool = temporaryDirectory.appendingPathComponent("dsh-chamber-artifact-drag", isDirectory: true)
         super.init()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) {
             [weak self] event in
@@ -181,7 +181,8 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
             stageSave(job, to: url, replace: false, reply: reply)
             return
         }
-        guard let window = view?.window, window.isKeyWindow, window.isVisible, window.attachedSheet == nil else {
+        // The file read may finish after focus moves to another window.
+        guard let window = view?.window, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil else {
             job.failure = .unavailable
             reply(nil)
             return
