@@ -62,20 +62,25 @@ export function useSidebarCollapse(collapsed: boolean, width: number, painted: b
     }
     const element = column.current
     if (element === null) return
-    let rect = element.getBoundingClientRect()
+    let rect: DOMRectReadOnly | undefined
     let raf = 0
     const measure = (): void => {
+      if (raf !== 0) cancelAnimationFrame(raf)
       raf = 0
       rect = element.getBoundingClientRect()
     }
     const scheduleMeasure = (): void => {
       if (raf === 0) raf = requestAnimationFrame(measure)
     }
-    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleMeasure) : undefined
+    // The initial observer delivery follows layout of the revealed shell.
+    // Reading here lets WebKit lay out the transcript in its rendering update.
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
     resize?.observe(element)
+    if (resize === undefined) scheduleMeasure()
     window.addEventListener('resize', scheduleMeasure)
     const onMove = (event: PointerEvent): void => {
       if (drawer || resize === undefined) scheduleMeasure()
+      if (rect === undefined) return
       const inside = event.clientX >= rect.left && event.clientX < rect.right
         && event.clientY >= rect.top && event.clientY < rect.bottom
       if (inside) cancelLinger()

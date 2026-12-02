@@ -110,7 +110,7 @@ import { setPageActiveSource } from './page-language.ts'
 // 揭示门（纯叶子）：持有窗/立即揭示的全部规则在那里，本文件只做接线。
 import { findInstanceView, useViewReveal } from './app-hooks/use-view-reveal.ts'
 import { isSessionPresentationReady } from './session-surface.ts'
-import { captureSidebarScrollAnchor, restoreSidebarScroll } from './sidebar-scroll-sync.ts'
+import { getSidebarScrollAnchor, observeSidebarScrollAnchor, restoreSidebarScroll } from './sidebar-scroll-sync.ts'
 import {
   AggregateRefreshQueue,
   invalidateRemovedAggregateSources,
@@ -266,13 +266,13 @@ export default function App() {
    * hover 卡关闭、常驻释放的"展示中"保护、`projectableCurrent` 高亮、常驻阀的 lastActive 时钟。
    */
   const paintedView = view.painted
-  // Publish the visible source before paint. The incoming sidebar catches up in
-  // this commit, and the retained outgoing shell keeps its palette and language
-  // until the incoming conversation is shown.
+  // Publish before paint so the sidebar catches up with the incoming conversation.
+  // The outgoing shell keeps its palette and language until that reveal.
   useLayoutEffect(() => {
     setPaintedSource(paintedView)
     chamberBridge.setActiveSource(paintedView)
     setPageActiveSource(paintedView)
+    return observeSidebarScrollAnchor(paintedView)
   }, [paintedView])
   const [mountedViews, setMountedViews] = useState<string[]>([LOCAL_INSTANCE_ID])
   // 来源生命周期账本 + 派发 + 四个 live view（预热抑制 / 收割 / 隐藏窗）：实现在
@@ -1099,7 +1099,7 @@ export default function App() {
   } = useViewSelection({
     remotesStore, viewStore, liveServerIdsRef, abandonedViewsRef, autoPrewarmedRef,
     prewarmSuppressedRef, harvestStateRef, harvestIntentRef, pendingViewRef, setMountedViews, setRetryTokens,
-    recordPrewarm, harvestSatisfied, captureSidebarScrollAnchor, restoreSidebarScroll,
+    recordPrewarm, harvestSatisfied, getSidebarScrollAnchor, restoreSidebarScroll,
   })
 
 

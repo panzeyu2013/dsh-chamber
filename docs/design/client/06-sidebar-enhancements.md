@@ -52,7 +52,7 @@
 - **双击重命名**：workspace 头直接 dblclick 进入行内重命名（头本身不可点击，无延迟）；**会话行单击立即打开（零延迟，对齐 OpenChamber immediate-open 模型）**，双击重命名由同会话 350ms 内的二次点击判定（全局 pending 槽按 sessionId 键控、跨 N-ctx shell 共享，跨来源双击时可见 shell 在两次点击之间切换）；误判的双击只造成幂等重开、绝不误入重命名；kebab 菜单 rename 保留为 a11y 兜底；外部点击取消 pending。
   **行内形态**：workspace 重命名编辑框**嵌入表头行本身**——标题/orphan 徽标/计数/git occupant/悬停动作原位替换为输入框 + 保存/取消，行首折叠钮与图标槽保留（行身份与位置不变，**不**在表头下方追加输入行；编辑期行高放宽（输入框为官方行内 14/20 + `padding: 0 2px`，21px 盒：编辑期表头只长 ≈1px）、折叠字形 hover 切换抑制、悬停卡片禁用）；因此**折叠态 workspace 的 kebab 重命名同样可见**（编辑框随表头渲染，不依赖展开），rename/delete/拖拽失败的 inline 错误行也不受折叠门控。会话行重命名保持整行替换为编辑行（行槽原位 swap）。
   **停冒泡控件的 pending 清理纪律**：**任何 stopPropagation 控件必须自己 clearPendingClick**（折叠/新建/kebab（含归档动词）+ 来源头排序/添加工作区/搜索）——React 的 stopPropagation 同时停掉原生事件，document 级监听看不到这些点击，残留的 pending 会让窗口内下一次同会话点击误入重命名。**空白"新建会话"行不参与双击重命名**（同款 `blank` 门控）。**blank 行 ghost 槽（双击误中修复）**：双击空白行下方的真实会话时，click1 打开会话 → 空白行失去 current 立即消失 → 其下所有行在 350ms 窗口内上移 ~30px → click2 落在目标行**下方**那一行上，误开别的会话；修复 = 过渡点击同步 arm 该空白行的 ghost 槽（`blank-ghost.ts` 的 `armBlankGhost`，`BLANK_GHOST_GRACE_MS = 450` > 350ms），App 重派生时 `sessionVisible` 让该行在宽限期内留在投影里；侧边栏渲染为**非交互占位**（`visibility:hidden`，保留 26px 布局位），并在同一截止点（本地时钟 + 一次性定时器）停止渲染——到期版本号经**独立的 `SidebarGhostTickContext`** 发布（不进主 section `ctxValue`：tick 换掉整份值会让所有消费主 ctx 的行组件重渲染），只有会话行表（`ServerSectionRows`）订阅它并重算到期门；宽限期后行才消失/列表才可位移，已安全越过**同 shell** 双击窗口（跨 shell 残余见 §5）。
-  **跨 shell 滚动锚点同步**。切来源时从屏上侧栏捕获顶部可见行及偏移。优先命中测试视口上沿，落在空隙时对静止行的底边二分，单独测量正在位移的行，取 DOM 顺序中的首个匹配。选择和恢复都跳过 ghost 占位与 inert 退出克隆。入站侧栏挂载时复制原始滚动值，首轮可见布局可补一次隐藏期被钳制的位置。目标行可测时精确对齐一次，目标行暂未渲染时保留已复制的位置。滚轮、滚动条、键盘、指针和触控接手或下一次跨来源选择会立即取消在途精确对齐。延迟出现的行只在用户未接手时参与对齐。 [锚点实现](../../../packages/renderer/src/sidebar-scroll-sync.ts)
+  **跨 shell 滚动锚点同步**。屏上侧栏随滚动记录最新偏移，布局后合并采样顶部可见行。列表重排或尺寸变化使旧行失效，下一次采样前沿用原始偏移。只有已经滚动的可见列表才观察行变动，列表的祖先只观察直系子节点，以便移除或换代时释放观察。采样优先命中测试视口上沿，落在空隙时对静止行的底边二分，单独测量正在位移的行，取 DOM 顺序中的首个匹配。采样和恢复都跳过 ghost 占位与 inert 退出克隆。切换时读取已有记录，未取得观测时沿用目标侧栏位置。已挂载的目标侧栏在尺寸观察首次交付时复制偏移，未挂载的侧栏待出现时复制。首轮可见布局可补一次隐藏期被钳制的位置。目标行可测时精确对齐一次，目标行暂未渲染时保留已复制的位置。对齐被钳制时，记录实际偏移供下一次切换。滚轮、滚动条、键盘、指针和触控接手或下一次跨来源选择会取消在途恢复。 [锚点实现](../../../packages/renderer/src/sidebar-scroll-sync.ts)
 
 ### 2.3 代码落点
 
@@ -70,7 +70,7 @@
 - Renderer 的 view store 经 [`painted-source.ts`](../../../packages/dsh-chamber-client-core/src/painted-source.ts) 发布唯一的屏上来源事实。壳 id 或页面事实未知时视为可见。[`usePaintedExternalStore`](../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-painted.ts) 在隐藏期保留最后一次可见快照并解除订阅，在 reveal 的同一次 render 读取实时快照，随后恢复订阅。
 - 侧栏投影、`viewPrefs`、搜索、面板轴、待办偏好和 reading seat 共用该门控。Git 布局版本在隐藏期读 `-1`。Ghost 到期版本由独立的 `SidebarGhostTickContext` 跟进（§2.2）。隐藏期间与揭示首帧的会话行直接落位，待列表可见后恢复 FLIP 动效（§7）。
 - 搜索状态按来源通知。分组订阅自身的快照，排序菜单只比较其来源的胶囊是否展开。仅在可见侧栏有空搜索胶囊时处理外部点击。跨壳双击的 document 点击守卫与行位移的指针跟踪各在页面上注册一次。指针移动只解除已经门控的分组。
-- 滚动条的指针跟踪只绑定可见侧栏。停靠态响应列尺寸和视口变化更新几何，抽屉保留每帧合并的指针测量以跟随位移。
+- 滚动条的指针跟踪只绑定可见侧栏。停靠态在布局后的尺寸通知或合并的帧回调中更新几何，抽屉随指针移动每帧最多更新一次。
 
 #### Rejected alternatives（隐藏壳冻结）
 

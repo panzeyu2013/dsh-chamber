@@ -16,7 +16,7 @@ import { getSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-rev
 import { shouldSkipSidebarScrollRestore } from '../sidebar-scroll-sync.ts'
 import type { recordPrewarm } from '../prewarm-ledger.ts'
 import type { harvestSatisfied } from '../baseline-harvest.ts'
-import type { captureSidebarScrollAnchor } from '../sidebar-scroll-sync.ts'
+import type { SidebarScrollAnchor } from '../sidebar-scroll-sync.ts'
 import type { createRemotesStore } from '../host/remotes-store.ts'
 import type { createViewStore } from '../host/view-store.ts'
 import type { useAbandonedViewsView, useAutoPrewarmedView, useHarvestStateView, usePrewarmSuppressedView } from './use-source-ledger-views.ts'
@@ -35,15 +35,15 @@ export interface ViewSelectionInputs {
   setRetryTokens: (update: (previous: Record<string, number>) => Record<string, number>) => void
   recordPrewarm: (event: Parameters<typeof recordPrewarm>[0], sourceId: string) => void
   harvestSatisfied: (record: Parameters<typeof harvestSatisfied>[0]) => ReturnType<typeof harvestSatisfied>
-  captureSidebarScrollAnchor: (instanceId: string) => ReturnType<typeof captureSidebarScrollAnchor>
-  restoreSidebarScroll: (instanceId: string, anchor: ReturnType<typeof captureSidebarScrollAnchor>) => void
+  getSidebarScrollAnchor: (instanceId: string) => SidebarScrollAnchor | null
+  restoreSidebarScroll: (instanceId: string, anchor: SidebarScrollAnchor | null) => void
 }
 
 export function useViewSelection(inputs: ViewSelectionInputs) {
   const {
     remotesStore, viewStore, liveServerIdsRef, abandonedViewsRef, autoPrewarmedRef,
     prewarmSuppressedRef, harvestStateRef, harvestIntentRef, pendingViewRef, setMountedViews, setRetryTokens,
-    recordPrewarm, harvestSatisfied, captureSidebarScrollAnchor, restoreSidebarScroll,
+    recordPrewarm, harvestSatisfied, getSidebarScrollAnchor, restoreSidebarScroll,
   } = inputs
 
   const ensureRemoteConnected = useCallback((viewId: string) => {
@@ -123,19 +123,17 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     if (viewId === pendingViewRef.current) return true
     const view = viewStore.getSnapshot()
     if (pendingViewRef.current === null && viewId === view.active && (!paintReady || view.painted === viewId)) {
+      // Search can supersede a still-open request for the same source.
+      if (getSearchReveal(viewId) !== undefined) restoreSidebarScroll(viewId, null)
       if (revealSession !== view.revealSession) viewStore.select(viewId, paintReady, revealSession)
       return true
     }
-    // Anchor the outgoing shell's sidebar scroll BEFORE the switch, or the incoming shell's stale
-    // scrollTop makes the whole sidebar jump (each N-ctx shell owns its own .chamberList scrollTop).
-    // restoreSidebarScroll parks the raw scroll once the incoming container mounts, then refines the
-    // anchored row once it is visible; a missing row keeps the parked position and real pointer /
-    // wheel / keyboard input cancels the refinement.
+    // Carry the painted sidebar's last layout observation across the switch.
     // A search-result reveal owns the incoming scroll position; restoring the outgoing
     // anchor after its scrollIntoView would overwrite the target row.
     const scrollAnchor = shouldSkipSidebarScrollRestore(viewId, view.painted, getSearchReveal(viewId) !== undefined)
       ? null
-      : captureSidebarScrollAnchor(view.painted)
+      : getSidebarScrollAnchor(view.painted)
     pendingViewRef.current = viewId
     // perf 仪器：switchFrameMs = view-request → view-reveal 两条 mark 之差（纯观测，无业务语义）。
     perfMark(PERF_MARKS.appViewRequest, viewId)
