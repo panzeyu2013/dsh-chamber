@@ -909,7 +909,7 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts", "packages/client/ui-chat/src/client/chat/use-chat-scroll.ts"]),
     vendorFile: "dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts",
-    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Remember whether this ChatView mounted with loaded history so the paired reader and viewport edits can wait for a fresh size delivery before the first paint of an unanchored remount. See the ChatReading entry for the paired measurements.",
+    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. In a Swift WKWebView background-resume fixture, eight staged prepends caused about 235 ms of synchronous layout through the fallback. Older staged slices now rely on the size observer while tail changes keep the fallback. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Remember whether this ChatView mounted with loaded history so the paired reader and viewport edits can wait for a fresh size delivery before the first paint of an unanchored remount. See the ChatReading entry for the paired measurements.",
     noRetireForm: "Retire the prepend edits with the paired ChatReading edits when upstream retains reader ownership and the visible anchor across staged inserts. Retire automatic tail scheduling when passive commits stop forcing a synchronous layout and input can still preempt the pending follow.",
     edits: Object.freeze([
       Object.freeze({
@@ -1017,10 +1017,26 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
         replace: "      intent: (beforeUpwardWheel) => {\n        cancelPendingFollow()\n        releaseOpeningRestore()\n        if (content.current.opened) reading.beginReaderScroll(beforeUpwardWheel)\n      },",
       }),
       Object.freeze({
-        expect: `      if (current.deferCompletedTurns && reading.followInputFold(false)) return
+        expect: `    const tipChanged = previous === null || current.isOpen !== previous.isOpen
+      || current.firstSeq !== previous.firstSeq || current.lastKey !== previous.lastKey
+      || current.order.length !== previous.order.length || current.running !== previous.running
+      || current.steeringId !== previous.steeringId || current.submissionId !== previous.submissionId
+    if (tipChanged && reading.followingTail) {
+      navigation.cancel()
+      if (current.deferCompletedTurns && reading.followInputFold(false)) return
       reading.followTail()`,
-        replace: `      if (current.deferCompletedTurns && reading.followInputFold(false)) return
-      reading.scheduleTailFollow()`,
+        replace: `    const tailChanged = previous === null || current.isOpen !== previous.isOpen
+      || current.lastKey !== previous.lastKey || current.running !== previous.running
+      || current.steeringId !== previous.steeringId || current.submissionId !== previous.submissionId
+    const historyChanged = previous !== null
+      && (current.firstSeq !== previous.firstSeq || current.order.length !== previous.order.length)
+    if ((tailChanged || historyChanged) && reading.followingTail) {
+      navigation.cancel()
+      if (current.deferCompletedTurns && reading.followInputFold(false)) return
+      // A staged prepend changes the head, so the size observer already owns the tail landing.
+      const stagedPrepend = !tailChanged && previous !== null && (current.historyStaged || previous.historyStaged)
+        && current.firstSeq !== null && previous.firstSeq !== null && current.firstSeq < previous.firstSeq
+      if (!stagedPrepend) reading.scheduleTailFollow()`,
       }),
       Object.freeze({
         expect: "  return {\n    listRef, columnRef, ...state, busyTurn, motion: viewport.motion,",
@@ -1075,8 +1091,8 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/sessions/session.ts", "packages/api/session-controller/src/client/sessions/session.ts"]),
     vendorFile: "dsh-api-session-controller/src/client/sessions/session.ts",
-    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. Saved reading positions, stream recovery, explicit older pages, and turn seeks keep their original budgets. One oversized message or tool result still costs its full bytes.",
-    noRetireForm: "Retire once the vendor offers bounded opening history for newly bound views while preserving saved reading, repair and explicit older reads.",
+    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. A compact journal also reconnects with the same budget while the response covers its published prefix. In a Swift WKWebView fixture hidden for 36 seconds, this kept three resumed journals at 49 entries each with the same cursor, where the ordinary reconnect returned 157. Saved reading, explicit resync, paging and gap repair keep their ordinary budgets. One oversized message or tool result still costs its full bytes.",
+    noRetireForm: "Retire once the vendor bounds opening and reconnect history for tail views while preserving saved reading, repair and explicit older reads.",
     edits: Object.freeze([
       Object.freeze({
         expect: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }",
@@ -1089,10 +1105,10 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
         replace: `      const transport = this.actx?.get('chamberTransport')
       const remote = transport === 'ssh' || transport === 'http'
       const hasSavedReadingPosition = this.actx?.get('chamberHasSavedReadingPosition') as ((sessionId: SessionId) => boolean) | undefined
-      // A Session recreated after eviction starts at the tail too, unless Chat
-      // saved a reader position. Stream replacement keeps its ordinary window.
+      // A new Session at the tail uses the same compact budget on reconnect while its window stays compact.
       const compact = generation === 0 && remote && !hasSavedReadingPosition?.(this.sessionId)
-      await events.open(chamberOpenHistory, compact ? chamberFirstRemoteHistory : undefined)
+      const tail = compact ? chamberFirstRemoteHistory : undefined
+      await events.open(chamberOpenHistory, tail, tail)
       if (generation !== this.openGeneration || this.events !== events) return`,
       }),
     ]),

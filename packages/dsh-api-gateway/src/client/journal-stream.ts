@@ -123,6 +123,8 @@ export abstract class RemoteJournalStream<
   private readonly stream: RemoteStream<RemoteJournalFrame<Entry, Cursor, Page, Notification>>
   private initialRequest!: PageRequest
   private firstRequest: PageRequest | undefined
+  private reconnectRequest: PageRequest | undefined
+  private compactReconnectSignal: AbortSignal | undefined
   private resumeCursor: Cursor | undefined
   private hasResumeCursor = false
   private generation = 0
@@ -169,7 +171,11 @@ export abstract class RemoteJournalStream<
     this.lastProgressAt = elapsedClock()
     this.stream = remote.$stream<RemoteJournalFrame<Entry, Cursor, Page, Notification>>({
       name: options.name,
-      open: signal => this.follow(this.firstRequest ?? this.initialRequest, signal),
+      open: signal => {
+        const reconnectRequest = this.opened ? this.reconnectRequest : undefined
+        this.compactReconnectSignal = reconnectRequest === undefined ? undefined : signal
+        return this.follow(this.firstRequest ?? reconnectRequest ?? this.initialRequest, signal)
+      },
       ended: accepted => accepted
         ? new RemoteStreamCarrierError(`${options.name} ended without a terminal result`)
         : protocolViolation(
@@ -204,13 +210,15 @@ export abstract class RemoteJournalStream<
     return this.stream.signal
   }
 
-  /** Establish follow, optionally with a smaller first page. Later generations
-   * and journal repair use the normal request. */
-  async open(request: PageRequest, firstRequest?: PageRequest): Promise<void> {
+  /** Establish follow with optional compact requests for initial and resumed openings.
+   * Resumed openings use the normal request once paging or repair widens the window,
+   * or if the compact opening would discard published history. */
+  async open(request: PageRequest, firstRequest?: PageRequest, reconnectRequest?: PageRequest): Promise<void> {
     if (this.started) throw new Error(`${this.options.name} already opened`)
     this.started = true
     this.initialRequest = request
     this.firstRequest = firstRequest
+    this.reconnectRequest = reconnectRequest
     const iterator = this.stream[Symbol.asyncIterator]()
     const firstFrame = this.takeNext(iterator)
     try {
@@ -248,6 +256,7 @@ export abstract class RemoteJournalStream<
   /** Read and prepend one older page after a successful open. */
   async prepend(request: PageRequest): Promise<void> {
     if (!this.opened || this.disposed) throw new Error(`${this.options.name} is not open`)
+    this.reconnectRequest = undefined
     const revision = this.windowRevision
     const readAbort = new AbortController()
     const signal = AbortSignal.any([this.stream.signal, readAbort.signal])
@@ -490,6 +499,17 @@ export abstract class RemoteJournalStream<
     resumed: boolean,
   ): void {
     const opening = this.opening(initial, resumed)
+    if (initial.signal === this.compactReconnectSignal) {
+      const first = this.options.entries(opening.page)[0]
+      const omitsHistory = this.firstCursor !== undefined
+        && (first === undefined || this.options.compare(this.options.first(first), this.firstCursor) > 0)
+      if (this.reconnectRequest === undefined || omitsHistory) {
+        // The normal budget gets one chance to cover the published history before we replace it.
+        this.reconnectRequest = undefined
+        this.stream.restart()
+        return
+      }
+    }
     this.replaceFromOpening(opening.page, opening.cursor)
   }
 
@@ -779,6 +799,7 @@ export abstract class RemoteJournalStream<
   }
 
   private repairPageRequest(): PageRequest {
+    this.reconnectRequest = undefined
     return this.repairRequest(this.initialRequest)
   }
 

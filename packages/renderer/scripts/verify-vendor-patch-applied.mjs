@@ -70,9 +70,9 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts',
-    what: 'compact tail entry and ordinary stream repair for remote sessions',
-    // Match both renamed constants and their positions in the actual open call.
-    present: /\b([A-Za-z_$][\w$]*)\s*=\s*\{\s*\.\.\.[\w$]+,\s*maxMessages:\s*240\s*\}[\s\S]{0,160}?([A-Za-z_$][\w$]*)\s*=\s*\{\s*maxMessages:\s*18,\s*turnWindow:\s*\{\s*minMessages:\s*14,\s*minTurns:\s*2\s*\}\s*\}[\s\S]{0,20000}?\bawait\s+[\w$]+\.open\(\s*\1,\s*[\w$]+\s*\?\s*\2\s*:\s*(?:void 0|undefined)\s*\)/u,
+    what: 'remote tail opening and reconnect share the selected compact budget',
+    // Bind both budgets and the variable passed to both compact-request positions.
+    present: /\b([A-Za-z_$][\w$]*)\s*=\s*\{\s*\.\.\.[\w$]+,\s*maxMessages:\s*240\s*\}[\s\S]{0,160}?([A-Za-z_$][\w$]*)\s*=\s*\{\s*maxMessages:\s*18,\s*turnWindow:\s*\{\s*minMessages:\s*14,\s*minTurns:\s*2\s*\}\s*\}[\s\S]{0,20000}?\b([A-Za-z_$][\w$]*)\s*=\s*[^;]{1,200}?\?\s*\2\s*:\s*(?:void 0|undefined)\s*;\s*(?:if\s*\(\s*)?await\s+[\w$]+\.open\(\s*\1,\s*\3,\s*\3\s*\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
@@ -227,8 +227,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
-    what: 'an open conversation owns its reader gesture and preserves prepends within the commit',
-    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.scheduleTailFollow\(\)[\s\S]{0,2000}?(?:\.current\.opened\s*&&\s*[$\w]+\.beginReaderScroll\([$\w]+\)|if\s*\(\s*[$\w]+\.current\.opened\s*\)\s*[$\w]+\.beginReaderScroll\([$\w]+\))/,
+    what: 'a staged prepend preserves reader position and skips the fallback tail follow',
+    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\(\)[\s\S]{0,2000}?(?:\.current\.opened\s*&&\s*[$\w]+\.beginReaderScroll\([$\w]+\)|if\s*\(\s*[$\w]+\.current\.opened\s*\)\s*[$\w]+\.beginReaderScroll\([$\w]+\))/,
   },
   {
     what: 'layout fork publishes the per-entry file API and history reveal root props',

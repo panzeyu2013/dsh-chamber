@@ -1021,6 +1021,36 @@ test('reader input releases a pending opening restore before another staged comm
   assert.deepEqual(calls, ['restore', 'reset', 'refresh'])
 })
 
+test('an older staged slice relies on resize to follow the tail', () => {
+  const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
+  const previous = { isOpen: true, historyStaged: true, firstSeq: 20, lastKey: 'tail',
+    order: ['tail'], steeringId: null, submissionId: null, running: false }
+  const content = { current: { input: previous, applied: previous, opened: true } }
+  const calls = []
+  const processContent = evaluateSlice(code, {
+    from: '  const releaseOpeningRestore = useCallback',
+    to: '  useLayoutEffect(() => {',
+    binding: 'processContent',
+    params: {
+      content, useCallback: callback => callback,
+      reading: { followingTail: true, scheduleTailFollow: () => calls.push('follow') },
+      navigation: { cancel: () => {}, contentCommitted: () => false, reconcile: () => {} },
+    },
+  })
+  for (const [next, scheduled] of [
+    [{ firstSeq: 19, order: ['earlier', 'tail'] }, false],
+    [{ firstSeq: 19, order: ['earlier', 'tail'], historyStaged: false }, false],
+    [{ firstSeq: 19, order: ['earlier', 'tail', 'new'], lastKey: 'new' }, true],
+    [{ firstSeq: 21, order: ['replacement'] }, true],
+  ]) {
+    content.current.applied = previous
+    content.current.input = { ...previous, ...next }
+    calls.length = 0
+    processContent()
+    assert.deepEqual(calls, scheduled ? ['follow'] : [], JSON.stringify(next))
+  }
+})
+
 test('local history backfill blocks automatic paging and still allows a manual request', () => {
   const source = readFileSync(FILES.chatNavigation, 'utf8')
   const { code } = applyVendorPatches(IDS.chatNavigation, source)
@@ -1352,14 +1382,16 @@ test('every registered vendor patch has exactly one artifact present marker', ()
   }
 })
 
-test('the session history artifact marker requires both limits to reach the open call', () => {
+test('the session history artifact marker requires a conditional budget for both compact openings', () => {
   const what = VENDOR_PATCH_MARKERS.find(marker => marker.vendorFile.endsWith('/sessions/session.ts')).what
   const missing = source => checkVendorPatchBundle([source]).some(failure => failure.what === what)
   const requests = 'const a={...p,maxMessages:240},b={maxMessages:18,turnWindow:{minMessages:14,minTurns:2}};'
-  const opening = args => requests + 'async function f(){await e.open(' + args + ')}'
-  assert.equal(missing(opening('a,c?b:void 0')), false)
+  const opening = (args, tail = 'c?b:void 0') => requests + 'async function f(){const d=' + tail + ';await e.open(' + args + ')}'
+  assert.equal(missing(opening('a,d,d')), false)
   assert.equal(missing(opening('a')), true, 'an unused compact request does not prove it reached the artifact')
-  assert.equal(missing(opening('b,c?a:void 0')), true, 'the compact request must stay conditional')
+  assert.equal(missing(opening('a,d')), true, 'first-open-only compaction misses reconnects')
+  assert.equal(missing(opening('a,d,b')), true, 'reconnect compaction must stay conditional')
+  assert.equal(missing(opening('a,d,d', 'c?a:void 0')), true, 'the conditional must use the compact budget')
 })
 
 test('a route-bound marker is judged inside the chunk declaring its route (cross-chunk negative control)', () => {
@@ -4275,7 +4307,11 @@ function sessionOpenHarness(code, transport, hasSavedReadingPosition) {
       this.openOptions = null
       streams.push(this)
     }
-    async open(options, firstOptions) { this.openOptions = options; this.firstOptions = firstOptions }
+    async open(options, firstOptions, reconnectOptions) {
+      this.openOptions = options
+      this.firstOptions = firstOptions
+      this.reconnectOptions = reconnectOptions
+    }
   }
   const { HISTORY_PAGE_OPTIONS, chamberOpenHistory, chamberFirstRemoteHistory } = sessionOptionsSnapshot(code)
   const Probe = new Function(
@@ -4372,6 +4408,7 @@ test('remote reopens at the tail stay compact while saved reading, repair and ol
     'the first follow asks for 240 messages while keeping turnWindow:{minMessages:50,minTurns:2}')
 
   assert.equal(open.streams[0].firstOptions, undefined)
+  assert.equal(open.streams[0].reconnectOptions, undefined)
   const chat = applyVendorPatches(IDS.chatApply, readFileSync(FILES.chatApply, 'utf8'))
   const services = new Map()
   const readingPositions = evaluateSlice(chat.code, {
@@ -4387,17 +4424,21 @@ test('remote reopens at the tail stay compact while saved reading, repair and ol
     const remote = sessionOpenHarness(patched.code, transport, hasSavedReadingPosition)
     await remote.probe.doOpen(0)
     assert.deepEqual(remote.streams[0].firstOptions, compactWindow)
+    assert.deepEqual(remote.streams[0].reconnectOptions, compactWindow)
     assert.deepEqual(remote.streams[0].openOptions, expectedFollow)
     // A fresh object with the same remotes models a Session whose object was pruned.
     await remote.makeSession().doOpen(0)
     assert.deepEqual(remote.streams[1].firstOptions, compactWindow)
+    assert.deepEqual(remote.streams[1].reconnectOptions, compactWindow)
     readingPositions.set('session', { anchorKey: 'message-4', anchorTop: 12, scrollTop: 230 })
     await remote.makeSession().doOpen(0)
     assert.equal(remote.streams[2].firstOptions, undefined)
+    assert.equal(remote.streams[2].reconnectOptions, undefined)
     readingPositions.delete('session')
     remote.probe.openGeneration = 1
     await remote.probe.doOpen(1)
     assert.equal(remote.streams[3].firstOptions, undefined)
+    assert.equal(remote.streams[3].reconnectOptions, undefined)
     assert.deepEqual(remote.streams[3].openOptions, expectedFollow)
   }
 
