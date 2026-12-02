@@ -12,6 +12,10 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 ## [0.4.6-beta.7] - 2026-12-02
 
+### Added
+- **Export session artifacts.** On macOS, save the original session files or drag them from artifact cards to Finder or other apps.
+- **Open files from SSH sources in VS Code.** Use the file menu or document preview to open the file over Remote-SSH in VS Code or VS Code Insiders on your Mac.
+
 ### Changed
 - **Start new workspace sessions sooner.** After clicking a workspace's plus button, the new session appears as soon as its composer is ready. You can begin drafting sooner when creating a session on another server or in another workspace.
 - **Switch between servers more smoothly.** The current conversation stays visible until the target is ready. Long conversations show recent messages first, and the composer can accept drafts while older history loads.
