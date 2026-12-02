@@ -104,6 +104,7 @@ export const MODULE_NAME = 'DSHChamber'
 export const EXECUTABLE_NAME = APP_NAME
 /** SwiftPM 资源包名（target 名重复一次，见 Package.swift target DSHChamber）。 */
 export const RESOURCE_BUNDLE_NAME = `${MODULE_NAME}_${MODULE_NAME}.bundle`
+export const BRIDGE_SHIM_SOURCE = path.join(macosDir, 'Sources', MODULE_NAME, 'Resources', 'bridge-shim.js')
 
 /**
  * 本地化集合：三处必须逐字同源——这里、Package.swift 的两个
@@ -301,12 +302,15 @@ export function resourceBundleResourcesDir(bundleDir, exists = existsSync) {
   return exists(nested) ? nested : bundleDir
 }
 
-/** 装配后的资源包必须真有桥 shim——形态再变（第三层目录、改名）时当场 loud。
- *  抽成函数是为了能直接单测失败分支。 */
-export function assertBridgeShimPresent(resourceBundleDir, source = '', exists = existsSync) {
-  if (!exists(path.join(resourceBundleDir, 'bridge-shim.js'))) {
-    throw new Error('装配后的资源包缺 bridge-shim.js：' + resourceBundleDir
-      + (source ? '（来源 ' + source + '——SwiftPM 资源形态变了？）' : ''))
+/** Require the resource to match the verified source, including with --skip-build. */
+export function assertBridgeShimMatches(resourceBundleDir, expected) {
+  const installed = path.join(resourceBundleDir, 'bridge-shim.js')
+  if (!existsSync(installed)) {
+    throw new Error('资源包缺 bridge-shim.js：' + installed)
+  }
+  if (!readFileSync(installed).equals(expected)) {
+    throw new Error('资源包的 bridge-shim.js 与当前源码不一致：' + installed
+      + '（源码 ' + BRIDGE_SHIM_SOURCE + '）。重新构建该 SwiftPM 配置后再装配')
   }
 }
 
@@ -570,7 +574,7 @@ export function parseBuildSwiftAppArgs(argv) {
 
 export function assemblePlan(options) {
   const layout = appLayout(options.outDir, options.appName, options.artifactBasename)
-  const steps = []
+  const steps = ['[0] 校验 Swift 快捷键协议生成区']
   steps.push(options.skipBuild
     ? `[1] 复用已有 swift build -c ${options.config} 产物`
     : `[1] swift build -c ${options.config}${options.swiftArgs.length > 0 ? ` ${options.swiftArgs.join(' ')}` : ''}`)
@@ -1088,6 +1092,9 @@ export async function runBuildSwiftApp(
     return { dryRun: true, layout: plan.layout, plan: plan.lines }
   }
 
+  run(process.execPath, [path.join(desktopDir, 'scripts', 'sync-shortcut-protocol.mjs'), '--check'], io, repoRoot)
+  const expectedBridgeShim = readFileSync(BRIDGE_SHIM_SOURCE)
+
   // 1. swift build。
   if (!options.skipBuild) {
     // 链接期带上 @executable_path/../Frameworks 的 rpath：装配态内嵌的 Sparkle
@@ -1101,6 +1108,8 @@ export async function runBuildSwiftApp(
   if (!existsSync(bundleSource)) {
     throw new Error(`缺少 SwiftPM 资源包：${bundleSource}（bridge-shim 等资源随 Package.swift resources 生成）`)
   }
+  const bundleResources = resourceBundleResourcesDir(bundleSource)
+  assertBridgeShimMatches(bundleResources, expectedBridgeShim)
 
   // 2. 组装。
   rmSync(layout.appDir, { recursive: true, force: true })
@@ -1108,13 +1117,11 @@ export async function runBuildSwiftApp(
   mkdirSync(layout.resourcesDir, { recursive: true })
   cpSync(binarySource, layout.executable)
   chmodSync(layout.executable, 0o755)
-  const bundleResources = resourceBundleResourcesDir(bundleSource)
   if (bundleResources !== bundleSource) {
     io.log(`[build-swift-app] SwiftPM 资源包为 swiftbuild 形态（${path.relative(macosDir, bundleSource)}/Contents/Resources）——按扁平形态装配`)
   }
   cpSync(bundleResources, layout.resourceBundle, { recursive: true })
-  // fail-closed：形态再变（第三个目录层级）时当场红，绝不产出没有桥 shim 的 .app。
-  assertBridgeShimPresent(layout.resourceBundle, bundleResources)
+  assertBridgeShimMatches(layout.resourceBundle, expectedBridgeShim)
 
   // 本地化资源平移。SwiftPM 资源包里的 .lproj 只服务 Bundle.module；原生面
   // 的 Bundle.main 与系统框架都按 **Contents/Resources/<lang>.lproj** 解析，故

@@ -435,9 +435,11 @@ CI 构建 Release XCTest 时保存本次 SwiftPM 发现的用例清单。执行�
 
 Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/protocol` 偏好解析与编辑函数。桥接测试会从 pin 重建产物并核对生成块。重生成命令是 `node packages/desktop/scripts/sync-shortcut-protocol.mjs --write`。Node 检查偏好文档外层和长度后按原文持久化。Swift 用上游函数读取、编辑和校验待写文本，在设置桥确认写入后发布该文本解码出的快照。
 
+实际装配先按当前 pin 验证生成区，再在替换旧 `.app` 前把 SwiftPM 资源中的桥脚本与源码逐字节比对。拷贝后的资源也必须相同。`--skip-build` 复用同一份校验通过的资源。出现旧桥脚本时，重新构建对应的 SwiftPM 配置。
+
 **Rejected alternatives**：不用 `<userData>/keybindings.json`（用户指定既有 settings 通道，且会新增一份独立于 chamber-settings 的持久面）；不新增 A/B 通道（`settings-get/set` 已在 manifest 内）。
 
-**Rejected alternatives（偏好函数装载）**。由 renderer 动态加载会使偏好函数晚于 `documentStart` 可用。手写镜像需要随上游分别同步键码、文档版本和编辑操作的校验规则。
+**Rejected alternatives（偏好函数装载）**。由 renderer 动态加载会使偏好函数晚于 `documentStart` 可用。手写镜像需要随上游分别同步键码、文档版本和编辑操作的校验规则。只查资源文件是否存在会允许旧的 SwiftPM 缓存通过装配和签名。
 ### 8.5 实机矩阵（打包态全链 + W1–W7）
 
 实机走查与 W1–W7 parity 判据见 [gui-acceptance-checklist.md](../../checklists/acceptance/gui-acceptance-checklist.md) §4.2；性能/体积 A/B 口径见 `scripts/perf/README.md`。

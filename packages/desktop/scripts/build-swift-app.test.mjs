@@ -35,7 +35,7 @@ import {
   finderLayoutScript,
   stageDmgVolume,
   resourceBundleResourcesDir,
-  assertBridgeShimPresent,
+  assertBridgeShimMatches,
   dsStoreBlobs,
   dsStoreIlocEntries,
   parseBinaryPlist,
@@ -714,13 +714,16 @@ test('⑬f dmgLayoutFacts：注入解析器即可单测记录分类（.icvp / .b
   assert.equal(dsStoreHasIlocEntry(buffer, 'dsh-chamber.app'), false)
 })
 
-test('⑬g 装配 fail-closed：资源包缺 bridge-shim.js 即 loud', () => {
+test('⑬g 装配拒绝缺失或陈旧的 bridge-shim.js', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-shim-guard-'))
   try {
-    assert.throws(() => assertBridgeShimPresent(dir, '/tmp/source'), /缺 bridge-shim\.js/,
-      '缺 shim 必须抛（否则产出没有桥的 .app）')
-    writeFileSync(path.join(dir, 'bridge-shim.js'), 'shim')
-    assert.doesNotThrow(() => assertBridgeShimPresent(dir))
+    const expected = Buffer.from('current shim')
+    const resource = path.join(dir, 'bridge-shim.js')
+    assert.throws(() => assertBridgeShimMatches(dir, expected), /缺 bridge-shim\.js/)
+    writeFileSync(resource, 'old shim')
+    assert.throws(() => assertBridgeShimMatches(dir, expected), /与当前源码不一致/)
+    writeFileSync(resource, expected)
+    assert.doesNotThrow(() => assertBridgeShimMatches(dir, expected))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

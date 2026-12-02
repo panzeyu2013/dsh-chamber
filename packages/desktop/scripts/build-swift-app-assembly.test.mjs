@@ -34,6 +34,27 @@ import { PAYLOAD_NODE_RELATIVE, payloadNodePath } from '../../../scripts/lib/sid
 import { OFFICE_SKILL_FILES } from './prepare-office-assets.mjs'
 import { desktopDir, macosDir, shellVersion, tempOut, runFixtureBuildSwiftApp, writeFakeSidecar, writeFakeSwiftBuild, removeSwiftAppTestOutput } from '../test/support/build-swift-app-fixtures.mjs'
 
+test('--skip-build rejects a stale SwiftPM bridge before replacing an existing app', async () => {
+  const config = `stale-bridge-${process.pid}`
+  const out = tempOut()
+  try {
+    const { bundleDir } = writeFakeSwiftBuild(config, {})
+    writeFileSync(path.join(bundleDir, 'bridge-shim.js'), '// previous bridge')
+    const { appDir } = appLayout(out)
+    mkdirSync(appDir)
+    const marker = path.join(appDir, 'original-app')
+    writeFileSync(marker, 'existing app')
+    await assert.rejects(runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
+      '--out', out, '--config', config, '--skip-build', '--skip-web-dist',
+      '--skip-sidecar', '--no-sign', '--no-zip', '--no-dmg',
+    ]), { log: () => {}, error: () => {} }), /bridge-shim\.js 与当前源码不一致/)
+    assert.equal(readFileSync(marker, 'utf8'), 'existing app')
+  } finally {
+    removeSwiftAppTestOutput(out)
+    rmSync(buildOutputDir(config), { recursive: true, force: true })
+  }
+})
+
 test('⑤ 真实组装：可执行位 / 资源包 / Info.plist 版本 / 图标', async () => {
   const out = tempOut()
   try {
