@@ -275,6 +275,8 @@ export function createShimHarness({ shimText, token = makeNativeToken(), onEnvel
   const errors = []
   const sandbox = {
     window: null,
+    Event,
+    dispatchEvent: () => true,
     console: {
       log: () => {},
       warn: (...args) => { warnings.push(args.map(String).join(' ')) },

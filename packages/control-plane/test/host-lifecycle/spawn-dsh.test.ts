@@ -1174,6 +1174,56 @@ async function waitForNoEntryProcess(entryPath: string, timeoutMs: number): Prom
   }
 }
 
+test('spawnDsh: the ready line wakes the pending TCP retry and only the identity probe gates readiness', async t => {
+  const stateDir = tempDir()
+  const dshWorkspacePath = join(stateDir, 'ws')
+  const retryQueued = join(stateDir, 'retry-queued')
+  const browseRequested = join(stateDir, 'browse-requested')
+  writeFakeDshEntry(dshWorkspacePath, [
+    ...FAKE_DSH_PREAMBLE,
+    "const { existsSync, writeFileSync } = require('node:fs')",
+    'const server = createServer((req, res) => {',
+    `  if (req.url === '/api/directoryPicker/list') writeFileSync(${JSON.stringify(browseRequested)}, '')`,
+    "  if (req.url !== '/api/session/canOpenWorkspacePath') { res.writeHead(404); res.end(); return }",
+    "  let body = ''; req.on('data', chunk => { body += chunk })",
+    "  req.on('end', () => {",
+    "    res.writeHead(200, { 'content-type': 'application/json' })",
+    "    res.end(JSON.stringify({ type: 'server-response', rpcId: JSON.parse(body).rpcId, result: { ok: true, value: true } }))",
+    '  })',
+    '})',
+    'const timer = setInterval(() => {',
+    `  if (!existsSync(${JSON.stringify(retryQueued)})) return`,
+    '  clearInterval(timer)',
+    "  server.listen(port, '127.0.0.1', () => console.log('dsh web: http://127.0.0.1:' + port + '/'))",
+    '}, 10)',
+    '',
+  ].join('\n'))
+
+  const controller = new AbortController()
+  const realSetTimeout = setTimeout
+  const watchdog = realSetTimeout(() => controller.abort(), 8_000)
+  // Keep the fallback timer pending. The child opens the port only after the first failed TCP probe.
+  t.mock.method(globalThis, 'setTimeout', (handler: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if (delay !== 250) return realSetTimeout(handler, delay, ...args)
+    writeFileSync(retryQueued, '')
+    return realSetTimeout(handler, 30_000, ...args)
+  })
+  let spawned: Awaited<ReturnType<typeof spawnDsh>> | undefined
+  try {
+    spawned = await spawnHost(stateDir, dshWorkspacePath, controller.signal)
+    assert.ok(existsSync(retryQueued))
+    assert.equal(existsSync(browseRequested), false, 'startup must not list directories')
+  } finally {
+    clearTimeout(watchdog)
+    controller.abort()
+    try {
+      if (spawned !== undefined) await reapSpawned(spawned)
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  }
+})
+
 test('spawnDsh: a minted cookie retries the identity probe without the 500ms sleep', async () => {
   // Cold-start budget: after the 401 the host mints the browser-auth cookie; the
   // retry must not wait a flat 500ms (the fake host records the gap between its 401

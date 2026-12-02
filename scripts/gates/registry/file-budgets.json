@@ -295,7 +295,7 @@
     },
     {
       "path": "packages/control-plane/src/spawn-dsh.ts",
-      "lines": 1299,
+      "lines": 1288,
       "target": 1286,
       "note": "FROZEN, no adjudicated target: managed dsh spawn + process lifecycle (port ladder, readiness window, writer-quiescence classification, node executable discovery, group signalling). The node-discovery block is the only self-contained leaf and it carries the platform fallback order pinned by design 22/23; no split is adjudicated yet, so the row locks growth only.；SpawnLifecycleError 携带 pid + sanitizeManagedDshEnv 剥 DSH_CHAMBER_*（子进程环境不扩散会话身份）"
     },

@@ -1619,6 +1619,7 @@
     if (surfaceExposed) return
     surfaceExposed = true
     defineWindowGlobal('dshChamber', dshChamberApi)
+    window.dispatchEvent(new Event('dsh-chamber:bridge-exposed'))
   }
 
   // Kick off info hydration (documentStart; 成功即暴露公开面).

@@ -36,6 +36,7 @@ function document(uuid: string) {
     dispatchEvent: (event: { type: string }) => {
       events.push(event.type)
       eventPostedAt.push(posted.length)
+      for (const listener of listeners.get(event.type) ?? []) listener(event)
       return true
     },
     addEventListener: (type: string, listener: KeyListener) => {
@@ -174,7 +175,25 @@ test('sidecar reset rejects pending invokes and ready announces a new handshake'
   await assert.rejects(ready, /bridge not ready/)
   const sidecarReady = page.window.__dshChamberSidecarReady as (token: string) => void
   sidecarReady(TOKEN)
-  assert.deepEqual(page.events, ['dsh-chamber:sidecar-ready'])
+  assert.deepEqual(page.events, ['dsh-chamber:bridge-exposed', 'dsh-chamber:sidecar-ready'])
+})
+
+test('the bridge exposure event sees the installed surface and fires once per document', async () => {
+  const page = document('37770183-adc3-4b2c-ba06-04a269f54511')
+  const exposed: unknown[] = []
+  const addListener = page.window.addEventListener as (type: string, listener: KeyListener) => void
+  addListener('dsh-chamber:bridge-exposed', () => exposed.push(page.window.dshChamber))
+  assert.deepEqual(exposed, [])
+
+  await boot(page)
+  assert.ok(page.window.dshChamber)
+  assert.deepEqual(exposed, [page.window.dshChamber])
+
+  const rehydrate = page.window.__dshChamberRehydrateInfo as (token: string) => void
+  rehydrate(TOKEN)
+  reply(page, lastRequest(page, 'dsh-chamber:info')!, { platform: 'darwin' })
+  await flush()
+  assert.deepEqual(exposed, [page.window.dshChamber])
 })
 
 test('dshDesktop carrier exists at documentStart with the platform mark', () => {
@@ -463,6 +482,8 @@ test('A 桥 info 全败：shortcuts 落 unreadable(read) 而非永久 loading（
   assert.equal(snapshot.status, 'unreadable')
   assert.equal(snapshot.error, 'read')
   assert.equal(requests(page, 'dsh-chamber:settings-get').length, 0, 'info 不可用时不发 settings-get')
+  assert.ok(page.window.dshChamber)
+  assert.deepEqual(page.events, ['dsh-chamber:bridge-exposed'])
 })
 
 test('写失败（{error} 结果）→ write-failed 且不提交内存（文档/usingDefaults/revision 都不动）', async () => {

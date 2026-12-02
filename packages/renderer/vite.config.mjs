@@ -194,6 +194,9 @@ export default defineConfig({
           return isFont ? 'assets/fonts/[name]-[hash][extname]' : 'assets/[name]-[hash][extname]'
         },
         manualChunks(id) {
+          // Vite's CommonJS transform adds this helper to otherwise unrelated imports.
+          // Its own chunk keeps the page entry from pulling in the syntax vendor bundle.
+          if (id === '\0commonjsHelpers.js') return 'commonjs-runtime'
           const pkg = npmPackageOf(id)
           if (pkg === undefined) return undefined
           if (pkg === '@shikijs/langs') {

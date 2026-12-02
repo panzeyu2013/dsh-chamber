@@ -33,7 +33,7 @@
  * manifest → loud AppWebEntry rejection).
  *
  * The chamber bundle is a plain vite entry (not referenced from index.html),
- * so its CSS assets are linked here, into dist/index.html, after the build.
+ * so its static import graph's CSS assets are linked into dist/index.html here.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -145,8 +145,21 @@ writeFileSync(OUT_MANIFEST, `${JSON.stringify(graph, null, 2)}\n`)
 console.log(`gen-boot-manifest: wrote ${OUT_MANIFEST}`)
 console.log(`  rev=${graph.rev} entry=${CHAMBER_ID} url=${entries[0].url}`)
 
-// The chamber bundle is an unlinked entry: link its CSS into index.html.
-const cssAssets = (chamberRow.css ?? []).filter((css) => typeof css === 'string')
+// Vite emits links for the HTML entry. A module script loaded by the boot
+// kernel also needs the CSS of its shared chunks (e.g. KaTeX's stylesheet).
+const cssAssets = new Set()
+const seenChunks = new Set()
+function collectStaticCss(row) {
+  if (seenChunks.has(row.file)) return
+  seenChunks.add(row.file)
+  for (const name of row.imports ?? []) {
+    const imported = Object.hasOwn(viteManifest, name) ? viteManifest[name] : undefined
+    if (imported === undefined) fail(`missing static import ${name} of ${row.file}`)
+    collectStaticCss(imported)
+  }
+  for (const css of row.css ?? []) cssAssets.add(css)
+}
+collectStaticCss(chamberRow)
 let html = readFileSync(INDEX_HTML, 'utf8')
 
 // Preload the chamber bundle: a <link rel="modulepreload"> in
@@ -181,22 +194,15 @@ if (!html.includes(preload)) {
   console.log(`gen-boot-manifest: preloaded chamber bundle ${bundleUrl}`)
 }
 
+const linkedCss = new Set([...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)]
+  .map(([, href]) => href.replace(/^(?:\.\/|\/)/, '')))
 for (const css of cssAssets) {
+  if (linkedCss.has(css)) continue
   const href = `./${css}`
   const link = `<link rel="stylesheet" href="${href}" />`
-  // Same one-link rule as the preload: drop any existing chamber CSS line
-  // and insert the canonical form at the consistent head indent — log only
-  // when something changed.
-  const next = html
-    .split('\n')
-    .filter((line) => !line.includes(`href="${href}"`))
-    .join('\n')
-  const inserted = next.includes('</head>')
-    ? next.replace('</head>', `  ${link}\n  </head>`)
-    : `${next}\n${link}`
-  if (inserted !== html) {
-    html = inserted
-    console.log(`gen-boot-manifest: linked chamber css ${href}`)
-  }
+  html = html.includes('</head>')
+    ? html.replace('</head>', `  ${link}\n  </head>`)
+    : `${html}\n${link}`
+  console.log(`gen-boot-manifest: linked chamber css ${href}`)
 }
 writeFileSync(INDEX_HTML, html)

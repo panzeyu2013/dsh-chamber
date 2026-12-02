@@ -19,7 +19,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createConnection } from 'node:net'
-import { call, probeHostIdentity, RpcBusinessError, RpcTransportError } from './dsh-client.ts'
+import { probeHostIdentity, RpcTransportError } from './dsh-client.ts'
 import {
   clearAuthCookie,
   exchangeLaunchToken,
@@ -852,6 +852,7 @@ async function spawnAttempt({
       finish(`spawn-error: ${error.message}`)
     }
     const probe = () => {
+      retryTimer = undefined
       if (settled || child.exitCode !== null || child.signalCode !== null) return
       const socket = createConnection({ host: '127.0.0.1', port })
       activeSocket = socket
@@ -871,6 +872,13 @@ async function spawnAttempt({
         finishProbe(false)
       })
     }
+    // The child's web URL can arrive while a retry is waiting. Wake that retry
+    // once and still prove both the TCP listener and the host's identity.
+    void dshWebUrlPromise.then(url => {
+      if (url === null || settled || retryTimer === undefined) return
+      clearTimeout(retryTimer)
+      probe()
+    })
     probe()
   }).finally(() => {
     clearTimeout(timer)
@@ -1020,28 +1028,9 @@ async function spawnAttempt({
     // phase: the scanner listeners must not ride the whole instance lifetime.
     dshWebScanner.cleanup?.()
   }
-  // Best-effort browse-capability probe: the in-app directory dialog needs the host to
-  // serve `browse`. A native-capability host (older dsh, overridden spawn env) answers
-  // directory-picker/unavailable — loud in the log, never fatal.
-  try {
-    // directoryPicker.list is a Typert Remote; the minimal `{args:{}}` payload probes the
-    // browse capability (the empty path lists the home directory; the result is discarded).
-    await call(baseUrl, 'directoryPicker/list', { args: {} }, { timeoutMs: 10_000, signal })
-  } catch (probeError) {
-    if (signal?.aborted) {
-      await terminateAndProveQuiet(child, terminateChildFn, `spawn attempt on port ${port} aborted during browse probe`)
-      removePidRecord(stateDir, pid)
-      throw new Error(`dsh spawn attempt on port ${port} failed: spawn aborted`)
-    }
-    if (probeError instanceof RpcBusinessError && probeError.code === 'directory-picker/unavailable') {
-      logger.warn(
-        `[dsh:${port}] host serves the native directory picker — the in-app directory dialog (design 05 §4) will fail; `
-        + 'expected when the dsh version predates the SSH_CONNECTION resolver arm or the spawn env was overridden',
-      )
-    }
-  }
   if (signal?.aborted) {
-    await terminateAndProveQuiet(child, terminateChildFn, `spawn attempt on port ${port} aborted after browse probe`)
+    clearAuthCookie(baseUrl)
+    await terminateAndProveQuiet(child, terminateChildFn, `spawn attempt on port ${port} aborted after the host-identity probe`)
     removePidRecord(stateDir, pid)
     throw new Error(`dsh spawn attempt on port ${port} failed: spawn aborted`)
   }

@@ -61,6 +61,10 @@ dsh 官方 web 的客户端插件链路：宿主 Loader 的插件行 → 包声�
 
 ### 3.4 改动面
 
+页面入口和 dsh 复合入口各自加载所需的脚本。Vite 的 CommonJS 辅助函数放入独立共享块，公式、Markdown 和高亮依赖在 dsh 复合入口装载时求值。启动清单生成器沿复合入口的静态依赖收集样式，保留 KaTeX 等共享块的样式；已经由页面入口链接的样式沿用原有位置。 [构建分包](../../../packages/renderer/vite.config.mjs) · [启动清单](../../../packages/renderer/scripts/gen-boot-manifest.mjs) · [入口体积门](../../../packages/renderer/scripts/check-chunk-budgets.mjs)
+
+**Rejected alternatives**　把 CommonJS 辅助函数留在渲染依赖块内会把整个块带入 App 挂载路径。取消所有手动分包会把渲染依赖合并进频繁变化的复合入口，缩短其缓存寿命并增大单次下载。
+
 改动面：`packages/renderer`（`host-graph.ts`/`chamber-covered.ts`/`required-extra-rows.ts`/`root-takeover-watch.ts`；页面级加载与 rev 认领由共享 kernel `client-plugin-loader.ts` 维护）、`packages/dsh-client-web` 拷贝包的 `boot.ts` `extraRows` seam、方案 A 的 host 包 + 控制面 `host-graph-seed.ts`、Swift 腿的 `startup-plugin-rows.ts`/`local-host-seeding.ts` 接线。
 官方/宿主/vendor 文件零改动（唯一例外 = §3.6 的构建期 vendor 补丁集：不改文件，只在我们自己的 vite transform 里按精确锚点改写，上游漂移即构建失败）。
 

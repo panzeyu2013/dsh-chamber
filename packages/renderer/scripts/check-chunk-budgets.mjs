@@ -7,33 +7,14 @@
  * 直接相关的原始字节指标：
  *
  *  - mainGraphRaw：主入口（index.html → assets/main-*.js）静态图合计
- *    （递归含 chamber-covered / vendor / 渲染块等共享 chunk）——**硬门**；
- *    主图在主入口求值前整体 evaluate，膨胀直接推迟 App 挂载与整条 boot 链
- *    起点（含本地实例 spawn 触发），是唯一值得硬门的指标。
+ *    （递归包含所有静态导入）——**硬门**。浏览器求值整张图后才执行入口，
+ *    再开始 App 挂载和 dsh 客户端加载。
  *  - chamberEntryRaw：chamber 复合入口文件本体（boot 内 prefetch 求值）——
  *    warn（无硬门：体积随上游 dsh 版本合法漂移，硬门会误伤升级）。
  *  - headCssRaw：dist/index.html 中全部 render-blocking 样式表合计——warn。
  *
- * 校准基线（raw bytes，最新实测见 dist/web/perf-sizes.json，随上游 dsh 版本
- * 与合并内容合法漂移）。0.2.2-alpha.3 代实测：mainGraph 1,914,607（App 拆分后的新实测：warn 1,950,000
- * = 实测 +1.8%，fail 2,060,000 = 实测 +7.6%）；chamberEntry 8,443,546（warn 门 = 实测 + ~1%
- * = 8,528,000——该项**有意只有 warn、不设硬门**：体积随上游 dsh 版本合法漂移，
- * 硬门会误伤升级，超限只提示评估拆分/懒化，不阻断构建）；headCss 326,261
- * （warn 门 = 实测 + ~1% = 329,500，同为 warn-only）。阈值不是历史账本：结构改动
- * 落地后按新实测值回填阈值并更新本注释，防止它变成下一份过期注释。
- *
- * 增长落在复合入口与首屏样式（covered 行逐代累加，末段是 `ui-context-menu`
- * 与其语言表）。
- * **E1 之前**（基线）实测 mainGraph 1,938,922 / chamberEntry 8,560,639 /
- * headCss 339,301，当时按各自实测 + ~1% 回填 warn 1,950,000 / 8,650,000 / 342,500
- * （chamberEntry warn 已随 E1 下调到 3,390,000，见下段；mainGraph 硬门 2,060,000 不动）。
- *
- * E1（simple-icons 改走 ESM 入口 + Rollup tree-shaking；解析见
- * scripts/simple-icons-entry.mjs）后在**主 checkout 精确树全新构建**实测
- * mainGraph 1,910,110 / chamberEntry 3,255,021 / headCss 339,301（非精确树证据不采用）：chamberEntry warn 3,390,000 = 实测 +4.1%，mainGraph warn 1,950,000
- * = 实测 +2.1%、fail 2,060,000 = 实测 +7.8%，headCss warn 342,500 = 实测 +0.9%。
- * 测量基校正（如 worktree 符号链接 → 主 checkout 的构建口径变化）不回填阈值，
- * 只有结构改动才按新实测回填；阈值不主动上调，mainGraph 硬门与既有 warn 基线不动。
+ * CommonJS helper 独立后，mainGraph 约 1.25 MB。1.5 MB 硬门为正常增长保留约 20%，
+ * 同时会拦住全文渲染依赖重新进入页面入口。当前构建数据见 dist/web/perf-sizes.json。
  *
  * 输出：每次运行打印三项实测 + 阈值；硬门超限或资产缺失/未解析 exit 1
  * （build 失败）；并把本次构建快照 perf-sizes.json 写入 dist/web（vite
@@ -57,7 +38,7 @@ const SIZES_OUT = fileURLToPath(new URL('../../desktop/dist/web/perf-sizes.json'
 
 /** 阈值（raw bytes）。校准基线见文件头注释。 */
 const THRESHOLDS = {
-  mainGraphRaw: { warn: 1_950_000, fail: 2_060_000 },
+  mainGraphRaw: { warn: 1_400_000, fail: 1_500_000 },
   chamberEntryRaw: { warn: 3_390_000 },
   headCssRaw: { warn: 342_500 },
 }
