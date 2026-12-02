@@ -52,6 +52,7 @@
  */
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
@@ -70,6 +71,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { verifyPayload } from './prepare-python-payload.mjs'
 import { verifyOfficeAssets } from './prepare-office-assets.mjs'
 import { assertPackArtifactsFresh } from './pack-input-guards.mjs'
+import { runBuildArtifacts } from '../../../scripts/dev/bootstrap/ensure-artifacts.mjs'
+import { ARTIFACT_GROUPS } from '../../../scripts/lib/build-artifacts.mjs'
 import { isCliEntry, runCliTool } from '../../../scripts/lib/cli.mjs'
 import { payloadNodePath } from '../../../scripts/lib/sidecar-assembly.mjs'
 
@@ -763,6 +766,20 @@ export async function runBuildSidecar(options, io = {}) {
     }
   }
 
+  const { verdicts: [controlPlane] } = assertPackArtifactsFresh({ mode: 'sidecar', requirePresence: true, log: io.log })
+  const controlPlaneBytes = readFileSync(controlPlaneSource)
+  if (createHash('sha256').update(controlPlaneBytes).digest('hex') !== controlPlane.outputSha256) {
+    throw new Error('装配准备期间 control-plane 产物发生变化，请重跑 build:sidecar')
+  }
+  // Recompile the selected inputs and publish only changed bundle bytes.
+  const hostPackageDirs = new Set(HOST_PACKAGES.map(host => 'packages/' + host.name))
+  const groups = ARTIFACT_GROUPS.filter(group => group.name === 'dsh-runtime'
+    ? !options.skipBundle : !options.skipHostPackages && hostPackageDirs.has(group.packageDir))
+  if (runBuildArtifacts({ groups, log: io.log }) !== 0) throw new Error('无法准备 sidecar 的 runtime/host 构建期产物')
+  if (!options.skipHostPackages) {
+    assertHostPackageArtifacts(HOST_PACKAGES, name => path.join(repoRoot, 'packages', name))
+  }
+
   mkdirSync(layout.outDir, { recursive: true })
 
   // 0. 迁移清理：旧布局的独立 Node 产物（<out>/node 与 dsh-chamber-helper）会被
@@ -808,7 +825,8 @@ export async function runBuildSidecar(options, io = {}) {
 
   // 3a. 拷贝 control-plane 编译产物。
   rmSync(layout.controlPlaneDist, { recursive: true, force: true })
-  cpSync(path.join(desktopDir, 'dist', 'control-plane'), layout.controlPlaneDist, { recursive: true })
+  mkdirSync(layout.controlPlaneDist, { recursive: true })
+  writeFileSync(layout.controlPlaneEntry, controlPlaneBytes)
   if (!existsSync(layout.controlPlaneEntry)) {
     throw new Error(`control-plane 产物拷贝不完整：${layout.controlPlaneEntry}`)
   }
@@ -832,8 +850,6 @@ export async function runBuildSidecar(options, io = {}) {
   if (options.skipHostPackages) {
     io.log('[build-sidecar] 跳过 host 包拷贝（--skip-host-packages）')
   } else {
-    // 先全量检查再拷贝：缺第二个包时不得发布半新半旧的 host 包集合。
-    assertHostPackageArtifacts(HOST_PACKAGES, (name) => path.join(repoRoot, 'packages', name))
     for (const host of HOST_PACKAGES) {
       const sourceDir = path.join(repoRoot, 'packages', host.name)
       const artifact = path.join(sourceDir, 'dist', 'index.js')
@@ -944,15 +960,6 @@ if (isCliEntry(import.meta.url)) {
       '       [--require-python] [--require-node] [--require-pnpm] [--require-office-assets] [--help]',
     ],
     parse: parseBuildSidecarArgs,
-    // G5（design 21 §7）：装配成功后对现行出货腿消费的输入产物做
-    // 存在 + 新鲜度兜底（dist/web 的 .build-manifest.json 摘要与
-    // dist/control-plane 的输入 mtime）。dry-run 不查：它不写盘，也不代表产物
-    // 会进入打包。Electron 复活时按冻结登记的复活清单在 before-pack 里改用
-    // requirePresence: true + mode: 'electron-pack' 即可（同一份 guard）。
-    run: async (options) => {
-      const result = await runBuildSidecar(options)
-      if (result.dryRun !== true) assertPackArtifactsFresh({ mode: 'sidecar' })
-      return result
-    },
+    run: runBuildSidecar,
   })
 }

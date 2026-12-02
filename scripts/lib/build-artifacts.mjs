@@ -15,6 +15,8 @@
  * 'build' is the narrow pnpm command ensure-artifacts prints, and 'reason'
  * records why the artifact must exist.
  */
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 /** Aggregate build command that produces every artifact in ARTIFACT_GROUPS. */
 export const BUILD_ARTIFACTS_COMMAND = 'pnpm run build:artifacts'
@@ -99,3 +101,23 @@ export const ARTIFACT_REBUILD_GROUPS = ARTIFACT_GROUPS.map((group) => ({
   outputs: group.outputs.map((output) => group.packageDir + '/' + output),
   reason: group.reason,
 }))
+
+/** Publish complete bundle bytes without rewriting an identical previous build. */
+export function publishBundleIfChanged(file, contents) {
+  try {
+    if (lstatSync(file, { throwIfNoEntry: false })?.isFile() && readFileSync(file).equals(contents)) return false
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  const directory = dirname(file)
+  mkdirSync(directory, { recursive: true })
+  const staging = mkdtempSync(join(dirname(directory), '.bundle-stage-'))
+  try {
+    const candidate = join(staging, basename(file))
+    writeFileSync(candidate, contents)
+    renameSync(candidate, file)
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+  return true
+}

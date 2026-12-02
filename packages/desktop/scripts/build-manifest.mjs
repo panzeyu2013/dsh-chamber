@@ -30,9 +30,11 @@
  * 参与摘要。第三方解析由已提交锁文件与安装元数据覆盖。CI 和发布仍运行完整构建。
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveEsbuildPath } from '../../../scripts/lib/esbuild.mjs'
 
 /** The manifest file name written INTO each artifact directory (gitignored tree). */
 export const BUILD_MANIFEST_FILE = '.build-manifest.json'
@@ -41,12 +43,14 @@ export const BUILD_MANIFEST_SCHEMA_VERSION = 1
 
 /** Artifact ids — the same strings the freshness registry / gate use. */
 export const WEB_DIST_ARTIFACT_ID = 'desktop/dist/web'
+export const CONTROL_PLANE_ARTIFACT_ID = 'desktop/dist/control-plane'
 export const HOST_PACKAGE_ARTIFACT_ID = 'desktop/dist/host-*-package'
 /** Contract of THREE places (vite outDir / main-side webDistDir / build-swift-app). */
 export const WEB_DIST_RELATIVE = 'packages/desktop/dist/web'
 
 /** Rebuild commands named by every failure message (single source). */
 export const WEB_DIST_REBUILD_COMMAND = 'pnpm run build:renderer'
+export const CONTROL_PLANE_REBUILD_COMMAND = 'pnpm --filter @dsh-chamber/desktop run build:control-plane'
 export const HOST_PACKAGE_REBUILD_COMMAND = 'pnpm --filter @dsh-chamber/desktop run build:host-graph-package（前置：pnpm run build:host-packages）'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -200,6 +204,65 @@ export function webDistInputFiles({ root = REPO_ROOT } = {}) {
     entries.push({ path: relativePath, bytes: statSync(full).size, sha256: sha256File(full), mtimeMs: statSync(full).mtimeMs })
   }
   return dedupeSorted(entries)
+}
+
+/** Includes the compiler closure, dependency resolution, and the installed ws source. */
+export function controlPlaneInputFiles({ root = REPO_ROOT } = {}) {
+  const packageDirs = ['packages/control-plane', 'packages/dsh-chamber-wire']
+  const files = [
+    'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json',
+    'scripts/lib/esbuild.mjs',
+    'packages/desktop/scripts/build-control-plane.mjs',
+    'packages/desktop/scripts/build-manifest.mjs',
+    'packages/desktop/scripts/bundle-swap.mjs',
+    'packages/desktop/tsconfig.control-plane.build.json',
+  ].map(file => join(root, file))
+  for (const file of ['.npmrc', 'node_modules/.modules.yaml', 'packages/desktop/package.json']) {
+    const absolute = join(root, file)
+    if (existsSync(absolute)) files.push(absolute)
+  }
+  const fromControlPlane = createRequire(join(root, 'packages/control-plane/package.json'))
+  files.push(...walkRegularFiles(dirname(fromControlPlane.resolve('ws/package.json'))))
+  const entries = packageDirs.flatMap(dir => packageInputEntries(join(root, dir), root))
+  entries.push(...files.map(file => ({
+    path: repoRelative(file, root), sha256: sha256File(file), mtimeMs: statSync(file).mtimeMs,
+  })))
+  return dedupeSorted(entries)
+}
+
+export function controlPlaneToolVersion({ root = REPO_ROOT, env = process.env } = {}) {
+  const entry = resolveEsbuildPath(root)
+  if (entry === undefined) throw new Error('esbuild not found through packages/renderer — run pnpm install first')
+  const platform = `${process.platform}-${process.arch}`
+  const executable = process.platform === 'win32' ? '.exe' : ''
+  const override = env.ESBUILD_BINARY_PATH
+
+  const esbuildPlatform = `@esbuild/${platform}`
+  const esbuildSubpath = executable === '' ? 'bin/esbuild' : 'esbuild.exe'
+  let esbuildBinary
+  if (override && override !== '/usr/bin/esbuild' && existsSync(override)) {
+    esbuildBinary = resolve(override)
+  } else {
+    try {
+      esbuildBinary = createRequire(entry).resolve(`${esbuildPlatform}/${esbuildSubpath}`)
+    } catch {
+      // esbuild's install fallback may put the platform binary beside main.js.
+      esbuildBinary = join(dirname(entry), `downloaded-${esbuildPlatform.replace('/', '-')}-${basename(esbuildSubpath)}`)
+    }
+  }
+
+  const tscManifest = realpathSync(join(root, 'node_modules/typescript/package.json'))
+  const tscDir = dirname(tscManifest)
+  const tscPlatform = createRequire(tscManifest).resolve(`@typescript/typescript-${platform}/package.json`)
+  const files = [
+    entry, join(dirname(entry), '..', 'package.json'), esbuildBinary,
+    tscManifest, join(tscDir, 'bin/tsc'), join(tscDir, 'lib/tsc.js'),
+    join(tscDir, 'lib/getExePath.js'), tscPlatform, join(dirname(tscPlatform), 'lib', 'tsc' + executable),
+  ]
+  const identity = createHash('sha256')
+    .update(JSON.stringify([env.NODE_OPTIONS ?? '', override ?? '', files.map(sha256File)]))
+    .digest('hex')
+  return `control-plane-build/2 ${platform} ${process.version} tools@${identity}`
 }
 
 /**

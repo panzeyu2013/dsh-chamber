@@ -62,6 +62,7 @@ import {
   readSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -74,6 +75,7 @@ import { isCliEntry, runCliTool } from '../../scripts/lib/cli.mjs'
 // build-swift-app.test.mjs 的反向引用）：bundle 内符号链接归一化必须与
 // sidecar 装配同源，绝不允许两份实现漂移。
 import { copyTree, normalizeSymlinks } from '../../packages/desktop/scripts/build-sidecar.mjs'
+import { assertPackArtifactsFresh } from '../../packages/desktop/scripts/pack-input-guards.mjs'
 import { payloadNodePath } from '../../scripts/lib/sidecar-assembly.mjs'
 // office 资产清单单源（`office/SKILL.md`，alpha.2 资产面；生成器 = prepare:office-assets）。
 import { OFFICE_SKILL_FILES } from '../../packages/desktop/scripts/prepare-office-assets.mjs'
@@ -94,6 +96,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const macosDir = path.resolve(here, '..')
 const repoRoot = path.resolve(macosDir, '..')
 const desktopDir = path.join(repoRoot, 'packages', 'desktop')
+const checkoutWebDistDir = path.join(desktopDir, 'dist', 'web')
 
 /** 默认 .app 名与产物名（可见名；发布腿用 --app-name/--artifact-basename 显式覆盖）。 */
 export const APP_NAME = 'dsh-chamber'
@@ -497,7 +500,7 @@ export function parseBuildSwiftAppArgs(argv) {
     sidecarDir: path.join(desktopDir, 'release', 'sidecar'),
     moveSidecar: false,
     iconPath: path.join(desktopDir, 'resources', 'icon.icns'),
-    webDistDir: path.join(desktopDir, 'dist', 'web'),
+    webDistDir: checkoutWebDistDir,
     skipBuild: false,
     skipSidecar: false,
     noSign: false,
@@ -682,6 +685,33 @@ export function assertWebDistCarriesScoper(webDistDir) {
     `装配进的 dist/web 没有任何 chunk 携带 SVG scoper 标记（检查了 ${chunks.length} 个）：${assetsDir}`
     + '——构建把 scoper 摇掉了，装出来的 .app 会在切源后白屏（先跑 pnpm run build:renderer 再装配）',
   )
+}
+
+/** Verify the actual input, including checkout aliases, before replacing an app. */
+export function verifyWebDistInput(source, { checkout = checkoutWebDistDir, log = console.log } = {}) {
+  if (!existsSync(path.join(source, 'index.html'))) {
+    throw new Error(`renderer dist/web 缺失或不完整：${path.join(source, 'index.html')}`
+      + '——先跑 pnpm run build:renderer；仅局部装配可显式 --skip-web-dist')
+  }
+  const dir = realpathSync(source)
+  if (existsSync(checkout) && dir === realpathSync(checkout)) {
+    assertPackArtifactsFresh({ mode: 'swift-app', webDistDir: dir, requirePresence: true, log })
+  }
+  assertWebDistCarriesScoper(dir)
+  return dir
+}
+
+function isWithin(directory, file) {
+  const relative = path.relative(directory, file)
+  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))
+}
+
+/** A path inside the previous app is removed by the replacement step. */
+function assertAssemblyInputSurvives(source, appDir) {
+  if (isWithin(appDir, source)
+    || (existsSync(appDir) && existsSync(source) && isWithin(realpathSync(appDir), realpathSync(source)))) {
+    throw new Error(`装配输入位于将被替换的 .app 内：${source}。先把输入放在输出 .app 外。`)
+  }
 }
 
 export function shouldCopyWebDistEntry(relativePath) {
@@ -1089,6 +1119,18 @@ export async function runBuildSwiftApp(
     return { dryRun: true, layout: plan.layout, plan: plan.lines }
   }
 
+  if (!options.skipSidecar) {
+    if (!existsSync(options.sidecarDir)) {
+      throw new Error(`缺少 W-23 sidecar 装配目录：${options.sidecarDir}（先跑 build:sidecar，或用 --skip-sidecar）`)
+    }
+    assertAssemblyInputSurvives(options.sidecarDir, layout.appDir)
+  }
+  let webDistInput
+  if (!options.skipWebDist) {
+    assertAssemblyInputSurvives(options.webDistDir, layout.appDir)
+    webDistInput = verifyWebDistInput(options.webDistDir, { log: io.log })
+  }
+
   run(process.execPath, [path.join(desktopDir, 'scripts', 'sync-shortcut-protocol.mjs'), '--check'], io, repoRoot)
   const expectedBridgeShim = readFileSync(BRIDGE_SHIM_SOURCE)
 
@@ -1266,29 +1308,16 @@ export async function runBuildSwiftApp(
       )
     }
   }
-  // 缺 renderer dist/web 不能静默
-  // 跳过——装配出来的 .app 首次启动即白屏（release.yml 的 verify 步虽有断言，装配
-  // 脚本自身必须 fail-closed）。
-  // 规则：**只有显式 --skip-web-dist 才允许缺位**。按
-  // 「是否产出 zip/dmg」放行是错的——release.yml 的正式腿恰以 --no-zip --no-dmg
-  // 组装真正发布的 .app（归档在公证之后另做），那种形状也会缺 web 界面。
-  // 并且判据是 `dist/web/index.html` 而不是目录存在：emptyOutDir 失败留下的空目录
-  // 同样必须被挡住。
-  if (options.skipWebDist === true) {
+  if (webDistInput === undefined) {
     io.log('[build-swift-app] 跳过 renderer dist/web 拷贝（--skip-web-dist）')
-  } else if (!existsSync(path.join(options.webDistDir, 'index.html'))) {
-    throw new Error(
-      `renderer dist/web 缺失或不完整：${path.join(options.webDistDir, 'index.html')}`
-      + '——装配必须自带 web 界面（先跑 pnpm run build:renderer；仅局部装配可显式 --skip-web-dist）',
-    )
   } else {
     // 过滤规则与 Electron 的 build.files 逐条对齐（no *.map / no .vite）——
     // 过滤是跨侧对称契约，不是「少拷几个文件」：.vite/manifest.json 与源码映射
     // 属构建内部文件，不得随 .app 分发（Electron 侧同样不打进 asar）。
-    cpSync(options.webDistDir, layout.webDist, {
+    cpSync(webDistInput, layout.webDist, {
       recursive: true,
-      filter: (source) => source === options.webDistDir
-        || shouldCopyWebDistEntry(path.relative(options.webDistDir, source)),
+      filter: (source) => source === webDistInput
+        || shouldCopyWebDistEntry(path.relative(webDistInput, source)),
     })
     // **装配后**对已拷入的字节断言 scoper 标记。Swift 侧
     // 若没有标记门（只断 index.html），「构建把 scoper 摇掉」的空壳可以装进

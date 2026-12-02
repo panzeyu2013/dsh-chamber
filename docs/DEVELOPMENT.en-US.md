@@ -44,12 +44,20 @@ pnpm --filter @dsh-chamber/desktop run bundle:dsh
 
 ## 3. Running
 
-The standalone control plane listens on `http://127.0.0.1:17500` by default for management API and host lifecycle debugging. A connection request starts the local dsh host on demand. Use `--dsh-path` to select the workspace. Give concurrent debugging instances distinct `--port` and `--state-dir` values. Launch the .app from the next section to run the desktop UI, and see the Gateway guide for server deployment. [Control-plane entry point](../packages/control-plane/src/standalone.ts) · [Gateway deployment](./deploy/deploy-gateway.md)
+The standalone control plane listens on `http://127.0.0.1:17500` by default for management API and host lifecycle debugging. A connection request starts the local dsh host on demand. Use `--dsh-path` to select the workspace. Give concurrent debugging instances distinct `--port` and `--state-dir` values. See the Gateway guide for server deployment. [Control-plane entry point](../packages/control-plane/src/standalone.ts) · [Gateway deployment](./deploy/deploy-gateway.md)
 
 ```bash
 pnpm run dev:control-plane
 # Check the standalone control plane in another terminal
 curl -fsS http://127.0.0.1:17500/health
+```
+
+Run the Swift shell from the repository root to debug the desktop UI. The shell runs the Node sidecar directly from source and reads the workspace's renderer artifacts. Rerun `build:renderer` after renderer changes. The development shell uses a separate `dsh-chamber-dev` data directory by default. Set `DSH_CHAMBER_SHELL_USER_DATA` to isolate individual workspaces and `DSH_CHAMBER_SHELL_DSH_PATH` to select the local dsh workspace. [Swift entry point](../macos/Sources/DSHChamber/AppDelegate.swift) · [Path resolution](../macos/Sources/DSHChamber/ChamberResources.swift)
+
+```bash
+pnpm run build:artifacts
+pnpm run build:renderer
+swift run --package-path macos DSHChamber
 ```
 
 ## 4. Build & package
@@ -65,7 +73,7 @@ pnpm run build:swift-app --no-zip --no-dmg
 codesign --verify --deep --strict macos/release/dsh-chamber.app
 ```
 
-These commands produce an ad-hoc signed `macos/release/dsh-chamber.app`. Quit any instance using the same data directory, then open the artifact and check that the window and sidecar become ready. For renderer changes, use `pnpm run build:renderer` to rebuild the Web assets before assembling the .app again. [Native acceptance](./checklists/acceptance/gui-acceptance-checklist.md)
+These commands produce an ad-hoc signed `macos/release/dsh-chamber.app` for installed-build acceptance. Quit any instance using the same data directory, then open the artifact and check that the window and sidecar become ready. [Native acceptance](./checklists/acceptance/gui-acceptance-checklist.md)
 
 The release procedure verifies distributable packages, Sparkle feeds, signing, notarization, and release evidence. [Release checklist](./checklists/release/release-checklist.md)
 

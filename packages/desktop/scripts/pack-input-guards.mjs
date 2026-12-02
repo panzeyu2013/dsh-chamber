@@ -1,43 +1,21 @@
 #!/usr/bin/env node
 /**
- * pack-input-guards.mjs — G5「打包前输入兜底」断言（design 21 §7）。
- *
- * 为什么需要：C8 只保证 seed/runtime 的 dist 与 src 一致，标记守卫只保证
- * control-plane / gateway 产物里出现过当前契约串；dist/web 与 host 包无论文可锁，
- * 于是「改了源码没重建产物」能一路绿到打包/签名。G3 给这些忽略态产物写了
- * `.build-manifest.json`（输入摘要 + 输出指纹），本模块在**现行出货腿**上把它们
- * 再断言一次：存在 + 新鲜（manifest 摘要 / mtime），失败信息带重建命令。
- *
- * 挂点：`pnpm run build:sidecar`（build-sidecar.mjs 的 CLI 成功后、非 dry-run 时
- * 运行）。挂点原本建议用 electron-builder 的 before-pack：Electron flavor 已冻结
- * （仓库冻结登记 §2/§5.1，before-pack.mjs 归档只读），所以现行
- * 挂点 = Swift 出货链的 sidecar 装配；Electron 复活时按 §6 在 before-pack 里调用
- * `assertPackArtifactsFresh({ requirePresence: true })` 即可（本模块支持严格档）。
- *
- * 「fresh checkout 缺失另判」（原文）：
- *   - 缺失（未构建）⇒ status='missing'：sidecar 腿的缺省档 loud SKIP（不是陈旧；
- *     clean checkout 的 dist 缺失是正常态），调用方传 requirePresence=true 时升级为失败；
- *   - 存在但陈旧 ⇒ status='stale'：一律失败，绝不自动修复（自动重建会让操作者以为
- *     产物被检查过），错误文案给重建命令。
- *
- * 覆盖的四类（G5 原文）：dist/web、dist/preload.cjs、dist/host-*-package、
- * dist/control-plane。两种模式：
- *   - `sidecar`（现行出货腿的默认挂点）：只断言本腿真正消费的 dist/web 与
- *     dist/control-plane——host-*-package 是 Electron 侧拷贝、preload.cjs 只属
- *     Electron 打包（均已冻结），拿它们的陈旧去阻断 Swift 打包会让不相关归档件
- *     卡住正式发布；这两类的新鲜度由 verify-artifact-freshness 的 G3 清单类
- *     （host 包）与逐字节比对类（preload）承担；
- *   - `electron-pack`（复活/严格档）：四类全查，配合 requirePresence=true 就是
- *     Electron 打包前 before-pack 的存在 + 新鲜度兜底。
+ * Check built inputs at their consumer before replacing an assembly (design 21 §7).
+ * Sidecar verifies the compiled control plane, and the Swift app verifies its
+ * served Web tree. The frozen Electron mode also covers preload and host copies.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  CONTROL_PLANE_ARTIFACT_ID,
+  CONTROL_PLANE_REBUILD_COMMAND,
   HOST_PACKAGE_ARTIFACT_ID,
   HOST_PACKAGE_REBUILD_COMMAND,
   WEB_DIST_ARTIFACT_ID,
   WEB_DIST_REBUILD_COMMAND,
+  controlPlaneInputFiles,
+  controlPlaneToolVersion,
   hostPackageArtifactId,
   hostPackageInputFiles,
   hostPackageToolVersion,
@@ -57,7 +35,7 @@ const MTIME_TOLERANCE_MS = 1000
 export const PACK_INPUT_REBUILD_COMMANDS = Object.freeze({
   web: WEB_DIST_REBUILD_COMMAND,
   preload: 'pnpm --filter @dsh-chamber/desktop run build:preload',
-  controlPlane: 'pnpm --filter @dsh-chamber/desktop run build:control-plane',
+  controlPlane: CONTROL_PLANE_REBUILD_COMMAND,
   hostPackages: HOST_PACKAGE_REBUILD_COMMAND,
 })
 
@@ -71,15 +49,6 @@ const PRELOAD_INPUT_FILES = Object.freeze([
   'packages/desktop/ipc-events.ts',
   'packages/desktop/scripts/build-preload.mjs',
   'packages/desktop/tsconfig.preload.build.json',
-  'tsconfig.json',
-])
-const CONTROL_PLANE_INPUT_DIRS = Object.freeze([
-  'packages/control-plane/src',
-  'packages/dsh-chamber-wire/src',
-])
-const CONTROL_PLANE_INPUT_FILES = Object.freeze([
-  'packages/desktop/scripts/build-control-plane.mjs',
-  'packages/desktop/tsconfig.control-plane.build.json',
   'tsconfig.json',
 ])
 /** Names never walked while collecting mtime inputs. */
@@ -123,10 +92,10 @@ function verdict(id, status, detail, rebuild) {
 /**
  * dist/web: presence = index.html, freshness = G3 manifest (inputs digest +
  * toolchain + output fingerprints).
- * @param {{ desktopDir?: string, root?: string }} [options]
+ * @param {{ desktopDir?: string, webDistDir?: string, root?: string }} [options]
  */
-export function inspectWebDist({ desktopDir = DESKTOP_DIR, root = REPO_ROOT } = {}) {
-  const dir = join(desktopDir, 'dist', 'web')
+export function inspectWebDist({ desktopDir = DESKTOP_DIR, webDistDir = join(desktopDir, 'dist', 'web'), root = REPO_ROOT } = {}) {
+  const dir = webDistDir
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.web
   if (!existsSync(join(dir, 'index.html'))) {
     return verdict('dist/web', 'missing', '未构建（缺 dist/web/index.html）', rebuild)
@@ -165,20 +134,30 @@ export function inspectPreload({ desktopDir = DESKTOP_DIR, root = REPO_ROOT } = 
 }
 
 /**
- * dist/control-plane/index.js: presence + mtime freshness against the bundled
- * control-plane/wire sources and the builder.
+ * Verify the compiled control-plane bytes and the same inputs used at build time.
  * @param {{ desktopDir?: string, root?: string }} [options]
  */
 export function inspectControlPlane({ desktopDir = DESKTOP_DIR, root = REPO_ROOT } = {}) {
-  const artifact = join(desktopDir, 'dist', 'control-plane', 'index.js')
+  const dir = join(desktopDir, 'dist', 'control-plane')
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.controlPlane
-  if (!existsSync(artifact)) return verdict('dist/control-plane', 'missing', '未构建（缺 dist/control-plane/index.js）', rebuild)
-  const newest = newestMtime(root, CONTROL_PLANE_INPUT_DIRS, CONTROL_PLANE_INPUT_FILES)
-  const artifactMtime = statSync(artifact).mtimeMs
-  if (artifactMtime + MTIME_TOLERANCE_MS < newest) {
-    return verdict('dist/control-plane', 'stale', '产物早于编译输入（artifact mtime ' + new Date(artifactMtime).toISOString() + ' < input ' + new Date(newest).toISOString() + '）', rebuild)
+  const id = 'dist/control-plane'
+  if (!existsSync(join(dir, 'index.js'))) return verdict(id, 'missing', '未构建（缺 dist/control-plane/index.js）', rebuild)
+  try {
+    const result = verifyBuildManifest(dir, {
+      artifactId: CONTROL_PLANE_ARTIFACT_ID,
+      inputs: controlPlaneInputFiles({ root }),
+      toolVersion: controlPlaneToolVersion({ root }),
+      rebuildCommand: rebuild,
+    })
+    if (result.status !== 'ok') return verdict(id, result.status, result.problems.join('；'), rebuild)
+    const outputs = result.manifest.outputs
+    if (outputs.length !== 1 || outputs[0].path !== 'index.js') {
+      return verdict(id, 'stale', '构建清单必须只包含 index.js', rebuild)
+    }
+    return { ...verdict(id, 'fresh', '构建清单一致', rebuild), outputSha256: outputs[0].sha256 }
+  } catch (error) {
+    return verdict(id, 'stale', '无法判定新鲜度：' + (error instanceof Error ? error.message : String(error)), rebuild)
   }
-  return verdict('dist/control-plane', 'fresh', '产物不早于全部编译输入', rebuild)
 }
 
 /**
@@ -220,32 +199,32 @@ export function inspectHostPackages({ desktopDir = DESKTOP_DIR, root = REPO_ROOT
   return verdict(HOST_PACKAGE_ARTIFACT_ID, 'fresh', results.length + ' 个 host 包产物与输入摘要一致', rebuild)
 }
 
-/** Supported guard modes (see the header's two-mode note). */
-export const PACK_INPUT_MODES = Object.freeze(['sidecar', 'electron-pack'])
+/** Supported guard modes. */
+export const PACK_INPUT_MODES = Object.freeze(['sidecar', 'swift-app', 'electron-pack'])
 
 /**
  * G5 verdicts. Missing artifacts are 'missing' (caller decides whether that is
  * a SKIP or a failure); existing-but-drifted artifacts are 'stale'.
- * @param {{ desktopDir?: string, root?: string, rows?: readonly object[], mode?: 'sidecar' | 'electron-pack' }} [options]
+ * @param {{ desktopDir?: string, webDistDir?: string, root?: string, rows?: readonly object[], mode?: 'sidecar' | 'swift-app' | 'electron-pack' }} [options]
  * @returns {{ id: string, status: 'fresh' | 'missing' | 'stale', detail: string, rebuild: string }[]}
  */
 export function inspectPackArtifacts(options = {}) {
   const { mode = 'electron-pack' } = options
   if (!PACK_INPUT_MODES.includes(mode)) throw new Error('pack-input-guards: 未知 mode ' + JSON.stringify(mode))
-  const live = [inspectWebDist(options), inspectControlPlane(options)]
-  if (mode === 'sidecar') return live
-  return [live[0], inspectPreload(options), live[1], inspectHostPackages(options)]
+  if (mode === 'sidecar') return [inspectControlPlane(options)]
+  if (mode === 'swift-app') return [inspectWebDist(options)]
+  return [inspectWebDist(options), inspectPreload(options), inspectControlPlane(options), inspectHostPackages(options)]
 }
 
 /**
  * Pack/build-time assertion: fresh = OK log line; missing = loud SKIP (default)
  * or failure (requirePresence); stale = failure with the rebuild command.
- * @param {{ desktopDir?: string, root?: string, rows?: readonly object[], mode?: 'sidecar' | 'electron-pack', requirePresence?: boolean, log?: (line: string) => void }} [options]
+ * @param {{ desktopDir?: string, webDistDir?: string, root?: string, rows?: readonly object[], mode?: 'sidecar' | 'swift-app' | 'electron-pack', requirePresence?: boolean, log?: (line: string) => void }} [options]
  * @returns {{ verdicts: readonly object[] }}
  * @throws Error aggregating every stale/missing problem and its rebuild command.
  */
-export function assertPackArtifactsFresh({ desktopDir = DESKTOP_DIR, root = REPO_ROOT, rows = HOST_PACKAGE_BUILD_ROWS, mode = 'electron-pack', requirePresence = false, log = console.log } = {}) {
-  const verdicts = inspectPackArtifacts({ desktopDir, root, rows, mode })
+export function assertPackArtifactsFresh({ desktopDir = DESKTOP_DIR, webDistDir, root = REPO_ROOT, rows = HOST_PACKAGE_BUILD_ROWS, mode = 'electron-pack', requirePresence = false, log = console.log } = {}) {
+  const verdicts = inspectPackArtifacts({ desktopDir, webDistDir, root, rows, mode })
   const failures = []
   for (const item of verdicts) {
     if (item.status === 'fresh') {

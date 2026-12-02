@@ -44,12 +44,20 @@ pnpm --filter @dsh-chamber/desktop run bundle:dsh
 
 ## 3. 运行
 
-独立控制面默认监听 `http://127.0.0.1:17500`，用于调试管理 API 与宿主生命周期。本地 dsh 由连接请求按需启动，可用 `--dsh-path` 选择工作区。并行调试时给实例分配不同的 `--port` 和 `--state-dir`。桌面界面通过下一节的 .app 运行，服务端部署走 Gateway 指引。 [控制面入口](../packages/control-plane/src/standalone.ts) · [Gateway 部署](./deploy/deploy-gateway.md)
+独立控制面默认监听 `http://127.0.0.1:17500`，用于调试管理 API 与宿主生命周期。本地 dsh 由连接请求按需启动，可用 `--dsh-path` 选择工作区。并行调试时给实例分配不同的 `--port` 和 `--state-dir`。服务端部署走 Gateway 指引。 [控制面入口](../packages/control-plane/src/standalone.ts) · [Gateway 部署](./deploy/deploy-gateway.md)
 
 ```bash
 pnpm run dev:control-plane
 # 在另一终端检查独立控制面
 curl -fsS http://127.0.0.1:17500/health
+```
+
+从仓库根目录运行 Swift 源码壳调试桌面界面。源码壳直接运行 Node sidecar 源码并读取工作区的 renderer 产物。修改 renderer 后重新运行 `build:renderer`。开发壳默认使用独立的 `dsh-chamber-dev` 数据目录，可用 `DSH_CHAMBER_SHELL_USER_DATA` 为各工作区指定目录，用 `DSH_CHAMBER_SHELL_DSH_PATH` 选择本地 dsh 工作区。 [Swift 启动入口](../macos/Sources/DSHChamber/AppDelegate.swift) · [路径解析](../macos/Sources/DSHChamber/ChamberResources.swift)
+
+```bash
+pnpm run build:artifacts
+pnpm run build:renderer
+swift run --package-path macos DSHChamber
 ```
 
 ## 4. 构建与打包
@@ -65,7 +73,7 @@ pnpm run build:swift-app --no-zip --no-dmg
 codesign --verify --deep --strict macos/release/dsh-chamber.app
 ```
 
-上述命令生成 ad-hoc 签名的 `macos/release/dsh-chamber.app`。关闭占用相同数据目录的实例后，打开该产物核对窗口与 sidecar 就绪。修改 renderer 后可先用 `pnpm run build:renderer` 重建 Web 产物，再重新装配 .app。 [原生验收](./checklists/acceptance/gui-acceptance-checklist.md)
+上述命令生成 ad-hoc 签名的 `macos/release/dsh-chamber.app`，用于安装态验收。关闭占用相同数据目录的实例后，打开该产物核对窗口与 sidecar 就绪。 [原生验收](./checklists/acceptance/gui-acceptance-checklist.md)
 
 正式安装包、Sparkle feed、签名、公证和发行证明由发布流程统一验证。 [发布清单](./checklists/release/release-checklist.md)
 

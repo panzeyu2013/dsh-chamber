@@ -13,7 +13,8 @@
 
 ## 2. 装配链（顺序固定）
 
-- [ ] 构建 runtime 中间产物：`pnpm run build:dsh-runtime`；构建 host 包：`pnpm run build:host-packages`（顺序与包名是单源，见 §1）。构建前端产物（sidecar 静态伺服需要时）：`pnpm run build:renderer`（产物落 `packages/desktop/dist/web`，`*.map` 与 `.vite/` 被过滤）；先运行 `pnpm --filter @dsh-chamber/desktop run build:control-plane`，再运行 `pnpm run build:sidecar`（`packages/desktop/scripts/build-sidecar.mjs`：tsc 编译闭包校验 → esbuild `sidecar.js` → 拷贝 control-plane 产物 → payload/office 资产拷贝/门控）。刻意缺省开关（`--skip-node` / `--skip-pnpm` / `--skip-python` / `--skip-office-assets` / `--skip-host-packages` / `--skip-vendor`）只表达「本次不要求该项」，且必须产生缺位、不继承旧产物；组装 Swift `.app`：`pnpm run build:swift-app`（`macos/scripts/build-swift-app.mjs`：swift build → 拷贝 sidecar + `dist/web` → 架构一致性断言（lipo）→ `Info.plist` 渲染 + `plutil -lint` → 嵌套签名 → 主签名 → zip/dmg）。离线/复用：`--skip-build` / `--skip-sidecar`；分步：`--no-sign` / `--no-zip` / `--no-dmg`；计划校验：`--dry-run`（不写盘，但会断言已解析计划/feed 形状）；构建产物新鲜度：`node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare` 在构建后跑（已提交产物与 src 一致；release workflow 的构建/校验步同义）。
+- [ ] 运行 `pnpm run build:artifacts`、`pnpm run build:renderer` 和 `pnpm --filter @dsh-chamber/desktop run build:control-plane`。运行 `pnpm run build:sidecar`，确认控制面输入和产物摘要通过。再运行 `pnpm run build:swift-app`，确认默认 Web 产物摘要、架构、`Info.plist` 与签名检查通过。显式指定 Web 或 sidecar 目录时，将它放在输出 `.app` 目录外。
+- [ ] 局部装配中，`--skip-python`、`--skip-office-assets`、`--skip-host-packages` 和 `--skip-vendor` 必须使对应内容缺位。`--skip-node` 仅放宽载荷 Node 的要求。Swift 装配支持 `--skip-build`、`--skip-sidecar`、`--skip-web-dist` 以及分步关闭签名、zip 和 DMG。用 `--dry-run` 校验计划与 feed 形状。构建后运行 `node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare`。
 
 ## 3. 载荷与更新链闭包
 

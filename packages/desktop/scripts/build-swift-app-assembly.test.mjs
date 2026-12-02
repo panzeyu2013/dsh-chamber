@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,6 +30,7 @@ import {
   assertLocalizationsContent,
   plistLocalizations,
   shouldCopyWebDistEntry,
+  verifyWebDistInput,
 } from '../../../macos/scripts/build-swift-app.mjs'
 import { PAYLOAD_NODE_RELATIVE, payloadNodePath } from '../../../scripts/lib/sidecar-assembly.mjs'
 import { OFFICE_SKILL_FILES } from './prepare-office-assets.mjs'
@@ -416,8 +418,11 @@ test('⑭ 缺 renderer dist/web 又要产出归档 → fail-closed；--skip-web-
       path.join(goodDist, 'assets', 'main-x.js'),
       'data-chamber-svg-scope chamber-csvg globalThis.__chamberSvgScopeInstalled = installSvgResourceScope()',
     )
+    const webAlias = path.join(out, 'web-alias')
+    symlinkSync(goodDist, webAlias)
+    assert.throws(() => verifyWebDistInput(webAlias, { checkout: goodDist, log: () => {} }), /打包前输入断言失败/)
     await runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
-      '--out', out, '--web-dist', goodDist,
+      '--out', out, '--web-dist', webAlias,
       '--skip-build', '--skip-sidecar', '--no-sign', '--no-zip', '--no-dmg',
     ]), { log: () => {}, error: () => {} })
     assert.ok(existsSync(appLayout(out).webDist + '/index.html'), 'web dist 必须随装配进 .app')
@@ -451,6 +456,28 @@ test('⑭ 缺 renderer dist/web 又要产出归档 → fail-closed；--skip-web-
     ]), { log: () => {}, error: () => {} })
   } finally {
     removeSwiftAppTestOutput(out)
+  }
+})
+
+test('missing sidecar and inputs under the old app fail before replacement', async t => {
+  const out = tempOut()
+  t.after(() => removeSwiftAppTestOutput(out))
+  const { appDir } = appLayout(out)
+  const nestedInput = path.join(appDir, 'Contents', 'Resources', 'previous-input')
+  mkdirSync(nestedInput, { recursive: true })
+  const previous = path.join(appDir, 'previous-marker')
+  writeFileSync(previous, 'previous build')
+  const alias = path.join(out, 'sidecar-alias')
+  symlinkSync(nestedInput, alias)
+  for (const [args, error] of [
+    [['--skip-sidecar', '--web-dist', nestedInput], /输入位于将被替换的 \.app 内/],
+    [['--skip-web-dist', '--sidecar', alias], /输入位于将被替换的 \.app 内/],
+    [['--skip-web-dist', '--sidecar', path.join(out, 'missing-sidecar')], /缺少 W-23 sidecar 装配目录/],
+  ]) {
+    await assert.rejects(runBuildSwiftApp(parseBuildSwiftAppArgs([
+      '--out', out, '--skip-build', '--no-sign', '--no-zip', '--no-dmg', ...args,
+    ]), { log: () => {}, error: () => {} }), error)
+    assert.equal(readFileSync(previous, 'utf8'), 'previous build')
   }
 })
 

@@ -8,7 +8,8 @@
  * `packages/control-plane/src` through the workspace path, so a stale bundle
  * is invisible to every test yet silently ships the previous judgement.
  *
- * Two facts are pinned on the REAL artifact:
+ * Each run builds the real packaged entry in a temporary directory. The
+ * assembly guard verifies the separate production artifact when it is used.
  *   - the bundle carries the CURRENT protected-set READ-face copy (markers
  *     below; the esbuild bundle preserves the operator-facing strings); the
  *     user plugin write-face verifier is retired (C layering), so the markers
@@ -26,17 +27,27 @@
  * lockstep discipline the corresponding row mirror uses).
  */
 
-import { test } from 'node:test'
+import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { nonBuiltinSpecifiers, residualBundleInputs, runtimeImportSpecifiers } from './build-control-plane.mjs'
+import { buildControlPlane, nonBuiltinSpecifiers, residualBundleInputs, runtimeImportSpecifiers } from './build-control-plane.mjs'
+import { inspectControlPlane } from './pack-input-guards.mjs'
 import { loadEsbuild } from '../../../scripts/lib/esbuild.mjs'
 
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), '..')
-const distFile = join(packageDir, 'dist', 'control-plane', 'index.js')
+let fixtureDesktop
+let distFile
+
+before(async () => {
+  fixtureDesktop = mkdtempSync(join(tmpdir(), 'dsh-compiled-control-plane-'))
+  const outDir = join(fixtureDesktop, 'dist', 'control-plane')
+  distFile = join(outDir, 'index.js')
+  await buildControlPlane({ outDir })
+})
+after(() => { if (fixtureDesktop !== undefined) rmSync(fixtureDesktop, { recursive: true, force: true }) })
 
 /** Verbatim constant of control-plane/src/login-shell-env.ts (the desktop login-shell read). */
 const LOGIN_SHELL_MARKER = 'DSH_DESKTOP_LOGIN_SHELL_TIMEOUT_MS'
@@ -74,19 +85,11 @@ const MARKERS = [
 ]
 
 test('packaged dist/control-plane carries the CURRENT protected-set read-face facts', () => {
-  // A MISSING dist (clean checkout) is built on demand — that is not staleness.
-  // An EXISTING dist without the current markers IS staleness and must fail
-  // loudly: silently rebuilding it would let an operator (or a packaging run)
-  // believe the artifact was checked when the guard actually healed it. A
-  // guard that heals the artifact cannot catch the drift it exists for, so
-  // both guards fail on staleness.
-  if (!existsSync(distFile)) {
-    execFileSync(process.execPath, ['scripts/build-control-plane.mjs'], { cwd: packageDir, stdio: 'ignore' })
-  }
+  assert.equal(inspectControlPlane({ desktopDir: fixtureDesktop }).status, 'fresh')
   const source = readFileSync(distFile, 'utf8')
   for (const marker of MARKERS) {
     assert.ok(source.includes(marker),
-      `dist/control-plane is stale: missing ${JSON.stringify(marker)} — rebuild with \`pnpm run build:desktop\``)
+      `the compiled control plane is missing marker ${JSON.stringify(marker)}`)
   }
   // The shared wire read algorithm is INLINED, not resolved at runtime
   // (design 21 §6.2/decision 18): the mask constant must be in the bundle.
@@ -97,9 +100,6 @@ test('packaged dist/control-plane carries the CURRENT protected-set read-face fa
 })
 
 test('packaged dist/control-plane is self-contained: only node: builtins are imported', async () => {
-  if (!existsSync(distFile)) {
-    execFileSync(process.execPath, ['scripts/build-control-plane.mjs'], { cwd: packageDir, stdio: 'ignore' })
-  }
   const source = readFileSync(distFile, 'utf8')
   const specifiers = runtimeImportSpecifiers(source)
   // Sanity floor: the bundle imports node builtins (http/fs/path/...). A parser
@@ -116,10 +116,30 @@ test('packaged dist/control-plane is self-contained: only node: builtins are imp
   // parser-based, so multi-line imports or string content cannot fool it.
   const esbuild = await loadEsbuild()
   const inputs = await residualBundleInputs(esbuild, distFile, packageDir)
-  const expected = join('dist', 'control-plane', 'index.js').split('\\').join('/')
   assert.deepEqual(
-    inputs,
-    [expected],
+    inputs.map(input => realpathSync(resolve(packageDir, input))),
+    [realpathSync(distFile)],
     're-bundling the packaged entry must resolve to the entry itself alone (no workspace/relative import survives)',
   )
+})
+
+test('a failure after esbuild writes a candidate preserves the published control plane and manifest', async t => {
+  const desktopDir = mkdtempSync(join(tmpdir(), 'dsh-control-plane-rollback-'))
+  t.after(() => rmSync(desktopDir, { recursive: true, force: true }))
+  const outDir = join(desktopDir, 'dist', 'control-plane')
+  mkdirSync(outDir, { recursive: true })
+  const originals = { 'index.js': 'previous JS', '.build-manifest.json': 'previous manifest' }
+  for (const [file, text] of Object.entries(originals)) writeFileSync(join(outDir, file), text)
+  const esbuild = await loadEsbuild()
+  await assert.rejects(buildControlPlane({
+    outDir,
+    loadBundler: async () => ({
+      build(options) {
+        if (options.write === false) throw new Error('injected verification failure')
+        return esbuild.build(options)
+      },
+    }),
+  }), /injected verification failure/)
+  for (const [file, text] of Object.entries(originals)) assert.equal(readFileSync(join(outDir, file), 'utf8'), text)
+  assert.deepEqual(readdirSync(dirname(outDir)), ['control-plane'])
 })

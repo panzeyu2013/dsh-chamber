@@ -13,9 +13,9 @@ git clone <REPO-URL> --recurse-submodules
 cd dsh-chamber
 node scripts/dev/bootstrap/ensure-harness-vendor.mjs   # must run before pnpm install
 pnpm install
-pnpm run dev:control-plane               # control plane only (the current default dev surface)
-pnpm run build:sidecar && pnpm run build:swift-app   # macOS Swift shell build chain (the shipped artifact; needs macOS)
-# ARCHIVED (Electron frozen; the command was removed from the script surface and must not be run; revival steps: docs/progress/electron-frozen.md §6)
+pnpm run build:artifacts
+pnpm run build:renderer
+swift run --package-path macos DSHChamber  # debug the macOS desktop UI from source
 ```
 
 ## Testing
@@ -40,7 +40,7 @@ On macOS, `tests` and `full` include Swift Release XCTest, the Darwin directory-
 | Push / PR CI | Linux runs repository gates, package and type checks, and shared builds. One macOS job runs Release XCTest, the directory-lock test, and bridge contract checks. The classifier selects file checks for prose-only changes. [CI workflow](../.github/workflows/ci.yml) |
 | Release | Verify ordinary CI for the same SHA. Release and release dry runs run `pnpm run test:macos`, including a real DMG round trip, and assemble and verify the app's bundled Node, sidecar startup, and web assets. Formal releases also verify signing, notarization, and the update feed. [Release checklist](./checklists/release/release-checklist.md) |
 
-Use `--list` for a mode's coverage and `--jobs N` for its concurrency limit. Local full checks on macOS group XCTest by class and verify that each discovered case executes once. The renderer may be reused when the build input digest and output fingerprints match. `--fresh` forces a renderer rebuild, and CI always rebuilds it.
+Use `--list` for a mode's coverage and `--jobs N` for its concurrency limit. When sharding is enabled, local full checks on macOS group XCTest by class and verify that each discovered case executes once. The renderer may be reused when the build input digest and output fingerprints match. `--fresh` forces a renderer rebuild, and CI always rebuilds it.
 
 Daily gates, package test entry points, and XCTest allocate a fresh temporary directory on a memory-backed filesystem for each run. macOS uses a temporary APFS RAM disk and Linux uses `/dev/shm`. Test entry points report an error if RAM scratch cannot be created. On exit the supervisor stops the test processes before releasing the directory or volume. The release packaging suite uses the disk-backed scratch directory described in [Packaging closure](./checklists/release/packaging-closure-checklist.md).
 

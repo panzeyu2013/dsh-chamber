@@ -8,11 +8,12 @@
  * 手抄第二份路径清单。
  *
  * 契约：
- *   - 默认（ensure）——缺产物就打印清单并执行 'pnpm run build:artifacts'；构建
+ *   - 默认（ensure）——缺产物就打印清单并构建缺件所属组；构建
  *     失败或构建后仍缺件 ⇒ exit 1（绝不静默放行）。
  *   - --check —— 只检查不构建；缺件时 exit 1 并指明 'pnpm run build:artifacts'。
  *     供 run-checks static 模式使用：static 是纯只读门，缺产物必须 loud fail，
  *     而不是替操作者把工作树写脏。
+ *   - --rebuild —— 执行全部构建器，按产物字节复用已有输出。
  *
  * 产物路径固定相对仓库根解析（脚本自身位置），与调用者 cwd 无关；被
  * scripts/gates/runners/run-checks.mjs 以 ES module import 复用纯函数，入口判定保证
@@ -21,14 +22,15 @@
  * Usage:
  *   node scripts/dev/bootstrap/ensure-artifacts.mjs           # ensure（缺则构建）
  *   node scripts/dev/bootstrap/ensure-artifacts.mjs --check   # 只检查不构建
+ *   node scripts/dev/bootstrap/ensure-artifacts.mjs --rebuild # 重新核算全部产物
  * Exit codes: 0 齐全（或已构建） · 1 缺件/构建失败。
  */
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { ARTIFACTS, BUILD_ARTIFACTS_COMMAND } from '../../lib/build-artifacts.mjs'
+import { ARTIFACT_GROUPS, ARTIFACTS, BUILD_ARTIFACTS_COMMAND } from '../../lib/build-artifacts.mjs'
 
 export { ARTIFACTS, BUILD_ARTIFACTS_COMMAND }
 
@@ -41,7 +43,7 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..
  * @returns {{ id: string, path: string, build: string }[]} missing entries, manifest order.
  */
 export function missingArtifacts(repoRoot = REPO_ROOT) {
-  return ARTIFACTS.filter(artifact => !existsSync(join(repoRoot, artifact.path)))
+  return ARTIFACTS.filter(artifact => !statSync(join(repoRoot, artifact.path), { throwIfNoEntry: false })?.isFile())
 }
 
 /**
@@ -60,27 +62,19 @@ export function formatMissingArtifacts(missing) {
   return lines
 }
 
-/** Resolve the pnpm invocation used for the build (same rule as run-checks.mjs). */
-export function pnpmInvocation() {
-  const execPath = process.env.npm_execpath
-  if (execPath !== undefined && execPath !== '') {
-    return { command: process.execPath, prefix: [execPath] }
-  }
-  return { command: 'pnpm', prefix: [] }
-}
-
 /**
- * Run the aggregate artifact build. Inherited stdio so the package builders'
+ * Run the exact same leaf builders as the independent C8 check. Inherit stdio so their
  * output stays visible; never throws on a non-zero child exit.
- * @param {{ repoRoot?: string, log?: (line: string) => void }} [options] - overrides.
+ * @param {{ repoRoot?: string, groups?: typeof ARTIFACT_GROUPS, log?: (line: string) => void }} [options]
  * @returns {number} child exit status (or 1 when the child was killed by a signal).
  */
-export function runBuildArtifacts({ repoRoot = REPO_ROOT, log = (line) => { console.log(line) } } = {}) {
-  const pnpm = pnpmInvocation()
-  log('')
-  log('[ensure-artifacts] 执行 ' + BUILD_ARTIFACTS_COMMAND + ' …')
-  const result = spawnSync(pnpm.command, [...pnpm.prefix, 'run', 'build:artifacts'], { cwd: repoRoot, stdio: 'inherit' })
-  return result.status === null ? 1 : result.status
+export function runBuildArtifacts({ repoRoot = REPO_ROOT, groups = ARTIFACT_GROUPS, log = console.log } = {}) {
+  for (const group of groups) {
+    log('[build-artifacts] ' + group.name)
+    const result = spawnSync(process.execPath, [join(repoRoot, group.script)], { cwd: repoRoot, stdio: 'inherit' })
+    if (result.status !== 0) return result.status ?? 1
+  }
+  return 0
 }
 
 /**
@@ -97,7 +91,9 @@ export function ensureArtifacts({ repoRoot = REPO_ROOT, build = true, log = (lin
   }
   for (const line of formatMissingArtifacts(before)) log(line)
   if (!build) return { ok: false, missing: before, built: false }
-  const status = runBuildArtifacts({ repoRoot, log })
+  const missingPaths = new Set(before.map(artifact => artifact.path))
+  const groups = ARTIFACT_GROUPS.filter(group => group.outputs.some(output => missingPaths.has(group.packageDir + '/' + output)))
+  const status = runBuildArtifacts({ repoRoot, groups, log })
   const after = missingArtifacts(repoRoot)
   if (status !== 0) {
     log('[ensure-artifacts] ' + BUILD_ARTIFACTS_COMMAND + ' 失败（exit ' + status + '）')
@@ -113,8 +109,18 @@ export function ensureArtifacts({ repoRoot = REPO_ROOT, build = true, log = (lin
 }
 
 function main() {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log('Usage: node scripts/dev/bootstrap/ensure-artifacts.mjs [--check | --rebuild]')
+    return
+  }
   const checkOnly = process.argv.includes('--check')
-  const verdict = ensureArtifacts({ build: !checkOnly })
+  const rebuild = process.argv.includes('--rebuild')
+  if (rebuild) {
+    if (checkOnly) throw new Error('--check and --rebuild are mutually exclusive')
+    const status = runBuildArtifacts()
+    if (status !== 0) process.exit(status)
+  }
+  const verdict = ensureArtifacts({ build: !checkOnly && !rebuild })
   if (!verdict.ok) {
     if (checkOnly) {
       console.error('[ensure-artifacts] --check 失败：产物缺失（先跑 ' + BUILD_ARTIFACTS_COMMAND + '；或直接跑 pnpm run check:typecheck / check:tests 让其自举）')

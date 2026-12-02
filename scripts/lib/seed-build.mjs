@@ -6,8 +6,8 @@
  * into managed profiles with zero build steps at runtime (design 09 §3.5,
  * design 20 §6.2). This module owns the whole bundle policy — esbuild resolution
  * through the renderer's vite tree, the fixed node/esm/target shape, the
- * `@deepseek-ai/*` external boundary and the built-artifact existence
- * check — so a package's `scripts/build.mjs` carries only its own
+ * `@deepseek-ai/*` external boundary and output publication — so a package's
+ * `scripts/build.mjs` carries only its own
  * entry/outfile/external configuration.
  *
  * Determinism: `absWorkingDir` is the package root (esbuild renders source
@@ -21,9 +21,9 @@
  */
 
 import { createRequire } from 'node:module'
-import { existsSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
+import { publishBundleIfChanged } from './build-artifacts.mjs'
 
 /** Repository root, derived from this file's own location (never the caller CWD). */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -36,7 +36,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
  * @param args.outfile - output path relative to the package root.
  * @param args.external - external specifier patterns (never bundled).
  * @param args.target - esbuild target string.
- * @returns nothing; exits non-zero when the artifact is missing afterwards.
+ * @returns {Promise<void>}
  */
 export async function buildSeedBundle({
   packageRoot,
@@ -50,7 +50,7 @@ export async function buildSeedBundle({
   const esbuildModule = await import(pathToFileURL(createRequire(viteEntry).resolve('esbuild')).href)
   const resolvedOutfile = join(packageRoot, outfile)
 
-  await esbuildModule.build({
+  const result = await esbuildModule.build({
     entryPoints: [join(packageRoot, entry)],
     absWorkingDir: packageRoot,
     bundle: true,
@@ -58,14 +58,11 @@ export async function buildSeedBundle({
     format: 'esm',
     target,
     outfile: resolvedOutfile,
+    write: false,
     external,
     logLevel: 'info',
   })
 
-  // The built artifact must exist after a successful build.
-  if (!existsSync(resolvedOutfile)) {
-    console.error(`seed-build: esbuild reported success but ${resolvedOutfile} is missing`)
-    process.exit(1)
-  }
-  console.log(`seed-build: bundled ${resolvedOutfile}`)
+  const changed = publishBundleIfChanged(resolvedOutfile, result.outputFiles[0].contents)
+  console.log(`seed-build: ${changed ? 'bundled' : 'reused'} ${resolvedOutfile}`)
 }
