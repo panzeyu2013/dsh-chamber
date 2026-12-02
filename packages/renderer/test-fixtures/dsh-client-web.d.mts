@@ -71,6 +71,8 @@ export function __testReleasedSessions(): Array<{ label: string; sessionId: stri
 /** The session one entry currently presents. */
 export function __testPresentedSession(label: string): string | undefined
 export function __testSetSessionsListed(value: boolean): void
+export function __testPublishSessionList(): void
+export function __testSessionListSubscriberCount(): number
 export function __testSetSessionsAvailable(value: boolean): void
 /** Simulate the ui-workspace view owner activating after the sessions face. */
 export function __testSetNavigationAvailable(value: boolean): void

@@ -33,8 +33,8 @@ import {
 // The graph-channel decision (kind) is owned by source-readiness.ts; this module carries it.
 import type { GraphGapKind } from './source-readiness.ts'
 import type { WaitForSessionOpen } from './session-open-pacer.ts'
-import { isChamberSourceId, rawInstanceIdFromSourceId } from './transport-source.ts'
-import { collectExtraRows, failedIdsFromThrown, type CollectExtraRowsDeps, type ExtraModuleRow } from './host-graph.ts'
+import { instanceBasePath, isChamberSourceId, rawInstanceIdFromSourceId } from './transport-source.ts'
+import { collectExtraRows, failedIdsFromThrown, fetchHostGraph, type CollectExtraRowsDeps, type ExtraModuleRow } from './host-graph.ts'
 import { installSyncedConfigSupply, type SyncedConfigValues } from './synced-config.ts'
 import {
   readLiveSyncEnabled, startLiveGraphSync,
@@ -564,6 +564,43 @@ const instanceBootStartedAt = new Map<string, number>()
 /** Every async AppWebEntry.dispose() currently in flight, folded per id. */
 const instanceTeardownBarriers = new Map<string, Promise<void>>()
 
+/** One short-lived, read-only graph request while a cold target's create is in flight. */
+let preparedSessionGraph: {
+  sourceId: string
+  fingerprint: string
+  ownsSource: () => boolean
+  cancel: AbortController
+  answer: ReturnType<typeof fetchHostGraph>
+} | undefined
+
+export function prepareSessionCreateGraph(sourceId: string, fingerprint: string, ownsSource: () => boolean): void {
+  // Only fetching coordinates may overlap retirement. The boot still waits on
+  // the same-id teardown barrier before any module from the graph can run.
+  if (bootTransports.has(sourceId) || readSafeModeFlag()
+    || parseAuthoritativeSourceFingerprint(sourceId, fingerprint) === null) return
+  const existing = preparedSessionGraph
+  if (existing?.sourceId === sourceId && existing.fingerprint === fingerprint && existing.ownsSource()) return
+  existing?.cancel.abort()
+  const cancel = new AbortController()
+  const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(2_000)])
+  const answer = fetchHostGraph(instanceBasePath(sourceId), signal).catch(() => null)
+  preparedSessionGraph = { sourceId, fingerprint, ownsSource, cancel, answer }
+  signal.addEventListener('abort', () => {
+    if (preparedSessionGraph?.cancel === cancel) preparedSessionGraph = undefined
+  }, { once: true })
+}
+
+function takePreparedSessionGraph(sourceId: string, fingerprint: string): ReturnType<typeof fetchHostGraph> | undefined {
+  const prepared = preparedSessionGraph
+  if (prepared?.sourceId !== sourceId) return
+  preparedSessionGraph = undefined
+  if (prepared.fingerprint !== fingerprint || !prepared.ownsSource()) {
+    prepared.cancel.abort()
+    return
+  }
+  return prepared.answer.then(answer => prepared.ownsSource() ? answer : null)
+}
+
 /** Reclaim per-id generation owners only after the exact current tail and teardown
  * barrier settled. The identity checks are essential: remove→same-id re-add may install a newer tail. */
 function scheduleInstanceLifecycleOwnerCleanup(instanceId: string): void {
@@ -767,8 +804,10 @@ export function bootInstanceShell(
       return Promise.resolve<ExtraModuleRow[]>([])
     }
     graphFetchAttempted = moduleSystemError === null
+    const preparedGraph = graphFetchAttempted ? takePreparedSessionGraph(instanceId, sourceFingerprint) : undefined
     const promise = graphFetchAttempted
       ? collectExtraRows(instanceId, basePath, {
+        ...(preparedGraph === undefined ? {} : { preparedGraph }),
         loadModuleBundle,
         readPluginBundle: (url: string) => readPluginBundleText(instanceId, url),
         awaitBeforeLoad: () => chamberEval ?? Promise.resolve(),
@@ -1254,12 +1293,16 @@ function dispatchOpen(
     const deadline = Math.min(queuedDeadline ?? Number.POSITIVE_INFINITY, Date.now() + OPEN_WAIT_MS)
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let observedList: unknown
+    let unsubscribeList: (() => void) | undefined
 
     const cleanup = (): void => {
       if (timer !== undefined) {
         clearTimeout(timer)
         timer = undefined
       }
+      unsubscribeList?.()
+      unsubscribeList = undefined
       holder.activeDispatchCancels.delete(cancel)
     }
 
@@ -1363,7 +1406,25 @@ function dispatchOpen(
       viewSeen = true
       let listed = false
       try {
-        listed = sessions.list?.getSnapshot()?.byId?.[sessionId] !== undefined
+        const list = sessions.list
+        listed = list?.getSnapshot()?.byId?.[sessionId] !== undefined
+        if (!listed && list !== observedList) {
+          unsubscribeList?.()
+          observedList = list
+          unsubscribeList = list?.subscribe?.(() => {
+            if (timer === undefined || observedList !== list) return
+            try {
+              if (list.getSnapshot()?.byId?.[sessionId] === undefined) return
+            } catch (err) {
+              fail(new Error(describeThrown(err)))
+              return
+            }
+            clearTimeout(timer)
+            timer = undefined
+            // Keep navigation outside the official list's synchronous notification.
+            queueMicrotask(attempt)
+          })
+        }
       } catch (err) {
         fail(new Error(describeThrown(err)))
         return
@@ -1464,6 +1525,7 @@ function disposeHolder(instanceId: string, holder: ShellHolder, reason: string):
  * The container div is React's to remove. Connection state never reaps a shell.
  */
 export function disposeInstanceShell(instanceId: string): void {
+  if (preparedSessionGraph?.sourceId === instanceId) preparedSessionGraph.cancel.abort()
   // Cancel through the generation current at disposal time: a live holder does not imply
   // there is no newer queued/in-flight same-id boot, and a missing threshold would let it
   // resurrect a removed source after this holder is torn down.
@@ -1492,6 +1554,7 @@ export function disposeInstanceShell(instanceId: string): void {
  * either overwrite a retry's fresh entry (leaking its ctx) or double-root the container.
  */
 export function disposeAllShells(): void {
+  preparedSessionGraph?.cancel.abort()
   // Invalidate every identity before any teardown can re-enter dispatch; holders reject synchronously.
   const holders = [...entries]
   entries.clear()

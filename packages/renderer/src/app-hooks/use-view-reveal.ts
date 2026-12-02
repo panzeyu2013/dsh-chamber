@@ -118,7 +118,7 @@ export function useViewReveal(
     if (surface !== null) {
       observer?.observe(surface, {
         subtree: true, childList: true, attributes: true,
-        attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-chamber-history-loading', 'hidden'],
+        attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-chamber-history-loading', 'hidden', 'contenteditable'],
       })
     }
     return () => {

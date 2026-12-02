@@ -5,7 +5,7 @@
 
 import { useRef } from 'react'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { archiveSessionForSource, createSessionForSource, forkSessionForSource, pinSessionForSource, unarchiveSessionForSource, unpinSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
+import { archiveSessionForSource, createSessionForSource, forkSessionForSource, pinSessionForSource, sessionCreateStarted, unarchiveSessionForSource, unpinSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { classifyArchiveFailure, type SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
 import { markSessionForSource } from './session-status-marks.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
@@ -32,11 +32,14 @@ export function startSidebarWorkspaceSession(
     const server = chamberBridge.getServers().find(candidate => candidate.id === sourceId)
     const reusable = server?.workspaces
       .find(workspace => workspace.id === workspaceId)?.reusableBlankSessionId
-    const sessionId = await createSessionForSource(sourceId, workspaceId, {
+    const creating = createSessionForSource(sourceId, workspaceId, {
       origin: 'user',
       ...(reusable === undefined ? {} : { reuseSessionId: reusable }),
     })
-    chamberBridge.requestRefresh(sourceId)
+    sessionCreateStarted.emit(sourceId)
+    const sessionId = await creating
+    if (sessionId === reusable) chamberBridge.requestSessionListRefresh(sourceId, 'create', sessionId)
+    chamberBridge.requestRefresh(sourceId, 'session-create')
     if (!pending.navigation.aborted) chamberBridge.requestOpenSession(sourceId, sessionId)
   }).finally(() => { pendingSessions.delete(key) })
 }

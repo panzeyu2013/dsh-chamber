@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AppWebEntry } from '../../test-fixtures/dsh-client-web.mjs'
+import { AppWebEntry, __testPublishSessionList, __testSessionListSubscriberCount } from '../../test-fixtures/dsh-client-web.mjs'
 import {
   __testEventLog, __testOpenedSessions, __testPresentedSession, __testQueueRunGate,
   __testReleasedSessions, __testResetEventLog, __testRetainCalls,
@@ -14,7 +14,55 @@ import {
   __testSetSessionsSnapshotError,
   bootInstanceShell, disposeAllShells, disposeInstanceShell, hostileThrownValue,
   openInstanceSession, shellModule, shellTestScope,
+  testSourceFingerprint,
 } from '../support/shell-harness.ts'
+
+test('opening a session wakes at the matching list publication before the poll and unsubscribes', async (t) => {
+  const instanceId = 'ssh-test-dispatch-list-publish'
+  shellTestScope(t, {}, instanceId)
+  await bootInstanceShell(instanceId, `/api/i/${instanceId}`, {} as HTMLElement, () => {})
+  __testSetSessionsListed(false)
+  const opening = openInstanceSession(instanceId, 'newly-listed')
+  assert.equal(__testSessionListSubscriberCount(), 1)
+  __testPublishSessionList()
+  await Promise.resolve()
+  assert.deepEqual(__testOpenedSessions(), [])
+
+  __testSetSessionsListed(true)
+  __testPublishSessionList()
+  await opening
+  assert.deepEqual(__testOpenedSessions(), [{ label: 'entry-1', sessionId: 'newly-listed' }])
+  assert.equal(__testSessionListSubscriberCount(), 0)
+})
+
+test('cold create reads ahead only once and uses the graph for the same source owner', async (t) => {
+  const instanceId = 'ssh-test-dispatch-prepared-graph'
+  const basePath = `/api/i/${instanceId}`
+  const requests: string[] = []
+  shellTestScope(t, { onFetch: url => requests.push(url) }, instanceId)
+  const fingerprint = testSourceFingerprint(instanceId)
+  shellModule.prepareSessionCreateGraph(instanceId, fingerprint, () => true)
+  shellModule.prepareSessionCreateGraph(instanceId, fingerprint, () => true)
+  assert.equal((await bootInstanceShell(instanceId, basePath, {} as HTMLElement, () => {})).booted, true)
+  assert.deepEqual(requests, [basePath + '/api/clientGraph/graph'])
+})
+
+test('cold boot fetches its graph again when a prepared source owner is retired', async (t) => {
+  const instanceId = 'ssh-test-dispatch-retired-graph'
+  const basePath = `/api/i/${instanceId}`
+  let requests = 0
+  let recordFirstRequest!: () => void
+  const firstRequest = new Promise<void>(resolve => { recordFirstRequest = resolve })
+  shellTestScope(t, {
+    onFetch: () => { requests += 1; recordFirstRequest() },
+  }, instanceId)
+  let owned = true
+  shellModule.prepareSessionCreateGraph(instanceId, testSourceFingerprint(instanceId), () => owned)
+  await firstRequest
+  owned = false
+  assert.equal((await bootInstanceShell(instanceId, basePath, {} as HTMLElement, () => {})).booted, true)
+  assert.equal(requests, 2)
+})
 
 test('openInstanceSession: dispose immediately cancels an active list poll and it can never open later', async (t) => {
   const instanceId = 'ssh-test-dispatch-dispose-11'
@@ -27,6 +75,7 @@ test('openInstanceSession: dispose immediately cancels an active list poll and i
 
   disposeInstanceShell(instanceId)
   await rejected
+  assert.equal(__testSessionListSubscriberCount(), 0)
   __testSetSessionsListed(true)
   t.mock.timers.tick(4_000)
   await Promise.resolve()

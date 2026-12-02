@@ -35,6 +35,7 @@ const releasedSessions = []
 const presentedByEntry = new Map()
 let entrySequence = 0
 let sessionsListed = true
+const sessionListListeners = new Set()
 // Models the window between boot settle (root fibers active) and the runtime
 // sessions service activation (a composite CHILD fiber): while false, the
 // entry's runtimeCtx carries no sessions face yet. Module-global: every entry
@@ -67,6 +68,10 @@ let sessionsOpenError = undefined
 function sessionsFace(label) {
   return {
     list: {
+      subscribe(listener) {
+        sessionListListeners.add(listener)
+        return () => sessionListListeners.delete(listener)
+      },
       getSnapshot() {
         if (sessionsSnapshotError !== undefined) throw sessionsSnapshotError
         // Every id is visible immediately: shell lifecycle tests exercise which
@@ -375,6 +380,14 @@ export function __testPresentedSession(label) {
 
 export function __testSetSessionsListed(value) {
   sessionsListed = value
+}
+
+export function __testPublishSessionList() {
+  for (const listener of [...sessionListListeners]) listener()
+}
+
+export function __testSessionListSubscriberCount() {
+  return sessionListListeners.size
 }
 
 /** Simulate the runtime sessions service being (un)available at read time. */

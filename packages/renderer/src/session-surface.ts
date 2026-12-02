@@ -74,13 +74,17 @@ interface SessionPresentationRoot {
   } | null
 }
 
-/** A warm cross-source reveal needs the requested main body, not merely a settled shell:
- * the body names the requested session, is in the active phase, and has a rendered flow row. */
+/** The requested body can present either a visible transcript or an editable blank session. */
 export function isSessionPresentationReady(root: SessionPresentationRoot, sessionId: string): boolean {
   const body = root.querySelector('[data-conversation-content]')
-  return body !== null && body.getAttribute('data-conversation-session') === sessionId
-    && body.getAttribute('data-content-phase') === 'active'
-    && body.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)') !== null
+  if (body === null || body.getAttribute('data-conversation-session') !== sessionId) return false
+  const phase = body.getAttribute('data-content-phase')
+  if (phase === 'active') {
+    return body.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)') !== null
+  }
+  return phase === 'hero' && body.querySelector(
+    '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)',
+  ) !== null
 }
 
 /** The main panel has bound the requested session and can show its own docked composer. */

@@ -56,14 +56,19 @@ test('early reveal needs the selected main composer in a known history-loading p
   assert.equal(isSessionLoadingSurface(panel('target', 'active', true), 'target'), true)
 })
 
-test('a warm cross-source reveal needs the requested active conversation and rendered content', () => {
-  const body = (current: string, phase: string, visibleRows: boolean) => ({
+test('warm cross-source reveal accepts a matching transcript or an editable blank session', () => {
+  const body = (current: string, phase: string, visibleRows: boolean, editable = false) => ({
     querySelector(selector: string) {
       assert.equal(selector, '[data-conversation-content]')
       return {
         getAttribute: (name: string) => name === 'data-content-phase' ? phase : current,
-        querySelector: (rows: string) => {
-          assert.equal(rows, '[data-chat-flow-key]:not([hidden]):not([hidden] *)')
+        querySelector: (content: string) => {
+          if (phase === 'hero') {
+            assert.equal(content,
+              '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)')
+            return editable ? {} : null
+          }
+          assert.equal(content, '[data-chat-flow-key]:not([hidden]):not([hidden] *)')
           return visibleRows ? {} : null
         },
       }
@@ -73,6 +78,10 @@ test('a warm cross-source reveal needs the requested active conversation and ren
   assert.equal(isSessionPresentationReady(body('target', 'settling', true), 'target'), false)
   assert.equal(isSessionPresentationReady(body('target', 'active', false), 'target'), false)
   assert.equal(isSessionPresentationReady(body('target', 'active', true), 'target'), true)
+  assert.equal(isSessionPresentationReady(body('old', 'hero', false, true), 'target'), false)
+  assert.equal(isSessionPresentationReady(body('target', 'settling', false, true), 'target'), false)
+  assert.equal(isSessionPresentationReady(body('target', 'hero', false), 'target'), false)
+  assert.equal(isSessionPresentationReady(body('target', 'hero', false, true), 'target'), true)
 })
 
 test('readSessionSurfacePhase：从滚动锚反查相位祖先，缺失/未知一律保守', () => {

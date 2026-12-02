@@ -57,6 +57,8 @@ export interface UnaryPostOptions {
   /** Origin override — used verbatim when set; defaults to `location.origin`,
    *  or '' for the 'null'-origin document / a non-browser runtime. */
   origin?: string
+  /** Optional cancellation in addition to the carrier's unary timeout. */
+  signal?: AbortSignal
 }
 
 /** The HTTP answer of one postUnary call with the body already collected.
@@ -96,6 +98,7 @@ export async function postUnary(
   const base = origin !== undefined && origin !== 'null' ? origin : ''
   const url = `${base}${basePath}/api/${method}`
   const fetchImpl = options.fetchImpl ?? fetch
+  const timeout = AbortSignal.timeout(UNARY_TIMEOUT_MS)
   // Transport rejections are NOT folded here: each carrier keeps its own try/catch.
   const response = await fetchImpl(url, {
     method: 'POST',
@@ -106,7 +109,7 @@ export async function postUnary(
       method,
       payload: { args },
     }),
-    signal: AbortSignal.timeout(UNARY_TIMEOUT_MS),
+    signal: options.signal === undefined ? timeout : AbortSignal.any([timeout, options.signal]),
   })
   // Collect + JSON-parse on exactly the statuses every carrier reads; other statuses
   // are classified by status alone.

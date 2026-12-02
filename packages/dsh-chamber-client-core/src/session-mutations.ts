@@ -11,7 +11,7 @@
  * remove 半同理），而不是留到 TTL；恢复（unarchive，官方 wire）是它的可逆半，同时
  * 负责清掉本地归档墓碑。
  */
-import { chamberBridge } from './aggregate-store.ts'
+import { chamberBridge, createChannel } from './aggregate-store.ts'
 import { increasedForkTitle, sessionDurableTitles } from './fork-titles.ts'
 import type { SessionCreationOrigin } from './session-create-ledger.ts'
 import {
@@ -25,6 +25,9 @@ import { assertSingletonModule } from './singleton.ts'
 // bundle and the App reach this module through the vite shared chunk); bundling
 // drift would silently split it and re-open the same-tick duplicate-title hole.
 assertSingletonModule('session-mutations')
+
+/** Sidebar create has sent its request; the renderer can read ahead for that source. */
+export const sessionCreateStarted = createChannel<[sourceId: string]>(() => '[chamber] session-create-started listener threw')
 
 interface SessionCreationOptions {
   /** 该次创建**意图**写入的显示标题（fork 的递增标题）：回声行生来就是最终标签，

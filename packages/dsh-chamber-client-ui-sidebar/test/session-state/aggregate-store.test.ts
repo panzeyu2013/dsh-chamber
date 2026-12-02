@@ -161,32 +161,30 @@ test('session-list refresh requests broadcast to every subscriber with the sourc
 test('session-list refresh requests carry the optional reason through unchanged (create/enter vs the reason-less tick)', () => {
   // reason 是 create/enter 收敛臂的开关（design 05 §2.2.1）：缺省 = 30s tick / 归档 purge
   // 路径，行为与 reason-less tick 一致；两个显式 reason 才允许挂载壳调用官方 refresh。
-  const received: string[] = []
-  const off = chamberBridge.onRequestSessionListRefresh((sourceId, reason) => {
-    received.push(`${sourceId}:${reason ?? 'none'}`)
+  const received: unknown[][] = []
+  const off = chamberBridge.onRequestSessionListRefresh((sourceId, reason, sessionId) => {
+    received.push([sourceId, reason, sessionId])
   })
   chamberBridge.requestSessionListRefresh('local')
-  chamberBridge.requestSessionListRefresh('ssh-dev', 'create')
+  chamberBridge.requestSessionListRefresh('ssh-dev', 'create', 'new-session')
   chamberBridge.requestSessionListRefresh('gateway-west', 'enter')
-  assert.deepEqual(received, ['local:none', 'ssh-dev:create', 'gateway-west:enter'])
+  assert.deepEqual(received, [
+    ['local', undefined, undefined],
+    ['ssh-dev', 'create', 'new-session'],
+    ['gateway-west', 'enter', undefined],
+  ])
   off()
 })
 
-test('create/enter convergence arm: the sidebar handler forces the official refresh only for an explicit reason', () => {
-  // client/index.ts 是 cordis 插件体，node 测无法 import——这里锁源码接线（design 05
-  // §2.2.1）：两参 handler、create/enter 分支、create 一次官方 refresh、enter 一次 + 完成后
-  // 的有界重读一次；reason 缺席的 30s tick / purge 路径保留原有两条收敛动作。
+test('the sidebar checks the exact created id and keeps enter and purge convergence', () => {
   const plugin = readFileSync(new URL('../../src/client/index.ts', import.meta.url), 'utf8')
-  assert.match(plugin, /onRequestSessionListRefresh\(\(sourceId, reason\) => \{/)
-  assert.match(plugin, /if \(reason === 'create' \|\| reason === 'enter'\) \{/)
+  assert.match(plugin, /onRequestSessionListRefresh\(\(sourceId, reason, sessionId\) => \{/)
+  assert.match(plugin, /sessionsList\.getSnapshot\(\)\.byId\[sessionId\] === undefined/)
+  assert.match(plugin, /reason === 'enter' \|\| \(reason === 'create' && needsCreatedSession\(\)\)/)
   assert.match(plugin, /const refreshed = officialSessionRefresh\(\)/)
-  assert.match(plugin, /const settled = refreshed\.catch\(warnRefresh\)/)
-  // enter 的有界重读：第一次读完成后再读一次，覆盖「搭上 enter 之前就在飞的基线」的窗口。
-  assert.match(plugin, /if \(reason === 'enter'\) \{\s*void settled\.then\(\(\) => \{/)
-  assert.match(plugin, /const second = officialSessionRefresh\(\)/)
-  assert.equal((plugin.match(/officialSessionRefresh\(\)/gu) ?? []).length, 2,
-    'create: one read; enter: one read plus its bounded re-read — no other caller')
-  // reason 缺席时行为逐字不变：purge 收敛与 L1 对账照旧（30s tick 走这条）。
+  assert.match(plugin, /refreshed\.catch\(warnRefresh\)\.then/)
+  assert.match(plugin, /reason === 'enter' \|\| \(sessionId !== undefined && needsCreatedSession\(\)\)/)
+  assert.equal((plugin.match(/officialSessionRefresh\(\)/gu) ?? []).length, 2)
   assert.match(plugin, /if \(purgedRows\.suppressed\(\)\.size > 0\) purgedRows\.converge\(\)/)
   assert.match(plugin, /sessionFacts\?\.request\(\)/)
 })

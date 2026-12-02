@@ -889,29 +889,25 @@ export function apply(ctx: ClientContext): void {
       warn: (message) => { console.warn(`[chamber] ${message} (${chamberInstanceId})`) },
       onSettled: () => { sync() },
     })
-    const unsubscribeSessionListRefresh = chamberBridge.onRequestSessionListRefresh((sourceId, reason) => {
+    const unsubscribeSessionListRefresh = chamberBridge.onRequestSessionListRefresh((sourceId, reason, sessionId) => {
       if (sourceId !== chamberInstanceId) return
-      // create/enter 收敛臂（design 05 §2.2.1）：App 收到会话创建回声、或 Git checkout 会话
-      // enter 成功后请求本壳**强制重跑**官方 session.list——新会话 id（open 的 dispatchOpen
-      // 在等它）与 projection-only 的 checkout workingDirectory 都只能由这次重读带进
-      // summaries。官方 refresh 单飞且会复用仍在飞的基线，所以 `enter` 臂在第一次读完成后再
-      // **有界重读一次**：第一次可能搭上 enter 之前就在飞的基线（读到创建 seed），第二次必然
-      // 是 enter 提交之后的新读。归档收敛的有界重试链由 purge tracker 自担；本臂只做加速，
-      // 失败只 warn、绝不拒绝，避免 unhandled rejection。
+      // 创建事件有时比 ACK 先抵达。缺少目标时读官方列表，必要时再读一次，绕过 ACK 前开始的单飞。
+      // checkout enter 需要读到新的 workingDirectory，已知 id 仍须刷新。
+      const needsCreatedSession = (): boolean => sessionId === undefined
+        || sessionsList.getSnapshot().byId[sessionId] === undefined
       const warnRefresh = (error: unknown): void => {
         console.warn(`[chamber] session list refresh for ${chamberInstanceId} failed:`,
           error instanceof Error ? error.message : String(error))
       }
-      if (reason === 'create' || reason === 'enter') {
+      if (reason === 'enter' || (reason === 'create' && needsCreatedSession())) {
         const refreshed = officialSessionRefresh()
         if (refreshed !== undefined) {
-          const settled = refreshed.catch(warnRefresh)
-          if (reason === 'enter') {
-            void settled.then(() => {
-              const second = officialSessionRefresh()
-              if (second !== undefined) void second.catch(warnRefresh)
-            })
-          }
+          void refreshed.catch(warnRefresh).then(() => {
+            if (disposed) return
+            if (reason === 'enter' || (sessionId !== undefined && needsCreatedSession())) {
+              return officialSessionRefresh()
+            }
+          }).catch(warnRefresh)
         }
       }
       // 本通道同时是 App 的 30s tick（真实 cadence 由执行端 ladder 决定）：reason 缺席的旧

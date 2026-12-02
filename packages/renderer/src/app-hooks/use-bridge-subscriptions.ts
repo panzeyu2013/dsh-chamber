@@ -70,7 +70,8 @@ import {
   type WorkspacePlacementLedger,
   type WorkspaceRemovalLedger,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import { resyncInstanceClientGraph } from '../shell.ts'
+import { sessionCreateStarted } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
+import { bootTransportOf, prepareSessionCreateGraph, resyncInstanceClientGraph } from '../shell.ts'
 import type { EchoStore } from '../host/echo-store.ts'
 import type { FactsStore } from '../host/facts-store.ts'
 import type { MountedSourcesStore } from '../host/mounted-sources-store.ts'
@@ -320,12 +321,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     sshBridgeReady, LISTENER_READY_RETRY_MS, LISTENER_READY_RETRY_LIMIT,
   } = deps
 
-  /**
-   * 意图预热：把 hover 意图的来源提到**既有**后台预热队列队首；绝不代行"点开"
-   * ——被回收抑制 / 已挂载 / 收割停车 / 未就绪的来源都不在 prewarmEligible 里，
-   * 意图在此原样丢弃（不删 prewarmSuppressedRef 的键，否则是"回收后立刻重新
-   * boot"的空转）。用户明确点开仍走 selectView 原路（清抑制 + 挂载）。
-   */
+  // Hover 只给已符合条件的后台预热对象重新排序。
   useEffect(() => {
     const unsubscribe = chamberBridge.onIntentPrewarm(({ sourceId }) => {
       if (!prewarmEligibleRef.current.has(sourceId)) return
@@ -341,6 +337,15 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     })
     return unsubscribe
   }, [])
+
+  useEffect(() => sessionCreateStarted.subscribe(sourceId => {
+    if (!readyAggregateSourcesRef.current.has(sourceId)) return
+    const owners = sourceLifecyclesRef.current!
+    const owner = owners.capture(sourceId)
+    if (owner === null) return
+    prepareSessionCreateGraph(sourceId, owner.fingerprint, () =>
+      owners.owns(owner) && readyAggregateSourcesRef.current.has(sourceId))
+  }), [])
 
   /** 侧边栏插件打开请求：请求单向（插件→App），终态经 outcome 回报（行内错误呈现）。 */
   useEffect(() => {
@@ -504,22 +509,17 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     }
   }, [sshBridgeReady, acknowledgeDeepLink, reportDeepLinkAckFailure, selectView])
 
-  /** 侧边栏动作成功后的即时刷新；失败落 error 态由 UI 呈现。
-   *  Always pull on a mutation: the producer's push can lag the host's registry reorder. */
+  /** 挂载后的会话创建由官方列表收敛。重排等其余动作仍拉宿主快照。 */
   useEffect(() => {
-    return chamberBridge.onRefresh((sourceId) => {
+    return chamberBridge.onRefresh((sourceId, reason) => {
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
+      if (reason === 'session-create' && mountedSources.getSnapshot()[sourceId] === true && bootTransportOf(sourceId) !== null) return
       const tag = (mutationRefreshSeqRef.current[sourceId] ?? 0) + 1
       mutationRefreshSeqRef.current[sourceId] = tag
       void refreshAggregate(sourceId, tag)
     })
-  }, [refreshAggregate])
+  }, [mountedSources, refreshAggregate])
 
-  /**
-   * 插件刷新收敛的页面侧转发（design 09 §3.7 / design 15 §3）：设置面板对「选中来源」
-   * 发出的重试请求在这里落到该来源已挂载壳的 live-graph 重订阅上。没挂载/没 arm 的来源
-   * 只记一条 console（其收敛归该来源下一次 boot，本 hook 不排第二条阶梯）。
-   */
   useEffect(() => {
     return onClientGraphResyncRequest((sourceId) => {
       try {
@@ -729,7 +729,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
         blank: fact.blank,
       }, now)
       updateSessionEcho(ledger)
-      chamberBridge.requestSessionListRefresh(sourceId, 'create')
+      chamberBridge.requestSessionListRefresh(sourceId, 'create', fact.blank && fact.workingDirectory === undefined ? fact.sessionId : undefined)
     })
   }, [updateSessionEcho])
   /**

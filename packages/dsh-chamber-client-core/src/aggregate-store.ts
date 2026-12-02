@@ -514,7 +514,7 @@ type OpenListener = (request: OpenSessionRequest) => void
  */
 type IntentPrewarmListener = (request: { sourceId: string }) => void
 type OpenOutcomeListener = (outcome: OpenSessionOutcome) => void
-type RefreshListener = (sourceId: string) => void
+type RefreshListener = (sourceId: string, reason?: 'session-create') => void
 export type SessionListRefreshReason = 'create' | 'enter'
 /**
  * Per-source session-list refresh request. One channel, three jobs:
@@ -536,7 +536,7 @@ export type SessionListRefreshReason = 'create' | 'enter'
  *   'enter' = a checkout workingDirectory move needs a read (+ a bounded second read for a stale baseline).
  * Subscribers: the sidebar plugins of every mounted ctx (each acts only for its own id).
  */
-type SessionListRefreshListener = (sourceId: string, reason?: SessionListRefreshReason) => void
+type SessionListRefreshListener = (sourceId: string, reason?: SessionListRefreshReason, sessionId?: string) => void
 /** One successful sidebar-issued workspace creation (see WorkspaceCreatedFact). */
 type WorkspaceCreatedListener = (fact: WorkspaceCreatedFact) => void
 /** One pre-create workspace placement intent (see WorkspacePlacementFact). */
@@ -734,9 +734,9 @@ export const chamberBridge = {
     return intentPrewarmChannel.subscribe(listener)
   },
 
-  /** Sidebar call after an action: unmounted/incomplete sources ask App for one pull; mounted stores push. */
-  requestRefresh(sourceId: string): void {
-    refreshChannel.emit(sourceId)
+  /** Sidebar mutation refresh. Use 'session-create' when a mounted source can reconcile from its list. */
+  requestRefresh(sourceId: string, reason?: 'session-create'): void {
+    refreshChannel.emit(sourceId, reason)
   },
 
   /** App-layer subscription to refresh requests; returns the unsubscribe. */
@@ -745,12 +745,12 @@ export const chamberBridge = {
   },
 
   /** Ask the MOUNTED ctx of `sourceId` to refresh its official session list (only the
-   *  matching plugin acts). `reason` gates the create/enter arm; absent keeps the 30s
-   *  tick / purge behaviour exactly. */
-  requestSessionListRefresh(sourceId: string, reason?: SessionListRefreshReason): void {
+   *  matching plugin acts).
+   *  Create can carry the expected id for an authoritative list check. */
+  requestSessionListRefresh(sourceId: string, reason?: SessionListRefreshReason, sessionId?: string): void {
     // 逐监听器隔离（与 setActiveSource 同纪律）：这条广播同时驱动归档收敛链与
     // 运行位活性守卫的 L1，一个抛错的监听器不得中断整轮广播。
-    sessionListRefreshChannel.emit(sourceId, reason)
+    sessionListRefreshChannel.emit(sourceId, reason, sessionId)
   },
 
   /** Sidebar-plugin subscription to session-list refresh requests; returns the unsubscribe. */

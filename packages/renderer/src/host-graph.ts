@@ -153,7 +153,7 @@ export interface HostGraphAnswer {
   release?: PluginGraphRelease
 }
 
-export async function fetchHostGraph(basePath: string): Promise<HostGraphAnswer | null> {
+export async function fetchHostGraph(basePath: string, readAheadSignal?: AbortSignal): Promise<HostGraphAnswer | null> {
   // Shared transport: postUnary (bounded unary, 30s). The bare
   // crypto.randomUUID() rpcId stays explicit so its evaluation is inside this
   // try (a no-randomUUID environment folds the throw into the local wire error).
@@ -163,14 +163,16 @@ export async function fetchHostGraph(basePath: string): Promise<HostGraphAnswer 
     outcome = await runWithHttpBudget({
       sourceId: budgetSource,
       kind: 'unary',
-      lane: httpBudgetLaneFor(budgetSource),
+      lane: httpBudgetLaneFor(budgetSource, readAheadSignal === undefined ? 'foreground' : 'background'),
       leaseMs: httpBudgetLeaseFor(30_000),
       // Per-attempt queue bound: the 10×500ms retry budget must stay bounded even
       // when the page pool is saturated (review M1); refusal is "cannot judge yet".
-      queueDeadlineAt: Date.now() + 1_500,
+      queueDeadlineAt: Date.now() + (readAheadSignal === undefined ? 1_500 : 150),
       label: 'host-graph:clientGraph/graph',
+      ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
     }, () => postUnary(basePath, 'clientGraph/graph', {}, {
       rpcId: crypto.randomUUID(),
+      ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
     }))
   } catch (error) {
     // A budget refusal is page-local: nothing was attempted and the caller
@@ -514,6 +516,8 @@ export function parseGraphRows(entries: readonly PluginGraphBaseEntry[]): HostGr
 const GRAPH_FETCH_TOTAL_BUDGET_MS = 5_000
 
 export interface CollectExtraRowsDeps {
+  /** A bounded read started before session.create acknowledged. Null falls back to normal boot. */
+  preparedGraph?: Promise<HostGraphAnswer | null>
   loadModuleBundle(url: string): Promise<void>
   /**
    * Read one plugin bundle's served text for cross-instance CONTENT identity:
@@ -627,6 +631,7 @@ export async function collectExtraRows(
   basePath: string,
   deps: CollectExtraRowsDeps,
 ): Promise<ExtraModuleRow[]> {
+  let preparedGraph = deps.preparedGraph
   const retry = {
     attempts: deps.retry?.attempts ?? 10,
     delayMs: deps.retry?.delayMs ?? 500,
@@ -655,7 +660,11 @@ export async function collectExtraRows(
         if (Date.now() >= attemptDeadline) break
         const attemptStartedAt = Date.now()
         try {
-          const answer = await fetchHostGraph(basePath)
+          const prepared = preparedGraph
+          preparedGraph = undefined
+          const answer = prepared === undefined
+            ? await fetchHostGraph(basePath)
+            : (await prepared) ?? await fetchHostGraph(basePath)
           if (answer !== null) {
             return {
               rows: answer.rows,
