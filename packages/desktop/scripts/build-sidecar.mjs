@@ -55,7 +55,6 @@ import { spawnSync } from 'node:child_process'
 import {
   cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -209,13 +208,12 @@ export function normalizeSymlinks(rootDir) {
   const realRoot = realpathSync(rootDir)
   const inside = (p) => p === realRoot || p.startsWith(realRoot + path.sep)
   let rewritten = 0
-  const stack = [rootDir]
+  const stack = [realRoot]
   while (stack.length > 0) {
     const dir = stack.pop()
-    for (const entry of readdirSync(dir)) {
-      const entryPath = path.join(dir, entry)
-      const lst = lstatSync(entryPath)
-      if (lst.isSymbolicLink()) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const entryPath = path.join(dir, entry.name)
+      if (entry.isSymbolicLink()) {
         const rawTarget = readlinkSync(entryPath)
         const resolved = path.resolve(path.dirname(entryPath), rawTarget)
         if (!existsSync(resolved)) {
@@ -223,17 +221,14 @@ export function normalizeSymlinks(rootDir) {
         }
         const real = realpathSync(resolved)
         if (inside(real)) {
-          // 相对链接的基准必须与目标同为 realpath 拼写（macOS /tmp →
-          // /private/tmp 这类别名否则会算出越界相对路径）。
-          const baseDir = realpathSync(path.dirname(entryPath))
-          const relative = path.relative(baseDir, real)
+          // The physical directory walk visits the target independently. Treat
+          // this alias as a leaf, including links back to an ancestor.
+          const relative = path.relative(dir, real) || '.'
           if (relative !== rawTarget) {
             rmSync(entryPath, { force: true })
             symlinkSync(relative, entryPath)
             rewritten += 1
           }
-          const st = statSync(entryPath)
-          if (st.isDirectory()) stack.push(entryPath)
         } else {
           // 逃出树外：实体化（复制内容，不是链接）。
           rmSync(entryPath, { recursive: true, force: true })
@@ -241,7 +236,7 @@ export function normalizeSymlinks(rootDir) {
           rewritten += 1
           if (statSync(entryPath).isDirectory()) stack.push(entryPath)
         }
-      } else if (lst.isDirectory()) {
+      } else if (entry.isDirectory()) {
         stack.push(entryPath)
       }
     }

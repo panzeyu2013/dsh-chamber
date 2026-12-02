@@ -470,12 +470,25 @@ test('③ dry-run：零 fetch、零写盘，且计划完整可打印', async () 
 test('③ 真实落位：布局 + runtime.json + 自检（site-packages 每个发行版）', async () => {
   const { lock, pythonBytes, wheelBytes } = fixtureLock()
   const { impl, calls } = fixtureFetch(pythonBytes, wheelBytes)
+  let active = 0
+  let peak = 0
   await withTempDir(async (dir) => {
     const outDir = path.join(dir, 'primary-runtime')
     const result = await materialize({
-      lock, target: 'mac-arm64', outDir, cacheDir: path.join(dir, 'cache'), fetchImpl: impl,
+      lock, target: 'mac-arm64', outDir, cacheDir: path.join(dir, 'cache'),
+      fetchImpl: async (url) => {
+        active += 1
+        peak = Math.max(peak, active)
+        try {
+          await new Promise(resolve => setImmediate(resolve))
+          return await impl(url)
+        } finally {
+          active -= 1
+        }
+      },
     })
     assert.equal(result.dryRun, false)
+    assert.equal(peak, 4, 'archive downloads overlap within a fixed budget')
     assert.equal(calls.length, 1 + lock.targets['mac-arm64'].wheels.length + lock.wheels.length)
     const manifest = JSON.parse(readFileSync(path.join(outDir, 'runtime.json'), 'utf8'))
     assert.equal(manifest.payload, 'complete')
@@ -549,6 +562,40 @@ test('④ 下载内容与锁不符时拒绝落位（含 HTTP 失败）', async (
       /下载失败|sha256 不匹配/u,
     )
     assert.ok(pythonBytes.length > 0)
+  })
+})
+
+test('④ 一份归档校验失败时取消同批下载并保留旧载荷', { timeout: 2000 }, async () => {
+  const { lock } = fixtureLock()
+  const started = []
+  const cancelled = []
+  const batchReady = Promise.withResolvers()
+  await withTempDir(async (dir) => {
+    const outDir = path.join(dir, 'out')
+    const marker = path.join(outDir, 'existing-payload')
+    mkdirSync(outDir)
+    writeFileSync(marker, 'prior installation')
+    await assert.rejects(materialize({
+      lock, target: 'mac-arm64', outDir, cacheDir: path.join(dir, 'cache'),
+      fetchImpl: async (url, { signal }) => {
+        started.push(url)
+        if (started.length === 4) batchReady.resolve()
+        if (url.includes('cpython-')) {
+          await batchReady.promise
+          return { ok: true, arrayBuffer: async () => Buffer.from('bad digest') }
+        }
+        return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            cancelled.push(url)
+            reject(signal.reason)
+          }, { once: true })
+        })
+      },
+    }), /sha256 不匹配/u)
+    assert.deepEqual(cancelled.sort(), started.slice(1).sort())
+    assert.equal(started.length, 4)
+    assert.equal(readFileSync(marker, 'utf8'), 'prior installation')
+    assert.deepEqual(readdirSync(dir), ['out'])
   })
 })
 

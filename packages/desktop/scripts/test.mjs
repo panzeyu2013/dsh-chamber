@@ -319,9 +319,12 @@ export const WIN32_FILES = [
 
 /** macOS CI leg (`test:macos` / `--macos`): darwin lock assertions + packaging-script suites. */
 export const MACOS_FILES = [
-  'chamber-lock.test.ts',
-  'scripts/build-sidecar.test.mjs',
+  'scripts/build-swift-app-dmg.test.mjs',
+  'scripts/build-swift-app-assembly.test.mjs',
+  'scripts/build-swift-app-signing.test.mjs',
   'scripts/build-swift-app.test.mjs',
+  'scripts/build-sidecar.test.mjs',
+  'chamber-lock.test.ts',
 ]
 
 /**

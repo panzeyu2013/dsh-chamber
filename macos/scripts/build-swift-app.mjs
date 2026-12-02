@@ -28,7 +28,7 @@
  * 不一致的 .app 能签名打包、运行时才崩）→ Info.plist 渲染（plutil -lint）→ 嵌套签名
  * （sidecar/primary-runtime/dependencies/node/bin/node 与 LibreOffice kit 的 native helper，Developer ID 时带 hardened runtime + 各自最小权限：payload Node 用 entitlements.node.plist，LibreOffice helper 用仅 allow-jit 的 entitlements.jit.plist）→ 主签名
  * （--identity 缺省 ad-hoc `-`）→ zip（ditto）/ dmg（dmg.mjs：可写镜像 +
- * Finder 布局 + UDZO，卷内含 /Applications 快捷方式、背景箭头与图标定位）。
+ * Finder 布局 + ULFO，卷内含 /Applications 快捷方式、背景箭头与图标定位）。
  *
  * 离线/沙箱：--skip-build 复用已有 .build 产物；--skip-sidecar 允许无
  * 产物时只验壳装配（此时不做 node 架构比对）；--no-sign/--no-dmg/--no-zip
@@ -50,18 +50,20 @@
  * AMFIUnserializeXML 解析器对注释/非 ASCII 文本直接报
  * "Failed to parse entitlements"；权限集理由写在 design 25 §4.3/§8.4，不写在 plist 里。
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   closeSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -83,6 +85,7 @@ import { NATIVE_BETA_ROLLING_TAG } from '../../scripts/release/preflight/release
 // 方式）的**单一实现**。正式发布腿（release.yml 公证步）调用同文件的 CLI——
 // 两处各写一份必然漂移，实现与背景资产都收敛在 macos/scripts/dmg.mjs。
 import { createStyledDmg } from './dmg.mjs'
+import { reuseSignedLeaf } from './signed-leaf-reuse.mjs'
 // **装配内门**：.app 里已拷入的字节就是最终发布字节，
 // 因此标记载体只在**一处**定义（scripts/lib/scoper-markers.mjs，跨包相对导入同
 // build-sidecar 的 seam 先例）——绝不在装配脚本里再写一套标记。
@@ -247,9 +250,9 @@ function globDirs(root, name) {
 
 /** 嵌入 Sparkle.framework 到 Contents/Frameworks，并保证可执行带 rpath。
  *  必须在签名之前调用（嵌套框架先于主签名）。找不到框架而配置了 feed → 抛。 */
-function embedSparkle(layout, options, io) {
+function embedSparkle(layout, options, io, locateFramework = findSparkleFramework) {
   const configured = options.sparkleFeed !== '' && options.sparklePublicKey !== ''
-  const framework = findSparkleFramework(macosDir)
+  const framework = locateFramework(macosDir)
   if (framework === null) {
     if (configured) {
       throw new Error('配置了 --sparkle-feed/--sparkle-public-key 但找不到 Sparkle.framework'
@@ -486,11 +489,14 @@ export function parseBuildSwiftAppArgs(argv) {
     appName: APP_NAME,
     artifactBasename: APP_NAME,
     sidecarDir: path.join(desktopDir, 'release', 'sidecar'),
+    moveSidecar: false,
     iconPath: path.join(desktopDir, 'resources', 'icon.icns'),
     webDistDir: path.join(desktopDir, 'dist', 'web'),
     skipBuild: false,
     skipSidecar: false,
     noSign: false,
+    signJobs: 1,
+    signedLeafBaseline: undefined,
     noZip: false,
     noDmg: false,
     dryRun: false,
@@ -524,12 +530,21 @@ export function parseBuildSwiftAppArgs(argv) {
     else if (arg === '--artifact-basename') options.artifactBasename = next()
     else if (arg === '--config') options.config = next()
     else if (arg === '--identity') options.identity = next()
+    else if (arg === '--signed-leaf-baseline') options.signedLeafBaseline = path.resolve(next())
+    else if (arg === '--sign-jobs') {
+      const jobs = Number(next())
+      if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) throw new Error('--sign-jobs 需要 1 到 8 的整数')
+      options.signJobs = jobs
+    }
     else if (arg === '--arch') {
       const arch = next()
       if (arch !== 'arm64' && arch !== 'x64') throw new Error(`--arch 只接受 arm64|x64：${arch}`)
       options.arch = arch
     }
-    else if (arg === '--sidecar') options.sidecarDir = path.resolve(next())
+    else if (arg === '--sidecar' || arg === '--staged-sidecar') {
+      options.sidecarDir = path.resolve(next())
+      options.moveSidecar = arg === '--staged-sidecar'
+    }
     else if (arg === '--icon') options.iconPath = path.resolve(next())
     else if (arg === '--web-dist') options.webDistDir = path.resolve(next())
     else if (arg === '--skip-build') options.skipBuild = true
@@ -561,6 +576,7 @@ export function assemblePlan(options) {
     steps.push(`[2b] 嵌入 Sparkle.framework → ${path.join(layout.frameworksDir, 'Sparkle.framework')}`)
   }
   if (options.skipSidecar) steps.push('[3] 跳过 sidecar 拷贝（--skip-sidecar）')
+  else if (options.moveSidecar) steps.push(`[3] 移入一次性 sidecar 装配 → ${layout.sidecarDir}`)
   else steps.push(`[3] 拷贝 W-23 sidecar 装配 → ${layout.sidecarDir}`)
   steps.push(options.noSign ? '[4] 跳过签名（--no-sign）' : `[4] 签名（identity=${options.identity}）`)
   if (!options.noZip) steps.push(`[5] zip → ${layout.zipPath}`)
@@ -811,6 +827,32 @@ function quiet(command, args) {
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
+/** Drain active leaf signatures before propagating a failure to the bundle signer. */
+export async function signMachOFiles(files, jobs, sign) {
+  let next = 0
+  let failure
+  const worker = async () => {
+    while (failure === undefined && next < files.length) {
+      const file = files[next++]
+      try { await sign(file) } catch (error) { failure ??= error ?? new Error('codesign failed') }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(jobs, files.length) }, worker))
+  if (failure !== undefined) throw failure
+}
+
+function signFile(args, io) {
+  io.log('  $ codesign ' + args.join(' '))
+  return new Promise((resolve, reject) => {
+    const child = spawn('codesign', args, { stdio: 'inherit' })
+    child.once('error', reject)
+    child.once('close', (status, signal) => {
+      if (status === 0) resolve()
+      else reject(new Error(`codesign ${args.at(-1)} 失败（${status ?? signal}）`))
+    })
+  })
+}
+
 /** Mach-O magic（thin 32/64 + fat 32/64，大小端各一）——嵌套原生模块（.node/dylib）识别。 */
 const MACHO_MAGICS = new Set([
   0xfeedface, 0xfeedfacf, // MH_MAGIC / MH_MAGIC_64（大端）
@@ -930,14 +972,14 @@ export function findNestedMachOFiles(rootDir) {
  * `--options runtime` 被插到 `--sign` 与 identity 之间，codesign 会把 `--options`
  * 当成 identity 报 "--options: no identity found"）。规则：所有选项先于
  * `--sign <identity>`；ad-hoc（identity === '-'）不带 hardened runtime 与
- * 时间戳；Developer ID 带 `--options runtime` 且**不加** `--timestamp=none`
+ * 时间戳；Developer ID 带 `--options runtime --timestamp`
  * （公证需要安全时间戳；离线 ad-hoc 才用 none）。
  */
 export function codesignArgs(options, target, entitlements) {
   const hardened = options.identity !== '-'
   const args = ['--force']
   if (!hardened) args.push('--timestamp=none')
-  if (hardened) args.push('--options', 'runtime')
+  if (hardened) args.push('--options', 'runtime', '--timestamp')
   args.push('--sign', options.identity)
   if (typeof entitlements === 'string' && entitlements.length > 0) {
     args.push('--entitlements', entitlements)
@@ -1010,6 +1052,10 @@ export async function runBuildSwiftApp(
   deps = {},
 ) {
   const layout = appLayout(options.outDir, options.appName, options.artifactBasename)
+  if (options.moveSidecar && !options.skipSidecar &&
+      (path.dirname(options.sidecarDir) !== options.outDir || options.sidecarDir === layout.appDir)) {
+    throw new Error(`--staged-sidecar 必须是输出目录中与 .app 并列的一次性装配目录：${options.sidecarDir}`)
+  }
   for (const step of assemblePlan(options)) io.log(`  ${step}`)
 
   const templatePath = path.join(macosDir, 'Info.plist.template')
@@ -1118,16 +1164,17 @@ export async function runBuildSwiftApp(
   if (options.skipSidecar) {
     io.log('[build-swift-app] 跳过 sidecar 拷贝（--skip-sidecar）')
   } else if (existsSync(options.sidecarDir)) {
-    // `cpSync` 会把相对符号链接改写成指向**源树**的
-    // 绝对链接，bundle 内随即出现逃出 bundle 的链接，`codesign --verify
-    // --strict` 直接报 `invalid destination for symbolic link in bundle`。
-    // copyTree 保留树内相对链接（pnpm `.bin` 的语义）、实体化树外链接。
-    rmSync(layout.sidecarDir, { recursive: true, force: true })
-    // copyTree 没有返回值（build-sidecar.mjs 只做 cpSync），把
-    // undefined 当计数、日志恒打印「实体化 undefined 处」。归一化计数由
-    // normalizeSymlinks 统一返回（它同时负责树外链接实体化与树内相对链接改写）。
-    copyTree(options.sidecarDir, layout.sidecarDir)
-    const normalizedLinks = normalizeSymlinks(layout.sidecarDir)
+    const placementStarted = performance.now()
+    if (options.moveSidecar) {
+      if (!lstatSync(options.sidecarDir).isDirectory()) throw new Error(`暂存 sidecar 不是实体目录：${options.sidecarDir}`)
+    } else {
+      copyTree(options.sidecarDir, layout.sidecarDir)
+    }
+    // Resolve absolute internal links before the disposable tree moves. The
+    // regular copy route normalizes the destination and preserves the input.
+    const normalizedLinks = normalizeSymlinks(options.moveSidecar ? options.sidecarDir : layout.sidecarDir)
+    if (options.moveSidecar) renameSync(options.sidecarDir, layout.sidecarDir)
+    io.log(`[release-timing] sidecar_place_ms=${Math.round(performance.now() - placementStarted)} mode=${options.moveSidecar ? 'rename' : 'copy'}`)
     if (normalizedLinks > 0) {
       io.log(`[build-swift-app] 符号链接归一化 ${normalizedLinks} 处（树外链接实体化 / 树内相对链接改写，bundle 自包含）`)
     }
@@ -1240,7 +1287,7 @@ export async function runBuildSwiftApp(
 
   // 3b. 嵌入 Sparkle.framework：必须在签名之前——
   //     嵌套框架先于主签名，否则 codesign --verify --deep 会报未密封。
-  embedSparkle(layout, options, io)
+  embedSparkle(layout, options, io, deps.findSparkleFramework)
 
   // 4. 签名（嵌套先于主签名）。argv 由 codesignArgs 单源生成（顺序由
   //    build-swift-app.test.mjs 的 argv 断言锁定）。
@@ -1253,26 +1300,53 @@ export async function runBuildSwiftApp(
     const nested = findNestedMachOFiles(layout.appDir).filter(
       (file) => file !== layout.executable,
     )
-    for (const file of nested) {
+    const nestedBundles = findNestedBundles(layout.appDir)
+    const leafSignStarted = Date.now()
+    const entitlementsForLeaf = (file) => {
       // 两类二进制例外，其余嵌套原生模块（.node/dylib）一律裸 hardened runtime：
       // ① payload Node：JIT + 可写可执行内存（V8）；② LibreOffice kit 原生 helper：
       // 仅 allow-jit（LibreOffice C++/binary UNO bridge 运行期生成机器码；上游 desktop
       // 同样只给 helper jit-entitlements.plist）。判定 = 精确路径匹配，不靠基名猜测，
       // 避免 vendor 树里同名文件误得权限。
-      const entitlements = isBundledPayloadNode(file, layout.sidecarDir)
+      return isBundledPayloadNode(file, layout.sidecarDir)
         ? nodeEntitlements
         : isBundledLibreOfficeHelper(file, layout.sidecarDir) ? jitEntitlements : undefined
-      run('codesign', codesignArgs(options, file, entitlements), io)
     }
+    // codesign can seal a bundle when given its executable. Serialize bundle
+    // members so it never scans a sibling's temporary signature file. Hard
+    // links also share writable bytes and stay on the serial path.
+    const independent = []
+    for (const file of nested) {
+      if (statSync(file).nlink === 1 && !nestedBundles.some(bundle => file.startsWith(bundle + path.sep))) {
+        independent.push(file)
+      }
+      else run('codesign', codesignArgs(options, file, entitlementsForLeaf(file)), io)
+    }
+    let reusedLeaves = 0
+    await signMachOFiles(independent, options.signJobs ?? 1, (file) => {
+      const entitlements = entitlementsForLeaf(file)
+      const signArgs = codesignArgs(options, file, entitlements)
+      if (options.signedLeafBaseline && entitlements) {
+        const result = reuseSignedLeaf({
+          archive: options.signedLeafBaseline, appDir: layout.appDir, signArgs, identity: options.identity,
+        })
+        io.log(`[build-swift-app] signature baseline ${path.basename(file)}: ${result}`)
+        if (result === 'reused') {
+          reusedLeaves += 1
+          return
+        }
+      }
+      return signFile(signArgs, io)
+    })
     if (nested.length > 0) {
       io.log(`[build-swift-app] 嵌套 Mach-O 已签名 ${nested.length} 个（含 payload node、LibreOffice helper 与 .node 原生模块）`)
+      io.log(`[release-timing] leaf_codesign_ms=${Date.now() - leafSignStarted} files=${nested.length} jobs=${options.signJobs ?? 1} reused=${reusedLeaves}`)
     }
     // helper 的 JIT 权限是引擎可用性的前置：签完立即核验，缺失 fail-closed。
     assertBundledLibreOfficeHelperEntitlements(layout.sidecarDir)
     // 嵌套 bundle（Sparkle.framework 及其 Updater.app / XPCServices）：必须按
     // 由深到浅单独签名——只签内部可执行文件不产生 framework 自己的封存，
     // 主签名后 --verify 会报 unsealed contents（Sparkle 嵌入实测）。
-    const nestedBundles = findNestedBundles(layout.appDir)
     for (const bundle of nestedBundles) {
       run('codesign', codesignArgs(options, bundle), io)
     }
@@ -1316,9 +1390,10 @@ if (isCliEntry(import.meta.url)) {
   await runCliTool({
     label: 'build-swift-app',
     usage: [
-      '用法：build-swift-app.mjs [--out <dir>] [--config release] [--identity <id>|-]',
+      '用法：build-swift-app.mjs [--out <dir>] [--config release] [--identity <id>|-] [--sign-jobs <1..8>]',
+      '       [--signed-leaf-baseline <已发布的原生 ZIP>]',
       '       [--app-name <name>] [--artifact-basename <name>] [--arch arm64|x64]',
-      '       [--sidecar <dir>] [--icon <icns>] [--web-dist <dir>] [--skip-build]',
+      '       [--sidecar <dir> | --staged-sidecar <输出目录内的一次性装配目录>] [--icon <icns>] [--web-dist <dir>] [--skip-build]',
       '       [--skip-sidecar] [--skip-web-dist] [--no-sign] [--no-zip] [--no-dmg] [--dry-run]',
       '       [--sparkle-feed <url>] [--sparkle-public-key <ed25519>] [--swift-args "<args>"]',
       '       [--sparkle-stable-feed <url>] [--sparkle-beta-feed <url>]（更新通道 URL；两条成对）',

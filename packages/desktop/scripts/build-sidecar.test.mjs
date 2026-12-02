@@ -824,13 +824,15 @@ test('⑦ normalizeSymlinks：树内→相对、树外→实体化、悬空 loud
     writeFileSync(path.join(external, 'dir', 'a.txt'), 'a\n')
     // cpSync 的产物形状：相对链接被改写成绝对链接。
     symlinkSync(path.join(dest, 'pkg', 'cli.js'), path.join(dest, '.bin', 'inside'))
+    symlinkSync(dest, path.join(dest, '.bin', 'ancestor'))
     symlinkSync(path.join(external, 'outside.js'), path.join(dest, '.bin', 'outside'))
     symlinkSync(path.join(external, 'dir'), path.join(dest, 'dirlink'))
 
     const rewritten = normalizeSymlinks(dest)
-    assert.equal(rewritten, 3)
+    assert.equal(rewritten, 4)
     // 树内 → 相对链接（保留链接语义）
     assert.equal(readlinkSync(path.join(dest, '.bin', 'inside')), '../pkg/cli.js')
+    assert.equal(readlinkSync(path.join(dest, '.bin', 'ancestor')), '..')
     // 树外 → 实体化（文件/目录），不是链接
     assert.ok(!lstatSync(path.join(dest, '.bin', 'outside')).isSymbolicLink())
     assert.equal(readFileSync(path.join(dest, '.bin', 'outside'), 'utf8'), 'outside\n')

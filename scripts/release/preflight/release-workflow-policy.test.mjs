@@ -87,8 +87,13 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   const cacheKeys = workflow.split('\n').filter((line) => /^\s*key:/.test(line)).join('\n')
   assert.doesNotMatch(cacheKeys, /\$\{ hashFiles\(/,
     'cache keys must use ${{ hashFiles(...) }}, not the literal ${ hashFiles(...) }')
-  assert.match(cacheKeys, /key: swift-build-\$\{\{ hashFiles\('macos\/Package\.resolved'\) \}\}/,
-    'the Swift build cache key must hash Package.resolved')
+  const swiftCache = readFileSync(new URL('../../../.github/actions/swift-package-cache/action.yml', import.meta.url), 'utf8')
+  const swiftKey = swiftCache.split('\n').find(line => /^\s*key:/.test(line)) ?? ''
+  assert.match(swiftKey, /hashFiles\('macos\/Package\.swift', 'macos\/Package\.resolved'\)/)
+  for (const part of ['inputs.profile', 'runner.arch', 'steps.identity.outputs.toolchain', 'macos/Sources/**']) {
+    assert.ok(swiftKey.includes(part), `the SwiftPM cache key must include ${part}`)
+  }
+  assert.match(workflow, /uses: \.\/\.github\/actions\/swift-package-cache\n\s+with:\n\s+profile: app/)
   assert.match(cacheKeys, /key: electron-toolchain-macos-\$\{\{ hashFiles\('packages\/desktop\/package\.json'\) \}\}/,
     'the macOS electron-toolchain cache key must hash desktop package.json')
   assert.match(cacheKeys, /key: electron-toolchain-windows-\$\{\{ hashFiles\('packages\/desktop\/package\.json'\) \}\}/,
@@ -146,7 +151,19 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // an alternation match could be satisfied by the wrong code, and staple-before-archive
   // order must be pinned.
   assert.match(swiftBuild, /pnpm run build:sidecar/)
-  assert.match(swiftBuild, /pnpm run build:swift-app --out macos\/release/)
+  assert.match(swiftBuild, /APP_OUT="macos\/release"/u)
+  assert.match(swiftBuild, /pnpm run build:swift-app --out "\$APP_OUT"/u)
+  const swiftInputs = between('- name: Build Release Swift and sidecar inputs', '- name: Assemble and sign the native app')
+  assert.doesNotMatch(swiftInputs, /secrets\.(?!SPARKLE_PUBLIC_ED_KEY\b)/u, 'input builds must not receive private credentials')
+  assert.match(swiftInputs, /SWIFT_BUILD_PID=\$![\s\S]+pnpm install --frozen-lockfile\n\s+git diff --exit-code -- pnpm-lock\.yaml/u)
+  assert.match(swiftInputs, /if \[\[ "\$DRY_RUN" != "true" && -n "\$\{SPARKLE_PUBLIC_ED_KEY:-\}" \]\]; then\n\s+bash scripts\/release\/feed\/prefetch-signing-baseline\.sh &/u,
+    'only Sparkle-enabled formal builds prefetch a signing baseline')
+  const preparePayload = swiftInputs.indexOf('prepare-python-payload.mjs')
+  const awaitPayload = swiftInputs.indexOf('wait "$PAYLOAD_PID"')
+  const startRuntimeBundle = swiftInputs.indexOf('BUNDLE_DSH_PID=$!')
+  assert.ok(swiftInputs.indexOf('pnpm install --frozen-lockfile') < preparePayload
+    && preparePayload < startRuntimeBundle && startRuntimeBundle < awaitPayload
+    && awaitPayload < swiftInputs.indexOf('pnpm run build:renderer'))
   // 单 Node / 全量 payload（swift-impl-contract §2.5）：Swift 腿必须 prepare
   // python+node+pnpm 全量 payload 与 office 资产，build:sidecar 的四个 --require-*
   // 把任一缺件变成 fail-closed，打包后按装配路径 --verify 复核内容。
@@ -160,20 +177,31 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     swiftBuild.includes('pnpm run build:sidecar --arch arm64 --require-python --require-node --require-pnpm --require-office-assets'),
     'the sidecar assembly must fail closed on python/node/pnpm/office assets',
   )
+  assert.match(swiftInputs, /build:sidecar [^\n]+--out "\$SIDECAR_STAGE"\n\s+wait "\$SWIFT_BUILD_PID"/,
+    'the sidecar assembly must not wait for the independent Swift build')
+  assert.match(swiftBuild, /SIDECAR_STAGE: \$\{\{ github\.workspace \}\}\/macos\/release\/\.sidecar-assembly/u,
+    'the sidecar producer and consumer need an identical absolute path across pnpm working directories')
+  assert.ok(swiftInputs.includes('test -s "$SIDECAR_STAGE/sidecar.js"'),
+    'the sidecar stage must be checked before the signing step')
+  assert.match(swiftBuild, /--skip-build --staged-sidecar "\$SIDECAR_STAGE"/,
+    'the disposable sidecar stage must be handed to the Swift assembler')
   assert.ok(
     swiftBuild.includes('node packages/desktop/scripts/prepare-python-payload.mjs --verify')
-    && swiftBuild.includes('"macos/release/dsh-chamber.app/Contents/Resources/sidecar/primary-runtime"'),
+    && swiftBuild.includes('"$BUILT_APP/Contents/Resources/sidecar/primary-runtime"'),
     'the packaged primary-runtime payload must be verified inside the native app',
   )
   assert.ok(
     swiftBuild.includes('node packages/desktop/scripts/prepare-office-assets.mjs --verify')
-    && swiftBuild.includes('"macos/release/dsh-chamber.app/Contents/Resources/sidecar/office-skills"'),
+    && swiftBuild.includes('"$BUILT_APP/Contents/Resources/sidecar/office-skills"'),
     'the packaged office skills must be verified inside the native app')
   assert.ok(swiftBuild.includes('--app-name dsh-chamber'))
   assert.ok(swiftBuild.includes('--artifact-basename "dsh-chamber-${VERSION}-macos-arm64"'),
     'the uploaded .zip/.dmg basename must be exact (a -native substring is not enough)')
   assert.ok(swiftBuild.includes('--identity "$IDENTITY"'),
     'the resolved Developer ID identity must actually be passed to build:swift-app')
+  assert.match(swiftBuild, /ARTIFACT_ARGS=\(--no-zip --no-dmg\)\n\s+if \[\[ -s "\$RUNNER_TEMP\/chamber-sparkle-signing-baseline\.zip" \]\]; then\n\s+SIGNATURE_ARGS=\(--signed-leaf-baseline /u)
+  assert.ok(swiftBuild.includes('${SIGNATURE_ARGS[@]+"${SIGNATURE_ARGS[@]}"}'),
+    'a completed baseline is optional in the formal assembly command')
   assert.match(swiftBuild, /dry_run/, 'the native leg must branch on the dry-run input')
   // Formal leg is credential fail-closed: no CSC_LINK or no Developer ID identity in the
   // imported p12 → red; the no-credentials path is the explicit dry-run branch only.
@@ -182,13 +210,13 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'formal native release must fail closed when CSC_LINK is absent')
   assert.ok(swiftBuild.includes('no Developer ID Application identity in CSC_LINK'),
     'formal native release must fail closed when the p12 carries no Developer ID identity')
-  // Formal leg assembles+signs only (--no-zip --no-dmg): archives are made AFTER
-  // notarization+stapling, otherwise the uploaded .app has no ticket. The array uses the
+  // Formal signing produces only the app. The final ZIP must contain the
+  // app ticket before the feed signs it. The array uses the
   // bash-3.2-safe guarded expansion (macOS runner bash + `set -u`: a bare
   // "${ARTIFACT_ARGS[@]}" on the empty dry-run array is an unbound-variable error), so pin
   // the value and exactly two expansions.
   assert.ok(swiftBuild.includes('ARTIFACT_ARGS=(--no-zip --no-dmg)'),
-    'the formal leg must defer zip/dmg creation until after stapling')
+    'the formal signing step must leave DMG notarization and ZIP finalization to the following step')
   assert.ok(
     swiftBuild.includes('if [[ "$DRY_RUN" != "true" ]]; then')
     && swiftBuild.indexOf('ARTIFACT_ARGS=(--no-zip --no-dmg)')
@@ -198,53 +226,43 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the artifact args must use the bash-3.2-guarded array expansion')
   assert.equal((swiftBuild.split('ARTIFACT_ARGS[@]').length - 1), 2,
     'ARTIFACT_ARGS[@] must be expanded exactly twice (guard + value)')
-  // Notarize+staple the .app BEFORE any distribution archive: a zip/dmg generated earlier
-  // ships an unticketed app (offline Gatekeeper rejects it). The .dmg is stapled after creation.
-  const notarySubmit = swiftBuild.indexOf('xcrun notarytool submit')
+  // Apple issues a ticket for each signed item in the submitted DMG.
+  // The standalone ZIP still needs the app's own stapled ticket.
+  const dmgCreate = swiftBuild.indexOf('node macos/scripts/dmg.mjs --app "$APP" --app-name dsh-chamber --out "${BASE}.dmg" --use-app-parent')
+  const dmgSign = swiftBuild.indexOf('codesign --force --timestamp --identifier "$BUNDLE_ID.dmg" --sign "$SIGNING_IDENTITY" "${BASE}.dmg"')
   const dmgSubmit = swiftBuild.indexOf('xcrun notarytool submit "${BASE}.dmg"')
+  const zipPrepare = swiftBuild.indexOf('/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP" "$PENDING_ZIP" &')
+  const dmgWait = swiftBuild.indexOf('xcrun notarytool wait "$DMG_ID"')
+  const ticketCheck = swiftBuild.indexOf('.ticketContents[]?.cdhash')
+  const dmgStaple = swiftBuild.indexOf('xcrun stapler staple "${BASE}.dmg"')
   const appStaple = swiftBuild.indexOf('xcrun stapler staple "$APP"')
   const appValidate = swiftBuild.indexOf('xcrun stapler validate "$APP"')
-  const zipWrite = swiftBuild.indexOf('ditto -c -k --sequesterRsrc --keepParent "$APP" "${BASE}.zip"')
-  // DMG 卷内容与 Finder 拖拽布局由 macos/scripts/dmg.mjs **单源**实现
-  // （本地装配腿 import 同模块），workflow 只调用该 CLI；顺序不变量锚调用点，卷内断言锚共享模块。
-  const dmgCreate = swiftBuild.indexOf(
-    'node macos/scripts/dmg.mjs --app "$APP" --app-name dsh-chamber --out "${BASE}.dmg"')
-  const dmgStaple = swiftBuild.indexOf('xcrun stapler staple "${BASE}.dmg"')
-  assert.ok(notarySubmit !== -1, 'the formal leg must submit the app to notarytool')
-  assert.ok(appStaple !== -1, 'the formal leg must staple the app')
-  assert.ok(appStaple > notarySubmit, 'staple must follow the notarytool submit')
-  assert.ok(appValidate > appStaple, 'the stapled app must be validated')
-  assert.ok(zipWrite > appStaple, 'the distribution zip must be written AFTER the app is stapled')
-  assert.ok(dmgCreate > appStaple, 'the distribution dmg must be created AFTER the app is stapled')
-  assert.ok(dmgSubmit !== -1, 'the dmg itself must be submitted to notarytool (P7)')
-  assert.ok(dmgSubmit > dmgCreate, 'the dmg notarization must follow its creation')
-  assert.ok(dmgStaple > dmgSubmit, 'the dmg staple must follow its own notarization')
-  assert.equal(swiftBuild.split('xcrun notarytool submit').length - 1, 2,
-    'exactly two notarytool submissions: the .app and the .dmg')
-  // 两次公证必须与 appcast 重叠，而不是串行相加：dmg 提交留在后台、verify 步
-  // 有界轮询状态后再装订。去掉后台会静默恢复「4 分钟尾段」。
-  assert.ok(swiftBuild.includes(') >"$DMG_NOTARY_LOG" 2>&1 &'),
-    'the dmg notary submission must run in the background so the appcast step can overlap it')
-  assert.ok(swiftBuild.includes('echo "$?" > "$DMG_NOTARY_STATUS.tmp"')
-    && swiftBuild.includes('mv "$DMG_NOTARY_STATUS.tmp" "$DMG_NOTARY_STATUS"'),
-    'the background notary must publish its exit status atomically')
-  assert.ok(swiftBuild.includes('dmg notarization did not finish within 15 minutes')
-    && swiftBuild.includes('dmg notarization failed (notarytool exit'),
-    'the verify wait must fail closed on timeout and on a non-zero notary status')
-  assert.ok(swiftBuild.includes('DMG_NOTARY_PIDFILE=')
-    && swiftBuild.includes('kill -0 "$DMG_NOTARY_PID"')
-    && swiftBuild.includes('dmg notarization process exited without writing a status'),
-    'a dead background notary must fail fast instead of burning the 900s timeout')
-  assert.ok(swiftBuild.includes('while [[ ! -f "$DMG_NOTARY_STATUS" && "$WAITED" -lt 900 ]]'),
-    'the verify step must wait for the background dmg notarization with a bounded timeout')
-  const dmgValidate = swiftBuild.indexOf('xcrun stapler validate "${BASE}.dmg"')
-  assert.ok(dmgValidate > dmgStaple,
-    'the dmg validate must follow the dmg staple')
-  const verifyStepMarker = swiftBuild.indexOf('Verify native app + uploaded archives')
-  assert.ok(verifyStepMarker !== -1 && dmgStaple > verifyStepMarker,
-    'the dmg staple must live in the verify step, after the background wait')
-  assert.doesNotMatch(swiftBuild, /wait "\$DMG_NOTARY_PID"/,
-    'the notarize step must not block on the background dmg process (that would restore the serial tail)')
+  const zipFinishedPreparing = swiftBuild.indexOf('wait "$zip_pid"')
+  const zipWrite = swiftBuild.indexOf('bash scripts/release/feed/finalize-native-zip.sh "$APP" "$PENDING_ZIP" "${BASE}.zip"')
+  const appcastPrepare = swiftBuild.indexOf('build-native-appcast.sh prepare &')
+  const appcastPrepared = swiftBuild.indexOf('wait "$prepare_pid"')
+  const placeFinalApp = swiftBuild.indexOf('mv "$APP" "$FINAL_APP"')
+  assert.match(swiftBuild, /APP_OUT="\$\(mktemp -d "\$APP_OUT\/\.dmg-input\.XXXXXX"\)\/volume"/u)
+  assert.match(swiftBuild, /mkdir -m 0755 "\$APP_OUT"/u)
+  assert.match(swiftBuild, /mv "\$SIDECAR_STAGE" "\$APP_OUT\/"\n\s+SIDECAR_STAGE="\$APP_OUT\/\.sidecar-assembly"/u)
+  assert.match(swiftBuild, /CHAMBER_NATIVE_APP_PATH="\$APP" \\\n\s*bash scripts\/release\/feed\/build-native-appcast\.sh prepare &/u)
+  assert.ok(appcastPrepared > appValidate && placeFinalApp > appcastPrepared && zipWrite > placeFinalApp,
+    'keep the signed app available in the image input tree until both consumers have finished')
+  assert.ok(dmgCreate >= 0 && dmgSign > dmgCreate && dmgSubmit > dmgSign && dmgWait > dmgSubmit,
+    'create and sign the DMG before submitting it')
+  assert.ok(appcastPrepare >= 0 && appcastPrepare < dmgSubmit, 'prefetch Sparkle history while the DMG is notarized')
+  assert.match(swiftBuild, /PENDING_ZIP="\$RUNNER_TEMP\/dsh-chamber\.before-staple\.zip"/u)
+  assert.ok(dmgSubmit < zipPrepare && zipPrepare < dmgWait && zipFinishedPreparing > dmgWait
+    && zipFinishedPreparing < appStaple, 'while Apple works, compress a private ZIP and finish reading the app before stapling')
+  assert.equal(swiftBuild.split('xcrun notarytool submit').length - 1, 1, 'submit the signed DMG exactly once')
+  assert.match(swiftBuild, /notarytool wait [^\n]+--timeout 30m --output-format json/)
+  assert.ok(ticketCheck > dmgWait && dmgStaple > ticketCheck && appStaple > ticketCheck,
+    'require the accepted receipt to cover the app and DMG before stapling either')
+  assert.match(swiftBuild, /--arg app "\$APP_CDHASH" --arg dmg "\$DMG_CDHASH"/)
+  assert.match(swiftBuild, /index\(\$app \| ascii_downcase\) != null and index\(\$dmg \| ascii_downcase\) != null/)
+  assert.ok(appValidate > appStaple && zipWrite > appValidate, 'distribution ZIP contains the validated app ticket')
+  assert.ok(swiftBuild.indexOf('xcrun stapler validate "${BASE}.dmg"') > dmgStaple)
+  assert.match(swiftBuild, /spctl --assess --type open --context context:primary-signature --verbose=4/)
   // 卷内容断言锚共享模块（workflow 不内联 staging）。
   assert.doesNotMatch(swiftBuild, /hdiutil create/,
     'the workflow must not inline hdiutil staging — single implementation lives in macos/scripts/dmg.mjs')
@@ -278,8 +296,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the Finder layout script must place the Applications shortcut')
   assert.match(dmgModule, /'-format', 'UDRW'/,
     'Finder needs a writable intermediate image to write .DS_Store')
-  assert.match(dmgModule, /'-format', 'UDZO'/,
-    'the distribution image must still be compressed UDZO')
+  assert.match(dmgModule, /'-format', 'ULFO'/,
+    'the distribution image must use the macOS LZFSE format')
   const dmgBackground = new URL('../../../macos/resources/dmg-background.tiff', import.meta.url)
   assert.ok(existsSync(dmgBackground), 'the in-repo dmg background asset must exist (nothing else paints the drag cue)')
   // 双 rep TIFF（electron-builder 同款 540×380@72dpi + 1080×760@144dpi）：钉 TIFF magic
@@ -295,7 +313,9 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     swiftBuild.split('\n').some((line) => line.trim() === 'node scripts/release/preflight/release-artifacts.mjs "$VERSION" --check-dir macos/release'),
     'release-artifacts must be a real consumer so its collision assertion observes the real tag names')
   assert.ok(swiftBuild.includes('ditto -x -k "${BASE}.zip" "$EXTRACT"'),
-    'the zip actually uploaded must be extracted and re-verified (P4)')
+    'without the Sparkle cache, the zip being uploaded must be extracted (P4)')
+  assert.match(swiftBuild, /ZIP_CACHE_KEY="\$\(shasum -a 256 "\$\{BASE\}\.zip"/,
+    'the extraction cache lookup must use the bytes of the exact published ZIP')
   assert.ok(swiftBuild.includes('codesign --verify --deep --strict --verbose=2 "$ZIP_APP"'),
     'codesign --verify must run on the app inside the zip')
   assert.ok(swiftBuild.includes('spctl --assess --type execute --verbose=4 "$ZIP_APP"'),
@@ -350,12 +370,16 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // version-fixed releases/download/<stable-tag>/ prefix. The stable appcast is never published on
   // the rolling release; the refresh only pushes the final zip + stable deltas there (before
   // overwriting the rolling beta feed), while the stable feed keeps releases/latest/download.
-  const appcastStep = between(
+  const appcastWorkflowStep = between(
     '      - name: Generate + sign the Sparkle appcast',
    ' - name: Verify native app + uploaded archives')
     .split('\n')
     .filter((line) => !/^[ \t]*#/.test(line))
     .join('\n')
+  assert.match(appcastWorkflowStep, /bash scripts\/release\/feed\/build-native-appcast\.sh generate/)
+  const appcastScript = readFileSync(new URL('../feed/build-native-appcast.sh', import.meta.url), 'utf8')
+    .split('\n').filter(line => !/^\s*#/u.test(line)).join('\n')
+  const appcastStep = appcastWorkflowStep + '\n' + appcastScript
   const verifyStep = between(
     '      - name: Verify native app + uploaded archives',
    ' - name: Upload native artifacts')
@@ -372,7 +396,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   const verifyIndex = swiftBuild.indexOf('Verify native app + uploaded archives')
   const uploadIndex = swiftBuild.indexOf('Upload native artifacts')
   assert.notEqual(appcastIndex, -1, 'the native leg must generate the Sparkle appcast')
-  assert.ok(appcastIndex > appStaple,
+  assert.ok(appcastIndex > zipWrite,
     'G16: the appcast must be generated AFTER the notarize/staple step (it signs the final stapled zip)')
   assert.ok(appcastIndex < uploadIndex, 'the appcast must be generated before the artifacts are uploaded')
   assert.match(appcastStep, /if: \$\{\{ github\.event\.inputs\.dry_run != 'true' \}\}/,
@@ -387,12 +411,15 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the appcast step must receive the public key so the inconsistent-key arm is reachable')
   assert.ok(appcastStep.includes('ZIP="${BASE}.zip"'),
     'the appcast must sign the final distribution zip path (BASE = the artifact basename)')
-  const appcastZipGuard = appcastStep.indexOf('test -f "$ZIP"')
+  const appcastZipGuard = appcastScript.indexOf('test -f "$ZIP"')
+  const prepareGuard = appcastScript.indexOf('test -f "$APP/Contents/Info.plist"')
+  const prepareEnd = appcastScript.indexOf('exit 0\nfi')
   assert.notEqual(appcastZipGuard, -1, 'the appcast must fail closed when the final zip is absent')
-  assert.ok(appcastStep.indexOf('generate_appcast') > appcastZipGuard,
+  assert.ok(appcastScript.indexOf('/bin/generate_appcast --ed-key-file') > appcastZipGuard,
     'the zip-existence guard must run BEFORE generate_appcast (no appcast without an artifact)')
-  assert.ok(appcastStep.indexOf('curl') > appcastZipGuard,
-    'nothing may be fetched before the final zip exists (the step cannot run before any artifact)')
+  assert.ok(prepareGuard >= 0 && prepareGuard < appcastScript.indexOf('curl'))
+  assert.ok(prepareEnd > prepareGuard && prepareEnd < appcastZipGuard,
+    'prepare uses only signed app metadata, generation still requires the final stapled ZIP')
 
   // Beta releases are prereleases, so releases/latest/download never resolves for
   // them and a version-fixed URL would only show beta.N its own asset: the feed points at the
@@ -449,8 +476,10 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'stable staging 必须从非 draft/非 prerelease 的历史 release 取归档')
   assert.match(appcastStep, /dsh-chamber-\[0-9\]\*-macos-arm64\.zip/,
     'stable 历史归档必须用精确命名匹配')
-  assert.ok(appcastStep.includes('--pattern "$NAME" --dir "$STAGE_DIR"'),
+  assert.ok(appcastStep.includes('gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$STAGE_DIR" --clobber'),
     '历史归档必须逐条精确文件名下载进本通道收件目录')
+  assert.match(appcastStep, /\[\[ "\$digest" == "\$\(cat "\$SIGNING_BASELINE\.sha256"\)" \]\] && cp -c/u,
+    'the prefetched zip is eligible for delta staging only if the published asset digest still matches')
   assert.match(appcastStep, /grep -E '\^dsh-chamber-\[0-9\]\+/,
     'beta 历史归档必须从滚动 release 的资产列表按命名过滤')
   assert.ok(appcastStep.includes('sort -Vr'),
@@ -531,8 +560,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'Sparkle tarball 必须校验固定 SHA-256 且 curl 用 -f')
   // 只断言「签名存在」挡不住密钥轮换后那个「任何公钥都
   // 验不过」的签名——验签必须真的用 Ed25519 公钥验归档字节，且公钥必须进到验签步。
-  assert.equal(appcastStep.split('--signatures-dir "$STAGE_DIR" --public-key "$SPARKLE_PUBLIC_ED_KEY"').length - 1, 2,
-    'appcast 步的两处 verify（普通/合并后）都必须逐条真验签')
+  assert.equal(appcastStep.split('--signatures-dir "$STAGE_DIR" --public-key "$SPARKLE_PUBLIC_ED_KEY"').length - 1, 1,
+    'the common final-feed verification must check the actual ZIP and delta bytes')
   assert.ok(uploadStep.includes('--signatures-dir /tmp/appcast-in-stable --public-key "$SPARKLE_PUBLIC_ED_KEY"'),
     'stable 刷新后的滚动 feed 验签必须真验（本版本 zip/delta 就在 /tmp/appcast-in-stable）')
   assert.ok(uploadStep.includes('SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}'),
@@ -608,11 +637,16 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // 否则删掉 ${VERIFY_ARGS[@]+…}/{FINAL_ARGS[@]+…} 或把 guard 反向（-z），CI 依旧全绿。
   assert.match(appcastStep, /\[\[ "\$STAGED_PREVIOUS" -ge 1 && -n "\$NEWEST_PREVIOUS_VERSION" \]\]/,
     'delta 期望只在 staged ≥1 且有最新旧版本号时启用（guard 反向突变必须被抓）')
-  const nonBetaVerifyStart = appcastStep.indexOf('--signatures-dir "$STAGE_DIR"')
-  assert.notEqual(nonBetaVerifyStart, -1, '非 beta 路径的 verify 必须带验签参数')
-  assert.ok(appcastStep.slice(nonBetaVerifyStart, nonBetaVerifyStart + 400)
-    .includes('${VERIFY_ARGS[@]+"${VERIFY_ARGS[@]}"}'),
-    '非 beta 路径的 verify 调用必须展开 VERIFY_ARGS（否则单条目/deltaFrom/验签门禁静默失效）')
+  const mergeVerify = appcastScript.indexOf('node scripts/release/feed/verify-native-appcast.mjs')
+  assert.equal(appcastScript.split('node scripts/release/feed/verify-native-appcast.mjs').length - 1, 1,
+    'verify the final archive bytes once for either release channel')
+  assert.ok(mergeVerify > appcastScript.indexOf('mv "/tmp/appcast-out/${APPCAST}.merged"')
+    && mergeVerify < appcastScript.indexOf('cp "/tmp/appcast-out/${APPCAST}"'),
+    'the shared verification must run after a beta merge and before the feed is staged for upload')
+  assert.ok(appcastScript.indexOf('repos/${GITHUB_REPOSITORY}/releases/latest')
+    < appcastScript.indexOf('> "$STAGE_DIR/.prepared"'), 'snapshot the public feeds during notarization')
+  assert.doesNotMatch(appcastWorkflowStep, /GH_TOKEN:/u, 'appcast generation needs no GitHub authentication')
+  assert.match(appcastScript.slice(mergeVerify), /--signatures-dir "\$STAGE_DIR" --public-key "\$SPARKLE_PUBLIC_ED_KEY"/u)
   assert.ok(appcastStep.includes('${FINAL_ARGS[@]+"${FINAL_ARGS[@]}"} ${VERIFY_ARGS[@]+"${VERIFY_ARGS[@]}"}'),
     'beta 合并路径的 verify 调用必须同时展开 FINAL_ARGS 与 VERIFY_ARGS')
   // beta feed 的 final 条目从**已发布 stable feed** 复制，绝不把 stable
@@ -646,8 +680,10 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
 
   // Generation: exactly one generate_appcast call — no prefix for stable, the rolling prefix
   // for beta (the guarded bash-3.2 array expansion keeps the stable command byte-identical).
-  assert.equal(appcastStep.split('/tmp/sparkle-bin/bin/generate_appcast').length - 1, 1,
-    'exactly one generate_appcast invocation')
+  assert.equal(appcastStep.split('/tmp/sparkle-bin/bin/generate_appcast --ed-key-file /tmp/ed-key.txt').length - 1, 1,
+    'exactly one generate_appcast invocation can sign a release')
+  assert.match(appcastScript, /--ed-key-file - --versions __chamber_cache_only__ --maximum-deltas 0 --verbose/,
+    'the historical extraction pass must use an isolated placeholder and select no release version')
   assert.ok(appcastStep.includes('PREFIX_ARGS=()'),
     'the prefix array must start empty (stable generation passes no flag)')
   const prefixAssign = appcastStep.indexOf('PREFIX_ARGS=(--download-url-prefix')

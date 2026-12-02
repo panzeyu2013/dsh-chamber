@@ -92,8 +92,9 @@ test('release.yml 的 Swift 命名参数与本清单一致（其余 workflow 行
     workflow.indexOf('\n  finalize-release:'),
   )
   assert.doesNotMatch(swiftJob, /latest-mac\.yml|beta-mac\.yml/, 'Squirrel feed 不得出现在 Swift 腿')
-  const swiftJobCode = swiftJob.split('\n').filter((line) => !/^[ \t]*#/.test(line)).join('\n')
-  assert.ok(swiftJobCode.includes("--pattern 'appcast-swift.xml' --dir /tmp/stable-feed --clobber"),
+  assert.match(swiftJob, /bash scripts\/release\/feed\/build-native-appcast\.sh generate/)
+  const appcast = readFileSync(new URL('../feed/build-native-appcast.sh', import.meta.url), 'utf8')
+  assert.match(appcast, /^ +if gh release download "\$STABLE_TAG" .*--pattern 'appcast-swift\.xml' --dir \/tmp\/stable-feed --clobber/m,
     'S-23：final 条目从已发布 stable feed 复制（不再下载 stable zip）')
 })
 

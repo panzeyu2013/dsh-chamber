@@ -35,6 +35,7 @@
 ## 5. 签名、公证与 appcast（正式发布 fail-closed）
 
 - [ ] `.app` 用 Developer ID 签名并公证、staple；`codesign --verify --deep --strict <App>.app` 通过；`spctl --assess` 通过；bundle 内无逃逸 symlink（见 packaging 闭包清单）；嵌套可执行签名权限正确：sidecar payload Node 用 `entitlements.node.plist`；LibreOffice kit 的 native helper 只用 `allow-jit` 的 `entitlements.jit.plist`（[build-swift-app.mjs](../../../macos/scripts/build-swift-app.mjs) 头注）；DMG 与 zip 是发布产物；appcast 逐条 Ed25519 验签：`node scripts/release/feed/verify-native-appcast.mjs`（`--single-item` / `--expect-final-item` / `--expect-delta-from` / `--signatures-dir` + `--public-key` 形态，按本版发布形态选旗标）。凭据缺失即阻断：`release.yml` `create-release` 在正式发布（非 dry-run）要求全部 Apple 凭据，缺项直接红。
+- [ ] 在 build-swift 日志核对 Developer ID 签名的 DMG 取得 Apple Accepted。公证日志须包含 DMG 与其中 .app 的签名哈希。确认 DMG 与 .app 均已装订票据，最终 ZIP 解包后通过应用签名、票据与 Gatekeeper 检查，DMG 通过 Gatekeeper 容器检查。按 `[release-timing]` 核对载荷准备、签名、公证及 ZIP 最终生成耗时。 [发布工作流](../../../.github/workflows/release.yml) · [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 ## 6. 发布态验证（发布后按实际产物复核）
 

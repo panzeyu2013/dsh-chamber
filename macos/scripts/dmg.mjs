@@ -18,7 +18,7 @@
  *     410,220），与背景箭头保持同一视觉关系。
  *   - 图标定位/背景图/窗口尺寸都写在卷内 `.DS_Store`，只能由 Finder 写出：
  *     因此流程是「UDRW 可写镜像 → 挂载 → osascript 驱动 Finder → 等 .DS_Store
- *     落盘 → detach → convert UDZO」。UDZO 转换保留 .DS_Store 与 .background。
+ *     落盘 → detach → convert ULFO」。ULFO 转换保留 .DS_Store 与 .background。
  *   - 失败一律 loud（抛错）：产出没有拖拽提示的 DMG 不可接受——
  *     静默降级等于把这种 DMG 发出去。
  *
@@ -29,12 +29,12 @@
  *
  * CLI：
  *   node macos/scripts/dmg.mjs --app <App.app> --app-name <name> --out <x.dmg>
- *     [--background <tiff>] [--skip-verify]
+ *     [--background <tiff>] [--use-app-parent] [--skip-verify]
  * 退出码非 0 = 失败；stdout 打印路径与字节数。
  */
 import { spawnSync } from 'node:child_process'
 import {
-  cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync,
+  cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync,
   symlinkSync,
 } from 'node:fs'
 import os from 'node:os'
@@ -96,8 +96,16 @@ function assertScriptSafe(value, label) {
   }
 }
 
-/** 搭建卷内容：.app 副本 + /Applications 快捷方式 + 隐藏的 .background/背景图。
- *  （签名/资源分叉由 ditto 保真；背景图放 .background 目录，chflags hidden 隐藏。） */
+function stageVolumeAssets(stageDir, backgroundPath, io) {
+  if (!existsSync(backgroundPath)) throw new Error(`缺少 DMG 背景图：${backgroundPath}`)
+  symlinkSync('/Applications', path.join(stageDir, DMG_APPLICATIONS_LINK))
+  const backgroundDir = path.join(stageDir, DMG_BACKGROUND_DIR_NAME)
+  mkdirSync(backgroundDir, { recursive: true })
+  cpSync(backgroundPath, path.join(backgroundDir, DMG_BACKGROUND_FILE_NAME))
+  run('chflags', ['hidden', backgroundDir], { ...io, log: () => {} })
+}
+
+/** Stage a metadata-preserving copy for callers whose .app has no private parent. */
 export function stageDmgVolume(appDir, stageDir, appName, options = {}) {
   const io = options.io ?? defaultIo()
   const backgroundPath = options.backgroundPath ?? defaultBackgroundPath()
@@ -105,13 +113,30 @@ export function stageDmgVolume(appDir, stageDir, appName, options = {}) {
   if (!existsSync(backgroundPath)) throw new Error(`缺少 DMG 背景图：${backgroundPath}`)
   rmSync(stageDir, { recursive: true, force: true })
   mkdirSync(stageDir, { recursive: true })
-  run('ditto', [appDir, path.join(stageDir, `${appName}.app`)], io)
-  symlinkSync('/Applications', path.join(stageDir, DMG_APPLICATIONS_LINK))
-  const backgroundDir = path.join(stageDir, DMG_BACKGROUND_DIR_NAME)
-  mkdirSync(backgroundDir, { recursive: true })
-  cpSync(backgroundPath, path.join(backgroundDir, DMG_BACKGROUND_FILE_NAME))
-  run('chflags', ['hidden', backgroundDir], { ...io, log: () => {} })
+  run('/usr/bin/ditto', [appDir, path.join(stageDir, `${appName}.app`)], io)
+  stageVolumeAssets(stageDir, backgroundPath, io)
   return stageDir
+}
+
+/** A release can assemble directly into the input tree, avoiding a second copy of the signed app. */
+function privateAppParent(appDir, appName, outPath) {
+  const appPath = path.resolve(appDir)
+  const parent = realpathSync(path.dirname(appPath))
+  const contents = readdirSync(parent)
+  if (contents.length !== 1 || contents[0] !== `${appName}.app`
+    || path.basename(appPath) !== contents[0] || !lstatSync(appPath).isDirectory()) {
+    throw new Error('--use-app-parent requires a private directory containing only the named .app')
+  }
+  // hdiutil inherits the source directory's mode for the mounted volume root.
+  if ((statSync(parent).mode & 0o055) !== 0o055) {
+    throw new Error('--use-app-parent requires a DMG root readable and traversable by other users')
+  }
+  const outputPath = path.resolve(outPath)
+  const output = path.relative(parent, path.join(realpathSync(path.dirname(outputPath)), path.basename(outputPath)))
+  if (output !== '..' && !output.startsWith(`..${path.sep}`) && !path.isAbsolute(output)) {
+    throw new Error('--use-app-parent requires the DMG output outside the app directory')
+  }
+  return parent
 }
 
 /** hdiutil create argv：可写 UDRW 镜像（卷名 = --app-name）。 */
@@ -119,9 +144,9 @@ export function dmgCreateArgs(appName, stageDir, rwPath) {
   return ['create', '-volname', appName, '-srcfolder', stageDir, '-fs', 'HFS+', '-format', 'UDRW', '-ov', rwPath]
 }
 
-/** hdiutil convert argv：最终分发格式 UDZO（保留 .DS_Store/.background）。 */
+/** hdiutil convert argv：最终分发格式 ULFO（LZFSE，macOS 10.11 起支持）。 */
 export function dmgConvertArgs(rwPath, outPath) {
-  return ['convert', rwPath, '-format', 'UDZO', '-ov', '-o', outPath]
+  return ['convert', rwPath, '-format', 'ULFO', '-ov', '-o', outPath]
 }
 
 /** Finder 布局脚本：窗口尺寸/图标大小/背景图/图标坐标（写进卷内 .DS_Store）。 */
@@ -222,7 +247,7 @@ function waitForLayout(mountPoint, timeoutMs = 15000) {
 }
 
 /**
- * 产出样式化 DMG：UDRW → 挂载 → Finder 布局 → 等 .DS_Store → detach → UDZO → 校验。
+ * 产出样式化 DMG：UDRW → 挂载 → Finder 布局 → 等 .DS_Store → detach → ULFO → 校验。
  * 与 /Volumes/<appName> 同名卷冲突时直接失败（Finder 按卷名寻址，同名会让布局
  * 写到别的卷上——那种「看起来成功其实没提示」的静默错误必须拦下）。
  */
@@ -234,13 +259,19 @@ export function createStyledDmg(options) {
   if (existsSync(`/Volumes/${appName}`)) {
     throw new Error(`/Volumes/${appName} 已存在——请先推出该卷再重建 DMG（Finder 按卷名寻址，同名会让布局写到别的卷）`)
   }
+  const privateParent = options.useAppParent === true ? privateAppParent(appDir, appName, outPath) : undefined
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'dsh-chamber-dmg-'))
-  const stageDir = path.join(tempRoot, 'stage')
+  const stageDir = privateParent ?? path.join(tempRoot, 'stage')
   const rwPath = path.join(tempRoot, 'rw.dmg')
-  rmSync(outPath, { force: true })
   try {
-    stageDmgVolume(appDir, stageDir, appName, { backgroundPath, io })
+    rmSync(outPath, { force: true })
+    const stageStarted = performance.now()
+    if (privateParent === undefined) stageDmgVolume(appDir, stageDir, appName, { backgroundPath, io })
+    else stageVolumeAssets(stageDir, backgroundPath, io)
+    io.log(`[release-timing] dmg_stage_ms=${Math.round(performance.now() - stageStarted)} mode=${privateParent === undefined ? 'ditto' : 'in-place'}`)
+    const createStarted = performance.now()
     run('hdiutil', dmgCreateArgs(appName, stageDir, rwPath), io)
+    io.log(`[release-timing] dmg_writable_volume_ms=${Math.round(performance.now() - createStarted)}`)
     const mountPoint = attach(rwPath, false)
     try {
       // Finder 的卷名 = 挂载点末段（见 attach 注释）。
@@ -266,8 +297,14 @@ export function createStyledDmg(options) {
     } finally {
       detach(mountPoint)
     }
+    const convertStarted = performance.now()
     run('hdiutil', dmgConvertArgs(rwPath, outPath), io)
+    io.log(`[release-timing] dmg_convert_ms=${Math.round(performance.now() - convertStarted)}`)
   } finally {
+    if (privateParent !== undefined) {
+      rmSync(path.join(privateParent, DMG_APPLICATIONS_LINK), { force: true })
+      rmSync(path.join(privateParent, DMG_BACKGROUND_DIR_NAME), { recursive: true, force: true })
+    }
     rmSync(tempRoot, { recursive: true, force: true })
   }
   if (options.verify === false) {
@@ -581,11 +618,12 @@ export function parseDmgArgs(argv) {
     else if (arg === '--app-name') options.appName = next()
     else if (arg === '--out') options.outPath = next()
     else if (arg === '--background') options.backgroundPath = next()
+    else if (arg === '--use-app-parent') options.useAppParent = true
     else if (arg === '--skip-verify') options.verify = false
     else throw new Error(`未知参数：${arg}`)
   }
   if (!options.appDir || !options.appName || !options.outPath) {
-    throw new Error('用法：node macos/scripts/dmg.mjs --app <App.app> --app-name <name> --out <x.dmg> [--background <png>] [--skip-verify]')
+    throw new Error('用法：node macos/scripts/dmg.mjs --app <App.app> --app-name <name> --out <x.dmg> [--background <tiff>] [--use-app-parent] [--skip-verify]')
   }
   return options
 }

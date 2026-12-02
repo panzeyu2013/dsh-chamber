@@ -32,7 +32,7 @@
  *   node scripts/prepare-python-payload.mjs --verify <dir>
  * 退出码：0 成功；1 失败（锁不合法 / 摘要不匹配 / 载荷不完整）。
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync,
   writeFileSync,
@@ -71,6 +71,7 @@ export const REGISTERED_TARGETS = {
 }
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u
+const ARCHIVE_DOWNLOAD_CONCURRENCY = 4
 
 /** 读取并解析锁文本（JSON 错误带上来源，不吞异常）。 */
 export function parseLock(text, source = LOCK_PATH) {
@@ -347,30 +348,51 @@ export async function fetchVerifiedArchive(entry, options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch
   const log = options.log ?? (() => {})
   const cached = path.join(cacheDir, entry.sha256)
-  if (existsSync(cached)) {
+  options.signal?.throwIfAborted()
+  try {
     const bytes = readFileSync(cached)
     if (sha256Hex(bytes) === entry.sha256) {
       log('[python-payload] 复用缓存 ' + entry.archive + '（sha256 命中）')
       return { path: cached, bytes, fromCache: true }
     }
-    log('[python-payload] 缓存 ' + entry.archive + ' 摘要不符（锁已变或缓存被替换），丢弃重下')
-    rmSync(cached, { force: true })
+    log('[python-payload] 缓存 ' + entry.archive + ' 摘要不符，重新下载并校验')
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
   }
   if (typeof fetchImpl !== 'function') throw new Error('当前运行时没有 fetch——下载需要 node >= 18 的全局 fetch')
   log('[python-payload] 下载 ' + entry.archive + ' ← ' + entry.url)
-  const response = await fetchImpl(entry.url)
+  const response = await fetchImpl(entry.url, { signal: options.signal })
   if (response === null || typeof response !== 'object' || response.ok !== true) {
     throw new Error('下载失败 ' + entry.archive + '：HTTP ' + String(response?.status ?? '?') + '（' + entry.url + '）')
   }
   const bytes = Buffer.from(await response.arrayBuffer())
+  options.signal?.throwIfAborted()
   const actual = sha256Hex(bytes)
   if (actual !== entry.sha256) {
     throw new Error('sha256 不匹配（' + entry.archive + '）：锁 ' + entry.sha256 + '，实际 ' + actual
       + '——锁与构件已经不一致，拒绝落位')
   }
   mkdirSync(cacheDir, { recursive: true })
-  writeFileSync(cached, bytes)
+  const temporary = `${cached}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporary, bytes, { flag: 'wx' })
+    renameSync(temporary, cached)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
   return { path: cached, bytes, fromCache: false }
+}
+
+async function fetchArchiveBatch(entries, options) {
+  const controller = new AbortController()
+  const pending = entries.map(entry => fetchVerifiedArchive(entry, { ...options, signal: controller.signal }))
+  try {
+    return await Promise.all(pending)
+  } catch (error) {
+    controller.abort()
+    await Promise.allSettled(pending)
+    throw error
+  }
 }
 
 /** 载荷内相对路径的联合校验（拒绝绝对路径、..、盘符与 NUL）。 */
@@ -967,12 +989,17 @@ export async function materialize(options) {
   mkdirSync(staging, { recursive: true })
   let files = 0
   try {
-    for (const entry of plan.entries) {
-      const archive = await fetchVerifiedArchive(entry, { cacheDir, fetchImpl: options.fetchImpl, log })
-      if (entry.kind === 'python') files += extractTarGz(archive.bytes, path.join(staging, 'dependencies'))
-      else if (entry.kind === 'wheel') files += extractWheel(archive.bytes, path.join(staging, plan.sitePackages))
-      else if (entry.kind === 'node') files += extractNodePayload(archive.bytes, path.join(staging, 'dependencies'))
-      else throw new Error('未知载荷条目：' + String(entry.kind))
+    for (let offset = 0; offset < plan.entries.length; offset += ARCHIVE_DOWNLOAD_CONCURRENCY) {
+      const entries = plan.entries.slice(offset, offset + ARCHIVE_DOWNLOAD_CONCURRENCY)
+      const archives = await fetchArchiveBatch(entries, { cacheDir, fetchImpl: options.fetchImpl, log })
+      // Keep extraction in lock order even if a wheel finishes before its interpreter.
+      for (const [index, entry] of entries.entries()) {
+        const { bytes } = archives[index]
+        if (entry.kind === 'python') files += extractTarGz(bytes, path.join(staging, 'dependencies'))
+        else if (entry.kind === 'wheel') files += extractWheel(bytes, path.join(staging, plan.sitePackages))
+        else if (entry.kind === 'node') files += extractNodePayload(bytes, path.join(staging, 'dependencies'))
+        else throw new Error('未知载荷条目：' + String(entry.kind))
+      }
     }
     if (plan.pnpm !== null) {
       const copied = copyPnpmIntoPayload(plan.pnpm.source, path.join(staging, pnpmDirectoryRelative()), {
