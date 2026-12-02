@@ -14,17 +14,20 @@ final class BridgeClientStopGraceTests: XCTestCase {
     func testStopWaitsGracePeriodBeforeSigkill() throws {
         let bridge = BridgeClient(
             nodePath: "/bin/sh",
-            arguments: ["-c", "trap '' TERM; while true; do sleep 1; done"],
+            arguments: ["-c", #"trap '' TERM; printf '%s\n' '{"notify":"termTrapReady"}'; exec /bin/sleep 30"#],
             environment: [:])
+        let ready = expectation(description: "SIGTERM trap installed")
+        bridge.onNotify = { event, _ in
+            if event == "termTrapReady" { ready.fulfill() }
+        }
         try bridge.start()
+        defer { bridge.stop() }
         XCTAssertTrue(bridge.isRunning)
-        // 给 /bin/sh 时间装上 trap（启动后立刻发信号会撞在 trap 生效前，
-        // 进程会按默认动作死于 SIGTERM）。
-        Thread.sleep(forTimeInterval: 0.3)
+        wait(for: [ready], timeout: 5)
 
-        let started = Date()
+        let started = ProcessInfo.processInfo.systemUptime
         bridge.stop()
-        let elapsed = Date().timeIntervalSince(started)
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
 
         XCTAssertFalse(bridge.isRunning, "stop() 必须同步收尸")
         XCTAssertEqual(bridge.lastTerminationStatus, 9,

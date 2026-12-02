@@ -385,7 +385,7 @@
     },
     {
       "path": "macos/Sources/DSHChamber/BridgeClient.swift",
-      "lines": 1920,
+      "lines": 1917,
       "target": 1920,
       "note": "FROZEN, no adjudicated target: B-bridge process client (spawn, NDJSON framing, invoke, edge reply budget); the frame contract is pinned by design 25 §4.4.2. The row locks growth only."
     },

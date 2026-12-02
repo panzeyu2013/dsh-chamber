@@ -452,7 +452,9 @@ final class BridgeClientLineReadTests: XCTestCase {
     func testStartDuringLifecycleTransitionTimesOutWithCode6() throws {
         let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", "exec sleep 30"],
                                   environment: [:])
-        let hold = bridge.holdLifecycleLockForTesting(seconds: 5)
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let hold = bridge.holdLifecycleLockForTesting(until: release)
         XCTAssertEqual(hold.acquired.wait(timeout: .now() + 2), .success, "接缝必须已持锁")
         let began = Date()
         XCTAssertThrowsError(try bridge.start()) { error in
@@ -462,7 +464,8 @@ final class BridgeClientLineReadTests: XCTestCase {
                                     BridgeClient.terminalTransitionTimeout)
         XCTAssertFalse(bridge.isRunning, "过渡未完成时不得启动会话")
 
-        XCTAssertEqual(hold.released.wait(timeout: .now() + 10), .success, "接缝必须释放锁")
+        release.signal()
+        XCTAssertEqual(hold.released.wait(timeout: .now() + 5), .success, "接缝必须释放锁")
         try bridge.start()                      // 过渡结束后可正常启动
         XCTAssertTrue(bridge.isRunning)
         bridge.stop()

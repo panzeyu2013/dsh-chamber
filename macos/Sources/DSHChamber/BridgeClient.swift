@@ -361,8 +361,8 @@ public final class BridgeClient {
     /// 当前会话的出站写器（lock 保护）。stop / 自然退出取走后失效，
     /// start 总是新建；旧会话被背压占住的写线程不会挡住新会话。
     private var outboundWriter: OutboundWriter?
-    /// stdout 帧派发串行锁：`processStdoutOutcome` 全程持
-    /// 它，故回调绝不并发进入；同时**不引入无界异步队列**——派发仍在读回调/收尾线程
+    /// stdout 读取与帧派发串行锁：读取、切行和派发共享同一临界区，
+    /// 自然退出收尾等已取出的帧完成后再推进代际。派发仍在读回调/收尾线程
     /// 同步执行，保留「读线程 = 消费者」的天然背压（慢消费者会阻塞读端，而不是让队列与
     /// LineReader 父缓冲切片无界堆积）。stderr 中继不参与此锁：它有独立回调线程 +
     /// stderrLock，stderr 写端被挂起时只堵住日志，绝不拖住协议帧派发。
@@ -1114,17 +1114,17 @@ public final class BridgeClient {
     /// availableData 不会阻塞——锁内阻塞 I/O 的禁令针对**无就绪契约**的抽干路径
     /// （那里用 FIONREAD 探针，见 finishStdoutReading）。
     private func readStdout(_ handle: FileHandle) {
+        dispatchLock.lock()
+        defer { dispatchLock.unlock() }
         var outcome: LineReader.Outcome?
         var generation = 0
         readerLock.lock()
         generation = readerGeneration
-        // 旧会话（stop 后重启）的迟到回调：句柄已不是当前管道 → 丢弃，绝不把
-        // 旧进程字节注入新会话的协议流。EOF 后同样不再接受该流回调。
+        // 句柄身份和 EOF 守卫隔离已退出或重启的会话。
         if stdoutHandle === handle, !stdoutEOF {
             let data = handle.availableData
             if data.isEmpty {
-                // 管道 EOF（read 返回 0 字节 = 写端全关 = 子进程已亡）。摘回调并
-                // 按 EOF 收尾；stdoutEOF 使收尾恰好一次。
+                // 摘除 EOF 回调并收尾，stdoutEOF 使收尾恰好一次。
                 handle.readabilityHandler = nil
                 stdoutEOF = true
                 outcome = outputReader.finish()
@@ -1133,7 +1133,7 @@ public final class BridgeClient {
             }
         }
         readerLock.unlock()
-        if let outcome { dispatchStdout([outcome], generation: generation) }
+        if let outcome { processStdoutOutcome(outcome, generation: generation) }
     }
 
     /// stdout EOF / 终止收尾（读回调与终止回调都可能触发；幂等）。传入 pipe 时
@@ -1215,18 +1215,15 @@ public final class BridgeClient {
     /// 收尾抽干批次上限（默认 1024）。生产中单次读 ≤64KiB 且管道容量有限，1024 批
     /// 不可自然触发；测试接缝可调低以覆盖「上限命中」分支。
     private var drainBatchLimit = 1024
-    /// 测试接缝：在后台线程持有 lifecycleLock 指定时长（验证 start() 的有界等待与 code 6
-    /// 超时路径）。返回的信号量在锁**已获取**后 signal。
-    /// 注意：测试持锁时长须显著大于 terminalTransitionTimeout（默认 2s），否则
-    /// 调度抖动会让 start() 在锁释放后才进入判定、假红。
-    func holdLifecycleLockForTesting(seconds: TimeInterval)
+    /// 测试接缝：持锁直到测试发出释放信号，用于验证 start() 的真实有界等待。
+    func holdLifecycleLockForTesting(until release: DispatchSemaphore)
         -> (acquired: DispatchSemaphore, released: DispatchSemaphore) {
         let acquired = DispatchSemaphore(value: 0)
         let released = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             self.lifecycleLock.lock()
             acquired.signal()
-            Thread.sleep(forTimeInterval: seconds)
+            _ = release.wait(timeout: .now() + 15)
             self.lifecycleLock.unlock()
             released.signal()
         }
