@@ -10,6 +10,33 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.8] - 2026-12-02
+
+### Added
+
+- **Export session artifacts.** On macOS, save the original file from a session or drag it from the artifact card to Finder or another app.
+- **Open files from SSH sources in VS Code.** Open a file from its menu or document preview in local VS Code or VS Code Insiders via Remote-SSH.
+
+### Changed
+
+- **Start typing sooner in new workspace sessions.** The workspace plus button shows the composer as soon as it is ready, including when creating a session on another server or in another workspace.
+- **Load recent messages first in long remote sessions.** When reopening an SSH or HTTP session without a saved reading position, recent messages appear first and older history loads in the background.
+- **Find and drag sidebar sessions more easily.** Search results expand collapsed groups and reveal the matching row. Dragging near the edge scrolls the list automatically.
+- **Reduce conversation reflow when toggling the right panel.** The conversation column adjusts its width once while the panel continues its animation.
+- **Reserve request capacity for interactions on slow links.** Background requests are limited per source. Waiting requests can retry as soon as the SSH tunnel recovers.
+- **Update the bundled dsh to `0.2.3-alpha.3`.** The bundled runtime includes its built-in skill docs. Default local sessions can run `git add` and `git commit` in linked worktrees.
+
+### Fixed
+
+- **Reduce flicker when switching servers.** The current conversation and sidebar stay visible while the selected session opens. A longer wait shows a status message while the sidebar remains usable.
+- **Preserve conversation and sidebar scroll positions.** Reopening a long conversation restores its saved reading position when the relevant messages load. Once scrolling begins, background history loading leaves the reading position in place. Repeated switches reuse unchanged sidebar rows and retain each source’s scroll position.
+- **Improve file picking and drag and drop on macOS.** The window stays responsive while reading attachment details from slow drives or network volumes. Each attachment action is handled separately, including when switching sources.
+- **Fix right-side browser sizing and keyboard focus.** The browser panel recovers its display area when the window grows again. Closing a browser tab that has keyboard focus returns focus to the main view.
+- **Reduce wakeups and unexpected reloads when the window is hidden.** Caret updates pause while hidden and the composer keeps its focus and selection on restore. Leaving the foreground cancels reloads queued because the interface appeared unresponsive.
+- **Fix unread indicators for sessions that finish in the background.** Session completion can update sidebar unread indicators and the Dock badge. Tasks that wait for a subagent and later finish produce fewer duplicate completion notifications.
+- **Fix icons and preview images across servers.** Plugin icons and document preview images load from the corresponding server.
+- **Protect worktree drafts and nested directories.** The worktree row’s plus button can recover an unsent session draft. Removal checks for active nested worktrees and registered workspaces.
+
 ## [0.4.6-beta.7] - 2026-12-02
 
 ### Added
