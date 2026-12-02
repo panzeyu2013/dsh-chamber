@@ -92,6 +92,8 @@ test('⑤ 真实组装：可执行位 / 资源包 / Info.plist 版本 / 图标',
       'S-45：旧键名不得再出现在产物 plist')
     const lint = spawnSync('plutil', ['-lint', layout.infoPlist], { encoding: 'utf8' })
     assert.equal(lint.status, 0, lint.stdout + lint.stderr)
+    const xmlLint = spawnSync('/usr/bin/xmllint', ['--nonet', '--noout', layout.infoPlist], { encoding: 'utf8' })
+    assert.equal(xmlLint.status, 0, xmlLint.error ?? xmlLint.stderr)
   } finally {
     removeSwiftAppTestOutput(out)
   }

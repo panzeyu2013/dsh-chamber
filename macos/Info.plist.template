@@ -135,7 +135,7 @@
         </dict>
     </dict>
     <!-- 应用内更新（Sparkle 2，2026-12 裁决 D-1 选 B）：feed 与 EdDSA 公钥由
-         build-swift-app 在装配期替换（--sparkle-feed / --sparkle-public-key）。
+         build-swift-app 在装配期写入。
          两键任一为空 = 更新不可用（dev、dry-run、未配置密钥的装配）——壳据此
          禁用「检查更新…」菜单项，绝不假装能更新。
          SUEnableAutomaticChecks 是模板常量 true（D9 修正：renderInfoPlist 只替换
