@@ -73,6 +73,8 @@ codesign --verify --deep --strict macos/release/dsh-chamber.app
 
 提交前按改动面选验证。CI 的平台与门禁以工作流和验证门登记为准，Swift 构建、测试及原生装配在 macOS 执行。 [提交前验证](../CONTRIBUTING.md#提交前验证) · [CI 工作流](../.github/workflows/ci.yml) · [验证门登记](../scripts/gates/registry/gate-surfaces.json)
 
+CI 并行执行 Linux 静态与类型检查、共享构建和四份包测试。包测试与远端状态验收按仓库相对路径分片，保证同一文件的验收可以复用包测试结果。复现单份 CI 用 `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4`，完整本地门禁用 `pnpm run check:full`。衡量 CI 耗时时，分别记录各作业从开始到结束的时间，并按作业依赖取关键路径。 [运行器](../scripts/gates/runners/run-checks.mjs)
+
 发布按清单准备版本和双语发布说明，验证精确提交及打包闭包。工作流产出 Swift 桌面包和独立 Gateway 分发包。 [发布清单](./checklists/release/release-checklist.md) · [发布工作流](../.github/workflows/release.yml)
 
 ## 6. 仓库结构

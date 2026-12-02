@@ -29,23 +29,20 @@ node scripts/gates/runners/run-checks.mjs typecheck --list  # type-check mode
 node scripts/gates/runners/run-checks.mjs full --list       # full = static + typecheck + tests
 ```
 
-Pick the mode for the change surface; gates outside the modes (macOS / Swift legs, hand-written host typechecks, remote-state acceptance, …) are enumerated in `scripts/gates/registry/gate-surfaces.json`. `pnpm run smoke` prints SKIP and exits 0 without a dsh install; expected, not a failure.
+On macOS, `tests` and `full` include Swift Release XCTest, Darwin locking, packaging scripts, and native assembly smoke tests. Standalone gates such as remote-state acceptance are in the [gate registry](../scripts/gates/registry/gate-surfaces.json). `pnpm run smoke` prints `SKIP` when dsh is absent.
 
 ## Before Submitting
 
-Do not run the full suite for every commit; select the minimum evidence for the change surface from `scripts/gates/registry/gate-surfaces.json`:
+| Stage | Entry point and coverage |
+|---|---|
+| Local development and commit | Run `pnpm --filter <pkg> run test` for a package or `pnpm run test:swift` for Swift. Add `check:static`, `check:typecheck`, or a focused reproduction as the change warrants. Follow [document validation](./AGENTS.md#5-文档变更流程) for prose. |
+| Before pushing code | Finish `pnpm run check:full` on the final changes. Static checks, type checks, repository script unit tests, and package tests share a pool. On macOS, Swift and packaging tests overlap before renderer validation, sidecar assembly, and smoke tests. |
+| Push / PR CI | Linux runs repository gates, package and type checks, and shared builds. The macOS jobs run Release XCTest and native packaging and startup checks. The classifier selects file checks for prose-only changes. [CI workflow](../.github/workflows/ci.yml) |
+| Release | Run preflight and use successful CI package and type checks for the same SHA. Release verifies its own builds, signing, notarization, and update feed. [Release checklist](./checklists/release/release-checklist.md) |
 
-```bash
-pnpm run check:static        # static / policy gates (includes i18n, md-links, test-wiring, styles, etc.; local-only = md-links / test-wiring / styles / no-dead-exports, the rest run via CI / pre-install generated blocks)
-pnpm run check:tests         # all package tests (same set as ci.yml)
-pnpm run check:typecheck     # client-plugin and host-package type checks
-pnpm run check:full          # = static + typecheck + tests (cross-surface changes / CI diagnosis only)
-```
+Use `--list` for a mode's coverage and `--jobs N` for its concurrency limit. Local full checks on macOS group XCTest by class and verify that each discovered case executes once. The renderer may be reused when the build input digest and output fingerprints match. `--fresh` forces a renderer rebuild, and CI always rebuilds it.
 
-- Plan only, no execution: `node scripts/gates/runners/run-checks.mjs <mode> --list` prints that mode's gate plan.
-- macOS / Swift legs are not inside the linux modes: `test:swift` and `test:macos` must run on macOS; a green linux run does not prove them. The Windows/Linux desktop legs are frozen with Electron (`docs/progress/electron-frozen.md`) and are no longer a current validation duty.
-- Validation for documentation-only changes is listed in `docs/AGENTS.md` §5 (md-links / i18n / registry; re-record with `--write` when a bilingual pair changed).
-- For changes touching runtime, auth, protocol, or desktop-shell behavior, add or update focused tests — static checks alone do not prove runtime correctness; state any validation you could not run in the pull request's Validation section.
+Use `DSH_TEST_TIMING=1 /usr/bin/time -p pnpm run check:full` to record elapsed time, file start offsets, durations, and case totals. Keep the machine, command, and build-cache state fixed when comparing runs, and check the leaf tests and native acceptance results. Record final evidence and uncovered scenarios in the PR's Validation section.
 
 ## Code Style
 

@@ -54,7 +54,7 @@ const GROUPS = {
     'test/store/disk-accounting.test.ts',
     'test/store/snapshot-store.test.ts',
     'test/store/known-good-monitor.test.ts',
-    'test/store/runtime-metadata-recovery.test.ts',
+    { file: 'test/store/runtime-metadata-recovery.test.ts', startEarly: true },
     // The shared metadata-health projection both Node hosts publish.
     'test/store/metadata-health-projection.test.ts',
     'test/store/version-safety.test.ts',
@@ -80,7 +80,7 @@ const GROUPS = {
   ],
   // install: 安装流水线（source-bound pnpm install / 发布树）与构建产物锁定
   install: [
-    'test/install/runtime-installer.test.ts',
+    { file: 'test/install/runtime-installer.test.ts', startEarly: true },
     'test/install/allow-builds.test.ts',
     'test/install/prune-runtime.test.ts',
     'test/install/dist-sync.test.ts',

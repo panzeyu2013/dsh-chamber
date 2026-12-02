@@ -33,7 +33,7 @@ import { walkFiles } from '../../lib/walk.mjs'
 // The shared bounded-pool runner: the scripts suite uses the same file-level
 // concurrency knob (--jobs / DSH_TEST_JOBS) the package manifests use, so one
 // DSH_TEST_JOBS budget governs the whole tests mode.
-import { resolveJobs, runEntries } from '../../lib/test-manifest.mjs'
+import { MANIFEST_DUMP_ENV, resolveJobs, runEntries, writeManifestDump } from '../../lib/test-manifest.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -296,7 +296,7 @@ async function main() {
     for (const problem of problems) console.error(`  - ${problem}`)
     process.exit(1)
   }
-  const selected = selection.groups.flatMap(group => GROUPS[group])
+  const selected = selection.groups.flatMap(group => GROUPS[group].map(path => ({ group, path })))
   if (selection.list) {
     for (const group of selection.groups) {
       console.log(`[script-tests] ${group}`)
@@ -314,14 +314,20 @@ async function main() {
   // ONE bounded pool shared with the package manifests. A per-file label keeps
   // the transcript sectioned; scheduling, fail-fast and the zero-test verdict
   // are the runner's, not a local copy.
-  const entries = selected.map(file => ({
-    file,
-    group: '',
-    label: '[script-tests] ' + file,
+  const entries = selected.map(({ group, path }) => ({
+    file: path,
+    group,
     nodeArgs: [],
-    rawStatus: RAW_STATUS_TESTS.has(file),
+    rawStatus: RAW_STATUS_TESTS.has(path),
   }))
-  const { failed } = await runEntries(entries, { packageRoot: REPO_ROOT, jobs: jobResolution.jobs })
+  if (process.env[MANIFEST_DUMP_ENV] === '1') {
+    writeManifestDump({ packageRoot: REPO_ROOT, entries })
+    return
+  }
+  const { failed } = await runEntries(
+    entries.map(entry => ({ ...entry, group: '', label: '[script-tests] ' + entry.file })),
+    { packageRoot: REPO_ROOT, jobs: jobResolution.jobs },
+  )
   if (failed !== null) {
     console.error(`[script-tests] ${failed.entry.file} failed (${failed.reason})`)
     process.exit(1)

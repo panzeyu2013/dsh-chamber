@@ -1,0 +1,16 @@
+name: Prepare Linux CI workspace
+description: Install the pinned toolchain, harness links and frozen dependencies.
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+    - shell: bash
+      run: |
+        set -euo pipefail
+        git submodule update --init --depth 1 -- vendor/harness-checkout
+        node scripts/dev/bootstrap/ensure-harness-vendor.mjs
+        pnpm install --frozen-lockfile

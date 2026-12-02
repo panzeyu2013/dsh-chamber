@@ -8,7 +8,7 @@
  *     through in manifest order (per-file output is buffered and flushed in
  *     declaration order, so a bounded pool never interleaves transcripts);
  *   - at most `jobs` children run at once (file-level parallelism, default
- *     min(DEFAULT_TEST_JOBS, availableParallelism()), i.e. min(8, cores));
+ *     min(DEFAULT_TEST_JOBS, availableParallelism()));
  *     `--jobs <n>` / `DSH_TEST_JOBS=<n>` / `--jobs=<n>` select it — the
  *     command line wins over the environment;
  *   - the first failure (non-zero exit, signal, spawn error or timeout) ends
@@ -31,6 +31,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
@@ -56,7 +57,24 @@ export const DEFAULT_DRAIN_GRACE_MS = 2_000
  * 4-vCPU CI still resolves to 4, while a many-core developer box is not held at
  * a quarter of its capacity (the pool is one process per file, not nested).
  */
-export const DEFAULT_TEST_JOBS = 8
+export const DEFAULT_TEST_JOBS = 14
+
+export const CI_PACKAGE_SHARD_COUNT = 4
+
+export function parseTestShard(value) {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(value ?? '')
+  if (match === null) return null
+  const index = Number(match[1])
+  const total = Number(match[2])
+  return index <= total && total <= 16 ? { index, total } : null
+}
+
+/** A repository-relative file belongs to the same shard on every runner. */
+export function testShardIncludes(file, shard) {
+  if (shard === undefined) return true
+  const hash = createHash('sha256').update(file).digest().readUInt32BE(0)
+  return hash % shard.total + 1 === shard.index
+}
 
 /**
  * Environment switch: print the RESOLVED manifest (label, packageRoot, guard,
@@ -81,7 +99,7 @@ export const TIMING_ENV = 'DSH_TEST_TIMING'
  * Resolve the file-level concurrency for one manifest run.
  *
  * Precedence: `--jobs <n>` / `--jobs=<n>` > `DSH_TEST_JOBS` > the default
- * (min(8, availableParallelism())). An explicit value is not clamped — a small
+ * (min(DEFAULT_TEST_JOBS, availableParallelism())). An explicit value is not clamped — a small
  * CI box asks for 1 by setting the environment variable, not by degrading the
  * default silently.
  * @param {string[]} argv - process arguments (the manifest also reads --win32/--macos here).
@@ -296,9 +314,7 @@ export function resolveJobs(argv = [], env = process.env) {
 
 /**
  * Parse the LAST manifest dump line out of a child's stdout.
- * Returns null when the child never dumped (a non-manifest step) or the line
- * is malformed: the caller must then treat the child as a pre-run section
- * rather than silently drop it.
+ * An absent, malformed, or empty dump is not a resolved test plan.
  * @param {string} stdout - captured child stdout.
  * @returns {object | null} parsed payload, or null.
  */
@@ -308,8 +324,16 @@ export function parseManifestDump(stdout) {
     if (!line.startsWith(MANIFEST_DUMP_PREFIX)) continue
     try { payload = JSON.parse(line.slice(MANIFEST_DUMP_PREFIX.length)) } catch { payload = null }
   }
-  if (payload === null || !Array.isArray(payload.entries) || typeof payload.packageRoot !== 'string') return null
+  if (!Array.isArray(payload?.entries) || payload.entries.length === 0
+    || typeof payload.packageRoot !== 'string' || payload.packageRoot.length === 0
+    || payload.entries.some(entry => typeof entry?.file !== 'string' || entry.file.length === 0)) return null
+  if (new Set(payload.entries.map(entry => entry.file)).size !== payload.entries.length) return null
   return payload
+}
+
+/** Emit one complete plan for a parent runner after manifest validation. */
+export function writeManifestDump(payload) {
+  process.stdout.write('\n' + MANIFEST_DUMP_PREFIX + JSON.stringify(payload) + '\n')
 }
 
 /**
@@ -598,6 +622,7 @@ export async function runEntries(entries, {
   env,
   runner,
   schedule,
+  collectResults = false,
   log = (line) => console.log(line),
   writeStdout = (text) => process.stdout.write(text),
   writeStderr = (text) => process.stderr.write(text),
@@ -606,6 +631,7 @@ export async function runEntries(entries, {
   const handles = new Map()
   const failures = []
   const timings = new Array(entries.length)
+  const starts = new Array(entries.length)
   const runStartedAt = Date.now()
   let next = 0
   let active = 0
@@ -680,6 +706,7 @@ export async function runEntries(entries, {
       handles.set(index, handle)
       active += 1
       const startedAt = Date.now()
+      if (entry.preResult === undefined) starts[index] = startedAt - runStartedAt
       handle.promise.then((result) => {
         active -= 1
         handles.delete(index)
@@ -687,7 +714,9 @@ export async function runEntries(entries, {
         // recording 0ms would misreport it as pool work in the timing JSON.
         timings[index] = entry.preResult !== undefined ? null : Date.now() - startedAt
         const verdict = entry.rawStatus === true
-          ? (result.status === 0
+          ? (result.error != null
+            ? { ok: false, reason: String(result.error.message ?? result.error) }
+            : result.status === 0
             ? { ok: true }
             : { ok: false, reason: 'exit ' + String(result.status ?? ('signal ' + String(result.signal))) })
           : evaluateChildRun(entry.file, result, entry.zeroTestAllowlist ?? zeroTestAllowlist, {
@@ -732,16 +761,23 @@ export async function runEntries(entries, {
     process.stderr.write('[timing] ' + JSON.stringify({
       jobs: limit,
       totalMs: Date.now() - runStartedAt,
-      entries: entries.map((entry, index) => ({
-        label: entry.label ?? entry.group ?? '',
-        file: entry.file,
-        ms: timings[index] ?? null,
-        ok: results[index] === undefined ? null : results[index].verdict.ok,
-        ...(entry.preResult === undefined ? {} : { section: true }),
-      })),
+      entries: entries.map((entry, index) => {
+        const outcome = results[index]
+        const cases = entry.rawStatus === true || outcome === undefined ? undefined
+          : parseReportedTotals((outcome.result.stdout ?? '') + '\n' + (outcome.result.stderr ?? ''))
+        return {
+          label: entry.label ?? entry.group ?? '',
+          file: entry.file,
+          startMs: starts[index] ?? null,
+          ms: timings[index] ?? null,
+          ok: outcome?.verdict.ok ?? null,
+          ...(cases === undefined ? {} : { cases }),
+          ...(entry.preResult === undefined ? {} : { section: true }),
+        }
+      }),
     }) + '\n')
   }
-  return { failed, failures }
+  return { failed, failures, ...(collectResults ? { results: results.filter(Boolean) } : {}) }
 }
 
 /**
@@ -824,7 +860,7 @@ export async function runTestManifest({
   // allowlist), then the process exits without executing a test. run-checks
   // consumes this to schedule all packages on one bounded pool.
   if (env[MANIFEST_DUMP_ENV] === '1') {
-    process.stdout.write('\n' + MANIFEST_DUMP_PREFIX + JSON.stringify({
+    writeManifestDump({
       label,
       packageRoot,
       leg: leg ?? null,
@@ -833,7 +869,7 @@ export async function runTestManifest({
       requireNoSkips: noSkips,
       zeroTestAllowlist,
       entries,
-    }) + '\n')
+    })
     return
   }
 

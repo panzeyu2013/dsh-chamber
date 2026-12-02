@@ -10,7 +10,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { judgeSwiftTestCorpus, swiftTestCorpusProblems } from './run-swift-tests.mjs'
+import { dirname } from 'node:path'
+import { findSwiftTestBundle, judgeSwiftTestCorpus, judgeSwiftTestShard, planSwiftTestShards, swiftTestCorpusProblems } from './run-swift-tests.mjs'
 
 const listed = [
   'macos/Tests/DSHChamberTests/AlphaTests.swift',
@@ -22,6 +23,43 @@ const corpus = (over = {}) => ({
   testFunctions: () => 3,
   zeroAllowlist: [],
   ...over,
+})
+
+test('release XCTest bundle lookup accepts SwiftBuild and native SwiftPM layouts', () => {
+  const swiftBuild = '/checkout/macos/.build/out/Products/Release/DSHChamberTests.xctest'
+  const native = '/checkout/macos/.build/arm64-apple-macosx/release/DSHChamberPackageTests.xctest'
+  assert.equal(findSwiftTestBundle(dirname(swiftBuild), file => file === swiftBuild), swiftBuild)
+  assert.equal(findSwiftTestBundle(dirname(native), file => file === native), native)
+  assert.equal(findSwiftTestBundle('/checkout/macos/.build/release', () => false), null)
+  assert.equal(findSwiftTestBundle('/checkout/macos/.build/release', () => true), null)
+})
+
+test('XCTest shards partition discovery without splitting classes', () => {
+  const tests = ['DSHChamberTests.A/testOne', 'DSHChamberTests.A/testTwo', 'DSHChamberTests.B/testThree']
+  const shards = planSwiftTestShards(tests.join('\n'), 4)
+  assert.deepEqual(shards.map(({ tests }) => tests), [tests.slice(0, 2), tests.slice(2)])
+  assert.deepEqual(planSwiftTestShards([tests[0], tests[0]].join('\n'), 2), [])
+  assert.deepEqual(planSwiftTestShards([...tests, 'NewTestTarget.A/testOne'].join('\n'), 2), [])
+  assert.deepEqual(planSwiftTestShards('', 2), [])
+  const weighted = [
+    'DSHChamberTests.FastTests/testBasic',
+    'DSHChamberTests.BridgeClientStopGraceTests/testStops',
+    'DSHChamberTests.BridgeClientLineReadTests/testReads',
+  ]
+  assert.deepEqual(planSwiftTestShards(weighted.join('\n'), 2).map(shard => shard.tests),
+    [[weighted[2]], [weighted[1], weighted[0]]])
+})
+
+test('a shard requires actual, unique completions for every discovered XCTest', () => {
+  const tests = ['DSHChamberTests.A/testOne', 'DSHChamberTests.A/testTwo']
+  const line = name => `Test Case '-[DSHChamberTests.A ${name}]' passed (0.001 seconds).\n`
+  const summary = '\t Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds\n'
+  const result = (...cases) => ({ status: 0, stdout: cases.map(line).join('') + summary })
+  assert.equal(judgeSwiftTestShard(tests, result('testOne', 'testTwo')), null)
+  assert.match(judgeSwiftTestShard(tests, result('testOne')), /not completed/u)
+  assert.match(judgeSwiftTestShard(tests, result('testOne', 'testOne')), /duplicate/u)
+  assert.match(judgeSwiftTestShard(tests, result('testOne', 'testOther')), /unexpected/u)
+  assert.match(judgeSwiftTestShard(tests, { ...result('testOne', 'testTwo'), status: 1 }), /exited 1/u)
 })
 
 test('swift corpus pin: a clean corpus has no problems', () => {

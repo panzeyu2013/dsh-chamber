@@ -173,7 +173,7 @@ export const GROUPS = {
   // session-state: gateway session-state 事实源 + 通知三表落盘（旧 v4/v2 一次性迁移）+ 完成观测装配
   'session-state': [
     // 粗分类/快照/增量/SSE 帧 + 与 control-plane 协议模块的源文本锁步。
-    'test/session-state/session-facts-source.test.ts',
+    { file: 'test/session-state/session-facts-source.test.ts', startEarly: true },
     // 无 ctx 来源的判定侧投影（读回退）：不可判/降级/白名单/listComplete 只认 baselines。
     'test/session-state/virtual-runtime-report.test.ts',
     // 通知三表落盘（notifications.v1 键常量/清洗/旧 v4+v2 一次性迁移/有界化/落盘合并器/隐私白名单）。
@@ -191,7 +191,7 @@ export const GROUPS = {
     // 仪器：徽标回读 + 通知决定账本（含「没有桥」这一次）与单组装点锁。
     'test/session-state/notification-ledger.test.ts',
     // SSH/dsh 远端的无壳观察者（$events + 每边沿一次 session/follow）。
-    'test/session-state/source-mux-facts.test.ts',
+    { file: 'test/session-state/source-mux-facts.test.ts', startEarly: true },
     // 前台相位门：mux 30s 基线在隐藏/遮挡期只留 5 分钟兜底，恢复边沿补偿一轮。
     'test/session-state/mux-phase-gate.test.ts',
     // 发布门机械半边：pending 条目必红、waiver 条目必带记录（按 reason 判定）。

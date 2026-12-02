@@ -51,6 +51,9 @@ function fixture() {
   put(root, 'packages/desktop/scripts/build-manifest.mjs', '// fixture\n')
   put(root, 'packages/desktop/scripts/build-host-graph-package.mjs', '// fixture\n')
   put(root, 'harness.commit', 'fixture-pin\n')
+  put(root, 'package.json', '{}\n')
+  put(root, 'pnpm-workspace.yaml', 'packages: []\n')
+  put(root, 'pnpm-lock.yaml', 'lockfileVersion: 9\n')
   // ---- preload / control-plane inputs (mtime freshness) ----
   for (const file of [
     'packages/desktop/electron/preload.cts',

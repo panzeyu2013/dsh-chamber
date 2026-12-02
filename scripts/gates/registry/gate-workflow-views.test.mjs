@@ -86,7 +86,7 @@ test('every declared workflow placement is renderable, and the view set is a gol
     }
   }
   assert.deepEqual(WORKFLOW_VIEWS.map(view => view.marker),
-    ['ci.test.pre', 'ci.test.post', 'release.validation.pre', 'release.validation.post'],
+    ['ci.test-linux-checks.pre', 'ci.test-linux-checks.post', 'release.validation.pre', 'release.validation.post'],
     'the generated-block set is a contract: adding/removing a view must be a deliberate edit here')
 })
 

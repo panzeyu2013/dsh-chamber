@@ -17,7 +17,7 @@
       },
       "note": "Documentation pair consistency: structure + hash record; cheap, no install needed (also invoked by release-preflight).",
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "pre"
       }
@@ -52,7 +52,7 @@
       },
       "proof": true,
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "pre"
       }
@@ -71,7 +71,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "pre"
       }
@@ -152,7 +152,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "pre"
       },
@@ -173,7 +173,7 @@
       },
       "proof": true,
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       },
@@ -194,7 +194,7 @@
       },
       "proof": true,
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       },
@@ -214,7 +214,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       }
@@ -233,7 +233,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       }
@@ -252,7 +252,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "pre"
       },
@@ -272,7 +272,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       },
@@ -292,7 +292,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       }
@@ -311,7 +311,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       }
@@ -330,7 +330,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       },
@@ -350,7 +350,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       }
@@ -384,7 +384,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       }
@@ -403,7 +403,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       }
@@ -422,7 +422,7 @@
         "release": true
       },
       "workflow": {
-        "ciJob": "test",
+        "ciJob": "test-linux-checks",
         "releaseJob": "validation",
         "order": "post"
       },
@@ -1021,6 +1021,22 @@
       "reason": "macOS-only assembly leg; release validation has no macOS job"
     },
     {
+      "id": "macos.renderer-build",
+      "title": "Renderer build (shell index + assets)",
+      "command": "pnpm run build:renderer",
+      "modes": [
+        "tests"
+      ],
+      "tier": "assembly",
+      "surfaces": {
+        "local": true,
+        "ci": true,
+        "release": false
+      },
+      "platform": "darwin",
+      "reason": "macOS-only assembly leg; release validation has no macOS job"
+    },
+    {
       "id": "macos.sidecar-build",
       "title": "Build sidecar assembly",
       "command": "pnpm run build:sidecar --skip-node --skip-vendor --skip-host-packages",
@@ -1040,22 +1056,6 @@
       "id": "macos.sidecar-smoke",
       "title": "Compiled sidecar smoke",
       "command": "test:sidecar:compiled",
-      "modes": [
-        "tests"
-      ],
-      "tier": "assembly",
-      "surfaces": {
-        "local": true,
-        "ci": true,
-        "release": false
-      },
-      "platform": "darwin",
-      "reason": "macOS-only assembly leg; release validation has no macOS job"
-    },
-    {
-      "id": "macos.renderer-build",
-      "title": "Renderer build (shell index + assets)",
-      "command": "pnpm run build:renderer",
       "modes": [
         "tests"
       ],

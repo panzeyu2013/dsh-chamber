@@ -7,7 +7,7 @@
 | 阶段 | 触发 | 入口 | 退出证据 |
 |---|---|---|---|
 | commit | 本地改动待提交 | [贡献指南](../../CONTRIBUTING.md#提交前验证) · [验证选型](../../.agents/skills/chamber-pre-push/SKILL.md) | 按改动面验证，记录实际结果 |
-| push / PR | 开启或更新 PR | [PR 模板](../../.github/PULL_REQUEST_TEMPLATE.md) · [贡献指南](../../CONTRIBUTING.md#pr-契约) | 最终提交的证据与评审结论可复核 |
+| push / PR | 推送代码或更新 PR | [提交前验证](../../CONTRIBUTING.md#提交前验证) · [CI 配置](../../.github/workflows/ci.yml) · [PR 模板](../../.github/PULL_REQUEST_TEMPLATE.md) | 本机最终改动的全量结果与远端 CI 证据可复核 |
 | release | 准备发行 | [发布清单](./release/release-checklist.md) · [打包闭包](./release/packaging-closure-checklist.md) | 版本、验证、产物和发布记录符合清单 |
 | upstream upgrade | 升级 dsh pin 或维护上游触点 | [升级流程](./upgrade/dsh-upgrade-checklist.md) · [触点登记](./upgrade/upstream-touchpoints.md) · [双线 pin 对齐](./upgrade/pin-alignment-checklist.md) | 触点、锚点、pin 和回归验证通过，仍开放的问题归所属设计或 TODO |
 | acceptance | UI、桥或远程行为变化 | [原生 GUI](./acceptance/gui-acceptance-checklist.md) · [远程浏览器](./acceptance/remote-browser-acceptance.md) · [会话事实](./acceptance/session-authority-calibration.md) · [渲染与功耗](./acceptance/render-perf-acceptance.md) | 自动与人工证据可复核，记录未覆盖的工况 |

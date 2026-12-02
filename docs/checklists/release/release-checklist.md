@@ -25,7 +25,7 @@
 
 ## 3. 精确发布提交上的全量套件（§3 = 完整单测，不在 preflight 里跑）
 
-- [ ] 在**精确 release 提交**上跑全量门：`node scripts/gates/runners/run-checks.mjs full`（static + typecheck + tests；linux 跑不含 darwin-only 的门，darwin-only 门在 macOS 腿补齐）；`pnpm run test:scripts`（scripts 四组单测单入口）与 `pnpm run verify:test-wiring`；CI 已达到：`ci.yml` 在发布提交上的 `test`（linux）+ `test-macos` + `test-macos-pack` 全绿——`release.yml` 的 `validation` job 用 `node scripts/release/preflight/verify-release-ci-proof.mjs` 机械证明该提交在 `main` 上通过 CI，本项以 workflow 结果为准、不手工复跑 linux 腿；macOS-only 腿：`pnpm run test:macos`（darwin 锁断言 + 打包脚本套件）与 `pnpm run test:swift`（Swift 套件）；产物新鲜度（发布侧）：`node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare`（在构建后执行；`release.yml` 的构建/校验步内也会调用对应检查）。未跑项必须显式登记（env / 平台 / 网络）到 PR 证据；不得以「本地绿」代替 CI 腿。
+- [ ] 在精确发布提交上完成 `pnpm run check:full`。它包含脚本测试与测试接线检查，macOS 上还包含 Release XCTest、Darwin 锁和原生装配验收。发布流程核对该 SHA 在 `main` 上的 Linux 检查与构建、四个包测试分片和两条 macOS 作业，要求包测试、远端状态验收、类型检查和原生门实际成功。`release.yml` 复用包测试、远端状态验收和类型检查的证据，另行核验发布产物。在构建后执行 `node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare`，在 PR 证据中记录未执行项。 [流程与覆盖](../../../CONTRIBUTING.md#提交前验证) · [CI 证据门](../../../scripts/release/preflight/verify-release-ci-proof.mjs)
 
 ## 4. 构建、打包与打包态验收
 

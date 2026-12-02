@@ -73,6 +73,8 @@ The release procedure verifies distributable packages, Sparkle feeds, signing, n
 
 Select checks based on the changed surfaces before committing. The workflow and gate registry define each CI platform and check. Swift builds, tests, and native assembly run on macOS. [Pre-commit verification](../CONTRIBUTING.md#提交前验证) · [CI workflow](../.github/workflows/ci.yml) · [Gate registry](../scripts/gates/registry/gate-surfaces.json)
 
+CI runs the Linux static and type checks, shared builds, and four package test shards in parallel. Package tests and remote-state acceptance use the same repository-relative path to assign files, so acceptance can reuse the result of a package test for the same file. Run `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4` to reproduce one CI shard or `pnpm run check:full` for full local verification. To measure CI duration, record the execution time of each job and find the critical path through their dependencies. [Runner](../scripts/gates/runners/run-checks.mjs)
+
 Use the release checklist to prepare the version and bilingual release notes and verify the exact commit and packaging closure. The workflow builds the Swift desktop package and the separate Gateway distribution. [Release checklist](./checklists/release/release-checklist.md) · [Release workflow](../.github/workflows/release.yml)
 
 ## 6. Repository layout

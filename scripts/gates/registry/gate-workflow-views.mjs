@@ -17,8 +17,8 @@ import { gateInvocation, loadGateRegistry } from './gate-registry.mjs'
 
 /** Workflow surfaces the generator owns (extend when a new block is generated). */
 export const WORKFLOW_VIEWS = Object.freeze([
-  { file: '.github/workflows/ci.yml', marker: 'ci.test.pre', placement: 'ciJob', job: 'test', order: 'pre' },
-  { file: '.github/workflows/ci.yml', marker: 'ci.test.post', placement: 'ciJob', job: 'test', order: 'post' },
+  { file: '.github/workflows/ci.yml', marker: 'ci.test-linux-checks.pre', placement: 'ciJob', job: 'test-linux-checks', order: 'pre' },
+  { file: '.github/workflows/ci.yml', marker: 'ci.test-linux-checks.post', placement: 'ciJob', job: 'test-linux-checks', order: 'post' },
   { file: '.github/workflows/release.yml', marker: 'release.validation.pre', placement: 'releaseJob', job: 'validation', order: 'pre' },
   { file: '.github/workflows/release.yml', marker: 'release.validation.post', placement: 'releaseJob', job: 'validation', order: 'post' },
 ])

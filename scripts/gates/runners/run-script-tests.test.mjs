@@ -5,14 +5,26 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { MANIFEST_DUMP_ENV, parseManifestDump } from '../../lib/test-manifest.mjs'
 import {
   GROUPS, RAW_STATUS_TESTS, SUBJECT_TESTS, collectScriptTests, manifestProblems, resolveSelection,
 } from './run-script-tests.mjs'
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+
+test('the script test manifest exports every selected file once to the common pool', () => {
+  const output = execFileSync(process.execPath, ['scripts/gates/runners/run-script-tests.mjs'], {
+    cwd: REPO_ROOT, env: { ...process.env, [MANIFEST_DUMP_ENV]: '1' }, encoding: 'utf8',
+  })
+  const plan = parseManifestDump(output)
+  assert.deepEqual(plan?.entries.map(({ file }) => file), Object.values(GROUPS).flat())
+  assert.equal(plan.entries.some(entry => entry.rawStatus), RAW_STATUS_TESTS.size > 0)
+  assert.doesNotMatch(output, / file\(s\) passed/u)
+})
 
 test('no arguments select every group in declaration order', () => {
   const selection = resolveSelection([])

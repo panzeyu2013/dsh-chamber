@@ -17,20 +17,10 @@
  * The Electron compiled-artifact smoke is not in this set (it stays archived under
  * scripts/gates/ for revival).
  *
- * The tests mode schedules differently from the other modes: every package step
- * is resolved once with DSH_TEST_MANIFEST_DUMP=1 (its manifest prints its exact
- * entries and exits without running a test; a package whose declared script is
- * exactly the shared invocation resolves directly, without a pnpm startup), and
- * all entries of all packages then run on ONE bounded file pool launched
- * round-robin across steps (transcripts still flush in declaration order).
- * --jobs is therefore a global concurrency budget, not a per-package one; a
- * package step that is not manifest-based (an && chain) executes during
- * resolution and is ordered as one pre-run section. static/typecheck pool their
- * whole-gate commands the same way (capped at min(--jobs, 6), with
- * DSH_TEST_JOBS=1 so a gate that itself fans out cannot multiply the pool); only
- * the ordered leftovers
- * (the darwin build→test chain) keep the serial loop,
- * because their order is a build contract.
+ * Each package manifest resolves once. Repository gates and package files
+ * share a bounded pool. On macOS a portion of that budget runs Swift and
+ * packaging tests in parallel with the pool. The final assembly chain waits
+ * for both lanes before writing sidecar and renderer outputs.
  *
  * Usage:
  *   node scripts/gates/runners/run-checks.mjs <static|tests|typecheck|full>
@@ -38,8 +28,10 @@
  *   node scripts/gates/runners/run-checks.mjs <mode> --continue # keep going after a failure
  *   node scripts/gates/runners/run-checks.mjs <mode> --jobs 8   # one global file pool of 8
  *                                                       # for tests/full (env:
- *                                                       # DSH_TEST_JOBS, default
- *                                                       # min(8, cores))
+ *                                                       # DSH_TEST_JOBS)
+ *   node scripts/gates/runners/run-checks.mjs <mode> --fresh  # rebuild the renderer
+ *   node scripts/gates/runners/run-checks.mjs tests --remote-state  # emit the CI acceptance matrix
+ *   node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4
  *
  * Artifact pre-step: the untracked build artifacts (dsh-runtime / the four seed
  * packages) are ensured before a mode runs. tests/typecheck/full build the missing ones
@@ -52,15 +44,19 @@
  * mode that runs nothing has not passed).
  */
 
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { delimiter, dirname, resolve } from 'node:path'
+import { availableParallelism } from 'node:os'
+import { delimiter, dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { WEB_DIST_REBUILD_COMMAND } from '../../../packages/desktop/scripts/build-manifest.mjs'
+import { inspectWebDist } from '../../../packages/desktop/scripts/pack-input-guards.mjs'
 import { ensureArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
 import { deriveModes, loadGateRegistry, validateGateRegistry } from '../registry/gate-registry.mjs'
+import { runPreparedSwiftTests, swiftTestArgs } from './run-swift-tests.mjs'
 import {
-  MANIFEST_DUMP_ENV, TIMING_ENV, parseManifestDump, resolveJobs, runEntries, spawnCaptured,
+  MANIFEST_DUMP_ENV, MANIFEST_DUMP_PREFIX, TIMING_ENV, parseManifestDump, resolveJobs, runEntries, spawnCaptured,
+  parseTestShard, testShardIncludes,
 } from '../../lib/test-manifest.mjs'
 
 /**
@@ -88,9 +84,8 @@ export const ARTIFACT_MODES = new Set(['static', 'typecheck', 'tests', 'full'])
 
 /**
  * Repository gates (the static and per-package typecheck steps). They are whole
- * commands, independent of one another and of the package tests, so a mode
- * pools them as command entries. Their child env pins DSH_TEST_JOBS=1: a gate
- * that itself fans out (test:scripts) must not multiply the pool.
+ * commands, independent of one another and of tests. A script-test manifest
+ * contributes its files to the same pool.
  */
 const GATE_STEPS = new Set([...MODES.static, ...MODES.typecheck])
 
@@ -118,15 +113,15 @@ export function pnpmInvocation() {
 }
 
 /**
- * Read the mode requested on the command line. `--jobs <n>` consumes its value
- * so a flag placed before the mode cannot be mistaken for the mode name.
+ * Read the mode requested on the command line. Flags with separate values
+ * consume them so `--shard 1/4 tests` works like `tests --shard 1/4`.
  * @param {string[]} argv - process arguments.
  * @returns {string | undefined} mode name, or undefined when absent/unknown.
  */
 export function requestedMode(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
-    if (argument === '--jobs') { index += 1; continue }
+    if (argument === '--jobs' || argument === '--shard') { index += 1; continue }
     if (argument.startsWith('-')) continue
     return Object.hasOwn(MODES, argument) ? argument : undefined
   }
@@ -228,6 +223,9 @@ export function rootScripts(repoRoot = REPO_ROOT) {
 export function directManifestInvocation(step, { packages = packageManifestDirs(), scripts = rootScripts() } = {}) {
   const declared = scripts[step]
   if (typeof declared !== 'string') return null
+  if (declared === 'node scripts/gates/runners/run-script-tests.mjs') {
+    return { command: process.execPath, args: ['scripts/gates/runners/run-script-tests.mjs'], cwd: REPO_ROOT }
+  }
   const match = /^pnpm --filter (\S+) run test$/u.exec(declared)
   if (match === null) return null
   const entry = packages.get(match[1])
@@ -237,7 +235,7 @@ export function directManifestInvocation(step, { packages = packageManifestDirs(
 
 /**
  * Resolve the global file-pool budget: an explicit --jobs wins, then
- * DSH_TEST_JOBS, then the shared runner default (min(8, cores)). An invalid
+ * DSH_TEST_JOBS, then the shared runner default. An invalid
  * DSH_TEST_JOBS is a configuration error and fails loudly here too: the package
  * manifests already refuse it, and silently running at the default would make
  * the pool width depend on a typo.
@@ -279,23 +277,25 @@ export async function resolvePackageTestPlan(steps, { launch, concurrency = 8, k
       next += 1
       const step = steps[index]
       const result = await launch(step)
-      const dump = parseManifestDump(result.stdout)
+      const succeeded = result.status === 0 && result.error == null
+      const dump = succeeded ? parseManifestDump(result.stdout) : null
       if (dump === null) {
         // A declared chain step ran its tests for real: keep the captured
         // transcript and status as the section's pre-run result. A manifest
         // step that produced no dump is a hard failure: degrading it to a
         // "pre-run" pass would silently skip every file it lists.
-        const missingDump = result.requireDump === true
+        const missingDump = succeeded && (result.requireDump === true
+          || String(result.stdout ?? '').split('\n').some(line => line.startsWith(MANIFEST_DUMP_PREFIX)))
         const sectionResult = missingDump
           ? {
               ...result,
-              status: result.status === 0 ? 1 : result.status,
+              status: 1,
               stderr: String(result.stderr ?? '') + (String(result.stderr ?? '').endsWith('\n') ? '' : '\n')
-                + '[plan] ' + step + ': manifest dump missing or unparseable; refusing to skip its files silently\n',
+                + '[plan] ' + step + ': manifest dump missing, invalid, or empty\n',
             }
           : result
         sections[index] = { step, result: sectionResult }
-        if (sectionResult.status !== 0) stopped = !keepGoing
+        if (sectionResult.status !== 0 || sectionResult.error != null) stopped = !keepGoing
         continue
       }
       sections[index] = {
@@ -417,6 +417,20 @@ export function roundRobinSchedule(entries) {
   return schedule
 }
 
+/** Start marked integration files early, without changing transcript order. */
+export function checkSchedule(gateCount, files) {
+  const fileOrder = roundRobinSchedule(files)
+  fileOrder.sort((a, b) => Number(files[b].startEarly === true) - Number(files[a].startEarly === true))
+  const schedule = []
+  let gate = 0
+  for (let index = 0; index < fileOrder.length; index += 1) {
+    if (gate < gateCount && index % 3 === 0) schedule.push(gate++)
+    schedule.push(gateCount + fileOrder[index])
+  }
+  while (gate < gateCount) schedule.push(gate++)
+  return schedule
+}
+
 /**
  * Resolve one mode step to an executable invocation. A step is either a
  * package script name (the default: `pnpm run <step>`) or an explicit command
@@ -447,33 +461,39 @@ export function stepInvocation(step, pnpm = pnpmInvocation()) {
 }
 
 /**
- * Run one mode's steps in three phases:
- *   1. repository gates (static/typecheck) — whole commands on a bounded pool;
- *   2. package tests — every package manifest resolved once, then all files on
- *      ONE global pool (--jobs is the total budget);
- *   3. ordered leftovers (the darwin assembly chain) — the
- *      serial declaration loop, because their order is a build contract.
- * A failure stops later launches unless --continue; the per-phase order of the
- * transcript is always the declaration order.
+ * Prepare inputs, run the independent verification lanes, then assemble and
+ * test the produced artifacts in dependency order.
  * @param {string} mode - mode name present in {@link MODES}.
- * @param {{ list?: boolean, keepGoing?: boolean, jobs?: number, log?: (line: string) => void, ensureArtifacts?: typeof ensureArtifacts, spawn?: typeof spawnSync, runner?: (entry: object) => { promise: Promise<object>, kill: () => void }, launchStep?: (step: string) => Promise<object>, resolveTimeoutMs?: number, writeStdout?: (text: string) => void, writeStderr?: (text: string) => void }} [options] - behaviour overrides.
+ * @param {{ list?: boolean, keepGoing?: boolean, fresh?: boolean, remoteState?: boolean, shard?: { index: number, total: number }, jobs?: number, platform?: string, log?: (line: string) => void, ensureArtifacts?: typeof ensureArtifacts, inspectRenderer?: typeof inspectWebDist, spawn?: Function, runner?: (entry: object) => { promise: Promise<object>, kill: () => void }, launchStep?: (step: string) => Promise<object>, resolveTimeoutMs?: number, writeStdout?: (text: string) => void, writeStderr?: (text: string) => void }} [options] - behaviour overrides.
  * @returns {Promise<{ failed: string[], ran: number }>} outcome.
  */
 export async function runMode(mode, options = {}) {
   const log = options.log ?? ((line) => { console.log(line) })
-  const steps = MODES[mode]
+  const shard = options.shard
+  if (shard !== undefined && mode !== 'tests') return { failed: ['--shard requires tests mode'], ran: 0 }
+  const platform = shard === undefined ? options.platform : 'linux'
+  const modes = platform === undefined ? MODES : deriveModes(GATE_REGISTRY, { platform })
+  const steps = modes[mode]
   if (steps === undefined || steps.length === 0) return { failed: [`mode ${mode} has no steps`], ran: 0 }
+  const remoteState = options.remoteState === true
+  if (remoteState && mode !== 'tests') return { failed: ['--remote-state requires tests mode'], ran: 0 }
   const pnpm = pnpmInvocation()
   if (options.list === true) {
-    log(`run-checks ${mode}: ${steps.length} step(s)`)
+    log(`run-checks ${mode}: ${steps.length + Number(remoteState)} step(s)`)
+    if (shard !== undefined) log(`  Node package files in shard ${shard.index}/${shard.total}`)
     for (const step of steps) log(`  - ${stepInvocation(step, pnpm).display}`)
+    if (remoteState) log('  - Remote-state acceptance matrix')
     return { failed: [], ran: 0 }
   }
   // The pool width is validated before any repository work: a bogus
   // --jobs/DSH_TEST_JOBS must not run half a gate before failing.
   let jobs
   try {
-    jobs = totalJobs(options.jobs)
+    const cores = availableParallelism()
+    const nativeDefault = steps.includes('test:swift') && !process.env.DSH_TEST_JOBS && !process.env.CI
+      ? Math.min(24, cores + Math.min(6, Math.floor(cores / 3)))
+      : undefined
+    jobs = totalJobs(options.jobs ?? nativeDefault)
   } catch (error) {
     log('run-checks: ' + (error instanceof Error ? error.message : String(error)))
     return { failed: ['invalid --jobs/DSH_TEST_JOBS'], ran: 0 }
@@ -519,46 +539,87 @@ export async function runMode(mode, options = {}) {
     }
   }
 
-  // Phase 1 — repository gates: whole commands, pooled at a capped concurrency
-  // (tsc faces are memory-heavy; the cap keeps a small CI box alive). --jobs is
-  // still the hard bound, so a 4-vCPU runner keeps 4 while a big dev box may use
-  // 6; buffered output flushes in declaration order.
-  const gateSteps = steps.filter(step => GATE_STEPS.has(step))
-  if (gateSteps.length > 0) {
-    const gateEntries = gateSteps.map(step => {
-      const invocation = directNodeInvocation(step) ?? directTscInvocation(step) ?? stepInvocation(step, pnpm)
-      return {
-        file: step,
-        label: stepInvocation(step, pnpm).display,
-        group: '',
-        command: invocation.command,
-        args: invocation.args,
-        ...(invocation.cwd === undefined ? {} : { cwd: invocation.cwd }),
-        env: { ...stepEnv, DSH_TEST_JOBS: '1' },
-        rawStatus: true,
+  const scripts = rootScripts()
+  const stepCommand = (step) => directNodeInvocation(step, { scripts })
+    ?? directTscInvocation(step, { scripts }) ?? stepInvocation(step, pnpm)
+  const isManifestStep = step => step === 'test:scripts' || PACKAGE_TEST_STEPS.has(step)
+  const gateSteps = steps.filter(step => GATE_STEPS.has(step) && !isManifestStep(step))
+  const packageSteps = steps.filter(isManifestStep)
+  const nativeTestSteps = steps.filter(step => step === 'test:swift' || step === 'test:macos')
+  const assemblySteps = steps.filter(step => !GATE_STEPS.has(step)
+    && !PACKAGE_TEST_STEPS.has(step) && !nativeTestSteps.includes(step))
+  const nativeJobs = nativeTestSteps.length > 0 && jobs >= 4 ? Math.min(6, Math.floor(jobs / 2)) : 0
+  const swiftJobs = Math.max(1, Math.floor(nativeJobs / 2))
+  const poolJobs = jobs - nativeJobs
+
+  const capture = (invocation, stepJobs) => {
+    const childOptions = {
+      cwd: invocation.cwd ?? REPO_ROOT,
+      env: { ...stepEnv, ...invocation.env, DSH_TEST_JOBS: String(stepJobs) },
+    }
+    return options.spawn === undefined
+      ? spawnCaptured(invocation.command, invocation.args, childOptions).promise
+      : options.spawn(invocation.command, invocation.args, childOptions)
+  }
+  const captureStep = async (step, stepJobs, extraArgs = []) => {
+    const invocation = stepCommand(step)
+    const result = await capture({ ...invocation, args: [...invocation.args, ...extraArgs] }, stepJobs)
+    return { step, result }
+  }
+  const reportOrderedSteps = (completed) => {
+    for (const { step, result, setup = false } of completed) {
+      log(`\n=== ${stepInvocation(step, pnpm).display} ===`)
+      if (result.stdout) writeStdout(result.stdout)
+      if (result.stderr) writeStderr(result.stderr)
+      if (!setup) ran += 1
+      if (result.status !== 0 || result.error != null) {
+        failed.push(step)
+        log(`run-checks: ${step} FAILED (${result.error?.message ?? 'exit ' + String(result.status ?? 'signal')})`)
       }
-    })
-    const gatePool = await runEntries(gateEntries, {
-      jobs: Math.min(jobs, 6),
-      keepGoing,
-      log,
-      writeStdout,
-      writeStderr,
-      runner: options.runner,
-    })
-    ran += gateSteps.length
-    recordFailures(gatePool)
+    }
+  }
+  const runOrderedSteps = async (selected) => {
+    for (const step of selected) {
+      if (failed.length > 0 && !keepGoing) break
+      if (step === WEB_DIST_REBUILD_COMMAND && options.fresh !== true && !process.env.CI) {
+        const renderer = (options.inspectRenderer ?? inspectWebDist)()
+        if (renderer.status === 'fresh') {
+          log(`\n=== ${step} ===\n[renderer] reused verified inputs and outputs (${renderer.detail})`)
+          ran += 1
+          continue
+        }
+      }
+      reportOrderedSteps([await captureStep(step, jobs)])
+    }
   }
 
-  // Phase 2 — package tests share ONE global file pool: the per-package pnpm
-  // invocation only resolves the manifest, so a slow package cannot hold the
-  // run behind its own tail and a small package is not handed a private pool.
-  const packageSteps = steps.filter(step => PACKAGE_TEST_STEPS.has(step))
-  if (packageSteps.length > 0 && (keepGoing || failed.length === 0)) {
+  // Build a missing control-plane fixture before concurrent readers start.
+  // Preserve an existing artifact for the package tests' staleness checks.
+  if (nativeJobs > 0 && !existsSync(resolve(REPO_ROOT, 'packages/desktop/dist/control-plane/index.js'))) {
+    const prep = await captureStep('pnpm --filter @dsh-chamber/desktop run build:control-plane', nativeJobs)
+    reportOrderedSteps([{ ...prep, setup: true }])
+    if (failed.length > 0 && !keepGoing) return { failed, ran }
+  }
+  const runNativeTests = async () => {
+    // `swift test list` uses the same release build plan as `swift test` and
+    // leaves both the test bundle and its executable ready for read-only use.
+    const args = [...swiftTestArgs(), 'list']
+    const result = await capture({ command: 'swift', args }, nativeJobs)
+    if (result.status !== 0 || result.error != null) return [{ step: 'test:swift', result }]
+    return Promise.all(nativeTestSteps.map(step => step === 'test:swift'
+      ? swiftJobs === 1 ? captureStep(step, 1, ['--skip-build'])
+        : runPreparedSwiftTests(result.stdout ?? '', swiftJobs, invocation => capture(invocation, 1)).then(result => ({ step, result }))
+      : captureStep(step, nativeJobs - swiftJobs)))
+  }
+  const nativeTests = nativeJobs > 0 && failed.length === 0 ? runNativeTests() : null
+
+  let files = []
+  if (packageSteps.length > 0) {
+    const facts = { scripts, packages: packageManifestDirs() }
     const launch = options.launchStep ?? (async (step) => {
-      // A manifest package resolves in-place (no pnpm startup); a non-manifest
-      // step still goes through its declared root script.
-      const direct = directManifestInvocation(step)
+      // A manifest package normally resolves in-place (no pnpm startup).
+      // Custom wrappers can still resolve through their declared root script.
+      const direct = directManifestInvocation(step, facts)
       const invocation = direct ?? stepInvocation(step, pnpm)
       const handle = spawnCaptured(invocation.command, invocation.args, {
         ...(direct === null ? {} : { cwd: direct.cwd }),
@@ -566,14 +627,12 @@ export async function runMode(mode, options = {}) {
         timeoutMs: options.resolveTimeoutMs ?? 300_000,
       })
       const result = await handle.promise
-      // A direct manifest invocation MUST dump; a chain step is allowed to have
-      // run for real instead. The flag lets the resolver tell the two apart.
-      return direct === null ? result : { ...result, requireDump: true }
+      return { ...result, requireDump: true }
     })
     const resolveStartedAt = Date.now()
     const plan = await resolvePackageTestPlan(packageSteps, {
       launch,
-      concurrency: Math.min(jobs, 8),
+      concurrency: Math.min(poolJobs, 8),
       keepGoing,
     })
     if (timing) {
@@ -581,44 +640,62 @@ export async function runMode(mode, options = {}) {
         + ' steps=' + String(plan.resolved) + ' items=' + String(plan.entries.length) + '\n')
     }
     ran += plan.resolved
-    log(`[plan] ${plan.resolved} package step(s) resolved, ${plan.entries.length} item(s) scheduled on ${jobs} job(s)`)
+    files = plan.entries.filter(entry => testShardIncludes(
+      relative(REPO_ROOT, resolve(entry.packageRoot ?? REPO_ROOT, entry.file)).split(sep).join('/'), shard,
+    ))
+    if (shard !== undefined) {
+      log(`[plan] shard ${shard.index}/${shard.total}: ${files.length}/${plan.entries.length} files`)
+      if (files.length === 0) failed.push('package test shard is empty')
+    }
+    log(`[plan] ${plan.resolved} package step(s) resolved, ${files.length} item(s) scheduled on ${poolJobs} job(s)`)
     if (plan.skipped.length > 0) {
       log(`[plan] skipped after a resolve failure: ${plan.skipped.join(', ')}`)
     }
-    const pool = await runEntries(plan.entries, {
-      jobs,
+  }
+  const gates = gateSteps.map(step => {
+    const invocation = stepCommand(step)
+    return {
+      file: step,
+      label: stepInvocation(step, pnpm).display,
+      group: '',
+      command: invocation.command,
+      args: invocation.args,
+      cwd: invocation.cwd ?? REPO_ROOT,
+      env: { ...stepEnv, DSH_TEST_JOBS: '1' },
+      rawStatus: true,
+    }
+  })
+  if (gates.length + files.length > 0) {
+    const pool = await runEntries([...gates, ...files], {
+      jobs: files.length === 0 ? Math.min(poolJobs, 6) : poolJobs,
       keepGoing,
       log,
       writeStdout,
       writeStderr,
       runner: options.runner,
-      // Launch interleaved across steps so the last-declared step is not the
-      // tail; the transcript still flushes in declaration order.
-      schedule: roundRobinSchedule(plan.entries),
+      schedule: checkSchedule(gates.length, files),
+      collectResults: remoteState,
     })
+    ran += gates.length
     recordFailures(pool)
-  }
-
-  // Phase 3 — ordered leftovers (the darwin build→test
-  // chain) keep the serial loop: their order is a contract, not a preference.
-  const serialSteps = steps.filter(step => !GATE_STEPS.has(step) && !PACKAGE_TEST_STEPS.has(step))
-  for (const step of serialSteps) {
-    if (failed.length > 0 && !keepGoing) break
-    const invocation = directNodeInvocation(step) ?? directTscInvocation(step) ?? stepInvocation(step, pnpm)
-    log(`\n=== ${stepInvocation(step, pnpm).display} ===`)
-    const spawn = options.spawn ?? spawnSync
-    const result = spawn(invocation.command, invocation.args, {
-      stdio: 'inherit',
-      env: stepEnv,
-      cwd: invocation.cwd ?? REPO_ROOT,
-    })
-    ran += 1
-    if (result.status !== 0) {
-      failed.push(step)
-      log(`run-checks: ${step} FAILED (exit ${String(result.status ?? 'signal')})`)
-      if (!keepGoing) break
+    if (remoteState && (failed.length === 0 || keepGoing)) {
+      const { runAcceptance } = await import('../checks/remote-state-acceptance.mjs')
+      const status = await runAcceptance({
+        node: process.execPath, jobs: Math.min(3, poolJobs), packageResults: pool.results, shard,
+        outPath: resolve(REPO_ROOT, '.tmp/acceptance', shard === undefined
+          ? 'remote-state.json' : `remote-state-${shard.index}-of-${shard.total}.json`),
+      })
+      ran += 1
+      if (status !== 0) failed.push('remote-state acceptance')
     }
   }
+
+  if (nativeTests !== null) reportOrderedSteps(await nativeTests)
+  else await runOrderedSteps(nativeTestSteps)
+
+  // The assembly chain writes outputs other tests can inspect. Run it after
+  // both verification lanes have settled.
+  await runOrderedSteps(assemblySteps)
   if (lockfileGateFailure(lockfileBefore, snapshotLockfile()) !== null) {
     failed.push('pnpm-lock.yaml')
     log('run-checks: pnpm-lock.yaml 在 ' + mode + ' 期间被改写——安装/测试步骤不得改锁文件'
@@ -631,16 +708,24 @@ async function main() {
   const argv = process.argv.slice(2)
   const mode = requestedMode(argv)
   const jobs = requestedJobs(argv)
-  if (mode === undefined || jobs.error !== undefined) {
-    if (jobs.error !== undefined) console.error('run-checks: ' + jobs.error)
+  const shardIndex = argv.findIndex(arg => arg === '--shard' || arg.startsWith('--shard='))
+  const shard = shardIndex === -1 ? undefined : parseTestShard(argv[shardIndex] === '--shard'
+    ? argv[shardIndex + 1] : argv[shardIndex].slice('--shard='.length))
+  if (mode === undefined || jobs.error !== undefined || shard === null) {
+    if (shard === null) console.error('run-checks: --shard requires an index/total value, such as 1/4')
+    else if (jobs.error !== undefined) console.error('run-checks: ' + jobs.error)
     else console.error(`run-checks: expected one of ${Object.keys(MODES).join(', ')}`)
-    console.error('  node scripts/gates/runners/run-checks.mjs <mode> [--list] [--continue] [--jobs N]')
+    console.error('  node scripts/gates/runners/run-checks.mjs <mode> [--list] [--continue] [--jobs N] [--fresh]')
+    console.error('  tests accepts [--remote-state] [--shard I/N] for Linux package coverage')
     console.error('  DSH_TEST_JOBS=N is equivalent to --jobs N for the tests-mode global pool')
     process.exit(2)
   }
   const { failed, ran } = await runMode(mode, {
     list: process.argv.includes('--list'),
     keepGoing: process.argv.includes('--continue'),
+    fresh: process.argv.includes('--fresh'),
+    remoteState: argv.includes('--remote-state'),
+    shard,
     ...(jobs.jobs === undefined ? {} : { jobs: jobs.jobs }),
   })
   if (failed.length > 0) {

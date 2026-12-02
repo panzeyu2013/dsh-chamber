@@ -13,16 +13,31 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  DEFAULT_DRAIN_GRACE_MS, MANIFEST_DUMP_PREFIX, collectEntries, emptyManifestProblems, evaluateChildRun,
-  manifestLockstepProblems, parseManifestDump, parseReportedTotals,
+  CI_PACKAGE_SHARD_COUNT, DEFAULT_DRAIN_GRACE_MS, DEFAULT_TEST_JOBS, MANIFEST_DUMP_PREFIX, collectEntries, emptyManifestProblems, evaluateChildRun,
+  manifestLockstepProblems, parseManifestDump, parseReportedTotals, parseTestShard,
   referenceResolvesToFile, resolveJobs, runEntries, selectManifest, spawnCaptured, standaloneTestFiles,
-  wiringPathReferences,
+  testShardIncludes, wiringPathReferences,
 } from './test-manifest.mjs'
 import { roundRobinSchedule } from '../gates/runners/run-checks.mjs'
+
+test('CI shard indices partition repo-relative test paths exactly once', () => {
+  const count = CI_PACKAGE_SHARD_COUNT
+  const files = Array.from({ length: 64 }, (_, index) => `packages/example/test/${index}.test.ts`)
+  const selected = Array.from({ length: count }, (_, index) => {
+    const shard = parseTestShard(`${index + 1}/${count}`)
+    const paths = files.filter(file => testShardIncludes(file, shard))
+    assert.ok(paths.length > 0)
+    return paths
+  })
+  assert.deepEqual(selected.flat().sort(), [...files].sort())
+  for (const invalid of [undefined, '0/4', '5/4', '1/17', '1/4/2']) {
+    assert.equal(parseTestShard(invalid), null)
+  }
+})
 
 test('collectEntries: normalizes paths and { file, nodeArgs } entries in declaration order', () => {
   const entries = collectEntries({
@@ -126,7 +141,7 @@ test('the per-file timeout is wired into the spawn, not just accepted as an opti
 
 test('resolveJobs: --jobs wins over DSH_TEST_JOBS, the default is bounded, invalid values are refused', () => {
   const fallback = resolveJobs([], {})
-  assert.ok('jobs' in fallback && fallback.jobs >= 1 && fallback.jobs <= 8, 'the default stays inside 1..8')
+  assert.deepEqual(fallback, { jobs: Math.min(DEFAULT_TEST_JOBS, availableParallelism()) })
   assert.deepEqual(resolveJobs([], { DSH_TEST_JOBS: '7' }), { jobs: 7 })
   assert.deepEqual(resolveJobs(['--win32', '--jobs', '3'], { DSH_TEST_JOBS: '7' }), { jobs: 3 })
   assert.deepEqual(resolveJobs(['--jobs=2'], {}), { jobs: 2 })
@@ -341,12 +356,16 @@ test('runEntries: schedule reorders launches but not transcript flushes', async 
   assert.equal(out.join(''), 'OUT-aOUT-bOUT-c', 'the transcript still flushes in declaration order')
 })
 
-test('parseManifestDump: the last marker line wins; malformed or absent payloads are null', () => {
-  const good = { entries: [], packageRoot: '/p', label: 'x' }
-  assert.deepEqual(parseManifestDump('noise\n' + MANIFEST_DUMP_PREFIX + JSON.stringify(good)), good)
+test('parseManifestDump: the last marker line wins; invalid or empty payloads are null', () => {
+  const good = { entries: [{ file: 'x.test.ts' }], packageRoot: '/p', label: 'x' }
+  const line = MANIFEST_DUMP_PREFIX + JSON.stringify(good)
+  assert.deepEqual(parseManifestDump('noise\n' + line), good)
+  assert.equal(parseManifestDump(line + '\n' + MANIFEST_DUMP_PREFIX + 'not-json'), null)
   assert.equal(parseManifestDump('noise only'), null)
-  assert.equal(parseManifestDump(MANIFEST_DUMP_PREFIX + 'not-json'), null)
   assert.equal(parseManifestDump(MANIFEST_DUMP_PREFIX + '{"entries":"x","packageRoot":"/p"}'), null)
+  assert.equal(parseManifestDump(MANIFEST_DUMP_PREFIX + '{"entries":[],"packageRoot":"/p"}'), null)
+  assert.equal(parseManifestDump(MANIFEST_DUMP_PREFIX + '{"entries":[null],"packageRoot":"/p"}'), null)
+  assert.equal(parseManifestDump(MANIFEST_DUMP_PREFIX + JSON.stringify({ ...good, entries: [...good.entries, ...good.entries] })), null)
 })
 
 test('the dump switch is wired into the runner after its validation path', () => {

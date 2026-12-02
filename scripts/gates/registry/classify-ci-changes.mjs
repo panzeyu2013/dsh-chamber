@@ -24,13 +24,12 @@ import { argv, env } from 'node:process'
 import { pathToFileURL } from 'node:url'
 
 /**
- * Path prefixes that cannot affect the build/test chain. Keep this list short
- * and literal; `docs/**` is prose, and the checked-in i18n hash record lives
- * under it (its gate runs in CI as a file-only pre-install step).
+ * Locations where Markdown is prose. Executable files and configuration in
+ * these directories still require the full chain.
  */
 export const PROSE_ONLY_PREFIXES = ['docs/']
 
-/** Root-level files that are prose too (matched exactly, not by prefix). */
+/** Other prose paths and the record validated by the pre-install i18n gate. */
 export const PROSE_ONLY_FILES = [
   'README.md',
   'AGENTS.md',
@@ -39,6 +38,7 @@ export const PROSE_ONLY_FILES = [
   'LICENSE',
   'SECURITY.md',
   'CODE_OF_CONDUCT.md',
+  'docs/i18n-record.json',
 ]
 
 /** Normalize a path for matching: strip a leading `./`, nothing else. */
@@ -52,7 +52,7 @@ function isProse(path) {
   if (file.split('/').includes('..')) return false
   if (file === '' || file.endsWith('/')) return false
   if (PROSE_ONLY_FILES.includes(file)) return true
-  return PROSE_ONLY_PREFIXES.some(prefix => file.startsWith(prefix) && file.length > prefix.length)
+  return file.endsWith('.md') && PROSE_ONLY_PREFIXES.some(prefix => file.startsWith(prefix))
 }
 
 /**
@@ -73,7 +73,7 @@ export function classifyChangedPaths(paths) {
   if (codePaths.length === 0) {
     return { code: false, reason: `prose-only change (${prose.length} file(s), all inside the prose allowlist)`, prose, codePaths }
   }
-  const shown = codePaths.slice(0, 3).join(', ')
+  const shown = codePaths.slice(0, 3).join(', ').replace(/[\r\n]/gu, ' ')
   return {
     code: true,
     reason: `code change: ${shown}${codePaths.length > 3 ? ` (+${codePaths.length - 3} more)` : ''}`,
@@ -92,7 +92,7 @@ function git(args) {
  * trust, so it fails safe); `pull_request` compares against the base commit.
  * Any git failure fails safe as well.
  */
-export function changedPathsForEvent({ eventName, before, after, baseSha }, run = git) {
+export function changedPathsForEvent({ eventName, before, after, baseSha, fetchBase = false }, run = git) {
   const range = (() => {
     if (eventName === 'pull_request') {
       if (!baseSha || !after) return null
@@ -103,10 +103,19 @@ export function changedPathsForEvent({ eventName, before, after, baseSha }, run 
     return [before, after]
   })()
   if (range === null) return { paths: null, note: 'no trustworthy diff range for this event' }
-  const result = run(['diff', '--name-only', ...range])
+  // A code-to-docs rename must still expose the removed code path.
+  const diff = ['diff', '--no-renames', '--name-only', '-z', ...range, '--']
+  let result = run(diff)
+  if (result.status !== 0 && fetchBase && range.every(sha => /^[a-f0-9]{40}$/u.test(sha))) {
+    // Checkout already has the event's head. Fetch only the other endpoint.
+    // If it is unavailable (e.g. a force push), classification fails closed.
+    const fetch = run(['fetch', '--no-tags', '--depth=1', 'origin', range[0]])
+    if (fetch.status !== 0) return { paths: null, note: 'could not fetch the exact base commit' }
+    result = run(diff)
+  }
   if (result.status !== 0) return { paths: null, note: `git diff failed: ${String(result.stderr ?? '').trim().slice(0, 200)}` }
   return {
-    paths: String(result.stdout ?? '').split('\n').map(line => line.trim()).filter(Boolean),
+    paths: String(result.stdout ?? '').split('\0').filter(Boolean),
     note: `${range[0].slice(0, 8)}..${range[1].slice(0, 8)}`,
   }
 }
@@ -130,6 +139,7 @@ function main() {
       before: flag(args, 'before') ?? env.CI_BEFORE ?? '',
       after: flag(args, 'after') ?? env.CI_AFTER ?? env.GITHUB_SHA ?? '',
       baseSha: flag(args, 'base-sha') ?? env.CI_BASE_SHA ?? '',
+      fetchBase: args.includes('--fetch-base'),
     })
     note = diff.note
     classification = classifyChangedPaths(diff.paths)
@@ -138,7 +148,7 @@ function main() {
   console.log(`ci change classifier: code=${classification.code} (${classification.reason}) [${note}]`)
   const list = (label, entries) => {
     if (entries.length === 0) return
-    console.log(`  ${label}: ${entries.slice(0, 8).join(', ')}${entries.length > 8 ? ` (+${entries.length - 8})` : ''}`)
+    console.log(`  ${label}: ${entries.slice(0, 8).map(entry => JSON.stringify(entry)).join(', ')}${entries.length > 8 ? ` (+${entries.length - 8})` : ''}`)
   }
   list('prose', classification.prose)
   list('code', classification.codePaths)

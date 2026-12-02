@@ -13,14 +13,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  MODES, directManifestInvocation, directNodeInvocation, directTscInvocation, lockfileGateFailure, packageManifestDirs,
+  MODES, checkSchedule, directManifestInvocation, directNodeInvocation, directTscInvocation, lockfileGateFailure, packageManifestDirs,
   pnpmInvocation, requestedJobs, requestedMode, resolvePackageTestPlan, rootScripts, roundRobinSchedule,
   runMode, stepInvocation, totalJobs,
 } from './run-checks.mjs'
+import { DEFAULT_TEST_JOBS } from '../../lib/test-manifest.mjs'
 import { ARTIFACTS, ensureArtifacts, formatMissingArtifacts, missingArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
 import { loadGateRegistry } from '../registry/gate-registry.mjs'
 import { judgeSwiftTestReport, parseSwiftTestReport, swiftTestArgs, swiftTestEnvironment } from './run-swift-tests.mjs'
@@ -224,10 +225,8 @@ test('the shipped map covers every package and no step is left on a chain', () =
 })
 test('tests mode drives one global pool over every resolved package manifest', async () => {
   const logged = []
-  // Phase 2 pools exactly the manifest-based package steps; the darwin/CI
-  // serial leftovers (the macos assembly chain) are phase 3
-  // and intentionally do not run once a package step has failed. Deriving the
-  // set from the shipped root scripts keeps the expectation platform-neutral.
+  // At low concurrency the package pool finishes before native checks. Derive
+  // the package steps from the shipped scripts to keep the test platform-neutral.
   const scripts = rootScripts()
   const packageSteps = MODES.tests.filter(step =>
     typeof scripts[step] === 'string' && /^pnpm --filter \S+ run test$/u.test(scripts[step]))
@@ -296,10 +295,80 @@ test('totalJobs: --jobs wins, then DSH_TEST_JOBS, then the bounded default', () 
   assert.equal(totalJobs(9), 9)
   assert.equal(totalJobs(undefined, { DSH_TEST_JOBS: '6' }), 6)
   const fallback = totalJobs(undefined, {})
-  assert.ok(fallback >= 1 && fallback <= 8, 'the default stays inside 1..8')
+  assert.equal(fallback, Math.min(DEFAULT_TEST_JOBS, availableParallelism()))
   assert.equal(totalJobs(7, { DSH_TEST_JOBS: 'bogus' }), 7, 'an explicit --jobs wins over the environment')
   assert.throws(() => totalJobs(undefined, { DSH_TEST_JOBS: 'bogus' }), /DSH_TEST_JOBS/,
     'a bogus env value must fail loudly instead of silently changing the pool width')
+})
+test('whole gates interleave with package files and every entry runs once', () => {
+  const files = [{ label: 'A' }, { label: 'A' }, { label: 'B' }, { label: 'B' }]
+  assert.deepEqual(checkSchedule(3, files), [0, 3, 5, 4, 1, 6, 2])
+  assert.deepEqual(checkSchedule(3, []), [0, 1, 2])
+  assert.deepEqual(checkSchedule(1, [files[0], files[1], { ...files[2], startEarly: true }]), [0, 3, 1, 2])
+})
+test('native preparation overlaps package checks and a failing XCTest blocks assembly', { timeout: 5_000 }, async () => {
+  const calls = []
+  const success = { status: 0, stdout: '', stderr: '' }
+  let finishPreparation
+  const prepared = new Promise(resolve => { finishPreparation = resolve })
+  let beginPackageChecks
+  const packageChecks = new Promise(resolve => { beginPackageChecks = resolve })
+  const run = runMode('tests', {
+    platform: 'darwin',
+    jobs: 6,
+    log: () => {},
+    ensureArtifacts: () => ({ ok: true }),
+    spawn: (command, args, { env }) => {
+      calls.push({ command, args, jobs: env.DSH_TEST_JOBS })
+      if (args.at(-1) === 'list') return prepared
+      return args.at(-1) === '--skip-build' ? { ...success, status: 1 } : success
+    },
+    launchStep: async () => {
+      beginPackageChecks()
+      return success
+    },
+  })
+  await packageChecks
+  assert.ok(calls.some(call => call.command === 'swift' && call.args.at(-1) === 'list'))
+  assert.equal(calls.some(call => call.args.at(-1) === '--skip-build'), false)
+  finishPreparation(success)
+  assert.deepEqual((await run).failed, ['test:swift'])
+  assert.equal(calls.filter(call => call.args.at(-1) === '--skip-build').length, 1)
+  assert.equal(calls.find(call => call.args.at(-1) === 'test:macos')?.jobs, '2')
+  assert.equal(calls.some(call => call.args.includes('build:sidecar')), false)
+})
+
+test('the local renderer build is reused only when verified and assembly still runs', async t => {
+  const ci = process.env.CI
+  t.after(() => {
+    if (ci === undefined) delete process.env.CI
+    else process.env.CI = ci
+  })
+  for (const { fresh, status, isCI, shouldBuild } of [
+    { status: 'fresh', shouldBuild: false },
+    { status: 'stale', shouldBuild: true },
+    { status: 'missing', shouldBuild: true },
+    { status: 'fresh', fresh: true, shouldBuild: true },
+    { status: 'fresh', isCI: true, shouldBuild: true },
+  ]) {
+    if (isCI) process.env.CI = 'true'
+    else delete process.env.CI
+    const calls = []
+    const success = { status: 0, stdout: '', stderr: '' }
+    const result = await runMode('tests', {
+      platform: 'darwin', jobs: 1, fresh, log() {},
+      ensureArtifacts: () => ({ ok: true }),
+      inspectRenderer: () => ({ status }),
+      launchStep: async () => success,
+      spawn: (_command, args) => { calls.push(args.join(' ')); return success },
+    })
+    assert.deepEqual(result.failed, [])
+    const rendererIndex = calls.findIndex(args => args.includes('run build:renderer'))
+    const sidecarIndex = calls.findIndex(args => args.includes('run build:sidecar'))
+    const nativeIndex = calls.findIndex(args => args.includes('--require-assembly'))
+    assert.equal(rendererIndex >= 0, shouldBuild)
+    assert.ok(rendererIndex < sidecarIndex && sidecarIndex < nativeIndex)
+  }
 })
 test('resolvePackageTestPlan: a dump expands to entries; a chain step stays one ordered pre-run section', async () => {
   const dump = {
@@ -374,6 +443,26 @@ test('resolvePackageTestPlan: a non-zero step stops the resolve phase unless --c
   assert.deepEqual(continued.skipped, [])
   assert.equal(continued.entries.filter(entry => entry.rawStatus === true).length, 3)
 })
+
+test('resolvePackageTestPlan: a printed marker cannot hide a failed child or an empty plan', async () => {
+  const dump = entries => '__DSH_TEST_MANIFEST_DUMP__' + JSON.stringify({ entries, packageRoot: '/pkg' })
+  const steps = ['test:manifest', 'test:chain']
+  const chain = { status: 0, stdout: 'chain transcript' }
+  for (const failure of [
+    { status: 7, stdout: dump([{ file: 'a.test.ts' }]), requireDump: true },
+    { status: 0, error: new Error('capture failed'), stdout: dump([{ file: 'a.test.ts' }]) },
+    { status: 0, stdout: dump([]) },
+  ]) {
+    const launch = async step => step === 'test:manifest' ? failure : chain
+    const stopped = await resolvePackageTestPlan(steps, { launch, concurrency: 1 })
+    assert.deepEqual(stopped.skipped, ['test:chain'])
+    assert.deepEqual(stopped.entries.map(entry => entry.file), ['test:manifest'])
+    const continued = await resolvePackageTestPlan(steps, { launch, concurrency: 1, keepGoing: true })
+    assert.deepEqual(continued.entries.map(entry => entry.file), steps)
+    assert.ok(continued.entries[0].preResult.status !== 0 || continued.entries[0].preResult.error != null)
+    assert.equal(continued.entries[1].preResult, chain)
+  }
+})
 test('an unknown mode reports a failure instead of a silent pass', async () => {
   const { failed, ran } = await runMode('nope', { log: () => {} })
   assert.deepEqual(failed, ['mode nope has no steps'])
@@ -426,6 +515,8 @@ test('G32/G33: the darwin tests mode carries the native executed-assembly gates 
     }
     assert.ok(MODES.tests.indexOf(assemblyBuild) < MODES.tests.indexOf('test:sidecar:compiled'),
       'the sidecar assembly build must precede the compiled sidecar smoke')
+    assert.ok(MODES.tests.indexOf('pnpm run build:renderer') < MODES.tests.indexOf(assemblyBuild),
+      'sidecar assembly checks the current renderer artifact')
     assert.ok(MODES.tests.indexOf(assemblyBuild)
       < MODES.tests.indexOf('node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web'),
     'the sidecar assembly build must precede the native acceptance')
@@ -898,7 +989,7 @@ test('G35: the fault-injection matrix runs on the push path too, not only from c
   const registry = loadGateRegistry()
   const gate = registry.gates.find(entry => entry.command.includes('remote-state-injection-matrix'))
   assert.ok(gate !== undefined, 'the matrix must stay registered')
-  assert.equal(gate.workflow?.ciJob, 'test', 'the matrix must stay on the push path')
+  assert.equal(gate.workflow?.ciJob, 'test-linux-checks', 'the matrix must stay on the push path')
   const ci = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')
   assert.ok(ci.includes('- name: ' + gate.title), 'the generated ci block must carry the matrix step')
 })

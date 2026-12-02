@@ -3,16 +3,15 @@
  *
  * Why this exists: the tag always points at a commit that was pushed to `main`
  * first, so a tag run only repeats work on the identical SHA. "A release cannot
- * ship an untested commit" must rest on an assertion, not on procedure: without
- * this gate, tagging a commit that never went through `main` would skip the
- * linux chain entirely (release.yml's validation is its mechanical superset;
- * the macOS test legs have no release.yml equivalent). The Windows/Linux desktop
+ * ship an untested commit" rests on this proof. Release consumes the Linux
+ * package checks and the macOS test legs from the exact SHA on `main`.
+ * The Windows/Linux desktop
  * legs are ARCHIVED with the Electron flavor (frozen): they are not part
  * of the required set.
  *
  * This gate asserts the proof directly: the release
  * commit must carry a COMPLETED, SUCCESSFUL `ci.yml` push run on `main` whose
- * `test`, `test-macos` and `test-macos-pack` jobs all succeeded AND whose
+ * Linux checks, shared builds, package shards and macOS jobs all succeeded AND whose
  * load-bearing steps actually ran (REQUIRED_JOB_STEPS — job names alone can
  * stay green after `swift test` or a leg step is deleted, and a classifier-
  * skipped step can never prove a release). A run still in
@@ -33,7 +32,7 @@
  */
 import { realpathSync } from 'node:fs'
 import { sleep } from '../../lib/cli.mjs'
-import { loadGateRegistry, CI_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
+import { loadGateRegistry, CI_JOB_IDS, CI_PACKAGE_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
 import { argv, env, exit } from 'node:process'
 import { fileURLToPath } from 'node:url'
 
@@ -59,15 +58,30 @@ export const REQUIRED_JOBS = [...CI_JOB_IDS]
  * API step names, and release-workflow-policy.test.mjs pins them against ci.yml
  * itself, so a rename is a deliberate two-file edit rather than silent drift.
  */
+export const CI_PACKAGE_CHECK_STEPS = {
+  tests: 'Package unit tests and remote-state acceptance',
+  typecheck: 'Type checks — single entry (client plugins / seed host packages / gateway; root+runtime included)',
+}
+
 const NON_GATE_STEPS = {
-  test: [
-    'Type checks — single entry (client plugins / seed host packages / gateway; root+runtime included)',
+  test: ['Check complete Linux workflow'],
+  'test-linux-checks': ['Assert lockfile not rewritten', CI_PACKAGE_CHECK_STEPS.typecheck],
+  'test-linux-build': [
     'Assert lockfile not rewritten',
-    'Package unit tests — single entry (runtime / control-plane / desktop / gateway / renderer-shell / client+host plugins)',
+    'Renderer build',
+    'Renderer page bundle carries the SVG scope code',
+    'Host package builds',
+    'Desktop build sub-steps',
+    'Third-party notices current',
+    'Gateway package build and installed CLI smoke',
   ],
-  'test-macos': [
+  ...Object.fromEntries(CI_PACKAGE_JOB_IDS.map(job => [job, [
     'Assert lockfile not rewritten',
-    'Swift build (release)',
+    CI_PACKAGE_CHECK_STEPS.tests,
+  ]])),
+  'test-macos': [
+    'Build Release XCTest and prepare sidecar sources',
+    'Assert lockfile not rewritten',
     'Swift tests (release configuration, XCTSkip == 0)',
     'Bridge manifest + shim surface + payload shape lockstep',
   ],
@@ -79,9 +93,9 @@ const NON_GATE_STEPS = {
   // artifact smoke and the Electron packaging rehearsal left this table with the
   // Electron freeze.
   'test-macos-pack': [
-    'Packaging + darwin lock suites (test:macos)',
-    'Compiled sidecar smoke (shipped sidecar.js executes)',
-    'Native assembly acceptance (spawned sidecar boots + serves)',
+    'Swift build (release, packaging leg)',
+    'Assert lockfile not rewritten',
+    'Packaging suites and executed native assembly gates',
     'Packaging dry runs (sidecar + .app)',
   ],
 }

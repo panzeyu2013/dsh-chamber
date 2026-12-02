@@ -16,12 +16,25 @@ on:
 # commit it followed would end up with no validation at all, which is worse than
 # a queued run. Release publication has its own workflow and group
 # (release-publish, cancel-in-progress: false); cancelling a CI run can never
-# weaken a release gate, because release.yml re-validates its own commit.
+# weaken a release gate, because release.yml requires completed CI for its SHA.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Preserve the existing required Linux status while its work runs in parallel.
+  test:
+    needs: [test-linux-checks, test-linux-build, test-packages]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check complete Linux workflow
+        env:
+          CHECKS: ${{ needs.test-linux-checks.result }}
+          BUILD: ${{ needs.test-linux-build.result }}
+          PACKAGES: ${{ needs.test-packages.result }}
+        run: test "$CHECKS" = success && test "$BUILD" = success && test "$PACKAGES" = success
+
   # Validation chain only — no desktop packaging (fast). Packaging is built and
   # published exclusively by release.yml (tag v* / workflow_dispatch), where the
   # bundler runs with the DSH_CHAMBER_DSH_VERSION matching the committed runtime
@@ -29,12 +42,9 @@ jobs:
   # if packaging jobs ever return to CI, their DSH_CHAMBER_DSH_VERSION env must
   # be synced with the committed runtime lockfile or they fail every run with
   # ERR_PNPM_OUTDATED_LOCKFILE.
-  test:
+  test-linux-checks:
     # Branch pushes and PRs only — no tag trigger exists (see `on:` above).
-    # release.yml's validation mirrors this chain (the alignment contract is
-    # asserted in scripts/release/preflight/release-workflow-policy.test.mjs) and proves its
-    # commit ran it here, on main, with this job and the macOS legs green
-    # (verify-release-ci-proof.mjs names every required job explicitly).
+    # Shared gates and type checks run in parallel with tests and builds.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -44,9 +54,8 @@ jobs:
           # pins an exact commit, so the submodule is materialized at that
           # commit regardless of clone depth.
           submodules: true
-          # The change classifier diffs the pushed range, so the two endpoints
-          # must exist locally.
-          fetch-depth: 0
+          # The classifier fetches the exact base only when it is missing.
+          fetch-depth: 1
       # Decide whether the expensive chain (install → type checks → unit suites
       # → builds → gateway pack) is relevant for this push. The file-only gates
       # below are NOT gated: they only need the checked-out tree, so they run on
@@ -58,7 +67,7 @@ jobs:
           CI_BEFORE: ${{ github.event.before }}
           CI_AFTER: ${{ github.sha }}
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/gates/registry/classify-ci-changes.mjs
+        run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
       - uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
         with:
           version: 11.28.5
@@ -73,7 +82,7 @@ jobs:
       # drift) and is idempotent (no-op when the link set is unchanged).
       - name: Bootstrap vendor tree (verify pin + ensure links)
         run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs
-      # GENERATED:gates:ci.test.pre:begin
+      # GENERATED:gates:ci.test-linux-checks.pre:begin
       # Documentation pair consistency: structure + hash record; cheap, no install needed (also invoked by release-preflight).
       - name: Documentation pair consistency (zh/en)
         run: pnpm run verify:i18n
@@ -87,7 +96,7 @@ jobs:
       # Upstream touchpoint registry C1/C3-C16 (advisory mode: reads, never rebuilds artifacts). File-only, runs before the install for fail-fast.
       - name: Upstream touchpoint registry (C1/C3/C4/C5/C6/C7/C9/C10 + C11–C15)
         run: node scripts/upstream/verify/verify-upstream-touchpoints.mjs --no-artifact-rebuild
-      # GENERATED:gates:ci.test.pre:end
+      # GENERATED:gates:ci.test-linux-checks.pre:end
       - run: pnpm install --frozen-lockfile
         if: steps.classify.outputs.code == 'true'
       # 构建期产物不入 git：C8 默认模式先快照再就地重建-比对，clean checkout
@@ -108,7 +117,7 @@ jobs:
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
-      # GENERATED:gates:ci.test.post:begin
+      # GENERATED:gates:ci.test-linux-checks.post:begin
       # Upstream registry: schema/canonical/reference checks plus generated-view freshness. Needs the bootstrapped vendor tree; file-only, never behind the classifier.
       - name: Upstream registry integrity (schema/references/views)
         run: pnpm run verify:registry
@@ -138,29 +147,36 @@ jobs:
       # Every scripts/ suite through the one entry (gates, upstream, release, gui-acceptance); the GUI driving layer stays local (needs a display).
       - name: Script unit tests — single entry (gates / upstream / release / gui-acceptance)
         run: pnpm run test:scripts
-      # GENERATED:gates:ci.test.post:end
+      # GENERATED:gates:ci.test-linux-checks.post:end
       - name: Workflow action pins resolve upstream (release-preflight --actions-only)
         run: node scripts/release/preflight/release-preflight.mjs --actions-only
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # One entry for the package test set: the same mode is what
-      # `pnpm run check:tests` runs locally, so the push path and a developer's
-      # terminal cannot drift. Adding or renaming a package suite means editing
-      # scripts/gates/runners/run-checks.mjs once; `pnpm run test:scripts:release` keeps
-      # release validation aligned with what this step runs.
-      - name: Package unit tests — single entry (runtime / control-plane / desktop / gateway / renderer-shell / client+host plugins)
-        if: steps.classify.outputs.code == 'true'
-        run: node scripts/gates/runners/run-checks.mjs tests
-      # 计划的统一验收矩阵：
-      # 它按 --node 指定的解释器逐文件跑，
-      # 因此 CI 用自带 node；vendor 与 node_modules 在此都已就位，blocked 项应全部转绿。
-      - name: Remote-state acceptance matrix
-        if: steps.classify.outputs.code == 'true'
-        run: node scripts/gates/checks/remote-state-acceptance.mjs --node "$(command -v node)" --out .tmp/acceptance/remote-state.json
       # Type compiler faces (client plugins + seed host packages + gateway), same single entry as `pnpm run check:typecheck`.
       - name: Type checks — single entry (client plugins / seed host packages / gateway; root+runtime included)
         if: steps.classify.outputs.code == 'true'
         run: node scripts/gates/runners/run-checks.mjs typecheck
+  test-linux-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 1
+      - name: Classify the change
+        id: classify
+        env:
+          CI_BEFORE: ${{ github.event.before }}
+          CI_AFTER: ${{ github.sha }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
+      - if: steps.classify.outputs.code == 'true'
+        uses: ./.github/actions/ci-linux-workspace
+      - name: Assert lockfile not rewritten
+        if: steps.classify.outputs.code == 'true'
+        run: git diff --exit-code -- pnpm-lock.yaml
+      - name: Bootstrap untracked build-time artifacts (build sources)
+        if: steps.classify.outputs.code == 'true'
+        run: pnpm run ensure:artifacts
       # Runs `pnpm run smoke`; it SKIPs when the checkout carries no bundled
       # dsh runtime — normal here, since only
       # packages/desktop/vendor/dsh/pnpm-lock.yaml is committed and
@@ -198,9 +214,7 @@ jobs:
       - name: Renderer build
         if: steps.classify.outputs.code == 'true'
         run: pnpm run build:renderer
-      # The renderer page bundle is a build output that appears AFTER
-      # the package test suites, so no test-suite guard can see it. Assert the SVG
-      # resource scoper code survived the build here, where the artifact exists.
+      # The scoper gate checks the generated page bundle.
       - name: Renderer page bundle carries the SVG scope code
         if: steps.classify.outputs.code == 'true'
         run: node scripts/gates/checks/assert-scoper-artifact.mjs
@@ -237,6 +251,35 @@ jobs:
           npm install --ignore-scripts --prefix /tmp/dsh-gateway-install /tmp/dsh-gateway-pack/*.tgz
           /tmp/dsh-gateway-install/node_modules/.bin/gateway --help
 
+  test-packages:
+    name: test-packages-${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 1
+      - name: Classify the change
+        id: classify
+        env:
+          CI_BEFORE: ${{ github.event.before }}
+          CI_AFTER: ${{ github.sha }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
+      - if: steps.classify.outputs.code == 'true'
+        uses: ./.github/actions/ci-linux-workspace
+      - name: Assert lockfile not rewritten
+        if: steps.classify.outputs.code == 'true'
+        run: git diff --exit-code -- pnpm-lock.yaml
+      - name: Package unit tests and remote-state acceptance
+        if: steps.classify.outputs.code == 'true'
+        env:
+          PACKAGE_SHARD: ${{ matrix.shard }}
+        run: node scripts/gates/runners/run-checks.mjs tests --remote-state --shard "$PACKAGE_SHARD/4"
+
   # macOS Swift shell leg (design 25): the SwiftPM package and the JS↔Swift
   # bridge manifest lockstep are macOS-only surfaces — without this job a
   # Swift/bridge regression lands unnoticed until a release. The packaging half
@@ -252,13 +295,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          # The pinned harness source tree is a git submodule (gitlink ==
-          # harness.commit); the Swift package itself has zero third-party
-          # dependencies (AppKit/WebKit only).
-          submodules: true
-          # The change classifier diffs the pushed range, so both endpoints must
-          # exist locally.
-          fetch-depth: 0
+          # Code changes initialize the pinned submodule after classification.
+          fetch-depth: 1
       - name: Verify workflow action pins
         run: node scripts/gates/checks/verify-workflow-action-pins.mjs
       # Same classifier as test: a prose-only branch push skips the
@@ -270,60 +308,42 @@ jobs:
           CI_BEFORE: ${{ github.event.before }}
           CI_AFTER: ${{ github.sha }}
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/gates/registry/classify-ci-changes.mjs
-      - uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
+        run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
+      - if: steps.classify.outputs.code == 'true'
+        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
         with:
           version: 11.28.5
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - if: steps.classify.outputs.code == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.22.3
           cache: pnpm
-      - name: Bootstrap vendor tree (verify pin + ensure links)
+      # XCTest 专用缓存。应用装配作业使用带发行链接参数的独立构建配置。
+      - uses: ./.github/actions/swift-package-cache
         if: steps.classify.outputs.code == 'true'
-        run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs
-      - run: pnpm install --frozen-lockfile
+        with:
+          profile: xctest
+      # SwiftPM compiles from macos/ while pnpm prepares the sidecar sources
+      # and the generated artifacts that only the executing XCTest cases need.
+      - name: Build Release XCTest and prepare sidecar sources
         if: steps.classify.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          swift test --package-path macos -c release --disable-sandbox list >"$RUNNER_TEMP/chamber-xctest.list" &
+          SWIFT_PID=$!
+          trap 'kill "$SWIFT_PID" 2>/dev/null || true' EXIT
+          git submodule update --init --depth 1 -- vendor/harness-checkout
+          node scripts/dev/bootstrap/ensure-harness-vendor.mjs
+          pnpm install --frozen-lockfile
+          pnpm run ensure:artifacts
+          wait "$SWIFT_PID"
+          trap - EXIT
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
-      # The Swift-sidecar integration cases spawn the sidecar entry from source,
-      # which imports the untracked build-time artifacts (dsh-runtime dist and the
-      # seed bundles). This leg never goes through run-checks, so it must bootstrap
-      # them itself; without this a clean checkout dies with ERR_MODULE_NOT_FOUND
-      # before any integration case can report.
-      - name: Bootstrap untracked build-time artifacts (sidecar sources)
-        if: steps.classify.outputs.code == 'true'
-        run: pnpm run ensure:artifacts
-      # DSH_CHAMBER_SHELL_NODE_BIN turns the 8 Swift↔sidecar integration tests from
-      # XCTSkip into real runs (they spawn `node packages/desktop/sidecar-entry.ts`);
-      # This raw step stays the release proof's pinned anchor
-      # (REQUIRED_JOB_STEPS in release-workflow-policy.test.mjs); the gated
-      # release run below is the one that enforces the shipped configuration.
-      # SwiftPM 构建缓存：release 构建 62-81s 与测试编译的大头；键 = Package.resolved
-      # （依赖一变即失效，restore-keys 仍复用同族缓存）。
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: macos/.build
-          key: swift-build-${{ hashFiles('macos/Package.resolved') }}
-          restore-keys: |
-            swift-build-
-      - name: Swift build (release)
-        if: steps.classify.outputs.code == 'true'
-        working-directory: macos
-        run: |
-          export DSH_CHAMBER_SHELL_NODE_BIN="$(command -v node)"
-          swift build -c release
-      # The gate the local/tests mode uses (run-checks `test:swift`): pins
-      # `swift test -c release` (the shipped native binary is a release
-      # build, so the release configuration must be the one executed, not
-      # merely compiled) and fails on ANY XCTSkip (the 8 sidecar
-      # integration cases must run, never skip to green). The runner defaults
-      # DSH_CHAMBER_SHELL_NODE_BIN to its own node, so the integration cases really spawn
-      # `packages/desktop/sidecar-entry.ts`. Invoked directly (not through
-      # package.json) so the CI contract does not depend on a script alias.
       - name: Swift tests (release configuration, XCTSkip == 0)
         if: steps.classify.outputs.code == 'true'
-        run: node scripts/gates/runners/run-swift-tests.mjs
+        run: node scripts/gates/runners/run-swift-tests.mjs --shards 2 --discovery-file "$RUNNER_TEMP/chamber-xctest.list"
       # JS↔Swift bridge lockstep: the committed bridge-manifest.json /
       # BridgeManifest.swift must equal a regeneration, the shim surface must
       # match preload, and the payload SHAPE at every method call site must
@@ -341,8 +361,8 @@ jobs:
   # macOS packaging half of the leg, split out of `test-macos` so the two run on
   # their own runners in parallel: the native-sidecar assembly gates and the
   # native dry runs share no state with the Swift build/test core and only need
-  # the SwiftPM output for `test:macos`. This job restores the same caches and
-  # rebuilds its own `macos/.build` (cache-backed, ~45s) instead of queueing
+  # the SwiftPM output for `test:macos`. This job restores the app build cache
+  # and rebuilds its own `macos/.build` instead of queueing
   # behind `swift test`. The Electron packaging rehearsal that used to live here
   # is ARCHIVED with the Electron flavor (docs/progress/electron-frozen.md): this
   # leg validates the SHIPPED native assembly only. Every step below is pinned as
@@ -353,13 +373,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          # The pinned harness source tree is a git submodule (gitlink ==
-          # harness.commit); the Swift package itself has zero third-party
-          # dependencies (AppKit/WebKit only).
-          submodules: true
-          # The change classifier diffs the pushed range, so both endpoints must
-          # exist locally.
-          fetch-depth: 0
+          # Code changes initialize the pinned submodule after classification.
+          fetch-depth: 1
       - name: Verify workflow action pins
         run: node scripts/gates/checks/verify-workflow-action-pins.mjs
       # The same change classifier as the core mac leg: a prose-only push skips
@@ -371,88 +386,54 @@ jobs:
           CI_BEFORE: ${{ github.event.before }}
           CI_AFTER: ${{ github.sha }}
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/gates/registry/classify-ci-changes.mjs
-      - uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
+        run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
+      - if: steps.classify.outputs.code == 'true'
+        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
         with:
           version: 11.28.5
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - if: steps.classify.outputs.code == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.22.3
           cache: pnpm
-      - name: Bootstrap vendor tree (verify pin + ensure links)
+      # 与正式发布共享同一 SwiftPM app 构建配置。
+      - uses: ./.github/actions/swift-package-cache
         if: steps.classify.outputs.code == 'true'
-        run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs
-      - run: pnpm install --frozen-lockfile
+        with:
+          profile: app
+      - name: Swift build (release, packaging leg)
         if: steps.classify.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          swift build --package-path macos -c release \
+            -Xlinker -rpath -Xlinker @executable_path/../Frameworks &
+          SWIFT_PID=$!
+          trap 'kill "$SWIFT_PID" 2>/dev/null || true' EXIT
+          git submodule update --init --depth 1 -- vendor/harness-checkout
+          node scripts/dev/bootstrap/ensure-harness-vendor.mjs
+          pnpm install --frozen-lockfile
+          pnpm run ensure:artifacts
+          pnpm run build:renderer
+          pnpm --filter @dsh-chamber/desktop run build:control-plane
+          wait "$SWIFT_PID"
+          trap - EXIT
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
-      # `test:macos` consumes the untracked build-time artifacts and the SwiftPM
-      # `.build` output, so this job bootstraps and builds its own copies — it
-      # never depends on the test-macos job having run first.
-      - name: Bootstrap untracked build-time artifacts (sidecar sources)
-        if: steps.classify.outputs.code == 'true'
-        run: pnpm run ensure:artifacts
-      # SwiftPM 构建缓存：release 构建 62-81s 与测试编译的大头；键 = Package.resolved
-      # （依赖一变即失效，restore-keys 仍复用同族缓存）。
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: macos/.build
-          key: swift-build-${{ hashFiles('macos/Package.resolved') }}
-          restore-keys: |
-            swift-build-
-      - name: Swift build (release, packaging leg)
-        if: steps.classify.outputs.code == 'true'
-        working-directory: macos
-        run: |
-          export DSH_CHAMBER_SHELL_NODE_BIN="$(command -v node)"
-          swift build -c release
-      # Packaging inputs, no network / no real Node download: the sidecar
-      # assembly needs build:control-plane first, then both packaging scripts
-      # validate their plans and layouts (the real Node fetch is release.yml).
-      # macOS-only desktop suites (platform-qualified manifest): the darwin
-      # O_EXLOCK lock assertions and the two packaging-script suites need macOS
-      # tools (plutil/codesign/ditto), the SwiftPM .build output and
-      # dist/control-plane — so they live in `test:macos` and run HERE, never in
-      # the ubuntu `test` leg.
-      - name: Packaging + darwin lock suites (test:macos)
+      # Packaging suites use private fixture directories. They can run while
+      # the other lane assembles and exercises the compiled sidecar and web dist.
+      - name: Packaging suites and executed native assembly gates
         if: steps.classify.outputs.code == 'true'
         run: |
-          pnpm --filter @dsh-chamber/desktop run build:control-plane
-          pnpm --filter @dsh-chamber/desktop run test:macos
-      # Executed-assembly gate: build the sidecar from the same sources
-      # Swift ships (no network — --skip-node/--skip-vendor; the host packages
-      # are not needed to boot and answer dsh-chamber:info) and run the REAL
-      # sidecar.js with DSH_CHAMBER_SIDECAR_COMPILED=1. A bundle that cannot
-      # boot fails here instead of after signing. A missing artifact is a hard
-      # failure once the marker is set; without the marker the gate prints a
-      # loud SKIP, never a silent pass.
-      - name: Compiled sidecar smoke (shipped sidecar.js executes)
-        if: steps.classify.outputs.code == 'true'
-        run: |
+          set -euo pipefail
+          DSH_TEST_JOBS=2 pnpm --filter @dsh-chamber/desktop run test:macos &
+          PACKAGING_PID=$!
+          trap 'kill "$PACKAGING_PID" 2>/dev/null || true' EXIT
           pnpm run build:sidecar --skip-node --skip-vendor --skip-host-packages
           DSH_CHAMBER_SIDECAR_COMPILED=1 node scripts/gates/checks/compiled-sidecar-smoke.mjs
-      # Native GUI acceptance gate: the native assembly the packaged Swift shell
-      # spawns must actually launch and serve. This step drives the sidecar built
-      # by the step above (the
-      # NDJSON B bridge ready/info/settings frames, /health, the hostile-Origin
-      # fence, the shell index served from a real web dist, and a clean
-      # SIGTERM exit) and passes --require-assembly so a missing/skipped build
-      # prerequisite is a hard FAIL instead of a loud SKIP. The WKWebView UI
-      # and the .app double-click path still cannot be driven headlessly (no
-      # CDP endpoint): those stay documented real-machine acceptance items.
-      #
-      # --web-dist: N-6（壳 index + 声明资源可服务）在 --require-assembly 下必须真执行，
-      # 找不到 web dist 记 FAIL 而不是 INFO。本 job 在此步之前没有任何步骤产出 renderer
-      # （ensure:artifacts 只自举 sidecar/host 产物；原先的 Electron 打包排练随冻结归档，
-      # build:renderer 不再由别的步骤代跑），所以把 renderer 构建放进本步：产物落
-      # packages/desktop/dist/web，由 --web-dist 显式交给走查（与 Swift 壳 AppDelegate 传
-      # --web-dist-dir 的形状一致）。
-      - name: Native assembly acceptance (spawned sidecar boots + serves)
-        if: steps.classify.outputs.code == 'true'
-        run: |
-          pnpm run build:renderer
           node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web
+          wait "$PACKAGING_PID"
+          trap - EXIT
       # Packaging dry runs (no network / no real Node download): the sidecar
       # assembly plan and the .app assembly plan validate their inputs.
       - name: Packaging dry runs (sidecar + .app)

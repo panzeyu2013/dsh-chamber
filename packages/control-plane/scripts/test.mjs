@@ -81,7 +81,7 @@ const GROUPS = {
   'host-lifecycle': [
     'test/host-lifecycle/lifecycle.test.ts',
     'test/host-lifecycle/local-connection.test.ts',
-    'test/host-lifecycle/spawn-dsh.test.ts',
+    { file: 'test/host-lifecycle/spawn-dsh.test.ts', startEarly: true },
     // 随包 pnpm 的 PATH 供给（design 02 §3.1）：wrapper 两种平台形状、宿主 PATH
     // 探测、幂等落盘与 withPnpmShim 判定；真实执行的断言由平台分支自行 skip。
     'test/host-lifecycle/pnpm-shim.test.ts',
@@ -169,7 +169,7 @@ const GROUPS = {
   ],
   // plugins: 宿主图种子、cordis insert 渲染与受保护插件集合判定
   'plugins': [
-    'test/plugins/host-graph-seed.test.ts',
+    { file: 'test/plugins/host-graph-seed.test.ts', startEarly: true },
     // Swift 本地启动装配：本地 spawn 的 --patch overlay 追加的上游插件行
     // （primary-runtime/workspace-dependencies + office-skills）planner/renderer：
     // 资源独立门控、installed/pnpm source 双 workspace 布局、payload 平台/架构锁、

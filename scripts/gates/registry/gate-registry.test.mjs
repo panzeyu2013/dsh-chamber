@@ -70,7 +70,7 @@ test('the gate identity surface is a golden (id -> command, and the proof set)',
   const registry = loadGateRegistry()
   const pairs = registry.gates.map(gate => gate.id + ' ' + gate.command)
   const hash = createHash('sha256').update(JSON.stringify(pairs)).digest('hex').slice(0, 16)
-  assert.equal(hash, 'dd7bea954006bdd4', 'a gate was added, removed, renamed or re-commanded: update this golden in the same change')
+  assert.equal(hash, '7f15e3bc14f9508e', 'the gate identity or declaration order changed: update this golden in the same change')
   assert.deepEqual(proofGateIds(registry), ['policy.workflow-pins', 'upstream.registry', 'upstream.anchors'],
     'the proof set is a release contract; changing it must be a deliberate edit of this assertion')
 })

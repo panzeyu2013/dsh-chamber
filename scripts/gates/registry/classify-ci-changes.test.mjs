@@ -11,9 +11,9 @@ import assert from 'node:assert/strict'
 import { PROSE_ONLY_FILES, PROSE_ONLY_PREFIXES, changedPathsForEvent, classifyChangedPaths } from './classify-ci-changes.mjs'
 
 test('prose-only change skips the expensive chain', () => {
-  const result = classifyChangedPaths(['docs/progress/TODO.md', 'docs/design/09-frontend.md', 'CHANGELOG.md', 'docs/CHANGELOG.en-US.md'])
+  const result = classifyChangedPaths(['docs/progress/TODO.md', 'docs/design/09-frontend.md', 'CHANGELOG.md', 'docs/CHANGELOG.en-US.md', 'docs/i18n-record.json'])
   assert.equal(result.code, false, result.reason)
-  assert.equal(result.prose.length, 4)
+  assert.equal(result.prose.length, 5)
   assert.deepEqual(result.codePaths, [])
 })
 test('anything outside the prose allowlist is code', () => {
@@ -29,6 +29,9 @@ test('anything outside the prose allowlist is code', () => {
     'tsconfig.json',
     '.gitignore',
     'docs-like/notes.md',
+    'docs/examples/deploy.mjs',
+    'docs/examples/package.json',
+    'docs/i18n-record.json.bak',
     'README.md.bak',
   ]) {
     assert.equal(classifyChangedPaths([path]).code, true, `${path} must count as code`)
@@ -64,10 +67,10 @@ test('push events diff the pushed range', () => {
   const calls = []
   const run = args => {
     calls.push(args)
-    return { status: 0, stdout: 'docs/a.md\npackages/b.ts\n', stderr: '' }
+    return { status: 0, stdout: 'docs/a.md\0packages/b.ts\0', stderr: '' }
   }
   const result = changedPathsForEvent({ eventName: 'push', before: 'a'.repeat(40), after: 'b'.repeat(40) }, run)
-  assert.deepEqual(calls, [['diff', '--name-only', 'a'.repeat(40), 'b'.repeat(40)]])
+  assert.deepEqual(calls, [['diff', '--no-renames', '--name-only', '-z', 'a'.repeat(40), 'b'.repeat(40), '--']])
   assert.deepEqual(result.paths, ['docs/a.md', 'packages/b.ts'])
   assert.match(result.note, /^aaaaaaaa\.\.bbbbbbbb$/)
 })
@@ -75,10 +78,21 @@ test('pull requests diff against the base commit', () => {
   const calls = []
   const run = args => {
     calls.push(args)
-    return { status: 0, stdout: 'docs/a.md\n', stderr: '' }
+    return { status: 0, stdout: 'docs/a.md\0', stderr: '' }
   }
   changedPathsForEvent({ eventName: 'pull_request', baseSha: 'c'.repeat(40), after: 'd'.repeat(40) }, run)
-  assert.deepEqual(calls, [['diff', '--name-only', 'c'.repeat(40), 'd'.repeat(40)]])
+  assert.deepEqual(calls, [['diff', '--no-renames', '--name-only', '-z', 'c'.repeat(40), 'd'.repeat(40), '--']])
+})
+test('a code-to-docs move still classifies as code and preserves unusual path boundaries', () => {
+  const code = 'packages/original file\nname.ts'
+  const doc = 'docs/moved file.md'
+  const { paths } = changedPathsForEvent({ eventName: 'push', before: 'a', after: 'b' },
+    () => ({ status: 0, stdout: `${doc}\0${code}\0` }))
+  assert.deepEqual(paths, [doc, code])
+  const classification = classifyChangedPaths(paths)
+  assert.equal(classification.code, true)
+  assert.deepEqual(classification.codePaths, [code])
+  assert.doesNotMatch(classification.reason, /[\r\n]/u)
 })
 test('untrustworthy ranges and git failures return no list (fail-safe upstream)', () => {
   const neverRun = () => assert.fail('git must not be called without a trustworthy range')
@@ -88,4 +102,21 @@ test('untrustworthy ranges and git failures return no list (fail-safe upstream)'
   const failing = changedPathsForEvent({ eventName: 'push', before: 'a'.repeat(40), after: 'b'.repeat(40) }, () => ({ status: 128, stdout: '', stderr: 'fatal: bad revision\n' }))
   assert.equal(failing.paths, null)
   assert.match(failing.note, /git diff failed: fatal: bad revision/)
+})
+
+test('a shallow CI checkout fetches only the exact base and retries the diff', () => {
+  const before = 'a'.repeat(40)
+  const after = 'b'.repeat(40)
+  const facts = { eventName: 'push', before, after, fetchBase: true }
+  const calls = []
+  const result = changedPathsForEvent(facts, args => {
+    calls.push(args)
+    if (calls.length === 1) return { status: 128 }
+    if (calls.length === 2) return { status: 0 }
+    return { status: 0, stdout: 'docs/one.md\0' }
+  })
+  assert.deepEqual(calls[1], ['fetch', '--no-tags', '--depth=1', 'origin', before])
+  assert.deepEqual(calls[2], calls[0])
+  assert.deepEqual(result.paths, ['docs/one.md'])
+  assert.equal(changedPathsForEvent(facts, () => ({ status: 128 })).paths, null)
 })

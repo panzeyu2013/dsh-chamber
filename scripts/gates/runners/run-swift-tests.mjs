@@ -28,6 +28,9 @@
  * Usage:
  *   node scripts/gates/runners/run-swift-tests.mjs            # gate (exit 1 on any skip/failure)
  *   node scripts/gates/runners/run-swift-tests.mjs --dry-run  # print the command, run nothing
+ *   node scripts/gates/runners/run-swift-tests.mjs --shards 2 # execute complete XCTest classes in parallel
+ *   --skip-build executes the release suite after run-checks has prepared it.
+ *   --discovery-file <path> consumes stdout from the build's `swift test list`.
  *
  * The `--disable-sandbox` flag matches the repository's documented Swift test
  * invocation; SwiftPM's manifest sandbox cannot run inside every dev/CI
@@ -36,8 +39,9 @@
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { spawnCaptured } from '../../lib/test-manifest.mjs'
 
 /** Repository root (this file lives in scripts/gates/). */
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -367,9 +371,116 @@ export function judgeSwiftTestReport(report) {
   return { ok: true }
 }
 
-function main() {
+/** SwiftBuild names the test target, while the native SwiftPM backend names the package runner. */
+export function findSwiftTestBundle(binDir, exists = existsSync) {
+  const bundles = ['DSHChamberTests.xctest', 'DSHChamberPackageTests.xctest']
+    .map(name => join(binDir, name)).filter(exists)
+  return bundles.length === 1 ? bundles[0] : null
+}
+// These suites exercise real process shutdown or bridge deadlines. Weights
+// shape the schedule only. SwiftPM discovery still decides what must be run.
+const INTEGRATION_SUITE_WEIGHTS = new Map([
+  ['BridgeClientLineReadTests', 8_000],
+  ['BridgeClientStopGraceTests', 5_400],
+  ['BridgeClientEdgeIntegrationTests', 5_800],
+  ['SwiftEdgeHostLegsTests', 3_700],
+  ['BridgeClientRealEntryIntegrationTests', 1_600],
+  ['BridgeClientStubIntegrationTests', 1_300],
+])
+
+/** Keep each XCTest class in one process, including its shared-port fixtures. */
+export function planSwiftTestShards(discovery, jobs) {
+  const suites = new Map()
+  const seen = new Set()
+  for (const line of discovery.split('\n')) {
+    if (line.trim() === '') continue
+    const match = /^(DSHChamberTests\.([^\s./]+))\/([^\s/]+)$/u.exec(line.trimEnd())
+    if (match === null || seen.has(match[0])) return []
+    seen.add(match[0])
+    const [, suite, className] = match
+    if (!suites.has(suite)) suites.set(suite, { suite, tests: [], weight: INTEGRATION_SUITE_WEIGHTS.get(className) ?? 0 })
+    const group = suites.get(suite)
+    group.tests.push(match[0])
+    group.weight += 3
+  }
+  const shards = Array.from({ length: Math.min(jobs, suites.size) }, () => ({ suites: [], tests: [], weight: 0 }))
+  for (const group of [...suites.values()].sort((a, b) => b.weight - a.weight)) {
+    const shard = shards.reduce((least, current) => current.weight < least.weight ? current : least)
+    shard.suites.push(group.suite)
+    shard.tests.push(...group.tests)
+    shard.weight += group.weight
+  }
+  return shards
+}
+
+/** Each discovered case must finish exactly once. A positive total alone is insufficient. */
+export function judgeSwiftTestShard(tests, result) {
+  if (result.error != null) return result.error.message ?? String(result.error)
+  if (result.status !== 0) return `xctest exited ${String(result.status ?? ('on signal ' + result.signal))}`
+  const output = (result.stdout ?? '') + '\n' + (result.stderr ?? '')
+  const report = parseSwiftTestReport(output)
+  const verdict = judgeSwiftTestReport(report)
+  if (!verdict.ok) return verdict.reason
+  const missing = new Set(tests)
+  for (const [, suite, test] of output.matchAll(/^Test Case '-\[(DSHChamberTests\.\S+) (\S+)\]' passed \(/gmu)) {
+    if (!missing.delete(suite + '/' + test)) return `unexpected or duplicate XCTest case ${suite}/${test}`
+  }
+  if (missing.size > 0) return `${missing.size} discovered XCTest case(s) not completed: ${[...missing].slice(0, 5).join(', ')}`
+  if (report.executed !== tests.length) return `XCTest reported ${report.executed} cases but discovery listed ${tests.length}`
+  return null
+}
+
+/** Execute the release bundle built during discovery, without rebuilding it. */
+export async function runPreparedSwiftTests(discovery, jobs, capture) {
+  const corpus = judgeSwiftTestCorpus()
+  const problems = corpus?.problems ?? [`${SWIFT_TESTS_ROOT} not found`]
+  if (problems.length > 0) return { status: 1, stderr: problems.join('\n') + '\n' }
+  const shards = planSwiftTestShards(discovery, jobs)
+  if (shards.length === 0) return { status: 1, stderr: 'run-swift-tests: no valid XCTest cases in SwiftPM discovery\n' }
+  const env = swiftTestEnvironment()
+  const location = await capture({ command: 'swift', args: ['build', ...swiftTestArgs().slice(1), '--show-bin-path'], env })
+  const binDir = location.stdout?.trim() ?? ''
+  if (location.status !== 0 || !isAbsolute(binDir)) {
+    return { status: 1, stderr: `run-swift-tests: could not locate the SwiftPM release directory\n${location.stderr ?? ''}` }
+  }
+  const bundle = findSwiftTestBundle(binDir)
+  if (bundle === null) return { status: 1, stderr: `run-swift-tests: expected one release XCTest bundle in ${binDir}\n` }
+  const results = await Promise.all(shards.map(async ({ suites, tests }) => {
+    const result = await capture({
+      command: '/usr/bin/xcrun',
+      args: ['xctest', '-XCTest', suites.join(','), bundle],
+      env,
+    })
+    return { ...result, problem: judgeSwiftTestShard(tests, result) }
+  }))
+  const problemsByShard = results.map(({ problem }, index) => problem === null ? '' : `run-swift-tests: shard ${index + 1}: ${problem}\n`)
+  const passed = problemsByShard.every(problem => problem === '')
+  const total = shards.reduce((count, shard) => count + shard.tests.length, 0)
+  return {
+    status: passed ? 0 : 1,
+    stdout: results.map(result => result.stdout ?? '').join('')
+      + (passed ? `run-swift-tests: release suite passed — ${total} executed, 0 failures, 0 skipped (${shards.length} shards)\n` : ''),
+    stderr: results.map(result => result.stderr ?? '').join('') + problemsByShard.join(''),
+  }
+}
+
+async function main() {
+  const shardFlag = process.argv.indexOf('--shards', 2)
+  const shards = shardFlag === -1 ? 1 : Number(process.argv[shardFlag + 1])
+  if (!Number.isInteger(shards) || shards < 1 || shards > 4) {
+    console.error('run-swift-tests: --shards must be an integer from 1 to 4')
+    return 2
+  }
   const dryRun = process.argv.includes('--dry-run')
+  const discoveryFlag = process.argv.indexOf('--discovery-file', 2)
+  const discoveryFile = discoveryFlag === -1 ? undefined : process.argv[discoveryFlag + 1]
+  if (discoveryFlag !== -1 && (!discoveryFile || discoveryFile.startsWith('--') || dryRun)) {
+    console.error('run-swift-tests: --discovery-file requires a prepared list and executes the suite')
+    return 2
+  }
   const args = swiftTestArgs()
+  if (process.argv.includes('--skip-build')) args.push('--skip-build')
+  if (shards > 1) args.push('list')
   // 语料清单引脚先于任何 swift 调用：删掉/删空一个测试文件必须在这里就红，
   // 而不是被其余用例的汇总行掩盖（"executed > 0" 只证明还有别的用例在跑）。
   const corpus = judgeSwiftTestCorpus()
@@ -395,6 +506,23 @@ function main() {
     console.error(`run-swift-tests: ${SWIFT_PACKAGE_PATH}/Package.swift not found (run from a full checkout)`)
     return 1
   }
+  const executePrepared = async discovery => {
+    const report = await runPreparedSwiftTests(discovery, shards, invocation =>
+      spawnCaptured(invocation.command, invocation.args, { cwd: REPO_ROOT, env: invocation.env }).promise)
+    if (report.stdout) process.stdout.write(report.stdout)
+    if (report.stderr) process.stderr.write(report.stderr)
+    return report.status
+  }
+  if (discoveryFile !== undefined) {
+    let discovery
+    try {
+      discovery = readFileSync(discoveryFile, 'utf8')
+    } catch (error) {
+      console.error('run-swift-tests: could not read prepared XCTest discovery: ' + error.message)
+      return 1
+    }
+    return executePrepared(discovery)
+  }
   const result = spawnSync('swift', args, {
     cwd: REPO_ROOT,
     env: swiftTestEnvironment(),
@@ -402,7 +530,7 @@ function main() {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   })
-  if (typeof result.stdout === 'string') process.stdout.write(result.stdout)
+  if (typeof result.stdout === 'string' && (shards === 1 || result.status !== 0)) process.stdout.write(result.stdout)
   if (typeof result.stderr === 'string') process.stderr.write(result.stderr)
   if (result.error !== undefined) {
     console.error('run-swift-tests: could not spawn swift: ' + result.error.message)
@@ -412,6 +540,7 @@ function main() {
     console.error(`run-swift-tests: swift test exited ${String(result.status ?? 'signal ' + String(result.signal))}`)
     return 1
   }
+  if (shards > 1) return executePrepared(result.stdout ?? '')
   const report = parseSwiftTestReport((result.stdout ?? '') + '\n' + (result.stderr ?? ''))
   const verdict = judgeSwiftTestReport(report)
   if (!verdict.ok) {
@@ -427,4 +556,4 @@ function main() {
 const isEntry = process.argv[1] !== undefined
   && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
 // process.exit 会丢掉管道尾部（runner 自己的摘要行）；用 exitCode 让事件循环自然退出。
-if (isEntry) process.exitCode = main()
+if (isEntry) process.exitCode = await main()

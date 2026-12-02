@@ -53,9 +53,9 @@ const GROUPS = {
     'test/runtime/runtime-activation-probes.test.ts',
     'test/runtime/runtime-apply-now-recovery.test.ts',
     'test/runtime/runtime-builtin-selection.test.ts',
-    'test/runtime/runtime-restart-exhausted.test.ts',
+    { file: 'test/runtime/runtime-restart-exhausted.test.ts', startEarly: true },
     'test/runtime/runtime-route-gates.test.ts',
-    'test/runtime/runtime-start-lease-invalidation.test.ts',
+    { file: 'test/runtime/runtime-start-lease-invalidation.test.ts', startEarly: true },
     'test/runtime/runtime-metadata-fail-closed.test.ts',
     // Extracted runtime modules: direct behavior tests for the write fence,
     // the workspace-resolution facts and the registry source persistence.
@@ -95,8 +95,8 @@ const GROUPS = {
   // packaging: the shipped artifact surface - pnpm entry binding, installer script, dist bundle smoke.
   packaging: [
     'test/packaging/pnpm-entry.test.ts',
-    'test/packaging/install-script.test.ts',
-    'test/packaging/install-anchor.test.ts',
+    { file: 'test/packaging/install-script.test.ts', startEarly: true },
+    { file: 'test/packaging/install-anchor.test.ts', startEarly: true },
     'test/packaging/build-smoke.test.ts',
   ],
 }

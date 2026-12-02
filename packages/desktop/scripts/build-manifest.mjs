@@ -15,7 +15,7 @@
  *    sha256）。输入集规则在**本模块单源**（WEB_DIST_INPUT_PACKAGE_DIRS /
  *    hostPackageInputFiles），写入方与比对方共用同一份规则，新增/删除输入
  *    文件也会改变摘要（只存单个 digest 不够，集合漂移同样是陈旧）；
- *  - toolVersion = 构建工具链身份（web = node 主版本 + vite 版本；host 包 =
+ *  - toolVersion = 构建工具链身份（web = Node/Vite 版本、平台和构建环境摘要；host 包 =
  *    纯拷贝构建器版本），跨机器/跨工具链的产物直接判陈旧（fail closed）；
  *  - outputs = 产物目录里每个文件的路径/字节/sha256（不含 manifest 自身），
  *    额外文件（旧 chunk 残留）、缺文件、被手工改过的文件都判陈旧。
@@ -27,8 +27,7 @@
  *
  * 已知覆盖边界（登记而非静默）：vendor 上游源码树（vendor/harness-checkout，
  * 2 万文件 / ~190MB）不逐文件哈希，pin 只以 `harness.commit`（声明式 pin）
- * 参与摘要；锁定文件里同 semver 范围内的第三方小版本漂移不改变摘要——发布/
- * 打包链总是全新构建，这一类由构建顺序而不是本摘要兜底。
+ * 参与摘要。第三方解析由已提交锁文件与安装元数据覆盖。CI 和发布仍运行完整构建。
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -86,16 +85,22 @@ export const WEB_DIST_INPUT_PACKAGE_DIRS = Object.freeze([
 
 /**
  * Extra files that determine dist/web but live outside the package roots above:
- * the vite entry HTML/config, the shared manifest builder itself (its rules are
- * part of the build contract), and the declared upstream pin (the vendor source
- * tree is too large to hash file-by-file; see the header's coverage note).
+ * the Vite entry and config, builder, declared upstream pin and workspace resolution.
  */
 export const WEB_DIST_EXTRA_INPUT_FILES = Object.freeze([
   'packages/renderer/index.html',
   'packages/renderer/vite.config.mjs',
   'packages/desktop/scripts/build-manifest.mjs',
   'harness.commit',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
 ])
+
+const WEB_DIST_OPTIONAL_INPUT_FILES = [
+  '.npmrc', 'tsconfig.json', 'node_modules/.modules.yaml',
+  '.env', '.env.local', '.env.production', '.env.production.local',
+].map(path => path.startsWith('.env') ? 'packages/renderer/' + path : path)
 
 /** Directory names never walked on the input side (build outputs / tests / tooling). */
 const SKIP_INPUT_DIRS = new Set([
@@ -135,14 +140,16 @@ function repoRelative(absPath, root) {
 }
 
 /** Walk regular files (sorted) under dir; callers own the directory-level skips. */
-function walkRegularFiles(dir, out = []) {
+function walkRegularFiles(dir, out = [], includeAll = false) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (SKIP_INPUT_DIRS.has(entry.name) || entry.name.startsWith('.')) continue
-      walkRegularFiles(full, out)
+      if (!includeAll && (SKIP_INPUT_DIRS.has(entry.name) || entry.name.startsWith('.'))) continue
+      walkRegularFiles(full, out, includeAll)
     } else if (entry.isFile()) {
       out.push(full)
+    } else if (includeAll) {
+      throw new Error('build-manifest: 非普通文件：' + full)
     }
   }
   return out
@@ -182,7 +189,12 @@ export function webDistInputFiles({ root = REPO_ROOT } = {}) {
     const primary = packageDir === 'packages/renderer'
     entries.push(...packageInputEntries(join(root, packageDir), root, { primary }))
   }
-  for (const relativePath of WEB_DIST_EXTRA_INPUT_FILES) {
+  const extra = [...WEB_DIST_EXTRA_INPUT_FILES, ...WEB_DIST_OPTIONAL_INPUT_FILES.filter(file => existsSync(join(root, file)))]
+  const publicDir = join(root, 'packages', 'renderer', 'public')
+  if (existsSync(publicDir)) extra.push(...walkRegularFiles(publicDir, [], true).map(file => repoRelative(file, root)))
+  const patchesDir = join(root, 'patches')
+  if (existsSync(patchesDir)) extra.push(...walkRegularFiles(patchesDir).filter(file => file.endsWith('.patch')).map(file => repoRelative(file, root)))
+  for (const relativePath of extra) {
     const full = join(root, relativePath)
     if (!existsSync(full)) throw new Error('build-manifest: dist/web 的声明输入缺失：' + relativePath)
     entries.push({ path: relativePath, bytes: statSync(full).size, sha256: sha256File(full), mtimeMs: statSync(full).mtimeMs })
@@ -246,14 +258,14 @@ export function collectOutputFiles(dir) {
         const path = relative(dir, full).split(sep).join('/')
         if (path === BUILD_MANIFEST_FILE) continue
         files.push({ path, bytes: statSync(full).size, sha256: sha256File(full) })
-      }
+      } else throw new Error('build-manifest: 非普通产物：' + full)
     }
   }
   return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 }
 
 /** Toolchain identity of the dist/web build (toolVersion field). */
-export function webDistToolVersion({ root = REPO_ROOT } = {}) {
+export function webDistToolVersion({ root = REPO_ROOT, env = process.env } = {}) {
   const candidate = join(root, 'packages', 'renderer', 'node_modules', 'vite', 'package.json')
   let viteVersion = 'unknown'
   try {
@@ -265,8 +277,9 @@ export function webDistToolVersion({ root = REPO_ROOT } = {}) {
       viteVersion = 'unknown'
     }
   }
-  const nodeMajor = String(process.version).split('.')[0]
-  return 'web-build/1 ' + nodeMajor + ' vite@' + viteVersion
+  const keys = Object.keys(env).filter(key => /^(?:NODE_ENV$|NODE_OPTIONS$|VITE_|BROWSERSLIST|ESBUILD_BINARY_PATH$)/u.test(key)).sort()
+  const envHash = createHash('sha256').update(JSON.stringify(keys.map(key => [key, env[key]]))).digest('hex')
+  return `web-build/2 ${process.platform}/${process.arch} ${process.version} vite@${viteVersion} env@${envHash}`
 }
 
 /** Toolchain identity of a host-package copy (pure file copy: version only). */

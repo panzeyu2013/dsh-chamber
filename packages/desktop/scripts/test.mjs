@@ -68,7 +68,7 @@ export const GROUPS = {
     'test/transport/connection-intent-ipc.test.ts',
     // D1：名册变更集纯函数（逻辑来源身份/传输重建/exec 撤销/种子/forward 维度矩阵）。
     'test/transport/roster-change.test.ts',
-    'test/transport/transport-connection-recovery.test.ts',
+    { file: 'test/transport/transport-connection-recovery.test.ts', startEarly: true },
     'test/transport/transport-health.test.ts',
     'test/transport/transport-registration.test.ts',
     'test/transport/auth-recovery-policy.test.ts',
@@ -185,7 +185,7 @@ export const GROUPS = {
     // surface (flat paths on purpose; kept out of the test/<domain>/ regrouping).
     'electron-free-gate.test.ts',
     'node-edges.test.ts',
-    'sidecar-stdio.test.ts',
+    { file: 'sidecar-stdio.test.ts', startEarly: true },
     'bridge-manifest.test.ts',
     'bridge-shim.test.ts',
     'bridge-shim-surface.test.ts',
@@ -198,7 +198,7 @@ export const GROUPS = {
     // dshDesktop 通道域 ∥ IPC_CHANNELS 零交集（⑥，A 桥白名单不得落入该域）。
     // 这些用例留在默认组：冻结它们会让三类活契约静默失去校验。
     'test/ipc/desktop-carrier-surface.test.ts',
-    'test/ipc/bridge-shim-document.test.ts',
+    { file: 'test/ipc/bridge-shim-document.test.ts', startEarly: true },
     // 宿主路径面（上游 __DSH_HOST_PATHS__）：painted-source 门控 / 批次配对 / 消费一次。
     'test/ipc/bridge-shim-host-paths.test.ts',
   ],
@@ -216,9 +216,9 @@ export const GROUPS = {
     'test/desktop-shell/deep-link-open-intent.test.ts',
     'test/desktop-shell/open-in.test.ts',
     'test/desktop-shell/updater.test.ts',
-    'test/desktop-shell/updater-restart-install.test.ts',
+    { file: 'test/desktop-shell/updater-restart-install.test.ts', startEarly: true },
     // 检查/下载的 idle 看门狗（P0-1 取件）
-    'test/desktop-shell/updater-watchdog.test.ts',
+    { file: 'test/desktop-shell/updater-watchdog.test.ts', startEarly: true },
     // 就绪注意力语义（每目标一次 + 焦点即清 + 聚焦不打扰；§22.3.5）
     'test/desktop-shell/updater-attention.test.ts',
     // 两个 GitHub 发现面的锁步（共享 update-discovery.ts）

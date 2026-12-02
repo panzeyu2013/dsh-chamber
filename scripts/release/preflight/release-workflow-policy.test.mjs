@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compareReleaseVersions, releaseChannel } from './release-semver.mjs'
 import { NATIVE_BETA_ROLLING_TAG, NATIVE_STABLE_ZIP_PATTERN } from './release-artifacts.mjs'
-import { REQUIRED_JOB_STEPS, REQUIRED_JOBS, judgeCandidates, judgeRun, pickCandidateRuns } from './verify-release-ci-proof.mjs'
+import { CI_PACKAGE_CHECK_STEPS, REQUIRED_JOB_STEPS, REQUIRED_JOBS, judgeCandidates, judgeRun, pickCandidateRuns } from './verify-release-ci-proof.mjs'
+import { CI_PACKAGE_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
 import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
 
@@ -882,7 +883,10 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // in release validation, or be listed in EXEMPT with the reason and where its coverage
   // lives instead.
   const ciWorkflow = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
-  const ciTestJob = jobBlock(ciWorkflow, 'test')
+  const ciTestJob = jobBlock(ciWorkflow, 'test-linux-checks')
+  const ciBuildJob = jobBlock(ciWorkflow, 'test-linux-build')
+  const ciPackageJob = jobBlock(ciWorkflow, 'test-packages')
+  const ciLinuxStatusJob = jobBlock(ciWorkflow, 'test')
 
   /** Root manifest scripts, so 'pnpm run x' and its node command compare equal. */
   const rootScriptCommands = JSON.parse(
@@ -906,6 +910,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
       for (const [pattern, normalize] of [
         [/^pnpm run ([A-Za-z0-9:_-]+)/, match => `pnpm run ${match[1]}`],
         [/^pnpm --filter (\S+) run ([A-Za-z0-9:_-]+)/, match => `pnpm --filter ${match[1]} run ${match[2]}`],
+        [/^node (scripts\/gates\/runners\/run-checks\.mjs (?:tests(?: --remote-state)?|typecheck))(?: --shard "\$PACKAGE_SHARD\/\d+")?$/u, match => `node ${match[1]}`],
         [/^node (scripts\/[^\s]+\.mjs)/, match => `node ${match[1]}`],
         [/^(git diff --exit-code -- [^\s]+)/, match => match[1]],
       ]) {
@@ -920,18 +925,22 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
    * the reason and where the coverage lives instead; a gate simply missing is a failure. */
   const EXEMPT = new Map([
     ['pnpm run smoke', 'the release path has never wired smoke (ci.yml says so at its own step): a checkout carries no bundled dsh runtime, so it would only print SKIP. Real gap — a post-bundle smoke inside the build legs — is a separate change, not a silent exemption.'],
-    ['node scripts/gates/registry/classify-ci-changes.mjs', 'push-path plumbing, not a gate: it only decides whether the expensive chain is worth running, and release validation always runs that chain in full, so there is nothing to classify.'],
+    ['node scripts/gates/registry/classify-ci-changes.mjs', 'The classifier selects push coverage. Release uses the completed CI proof for the tagged SHA.'],
+    ...Object.keys(CI_PACKAGE_CHECK_STEPS).map(mode => [
+      `node scripts/gates/runners/run-checks.mjs ${mode}${mode === 'tests' ? ' --remote-state' : ''}`,
+      'The exact-SHA CI proof requires this step to have completed successfully.',
+    ]),
   ])
 
   const validationCommands = new Set(gateCommands(validation))
   const exemptCommands = new Set([...EXEMPT.keys()].map(canonicalRun))
-  const missingGates = gateCommands(ciTestJob).filter(gate => !validationCommands.has(gate) && !exemptCommands.has(gate))
+  const pushCommands = gateCommands([ciTestJob, ciBuildJob, ciPackageJob].join('\n'))
+  const missingGates = pushCommands.filter(gate => !validationCommands.has(gate) && !exemptCommands.has(gate))
   assert.deepEqual(
     missingGates,
     [],
     `release validation must run every gate the push path runs (or list it in EXEMPT with a reason). Missing: ${missingGates.join(', ')}`)
   // An exemption that stops being needed must be removed, not left to rot.
-  const pushCommands = gateCommands(ciTestJob)
   for (const gate of EXEMPT.keys()) {
     assert.ok(
       pushCommands.includes(canonicalRun(gate)),
@@ -991,17 +1000,29 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     ciWorkflow,
     /^concurrency:\n  group:\s*ci-\$\{\{\s*github\.ref\s*\}\}\n  cancel-in-progress:\s*\$\{\{\s*github\.event_name\s*==\s*'pull_request'\s*\}\}$/m,
     'the push chain must serialize per ref and cancel ONLY pull-request runs: cancelling a branch push could drop the validation of a code commit when a prose-only push follows it (the classifier spares prose the heavy chain, so nothing would re-validate that commit)')
-  // The package test set and the client typecheck set are each invoked through
-  // `scripts/gates/runners/run-checks.mjs`, so the gated step count must not fall below the floor
-  // while both concentrated entries stay classifier-gated.
-  for (const entry of ['node scripts/gates/runners/run-checks.mjs tests', 'node scripts/gates/runners/run-checks.mjs typecheck']) {
-    assert.match(
-      ciTestJob,
-      new RegExp(`if:\\s*steps\\.classify\\.outputs\\.code\\s*==\\s*'true'\\n\\s+run:\\s*${entry.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`),
-      `the classifier must gate the heavy single entry: ${entry}`)
+  assert.match(ciLinuxStatusJob, /needs: \[test-linux-checks, test-linux-build, test-packages\]/u)
+  assert.match(ciLinuxStatusJob, /if: \$\{\{ always\(\) \}\}/u)
+  assert.match(ciLinuxStatusJob, /test "\$CHECKS" = success && test "\$BUILD" = success && test "\$PACKAGES" = success/u)
+  assert.ok(ciPackageJob.includes('name: test-packages-${{ matrix.shard }}'))
+  const shardNumbers = CI_PACKAGE_JOB_IDS.map((_, index) => index + 1)
+  assert.ok(ciPackageJob.includes(`shard: [${shardNumbers.join(', ')}]`))
+  for (const [block, mode, command] of [
+    [ciTestJob, 'typecheck', ['run: node scripts/gates/runners/run-checks.mjs typecheck']],
+    [ciPackageJob, 'tests', [
+      'env:',
+      'PACKAGE_SHARD: ${{ matrix.shard }}',
+      `run: node scripts/gates/runners/run-checks.mjs tests --remote-state --shard "$PACKAGE_SHARD/${shardNumbers.length}"`,
+    ]],
+  ]) {
+    const lines = block.split('\n').map(line => line.trim())
+    const index = lines.indexOf(`- name: ${CI_PACKAGE_CHECK_STEPS[mode]}`)
+    assert.ok(index >= 0, `CI is missing its ${mode} step`)
+    assert.deepEqual(lines.slice(index + 1, index + 2 + command.length), [
+      "if: steps.classify.outputs.code == 'true'", ...command,
+    ])
   }
   assert.ok(
-    classifiesHeavySteps(ciTestJob) >= 10,
+    classifiesHeavySteps([ciTestJob, ciBuildJob, ciPackageJob].join('\n')) >= 10,
     'the heavy push chain must stay classified by the change classifier (floor 10 after the single-entry collapse)')
 
   /** Count the heavy steps the classifier can skip. */
@@ -1020,7 +1041,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'prose prefixes decide which pushes skip gates — widen deliberately, in this test')
   assert.deepEqual(
     [...files[1].matchAll(/'([^']+)'/g)].map(match => match[1]),
-    ['README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE', 'SECURITY.md', 'CODE_OF_CONDUCT.md'],
+    ['README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'docs/i18n-record.json'],
     'prose files decide which pushes skip gates — widen deliberately, in this test')
   // The upstream-touchpoint registry gate runs in TWO passes, both load-bearing: a substring
   // check on the script path alone would pass with either missing, so pin the exact command
@@ -1165,65 +1186,39 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     const entry = job(name, 'success')
     return { ...entry, steps: entry.steps.filter(step => step.name !== stepName) }
   }
-  const GREEN_JOBS = [job('test', 'success'), job('test-macos', 'success'), job('test-macos-pack', 'success')]
+  const GREEN_JOBS = REQUIRED_JOBS.map(name => job(name, 'success'))
+  const withJob = override => GREEN_JOBS.map(entry => entry.name === override.name ? override : entry)
   assert.equal(judgeRun(GREEN_RUN, GREEN_JOBS).state, 'ok')
-  assert.equal(judgeRun(GREEN_RUN, [job('test', 'success'), job('test-macos', 'skipped')]).state, 'failed',
+  assert.equal(judgeRun(GREEN_RUN, withJob(job('test-macos', 'skipped'))).state, 'failed',
     'a skipped macOS leg does not prove the native artifacts')
-  assert.equal(judgeRun(GREEN_RUN, [job('test', 'success')]).state, 'failed',
-    'a run without the macOS legs is an incomplete chain, not a proof')
+  for (const name of REQUIRED_JOBS) {
+    const verdict = judgeRun(GREEN_RUN, GREEN_JOBS.filter(entry => entry.name !== name))
+    assert.equal(verdict.state, 'failed')
+    assert.ok(verdict.reason.includes(`has no ${name} job`))
+  }
   assert.equal(judgeRun({ ...GREEN_RUN, status: 'in_progress', conclusion: null }, []).state, 'pending',
     'a run still in flight keeps the release waiting instead of failing')
   assert.equal(judgeRun({ ...GREEN_RUN, conclusion: 'failure' }, []).state, 'failed')
   assert.equal(judgeRun(null, []).state, 'failed', 'a missing run entry must fail closed')
   // G25: job names alone are not a proof — the load-bearing steps must exist and be green,
   // not a green job whose `swift test` step was deleted or prose-classifier-skipped.
+  for (const [name, step] of [
+    ['test-macos', 'Swift tests (release configuration, XCTSkip == 0)'],
+    ['test-macos-pack', 'Packaging suites and executed native assembly gates'],
+    ['test-linux-checks', CI_PACKAGE_CHECK_STEPS.typecheck],
+    ['test-linux-build', 'Gateway package build and installed CLI smoke'],
+    ...CI_PACKAGE_JOB_IDS.map(name => [name, CI_PACKAGE_CHECK_STEPS.tests]),
+  ]) {
+    const verdict = judgeRun(GREEN_RUN, withJob(jobWithoutStep(name, step)))
+    assert.equal(verdict.state, 'failed')
+    assert.ok(verdict.reason.includes(`job ${name} has no "${step}" step`))
+  }
   assert.equal(
-    judgeRun(GREEN_RUN, [
-      job('test', 'success'),
-      jobWithoutStep('test-macos', 'Swift tests (release configuration, XCTSkip == 0)'),
-      job('test-macos-pack', 'success'),
-    ]).state,
-    'failed',
-    'deleting the macOS Swift/XCTest step must fail the proof')
-  assert.match(
-    judgeRun(GREEN_RUN, [
-      job('test', 'success'),
-      jobWithoutStep('test-macos', 'Swift tests (release configuration, XCTSkip == 0)'),
-      job('test-macos-pack', 'success'),
-    ]).reason,
-    /no "Swift tests \(release configuration, XCTSkip == 0\)" step/)
-  assert.equal(
-    judgeRun(GREEN_RUN, [
-      jobWithoutStep('test', 'Package unit tests — single entry (runtime / control-plane / desktop / gateway / renderer-shell / client+host plugins)'),
-      job('test-macos', 'success'),
-      job('test-macos-pack', 'success'),
-    ]).state,
-    'failed',
-    'deleting a linux-chain step must fail the proof')
-  assert.equal(
-    judgeRun(GREEN_RUN, [
-      job('test', 'success', 'skipped'),
-      job('test-macos', 'success'),
-      job('test-macos-pack', 'success'),
-    ]).state,
+    judgeRun(GREEN_RUN, withJob(job(CI_PACKAGE_JOB_IDS[0], 'success', 'skipped'))).state,
     'failed',
     'a step the classifier skipped does not prove that gate ran on the release commit')
-  // The native executed-assembly step is in the required table, so a run whose step was
-  // deleted (or classifier-skipped on a prose-only push) fails the proof even with all jobs green.
   assert.equal(
-    judgeRun(GREEN_RUN, [
-      job('test', 'success'),
-      job('test-macos', 'success'),
-      jobWithoutStep('test-macos-pack', 'Native assembly acceptance (spawned sidecar boots + serves)'),
-    ]).state,
-    'failed',
-    'deleting the native assembly acceptance step must fail the release proof')
-  assert.equal(
-    judgeRun(GREEN_RUN, [
-      { name: 'test', conclusion: 'success' },
-      job('test-macos', 'success'),
-      job('test-macos-pack', 'success'),
-    ]).state,
+    judgeRun(GREEN_RUN, withJob({ name: 'test', conclusion: 'success' })).state,
     'failed',
     'a job entry with no step data cannot prove its steps ran (fail closed)')
   assert.deepEqual(
@@ -1237,7 +1232,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'only a push run on the base branch proves a release')
   assert.equal(
     judgeCandidates([GREEN_RUN, { ...GREEN_RUN, id: 5, created_at: '2026-09-13T06:00:00Z' }], new Map([
-      [5, [job('test', 'success'), job('test-macos', 'failure'), job('test-macos-pack', 'success')]],
+      [5, withJob(job('test-macos', 'failure'))],
       [1, GREEN_JOBS],
     ])).state,
     'ok',
@@ -1249,7 +1244,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // a leg a deliberate edit, and the native artifacts ship from the same tag.
   assert.deepEqual(
     REQUIRED_JOBS,
-    ['test', 'test-macos', 'test-macos-pack'],
+    ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos', 'test-macos-pack'],
     'the proof must require the push chain plus the two macOS legs (the shipped native artifacts), each split into a contract job and a parallel packaging job; the Windows/Linux desktop legs are archived with the Electron flavor')
   // G25: job names alone are not a proof. Every required job pins its load-bearing steps, and
   // those names must exist verbatim in the ci.yml job the proof watches (rename => two-file edit).
@@ -1261,7 +1256,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     REQUIRED_JOB_STEPS['test-macos'].includes('Swift tests (release configuration, XCTSkip == 0)'),
     'the proof must require the step that runs `swift test`')
   assert.ok(
-    REQUIRED_JOB_STEPS['test-macos-pack'].includes('Compiled sidecar smoke (shipped sidecar.js executes)'),
+    REQUIRED_JOB_STEPS['test-macos-pack'].includes('Packaging suites and executed native assembly gates'),
     'the proof must require the step that executes the shipped sidecar')
   // The Electron packaging rehearsal is ARCHIVED with the Electron flavor: neither the
   // push path nor release validation may rehearse the Electron app any more (the archived
@@ -1272,7 +1267,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the Electron mac packaging rehearsal is archived with the Electron freeze')
   assert.equal(ciWorkflow.includes('Windows packaging rehearsal'), false,
     'the Windows packaging rehearsal is archived with the Electron freeze')
-  assert.equal(ciTestJob.includes('build:preload'), false,
+  assert.equal(ciBuildJob.includes('build:preload'), false,
     'the Electron preload build is archived: the push path runs the shared desktop sub-steps only')
   assert.equal(validation.includes('build:preload'), false,
     'the Electron preload build is archived: release validation runs the shared sub-steps only')
@@ -1282,22 +1277,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // must expose the same gate so a developer's terminal runs what the proof demands — it has no
   // package.json alias by design, so its entry is a direct command; pin the exact string.
   // (The Electron compiled-artifacts smoke is ARCHIVED with the Electron freeze.)
-  for (const step of [
-    'Native assembly acceptance (spawned sidecar boots + serves)',
-  ]) {
-    assert.ok(
-      REQUIRED_JOB_STEPS['test-macos-pack'].includes(step),
-      `G32/G33: the proof must require the executed-assembly step "${step}"`,
-    )
-    assert.ok(
-      jobBlock(ciWorkflow, 'test-macos-pack').includes(`- name: ${step}`),
-      `ci.yml test-macos-pack must keep the proof-required step: ${step}`)
-  }
-  assert.ok(
-    REQUIRED_JOB_STEPS['test'].includes('Package unit tests — single entry (runtime / control-plane / desktop / gateway / renderer-shell / client+host plugins)'),
-    'the proof must require the linux-chain package test entry')
   for (const [jobName, steps] of Object.entries(REQUIRED_JOB_STEPS)) {
-    const block = jobBlock(ciWorkflow, jobName)
+    const block = CI_PACKAGE_JOB_IDS.includes(jobName) ? ciPackageJob : jobBlock(ciWorkflow, jobName)
     for (const step of steps) {
       assert.ok(
         block.includes(`- name: ${step}`),
@@ -1305,10 +1286,20 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
       )
     }
   }
-  assert.match(jobBlock(ciWorkflow, 'test-macos'), /^\s+swift build -c release$/m,
-    'the pinned macOS build step must still build the release configuration')
-  assert.match(jobBlock(ciWorkflow, 'test-macos'), /run-swift-tests\.mjs/,
-    'the pinned macOS test step must run the gated release-configured Swift runner')
+  const macPackaging = jobBlock(ciWorkflow, 'test-macos-pack')
+  const executedAssembly = macPackaging.slice(macPackaging.indexOf('- name: Packaging suites and executed native assembly gates'),
+    macPackaging.indexOf('- name: Packaging dry runs'))
+  assert.ok(executedAssembly.includes('DSH_TEST_JOBS=2 pnpm --filter @dsh-chamber/desktop run test:macos &'))
+  assert.ok(executedAssembly.includes('DSH_CHAMBER_SIDECAR_COMPILED=1 node scripts/gates/checks/compiled-sidecar-smoke.mjs'))
+  assert.match(executedAssembly, /node scripts\/gui-acceptance\/drivers\/run\.mjs --flavor native --require-assembly --web-dist packages\/desktop\/dist\/web\n\s+wait "\$PACKAGING_PID"/u)
+  assert.match(macPackaging, /^\s+swift build --package-path macos -c release/m,
+    'the packaging leg must build the production release configuration')
+  assert.match(macPackaging, /pnpm run build:renderer\n\s+pnpm --filter @dsh-chamber\/desktop run build:control-plane\n\s+wait "\$SWIFT_PID"/,
+    'the native assembly step must await both parallel build inputs')
+  const macTests = jobBlock(ciWorkflow, 'test-macos')
+  assert.match(macTests, /swift test --package-path macos -c release --disable-sandbox list >"\$RUNNER_TEMP\/chamber-xctest\.list"/u)
+  assert.match(macTests, /run-swift-tests\.mjs --shards 2 --discovery-file "\$RUNNER_TEMP\/chamber-xctest\.list"/u,
+    'the required test step must run class-level shards from the list produced by this job')
 
   console.log('release workflow policy: commit-bound, published-immutable, beta-isolated, signed, GitHub-only gateway')
 })

@@ -1,0 +1,24 @@
+name: SwiftPM build cache
+description: Restore and refresh SwiftPM state for one compatible build configuration.
+inputs:
+  profile:
+    description: SwiftPM build configuration (app or xctest).
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: identity
+      shell: bash
+      env:
+        SWIFT_CACHE_PROFILE: ${{ inputs.profile }}
+      run: |
+        set -euo pipefail
+        case "$SWIFT_CACHE_PROFILE" in app|xctest) ;; *) exit 2 ;; esac
+        digest="$({ swift --version; xcodebuild -version; sw_vers -buildVersion; } | shasum -a 256 | cut -d ' ' -f 1)"
+        printf 'toolchain=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: macos/.build
+        key: swiftpm-v2-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.identity.outputs.toolchain }}-${{ hashFiles('macos/Package.swift', 'macos/Package.resolved') }}-${{ (inputs.profile == 'xctest' && hashFiles('macos/Sources/**', 'macos/Tests/**')) || hashFiles('macos/Sources/**') }}
+        restore-keys: |
+          swiftpm-v2-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.identity.outputs.toolchain }}-${{ hashFiles('macos/Package.swift', 'macos/Package.resolved') }}-

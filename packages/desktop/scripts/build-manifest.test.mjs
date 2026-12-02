@@ -52,6 +52,9 @@ function webFixture() {
   put(root, 'packages/desktop/scripts/build-manifest.mjs', '// fixture builder stub\n')
   put(root, 'packages/desktop/scripts/build-host-graph-package.mjs', '// fixture builder stub\n')
   put(root, 'harness.commit', 'fixture-pin\n')
+  put(root, 'package.json', '{}\n')
+  put(root, 'pnpm-workspace.yaml', 'packages: []\n')
+  put(root, 'pnpm-lock.yaml', 'lockfileVersion: 9\n')
   const webDist = join(root, 'packages', 'desktop', 'dist', 'web')
   put(root, 'packages/desktop/dist/web/index.html', '<!doctype html><title>fixture</title>\n')
   put(root, 'packages/desktop/dist/web/assets/main-abc.js', 'export const main = 1\n')
@@ -82,6 +85,9 @@ test('webDistInputFiles: walks the declared closure and excludes tests/docs/node
     put(root, 'packages/renderer/src/ignored.test.ts', 'test only\n')
     put(root, 'packages/renderer/src/README.md', 'docs\n')
     put(root, 'packages/renderer/node_modules/vite/package.json', JSON.stringify({ version: '6.4.3' }))
+    put(root, 'packages/renderer/.env.production', 'VITE_FLAG=fixture\n')
+    put(root, 'packages/renderer/public/.well-known/test-file', 'public asset\n')
+    put(root, 'patches/render-dependency.patch', 'fixture patch\n')
     const entries = webDistInputFiles({ root })
     const paths = entries.map((entry) => entry.path)
     assert.ok(paths.includes('packages/renderer/src/app.tsx'), 'renderer source is a build input')
@@ -90,6 +96,10 @@ test('webDistInputFiles: walks the declared closure and excludes tests/docs/node
     assert.ok(paths.includes('packages/renderer/vite.config.mjs'))
     assert.ok(paths.includes('packages/desktop/scripts/build-manifest.mjs'), 'the manifest rules themselves are an input')
     assert.ok(paths.includes('harness.commit'), 'the declared vendor pin is an input')
+    assert.ok(paths.includes('pnpm-lock.yaml'))
+    assert.ok(paths.includes('packages/renderer/.env.production'))
+    assert.ok(paths.includes('packages/renderer/public/.well-known/test-file'))
+    assert.ok(paths.includes('patches/render-dependency.patch'))
     assert.ok(paths.includes('packages/dsh-chamber-client-core/src/index.ts'), 'workspace client kernel sources are inputs')
     assert.ok(!paths.some((path) => path.includes('node_modules')), 'installed dependencies never hash into the input digest')
     assert.ok(!paths.some((path) => path.endsWith('.test.ts')), 'test sources never hash into the input digest')
@@ -104,6 +114,14 @@ test('webDistInputFiles: walks the declared closure and excludes tests/docs/node
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('renderer environment identity changes with Vite variables and excludes unrelated process state', () => {
+  const env = { VITE_FLAG: 'fixture-a' }
+  const version = webDistToolVersion({ env })
+  assert.notEqual(version, webDistToolVersion({ env: { VITE_FLAG: 'fixture-b' } }))
+  assert.equal(version, webDistToolVersion({ env: { ...env, DSH_TEST_JOBS: '2' } }))
+  assert.ok(!version.includes(env.VITE_FLAG))
 })
 
 test('webDistInputFiles: a declared input root disappearing is a hard error (not "no inputs")', () => {
@@ -132,7 +150,7 @@ test('write → verify round trip: ok, outputs exclude the manifest itself, sche
     assert.equal(manifest.artifactId, WEB_DIST_ARTIFACT_ID)
     assert.match(String(manifest.inputsHash), /^sha256:[0-9a-f]{64}$/)
     assert.equal(manifest.inputsCount, webDistInputFiles({ root }).length)
-    assert.match(String(manifest.toolVersion), /^web-build\/1 /)
+    assert.match(String(manifest.toolVersion), /^web-build\/2 /)
     const outputPaths = manifest.outputs.map((entry) => entry.path)
     assert.ok(outputPaths.includes('index.html'))
     assert.ok(outputPaths.includes('assets/main-abc.js'))

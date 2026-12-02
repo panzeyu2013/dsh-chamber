@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pnpmPinFindings, readPnpmPinSites } from './pnpm-pin.mjs'
@@ -17,13 +17,19 @@ const workflowDir = resolve(root, '.github/workflows')
 const workflows = readdirSync(workflowDir)
   .filter(name => /\.ya?ml$/.test(name))
   .map(name => resolve(workflowDir, name))
+const actionDir = resolve(root, '.github/actions')
+const localActions = existsSync(actionDir)
+  ? readdirSync(actionDir, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && /^action\.ya?ml$/u.test(entry.name))
+    .map(entry => resolve(entry.parentPath, entry.name))
+  : []
 const sharedActions = [
   'actions/checkout',
   'pnpm/action-setup',
   'actions/setup-node',
 ]
 
-const sources = workflows.map(path => ({ path, text: readFileSync(path, 'utf8') }))
+const sources = [...workflows, ...localActions].map(path => ({ path, text: readFileSync(path, 'utf8') }))
 
 // Every external action in every workflow is immutable. This catches a new
 // workflow/action even when it is not one of the CI/release bootstrap actions

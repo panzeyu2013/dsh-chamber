@@ -19,16 +19,17 @@
  *
  * 用法：
  *   node scripts/gates/checks/remote-state-acceptance.mjs [--json] [--out <path>]
- *        [--node <path>] [--only <group>] [--list] [--self-test] [--allow-blocked]
+ *        [--node <path>] [--only <group>] [--jobs <n>] [--list] [--self-test] [--allow-blocked]
  * 退出码：0 = 无真失败且无 blocked（或 --allow-blocked 显式放行 blocked）/
  *        1 = 有真失败，或存在 blocked 且未放行 / 2 = 用法错误。
  */
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { isCliEntry } from '../../lib/cli.mjs'
 import { resolveNodeBinary, resolveSidecarDir } from '../../lib/sidecar-assembly.mjs'
+import { spawnCaptured, testShardIncludes } from '../../lib/test-manifest.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -72,7 +73,7 @@ function requiredEntries(group, files) {
   return files.filter(file => !missing.includes(file))
 }
 
-/** 组 = 一条验收面；env 为该组统一的进程环境（如 vendor 缺失显式 skip）。 */
+/** 组 = 一条验收面。独立模式可将缺失 vendor 的侧栏测试标记为阻塞。 */
 const GROUPS = [
   {
     id: 'control-plane-protocol',
@@ -84,7 +85,7 @@ const GROUPS = [
   // 的 nodeArgs）：cwd=packages/gateway，--import 必须是**包内相对**路径；多一层 ../../../
   // 会从仓库根再上跳一级（旧缺陷：组内 6 个文件全部 ERR_MODULE_NOT_FOUND）。
   { id: 'gateway-session-state', cwd: 'packages/gateway', nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'], files: listFiles('packages/gateway/test/session-state') },
-  { id: 'sidebar-state', cwd: 'packages/dsh-chamber-client-ui-sidebar', env: { DSH_CHAMBER_VENDOR_ABSENT: 'skip' }, files: [...listFiles('packages/dsh-chamber-client-ui-sidebar/test/session-rows'), ...listFiles('packages/dsh-chamber-client-ui-sidebar/test/session-state')] },
+  { id: 'sidebar-state', cwd: 'packages/dsh-chamber-client-ui-sidebar', allowVendorSkip: true, files: [...listFiles('packages/dsh-chamber-client-ui-sidebar/test/session-rows'), ...listFiles('packages/dsh-chamber-client-ui-sidebar/test/session-state')] },
   { id: 'layout-theme', cwd: 'packages/dsh-chamber-client-ui-layout', files: listFiles('packages/dsh-chamber-client-ui-layout/test') },
   { id: 'renderer-state', cwd: 'packages/renderer', files: [
     ...requiredEntries('renderer-state', [
@@ -127,15 +128,30 @@ const BLOCKED_MARKERS = [
   'ran no test body',
 ]
 
-function runOne(node, cwd, file, nodeArgs, env) {
+function testInvocationKey(cwd, file, nodeArgs) {
+  return JSON.stringify([cwd, file, ...(nodeArgs ?? [])])
+}
+
+function indexPackageResults(results) {
+  const runs = new Map()
+  for (const { entry, result, verdict } of results) {
+    if (verdict.ok && entry.packageRoot && !entry.command && !entry.env && !entry.rawStatus && !entry.preResult) {
+      runs.set(testInvocationKey(entry.packageRoot, entry.file, entry.nodeArgs), result)
+    }
+  }
+  return runs
+}
+
+async function runOne(node, cwd, file, nodeArgs, env, reuse) {
   const abs = resolve(ROOT, cwd)
   const relative = file.startsWith(cwd + '/') ? file.slice(cwd.length + 1) : file
-  const res = spawnSync(node, [...(nodeArgs ?? []), relative], {
+  const previous = env === undefined && node === process.execPath
+    ? reuse?.get(testInvocationKey(abs, relative, nodeArgs)) : undefined
+  const res = previous ?? await spawnCaptured(node, [...(nodeArgs ?? []), relative], {
     cwd: abs,
-    encoding: 'utf8',
-    timeout: 300_000,
+    timeoutMs: 300_000,
     env: { ...process.env, ...(env ?? {}) },
-  })
+  }).promise
   const out = (res.stdout ?? '') + (res.stderr ?? '')
   const pass = Number((out.match(/^ℹ pass (\d+)$/m) ?? [])[1] ?? '0')
   const fail = Number((out.match(/^ℹ fail (\d+)$/m) ?? [])[1] ?? '0')
@@ -147,8 +163,8 @@ function runOne(node, cwd, file, nodeArgs, env) {
   const blocked = blockedByEnv && !hardFail
   let verdict = 'pass'
   if (blocked) verdict = 'blocked'
-  else if (hardFail || res.status !== 0 || tests === 0) verdict = 'fail'
-  return { file: relative, verdict, tests, pass, fail, exit: res.status, detail: blocked ? (out.match(/^(?:Error|AssertionError)[^\n]*/m) ?? [])[0] ?? null : null }
+  else if (hardFail || res.error != null || res.status !== 0 || pass === 0) verdict = 'fail'
+  return { file: relative, verdict, tests, pass, fail, exit: res.status, detail: blocked ? (out.match(/^(?:Error|AssertionError)[^\n]*/m) ?? [])[0] ?? null : null, reused: previous !== undefined }
 }
 
 /**
@@ -172,7 +188,7 @@ function acceptanceExitCode(totals, { allowBlocked = false } = {}) {
  * 三种假绿。退出判据再用合成 totals 正反断言：fail=1、blocked-only 默认=1、
  * --allow-blocked 才=0、干净=0。
  */
-function selfTest(node) {
+async function selfTest(node) {
   const dir = resolve(ROOT, '.tmp/acceptance/self-test')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'synthetic-fails.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('synthetic failure', () => { assert.equal(1, 2) })\n")
@@ -180,9 +196,11 @@ function selfTest(node) {
   // 环境阻塞型的形状：模块解析失败（ERR_MODULE_NOT_FOUND）——判 blocked，不是 pass
   // （它不得冒充通过），也不是 fail（它不是产品失败）。
   writeFileSync(join(dir, 'synthetic-blocked.test.mjs'), "import './__missing-for-self-test__.mjs'\n")
-  const bad = runOne(node, '.tmp/acceptance/self-test', 'synthetic-fails.test.mjs')
-  const good = runOne(node, '.tmp/acceptance/self-test', 'synthetic-passes.test.mjs')
-  const blocked = runOne(node, '.tmp/acceptance/self-test', 'synthetic-blocked.test.mjs')
+  const [bad, good, blocked] = await Promise.all([
+    runOne(node, '.tmp/acceptance/self-test', 'synthetic-fails.test.mjs'),
+    runOne(node, '.tmp/acceptance/self-test', 'synthetic-passes.test.mjs'),
+    runOne(node, '.tmp/acceptance/self-test', 'synthetic-blocked.test.mjs'),
+  ])
   const failExit = acceptanceExitCode({ pass: 0, fail: 1, blocked: 0 })
   const blockedExit = acceptanceExitCode({ pass: 0, fail: 0, blocked: 1 })
   const blockedAllowedExit = acceptanceExitCode({ pass: 0, fail: 0, blocked: 1 }, { allowBlocked: true })
@@ -191,29 +209,49 @@ function selfTest(node) {
   // 真实存在路径必须放行——否则「loud 校验」可能退化成「一律报死」。
   const deadDetected = deadEntries(['packages/renderer/test/__deleted-for-self-test__.test.ts']).length === 1
   const liveKept = deadEntries(['packages/renderer/test/session-state/session-facts-source.test.ts']).length === 0
+  const fixture = 'synthetic-passes.test.mjs'
+  const packageRun = await spawnCaptured(process.execPath, [fixture], { cwd: dir }).promise
+  const reuse = indexPackageResults([{ entry: { file: fixture, packageRoot: dir }, result: packageRun, verdict: { ok: true } }])
+  const [identical, differentArgs] = await Promise.all([
+    runOne(process.execPath, '.tmp/acceptance/self-test', fixture, [], undefined, reuse),
+    runOne(process.execPath, '.tmp/acceptance/self-test', fixture, ['--no-warnings'], undefined, reuse),
+  ])
   const ok = bad.verdict === 'fail' && bad.exit !== 0 && good.verdict === 'pass'
     && blocked.verdict === 'blocked'
     && failExit === 1 && blockedExit === 1 && blockedAllowedExit === 0 && cleanExit === 0
-    && deadDetected && liveKept
+    && deadDetected && liveKept && identical.reused && identical.verdict === 'pass'
+    && !differentArgs.reused && differentArgs.verdict === 'pass'
   console.log(ok
-    ? `acceptance self-test: ok（合成失败判 fail/exit ${bad.exit}；合成通过判 pass；合成阻塞判 blocked；退出判据 fail=1 blocked=1 allow-blocked=0 clean=0；死引用负控 missing=1/live=0）`
+    ? `acceptance self-test: ok（合成失败判 fail/exit ${bad.exit}；通过和阻塞判据正确；死引用负控正确；同调用复用、参数变化独立执行）`
     : `acceptance self-test: FAIL（失败用例判 ${bad.verdict}/exit ${bad.exit}，通过用例判 ${good.verdict}，阻塞用例判 ${blocked.verdict}，退出判据 ${failExit}/${blockedExit}/${blockedAllowedExit}/${cleanExit}，死引用负控 ${deadDetected}/${liveKept}）`)
   process.exit(ok ? 0 : 1)
 }
 
-function main() {
-  const node = argValue('--node') ?? defaultNode()
+async function runProbe(node, s) {
+  const res = await spawnCaptured(node, s.args, { cwd: ROOT, timeoutMs: 120_000 }).promise
+  const out = (res.stdout ?? '') + (res.stderr ?? '')
+  // A CLI negative control must exit with an error, not disappear on a signal.
+  const exitOk = s.expectExit === 'nonzero' ? Number.isInteger(res.status) && res.status !== 0 : res.status === 0
+  const ok = res.error == null && exitOk && (s.marker === undefined || out.includes(s.marker))
+  return { file: s.label, verdict: ok ? 'pass' : 'fail', tests: 0, pass: 0, fail: ok ? 0 : 1, exit: res.status, detail: ok ? null : out.split('\n').slice(-3).join(' ') }
+}
+
+export async function runAcceptance({
+  node = defaultNode(), only, jobs = 1, wantJson = false, allowBlocked = false,
+  list = false, outPath, packageResults, shard,
+} = {}) {
   if (!existsSync(node)) {
     console.error(`remote-state-acceptance: node 解释器不存在：${node}——用 --node 指定可执行文件，或先物化 sidecar 装配（${'DSH_CHAMBER_SIDECAR_DIR'}）`)
-    process.exit(2)
+    return 2
   }
-  const only = argValue('--only')
-  const wantJson = process.argv.includes('--json')
-  const allowBlocked = process.argv.includes('--allow-blocked')
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) {
+    console.error('remote-state-acceptance: --jobs must be an integer from 1 to 8')
+    return 2
+  }
   const groups = GROUPS.filter(g => only === undefined || g.id === only)
   if (only !== undefined && groups.length === 0) {
     console.error(`未知分组 ${only}；可用：${GROUPS.map(g => g.id).join(', ')}`)
-    process.exit(2)
+    return 2
   }
   // 显式清单的死引用先于一切执行 loud 失败（exit 2）：existsSync 过滤曾把它
   // 静默吞成少跑一项的假绿。按 --only 选中的组过滤，与空组检查同口径。
@@ -221,34 +259,44 @@ function main() {
   if (dead.length > 0) {
     for (const { group, file } of dead) console.error(`分组 ${group} 登记文件不存在（清单死引用）：${file}`)
     console.error('死引用不得被 existsSync 静默吞掉——恢复文件或修正清单后重跑。')
-    process.exit(2)
+    return 2
   }
   // 整组文件来自 listFiles/existsSync —— 目录改名或清空会让该组变成
   // 0 项而整体仍 exit 0。这与本脚本头注释的"不静默跳过"矛盾，故空组一律报错退出。
   const emptyGroups = groups.filter(g => g.files.length + (g.self?.length ?? 0) === 0)
   if (emptyGroups.length > 0) {
     for (const g of emptyGroups) console.error(`分组 ${g.id} 登记项为 0——目录改名/清空不得静默通过`)
-    process.exit(2)
+    return 2
   }
-  if (process.argv.includes('--list')) {
+  if (list) {
     for (const g of groups) console.log(`${g.id.padEnd(24)} ${(g.files.length + (g.self?.length ?? 0))} 项`)
-    return
+    return 0
   }
-  const rows = []
-  for (const group of groups) {
-    for (const file of group.files) rows.push({ group: group.id, ...runOne(node, group.cwd, file, group.nodeArgs, group.env) })
-    for (const s of group.self ?? []) {
-      const res = spawnSync(node, s.args, { cwd: ROOT, encoding: 'utf8', timeout: 120_000 })
-      const out = (res.stdout ?? '') + (res.stderr ?? '')
-      // expectExit: 'zero'（默认，自测类）要求 exit 0；'nonzero' 要求**响亮失败**
-      // （CLI 参数面探针：未知旗标必须报错而不是被吞掉）。marker 为可选附加证据。
-      const expectNonzero = s.expectExit === 'nonzero'
-      const exitOk = expectNonzero ? res.status !== 0 : res.status === 0
-      const markerOk = s.marker === undefined || out.includes(s.marker)
-      const ok = exitOk && markerOk
-      rows.push({ group: group.id, file: s.label, verdict: ok ? 'pass' : 'fail', tests: 0, pass: 0, fail: ok ? 0 : 1, exit: res.status, detail: ok ? null : out.split('\n').slice(-3).join(' ') })
+  // Package tests and the combined CI matrix use the same strict vendor environment.
+  // The standalone matrix can still classify vendor-absent worktrees as blocked.
+  const reuse = packageResults === undefined ? undefined : indexPackageResults(packageResults)
+  const tasks = groups.flatMap(group => {
+    const env = group.allowVendorSkip && reuse === undefined ? { DSH_CHAMBER_VENDOR_ABSENT: 'skip' } : undefined
+    const files = group.files.filter(file => testShardIncludes(
+      (file.startsWith(group.cwd + '/') ? file : join(group.cwd, file)).split(sep).join('/'), shard,
+    ))
+    return [
+      ...files.map(file => ({ group, run: () => runOne(node, group.cwd, file, group.nodeArgs, env, reuse) })),
+      ...(shard === undefined || shard.index === 1 ? (group.self ?? []) : []).map(s => ({ group, run: () => runProbe(node, s) })),
+    ]
+  })
+  const rows = new Array(tasks.length)
+  let next = 0
+  let reusedFiles = 0
+  await Promise.all(Array.from({ length: Math.min(jobs, tasks.length) }, async () => {
+    while (next < tasks.length) {
+      const index = next++
+      const { group, run } = tasks[index]
+      const { reused, ...row } = await run()
+      rows[index] = { group: group.id, ...row }
+      if (reused) reusedFiles += 1
     }
-  }
+  }))
   const totals = {
     pass: rows.filter(r => r.verdict === 'pass').length,
     fail: rows.filter(r => r.verdict === 'fail').length,
@@ -256,7 +304,6 @@ function main() {
     assertions: rows.reduce((n, r) => n + r.pass, 0),
   }
   const report = { schema: 'remote-state-acceptance/v1', capturedAt: new Date().toISOString(), node, totals, rows }
-  const outPath = argValue('--out')
   if (outPath) {
     const abs = resolve(outPath)
     mkdirSync(dirname(abs), { recursive: true })
@@ -274,11 +321,19 @@ function main() {
       }
     }
     console.log(`\n合计：pass=${totals.pass} fail=${totals.fail} blocked=${totals.blocked}（断言通过 ${totals.assertions}）`)
+    if (reuse !== undefined) console.log(`从本次包测试复用 ${reusedFiles} 个同调用参数的文件结果`)
     if (totals.blocked > 0) console.log('blocked = 本环境无法跑（无 node_modules / vendor 未物化），**不是通过**：默认判 exit 1；确知环境缺口时用 --allow-blocked 显式放行（blocked 行仍保留在报告里）。')
     if (totals.fail > 0) console.log('存在真失败：见上方 FAIL 行。')
   }
-  process.exit(acceptanceExitCode(totals, { allowBlocked }))
+  return acceptanceExitCode(totals, { allowBlocked })
 }
 
-if (process.argv.includes('--self-test')) selfTest(argValue('--node') ?? defaultNode())
-else main()
+if (isCliEntry(import.meta.url)) {
+  if (process.argv.includes('--self-test')) await selfTest(argValue('--node') ?? defaultNode())
+  else process.exitCode = await runAcceptance({
+    node: argValue('--node'), only: argValue('--only'), outPath: argValue('--out'),
+    jobs: process.argv.includes('--jobs') ? Number(argValue('--jobs')) : 1,
+    wantJson: process.argv.includes('--json'), allowBlocked: process.argv.includes('--allow-blocked'),
+    list: process.argv.includes('--list'),
+  })
+}

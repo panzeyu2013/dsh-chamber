@@ -28,13 +28,15 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { CI_PACKAGE_SHARD_COUNT } from '../../lib/test-manifest.mjs'
 
 export const GATE_REGISTRY_PATH = fileURLToPath(new URL('./gate-surfaces.json', import.meta.url))
 
 /** The ci.yml jobs release-proof pins; workflows may only place a gate on one of these.
  *  The Windows/Linux desktop legs are ARCHIVED with the Electron flavor
  *  (frozen-surface registry) and do not exist in ci.yml. */
-export const CI_JOB_IDS = ['test', 'test-macos', 'test-macos-pack']
+export const CI_PACKAGE_JOB_IDS = Array.from({ length: CI_PACKAGE_SHARD_COUNT }, (_, index) => `test-packages-${index + 1}`)
+export const CI_JOB_IDS = ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos', 'test-macos-pack']
 
 /** Modes the runner recognises; 'full' is derived, never stored. */
 const GATE_MODES = Object.freeze(['static', 'typecheck', 'tests'])
