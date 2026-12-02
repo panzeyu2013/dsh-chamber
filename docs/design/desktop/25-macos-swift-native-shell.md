@@ -433,9 +433,11 @@ CI 构建 Release XCTest 时保存本次 SwiftPM 发现的用例清单。执行�
 
 - **键盘快捷键桥（pin 升级前对齐）**：官方 `dsh-client-shortcuts` provider 在 desktop 运行时要求 `window.dshDesktop.keyboard`（缺即构造期 `Desktop keyboard bridge unavailable`）。Electron 腿由主进程 `before-input-event` 产出规范化 input（命中组合才投递、`setIgnoreMenuShortcuts`、blur/导航复位），偏好经 `ShortcutPersistence` 落 `<userData>/keybindings.json`（0600 原子写）；Swift 腿在 documentStart 注入的 `dshDesktop` 里以主文档 keydown/keyup 归一化投递，revision 由会话内适配器持有，偏好经 chamber-settings 的 `shortcutsDocument`（`settings-get`/`settings-set` 的原始 JSON 文本，≤65536 字符（UTF-16 code units；ASCII JSON ≈64KiB））持久化、重启恢复——chamber-settings 的损坏纪律不因该字段把整份设置判 corrupt，shim 在 sidecar-ready（或 `info` 成功）后 hydrate，未 hydrate 不写（防默认覆盖磁盘）；`get`/`edit` 都在 hydrate 后再次校验 revision（落定换代不写旧快照）；快照 `status` ∈ loading/ready/unreadable、`error` ∈ read/invalid/future（页面据此区分默认与读坏）；`info` 全败时落 unreadable(read) 而非永久 loading；按上游 `parseShortcutDocument` 同严格校验文档（未知顶层键/profile 名/command id/binding 字形均判 invalid；`edit` 候选写前也走同一校验，坏 binding 不落盘）。`edit` 经 shim 内串行写队列（镜像上游 `ShortcutPersistence` 的 serialize）：后到请求在队内按已提交 revision 重判（同 revision 第二笔 → stale），不会丢更新。Swift 其余边界（accepted，登记 deviations S-54）：不能 `preventDefault`（页面同样收到该键）、无子 frame/webview 与原生菜单源、`closeWindow` loud reject（Cmd+W 由原生菜单承担）。**已知偏差（N5）**：N 个已挂载壳各自持有一份官方 shortcuts 服务，同一物理按键会被每壳派发一次；revision 汇聚只去重内容、不合并派发。这是既有稳态（new/fork/archive 同一先例），不在本 pin 引入；接受并按候选登记（painted 门控 = 后续优化，非阻塞）。
 
-快捷键偏好外层由 `packages/desktop/shortcut-document.mjs` 解析，Swift 文档启动脚本内嵌同一函数。生成命令为 `node packages/desktop/scripts/sync-shortcut-envelope.mjs --write`，桥测试按字节锁定。Node 以原文持久化，页面读取额外核对绑定字段并以版本控制编辑。
+Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/protocol` 偏好解析与编辑函数。桥接测试会从 pin 重建产物并核对生成块。重生成命令是 `node packages/desktop/scripts/sync-shortcut-protocol.mjs --write`。Node 检查偏好文档外层和长度后按原文持久化。Swift 用上游函数读取、编辑和校验待写文本，在设置桥确认写入后发布该文本解码出的快照。
 
 **Rejected alternatives**：不用 `<userData>/keybindings.json`（用户指定既有 settings 通道，且会新增一份独立于 chamber-settings 的持久面）；不新增 A/B 通道（`settings-get/set` 已在 manifest 内）。
+
+**Rejected alternatives（偏好函数装载）**。由 renderer 动态加载会使偏好函数晚于 `documentStart` 可用。手写镜像需要随上游分别同步键码、文档版本和编辑操作的校验规则。
 ### 8.5 实机矩阵（打包态全链 + W1–W7）
 
 实机走查与 W1–W7 parity 判据见 [gui-acceptance-checklist.md](../../checklists/acceptance/gui-acceptance-checklist.md) §4.2；性能/体积 A/B 口径见 `scripts/perf/README.md`。

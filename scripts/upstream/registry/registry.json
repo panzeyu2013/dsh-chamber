@@ -767,7 +767,7 @@
       ],
       "evidence": "覆盖文件：apps/desktop/src/{keyboard,keybindings}.ts。ours 面：macos/Sources/DSHChamber/Resources/bridge-shim.js（DOM keydown/keyup 桥 + shortcutsDocument 经 chamber-settings 的 settings-get/settings-set 持久化，schema 原始 JSON 文本）+ macos/Sources/DSHChamber/KeyboardBridge.swift（guest 聚焦时的壳快捷键转发，design 28）；packages/desktop/shortcuts-bridge.ts 与 electron/main.ts 的 before-input-event glue 仅归档参考。人工登记（verify-registry.mjs ⑤E 对拍本清单与 §4.5 表 mirror 行，非 C 编号门）：升级 pin 时按 docs/checklists/upgrade/upstream-touchpoints.md §7 第 6 步对照 vendor 源复核 before-input-event 决策表 / scopedDesktop 门 / revision 化偏好事务与偏好持久面（settings-get/settings-set + shortcutsDocument 原始文本；§4.5 审计表 keyboard/keybindings 行）。当前 pin 未改 keyboard.ts/keybindings.ts；粘贴快捷键修复落在原生 Edit 菜单（归 native-chrome 席位的 main.ts 菜单语义，不在本 seat）。",
       "status": "accepted",
-      "rationale": "官方键盘桥的上游协议实现从运行树加载而非重写；出货腿席位 = DOM 键桥 + 偏好经 chamber-settings 持久化的 shortcutsDocument 适配器（重启恢复；无 keybindings.json、无子 frame/guest 源与录制期菜单抑制，S-54 其余边界保留）；Electron shortcuts-bridge.ts 仅归档参考。"
+      "rationale": "Swift 键盘桥生成时内嵌当前 pin 的 packages/client/shortcuts/src/protocol.ts 偏好解析和编辑函数。出货腿由 DOM 键桥、revision 化偏好事务和 chamber-settings 的 shortcutsDocument 持久化组成。S-54 记录载体差异，Electron shortcuts-bridge.ts 是归档参考。"
     },
     {
       "id": "mirror.dsh-desktop-native-chrome-seats",

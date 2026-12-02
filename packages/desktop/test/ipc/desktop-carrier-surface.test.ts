@@ -95,8 +95,8 @@ test('⑤ Swift shim：DOM 键事件源 + 真 shortcuts 适配器 + documentStar
     'shim 投递的 input 必须带 shortcuts 适配器持有的 revision')
   assert.ok(shim.includes('defineWindowGlobal(\'dshDesktop\', dshDesktopApi)'),
     'shim 必须在 documentStart 暴露 dshDesktop（不依赖 info 水化）')
-  assert.ok(shim.includes('shortcutsApplyEdit(edit)'),
-    'shim 的 shortcuts.edit 必须是真实的会话内事务（非空 stub）')
+  assert.ok(shim.includes("invoke('dsh-chamber:settings-set', { patch: { shortcutsDocument:"),
+    'shim 的 shortcuts.edit 必须通过设置桥持久化')
 })
 
 test('⑦ INFO 的 deviceInfo 描述保持上游 name=value 格式', () => {
