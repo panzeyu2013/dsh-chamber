@@ -125,11 +125,12 @@ export function swiftOnlySurfaceSets(swiftOnly = []) {
  * row. Counts are per `FACTORY_TO_NAMESPACE` namespace.
  */
 export const EXPECTED_SURFACE = {
-  namespaces: 12,
-  members: 75,
-  invoke: 62,
+  namespaces: 13,
+  members: 81,
+  invoke: 68,
   push: 13,
   perNamespace: {
+    artifactTransfer: 6,
     badge: 1,
     // Swift-only native guest carrier (design 28 v3 §3): 6 invoke + 4 push.
     browser: 10,

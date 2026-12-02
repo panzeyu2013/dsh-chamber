@@ -254,20 +254,19 @@ W-01…W-32 的判定与契约落点以 design 25 §8.5 与 §3.2–§8.4 为准
 
 **关联**：`docs/design/client/06-sidebar-enhancements.md`（侧边栏形态、运行时事实通道）；v1 不做清单见 design 06 §2.2。
 
-### 3. open-in：超集分批（S1/S2/S3）
+### 3. Open In 扩展
 
 > 本节是容器：分批的触发/退出写在 §3.1。
 
 > fork & supersede 的契约见 `docs/design/desktop/20-open-in-registry.md`（§4 契约、§6 host 包与八处接线、§8 文件清单、§9 验证门）；实机验收与实施后开放项见 design 20 §10 与 `docs/checklists/acceptance/`。本节只留未排期超集分批与不做的边界。
 
-#### 3.1 超集分批（S1/S2 未排期；S3 残余；S4 不做）
+#### 3.1 编辑器与路径操作
 
 每批独立 PR、各自测试、不引入新运行时依赖。优先级与范围：
 
 **触发/退出**：触发 = 对应批次的实机 scheme 语义验证通过；退出 = 批次合入后从本节删除（S4 的「不做」结论长期有效）。
 
-- **S1 远程 provider 家族**：主进程 open-in 注册表（`packages/desktop/open-in.ts`）当前只有 vscode；待加 Insiders/Cursor/Windsurf/JetBrains Gateway/`ssh://` 终端——只构造 URL 交 OS、不启动进程；每项需实机 scheme 语义验证。实例侧本地目录（`packages/dsh-chamber-seed-open-in` 的 catalog）已覆盖这些应用，但与主进程远程注册表不是同一面。
-- **S2 远程文件级打开**：远程来源允许文件路径（纯 URL 构造，不经 host 包）；本地仍目录限定。
+- **S1 远程编辑器与终端**：Cursor、Windsurf、JetBrains Gateway 和 `ssh://` 终端的系统交接。逐项用实际应用验证文件或项目 URI。终端的主机交接与定位工作目录需要各自验收。
 - **S3 复制路径（残余）**：工作区悬停卡复制 `workspace.path`（`ServerSection.tsx` 的 `copyText`）；会话行仍只复制标题（`ServerSectionRows.tsx`），待补 `cwd` 复制或裁决只保留工作区。零新 IPC/依赖；「复制 `ssh user@host`/复制 VS Code 深链」不做（结论见 design 20 §7.3）。
 
 - **S4 多入口**：不做（理由见 design 20 §7.3）：header 按钮与目标会话同排相邻，侧栏入口边际价值有限；会话行动作在行菜单（置顶/重命名/分叉/归档）+ 行内悬停归档钮与置顶钮（`packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionRows.tsx`），新增入口要么重复要么推翻它——不要把「会话行刻意没有 kebab」当理由（会话行有 kebab；刻意无 kebab 的是 worktree 派生的 workspace 行）。快捷键缺基建（vendor 无 keybinding 注册表，只有聊天输入框 keymap），自建 document 级监听还要处理「哪个 entry 是活跃视图」与 chord 冲突。边界（不做，design 20 §7.3 唯一权威）：远端宿主侧打开、扩本地执行面、主进程自行枚举本机应用。

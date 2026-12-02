@@ -10,6 +10,7 @@ export interface OpenInApp {
   remoteCapable: boolean
   /** True when the app is installed/available right now. */
   available: boolean
+  remoteOnly?: true
 }
 
 export interface OpenInSource {
@@ -74,8 +75,9 @@ export function parseOpenInApps(value: unknown): OpenInApp[] | null {
     let displayKind: unknown
     let remoteCapable: unknown
     let available: unknown
+    let remoteOnly: unknown
     try {
-      ;({ id, displayKind, remoteCapable, available } = entry)
+      ;({ id, displayKind, remoteCapable, available, remoteOnly } = entry)
     } catch {
       // Keep the validator's per-entry fail-closed promise even for hostile getters.
       continue
@@ -83,8 +85,9 @@ export function parseOpenInApps(value: unknown): OpenInApp[] | null {
     if (typeof id !== 'string' || !CAPABILITY_TOKEN.test(id) || seen.has(id)) continue
     if (typeof displayKind !== 'string' || !CAPABILITY_TOKEN.test(displayKind)) continue
     if (typeof remoteCapable !== 'boolean' || typeof available !== 'boolean') continue
+    if (remoteOnly !== undefined && (remoteOnly !== true || !remoteCapable)) continue
     seen.add(id)
-    parsed.push({ id, displayKind, remoteCapable, available })
+    parsed.push({ id, displayKind, remoteCapable, available, ...(remoteOnly === true ? { remoteOnly } : {}) })
   }
   return parsed
 }

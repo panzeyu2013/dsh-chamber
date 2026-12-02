@@ -125,14 +125,16 @@ final class DownloadDestinationTests: XCTestCase {
     // MARK: - 源码锁步：无保存面板，走静默落盘
 
     func testMainWindowControllerUsesSilentDownloadPathOnly() throws {
-        let source = try source("Sources/DSHChamber/MainWindowController.swift")
+        let controller = try source("Sources/DSHChamber/MainWindowController.swift")
+        let source = try source("Sources/DSHChamber/WebDownloads.swift")
+        XCTAssertEqual(controller.components(separatedBy: "download.delegate = webDownloads").count - 1, 2)
         XCTAssertFalse(source.contains("NSSavePanel"),
                        "S-26：下载绝不弹保存面板（Electron 默认下载没有面板）")
         XCTAssertTrue(source.contains("DownloadDestination.defaultDirectory()"),
                       "下载目录必须取 Electron 等价的下载目录")
         XCTAssertTrue(source.contains("DownloadDestination.destination("),
                       "落盘目标必须经静默决策（去重 + 目录准备）")
-        XCTAssertTrue(source.contains("reservedDownloadPaths"),
+        XCTAssertTrue(source.contains("destinations.values.contains(path)"),
                       "同批并发下载必须相互避让（WebKit 要求目标文件决策时不存在）")
         XCTAssertTrue(source.contains("静默落盘"),
                       "注释必须写明这是与 Electron 等价的静默路径")

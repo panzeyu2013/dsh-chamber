@@ -70,7 +70,7 @@ export interface OpenInSourceAdapter {
   getViewModel(): OpenInViewModel
   subscribe(listener: () => void): () => void
   refresh(): Promise<void>
-  launch(entry: OpenInViewEntry, path: string): Promise<OpenInResult>
+  launch(entry: OpenInViewEntry, path: string, target?: 'file'): Promise<OpenInResult>
   /** Cached machine icon `data:` URL for an app id; null while unknown or unserved. */
   iconUrl(appId: string): string | null
   getChoice(): string
@@ -112,7 +112,10 @@ export function createOpenInSourceAdapter(deps: OpenInSourceAdapterDeps): OpenIn
     window as unknown as OpenInBridgeSurface
   ).dshChamber)
 
-  const launch = async (entry: OpenInViewEntry, path: string): Promise<OpenInResult> => {
+  const launch = async (entry: OpenInViewEntry, path: string, target?: 'file'): Promise<OpenInResult> => {
+    if (target === 'file' && (entry.channel !== 'main' || deps.source.transport !== 'ssh')) {
+      return { ok: false, error: deps.translate('fileUnavailable') }
+    }
     if (entry.channel === 'local') {
       if (machine === null) return { ok: false, error: deps.translate('catalogUnavailable') }
       try {
@@ -126,7 +129,8 @@ export function createOpenInSourceAdapter(deps: OpenInSourceAdapterDeps): OpenIn
     if (bridge === undefined) return { ok: false, error: deps.translate('bridgeUnavailable') }
     const request = buildOpenInLaunchRequest(entry.id, deps.source, path, deps.sourceFingerprint)
     try {
-      const raw = await bridge.open(request.appId, request.instanceId, request.path, request.sourceFingerprint)
+      const args = [request.appId, request.instanceId, request.path, request.sourceFingerprint] as const
+      const raw = target === undefined ? await bridge.open(...args) : await bridge.open(...args, target)
       const result = parseOpenInResult(raw)
       return result ?? { ok: false, error: deps.translate('invalidResponse') }
     } catch (error) {

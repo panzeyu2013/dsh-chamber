@@ -189,7 +189,8 @@ export function registerOpenInHandlers(ctx: ShellIpcCtx): void {
     // 载荷形状守卫：不可信渲染载荷直接解构会以 TypeError 落到 transport
     // rejection；统一为 loud {error}。
     const req = payload as Partial<OpenInRequest> | null
-    if (req === null || typeof req !== 'object' || typeof req.appId !== 'string' || typeof req.instanceId !== 'string' || typeof req.path !== 'string' || typeof req.sourceFingerprint !== 'string') {
+    if (req === null || typeof req !== 'object' || typeof req.appId !== 'string' || typeof req.instanceId !== 'string' || typeof req.path !== 'string' || typeof req.sourceFingerprint !== 'string' ||
+        (req.target !== undefined && req.target !== 'file')) {
       return { ok: false, error: 'invalid open-in payload' }
     }
     const sourceInstance = req.instanceId === 'local'
@@ -207,21 +208,26 @@ export function registerOpenInHandlers(ctx: ShellIpcCtx): void {
     const sourceToken = captureVscodeSource(req.instanceId);
     if (sourceToken === null) return { ok: false, error: 'source not found' };
     const ownsSource = () => ownsNotificationSource(sourceToken);
+    const openForSource = (open: OpenInLaunchContext['openVscodeUrl']) => async (url: string) => {
+      if (!ownsSource()) return { ok: false as const, error: 'source changed before editor launch' };
+      const opened = await open(url);
+      return ownsSource() ? opened : { ok: false as const, error: 'source changed while editor launch was in progress' };
+    };
     const scopedOpenInCtx: OpenInLaunchContext = {
       ...openInCtx,
       lookupInstance: id => ownsSource() ? openInCtx.lookupInstance(id) : null,
-      openVscodeUrl: async url => {
-        if (!ownsSource()) return { ok: false, error: 'source changed before VS Code launch' };
-        const opened = await openInCtx.openVscodeUrl(url);
-        return ownsSource() ? opened : { ok: false, error: 'source changed while VS Code launch was in progress' };
-      },
+      openVscodeUrl: openForSource(openInCtx.openVscodeUrl),
+      ...(openInCtx.insiders === undefined ? {} : {
+        insiders: { ...openInCtx.insiders, openUrl: openForSource(openInCtx.insiders.openUrl) },
+      }),
     };
-    const result = await runOpenInLaunch({ appId: req.appId, instanceId: req.instanceId, path: req.path }, scopedOpenInCtx)
+    const result = await runOpenInLaunch({ appId: req.appId, instanceId: req.instanceId, path: req.path,
+      ...(req.target === undefined ? {} : { target: req.target }) }, scopedOpenInCtx)
     if (!ownsSource()) return { ok: false, error: 'source changed while open-in was in progress' };
     // vscode 启动成功后把 intent 放入 renderer hold/replay 队列（与 OS 深链
     // 路径对齐；finder 无此语义）。窗口未就绪也不丢，renderer ready 后补推；
     // 该 UI 联动从不阻塞 vscode 启动。
-    if (result.ok && req.appId === 'vscode') {
+    if (result.ok && req.appId === 'vscode' && req.target === undefined) {
       enqueueRendererDeepLinkIntent({ instanceId: req.instanceId, path: req.path }, sourceToken);
     }
     return result;

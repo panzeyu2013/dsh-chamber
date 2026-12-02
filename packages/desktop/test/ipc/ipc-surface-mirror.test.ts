@@ -672,7 +672,14 @@ test('the five remaining surfaces keep identical normalized signatures across pr
   for (const surface of P2_SURFACES) {
     const authoritative = surfaceMethodSignatures(preload, surface)
     assert.ok(authoritative.length > 0, `${surface} produced no comparable signature — the guard would pass vacuously`)
-    assert.deepEqual(surfaceMethodSignatures(renderer, surface), authoritative,
+    // The shipped Swift shim appends one optional file target to Open In.
+    // The four-argument workspace call remains the frozen preload contract.
+    if (surface === 'OpenInSurface') assert.match(interfaceBlock(renderer, surface), /target\?: 'file'/)
+    const shared = surface === 'OpenInSurface'
+      ? authoritative.map(signature => signature.replace(
+        'open(string, string, string, string)', "open(string, string, string, string, 'file')"))
+      : authoritative
+    assert.deepEqual(surfaceMethodSignatures(renderer, surface), shared,
       `${surface} renderer mirror drifted from the preload contract (parameter types / return type / inline payload shape)`)
   }
   // The bridge itself is part of the same contract: a surface exposed on one

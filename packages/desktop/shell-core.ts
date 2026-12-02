@@ -50,7 +50,7 @@ import { isDeepLinkUrl } from './deep-link-scheme.ts';
 // open-in.ts / updater.ts 为 electron-free 纯模块：宿主叶（stat/openPath/
 // showItemInFolder）经 edges 注入；updater 的 electron/electron-updater 经
 // createRequire 惰性解析。update 面只做类型 import，实例由 main 装配侧经 ctx 注入。
-import type { OpenInLaunchContext } from './open-in.ts';
+import { createVscodeInsidersCarrier, type OpenInLaunchContext } from './open-in.ts';
 
 /** macOS「系统设置 → 通知」面板深链；固定常量、只由 OPEN_NOTIFICATION_SETTINGS
  *  使用——renderer 不能传 URL，避免把 OPEN_RELEASE 的 URL 白名单扩成任意打开面。 */
@@ -1245,14 +1245,14 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
     },
   };
 
-  // open-in 注册表（open-in.ts）：apps() 能力协商 + 统一执行管线。wiredCtx 复用
-  // registry/availability/openVscodeUrl，补 stat（node:fs fsp）与 open/show 宿主叶。
+  // The editor registry shares the deep-link source lookup and VS Code launch carrier.
   const openInCtx: OpenInLaunchContext = {
     platform: hostFacts.platform,
     lookupInstance: wiredCtx.lookupInstance,
     vscodeAvailable: wiredCtx.vscodeAvailable,
     vscodeOpenInNewWindow: wiredCtx.vscodeOpenInNewWindow,
     openVscodeUrl: wiredCtx.openVscodeUrl,
+    ...(hostFacts.flavor === 'swift' ? { insiders: createVscodeInsidersCarrier(url => deps.edges.openExternal(url)) } : {}),
   }
   registerOpenInHandlers(shellIpcCtx);
 

@@ -328,6 +328,16 @@ composer 的拖入/回形针入稿有两条分支（上游 `apps/desktop/src/pre
 
 右栏 Browser 的面板内容 = 每 tab 一个子 `WKWebView` guest；载体契约（lease/分区/几何与遮挡协议/键盘输入转发/崩溃重建/安全门）以 [28-remote-browser.md](../client/28-remote-browser.md) §4/§5 为单源，本文只记录壳侧装配面：`BrowserGuestLayerView`（contentView 子视图、isFlipped、命中穿透）/ `KeyboardBridge` / zoom 按 `focusedGuestWebView()` 分流。载体决策 = [ADR-0004](../decisions/0004-swift-guest-per-tab.md)。
 
+### 5.9 会话产物另存为与拖出
+
+产物卡操作和预览文件菜单复用来源上下文的 `workspaceFiles` 原始读路径。Swift 的 `dshDesktop.fileActions` 与 `fileDrag` 接收同一可信文档的 Blob URL，或按实例路由限定的同源文件响应。二进制经 WebKit 下载交付，A 桥只传 URL、名称和句柄。HTTP 重定向留在同一实例与路由内，跨域原图读取沿用浏览器的 CORS 和无凭据请求。工作区读取大小沿用宿主的单文件上限。
+
+另存为通过 `NSSavePanel` 选择路径。WebKit 写入目的卷的私有暂存文件，下载完整后才进行原子移动或替换。目的地在写入期间出现或变化时，保留该文件并报告失败。取消无成功通知。Finder 定位使用当前文档的成功保存回执。普通导航下载仍由 WebKit 的 Downloads 目录规则处理。
+
+拖出以真实的左键按下和拖动事件开启 AppKit 文件复制会话。准备中的文件不会补发已结束的手势。文件暂存采用每窗口 64 MiB 合计上限，取消或卸载释放未交付文件，已交付文件保留 60 秒供接收方读取。文档换代、崩溃和正常退出撤销未完成的交付。暂存文件只能来自该文档提供的授权内容和当前窗口创建的句柄。
+
+**被否方案**：从 Swift 根据远程文件名读取文件会绕开原来源的授权载体。通过 A 桥传原文件会把受桥信封限制的大数据复制和编码。持续借用本地文件路径还会增加覆盖、链接及生存期判定。保留原始读取与 WebKit 文件写入，用同一种暂存交付覆盖本地和 SSH。
+
 ## 6. 数据、状态兼容与共存
 
 ### 6.1 userData 目录
@@ -425,9 +435,13 @@ CI 构建 Release XCTest 时保存本次 SwiftPM 发现的用例清单。执行�
 
 - **键盘快捷键桥（pin 升级前对齐）**：官方 `dsh-client-shortcuts` provider 在 desktop 运行时要求 `window.dshDesktop.keyboard`（缺即构造期 `Desktop keyboard bridge unavailable`）。Electron 腿由主进程 `before-input-event` 产出规范化 input（命中组合才投递、`setIgnoreMenuShortcuts`、blur/导航复位），偏好经 `ShortcutPersistence` 落 `<userData>/keybindings.json`（0600 原子写）；Swift 腿在 documentStart 注入的 `dshDesktop` 里以主文档 keydown/keyup 归一化投递，revision 由会话内适配器持有，偏好经 chamber-settings 的 `shortcutsDocument`（`settings-get`/`settings-set` 的原始 JSON 文本，≤65536 字符（UTF-16 code units；ASCII JSON ≈64KiB））持久化、重启恢复——chamber-settings 的损坏纪律不因该字段把整份设置判 corrupt，shim 在 sidecar-ready（或 `info` 成功）后 hydrate，未 hydrate 不写（防默认覆盖磁盘）；`get`/`edit` 都在 hydrate 后再次校验 revision（落定换代不写旧快照）；快照 `status` ∈ loading/ready/unreadable、`error` ∈ read/invalid/future（页面据此区分默认与读坏）；`info` 全败时落 unreadable(read) 而非永久 loading；按上游 `parseShortcutDocument` 同严格校验文档（未知顶层键/profile 名/command id/binding 字形均判 invalid；`edit` 候选写前也走同一校验，坏 binding 不落盘）。`edit` 经 shim 内串行写队列（镜像上游 `ShortcutPersistence` 的 serialize）：后到请求在队内按已提交 revision 重判（同 revision 第二笔 → stale），不会丢更新。Swift 其余边界（accepted，登记 deviations S-54）：不能 `preventDefault`（页面同样收到该键）、无子 frame/webview 与原生菜单源、`closeWindow` loud reject（Cmd+W 由原生菜单承担）。**已知偏差（N5）**：N 个已挂载壳各自持有一份官方 shortcuts 服务，同一物理按键会被每壳派发一次；revision 汇聚只去重内容、不合并派发。这是既有稳态（new/fork/archive 同一先例），不在本 pin 引入；接受并按候选登记（painted 门控 = 后续优化，非阻塞）。
 
-快捷键偏好外层由 `packages/desktop/shortcut-document.mjs` 解析，Swift 文档启动脚本内嵌同一函数。生成命令为 `node packages/desktop/scripts/sync-shortcut-envelope.mjs --write`，桥测试按字节锁定。Node 以原文持久化，页面读取额外核对绑定字段并以版本控制编辑。
+Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/protocol` 偏好解析与编辑函数。桥接测试会从 pin 重建产物并核对生成块。重生成命令是 `node packages/desktop/scripts/sync-shortcut-protocol.mjs --write`。Node 检查偏好文档外层和长度后按原文持久化。Swift 用上游函数读取、编辑和校验待写文本，在设置桥确认写入后发布该文本解码出的快照。
+
+实际装配先按当前 pin 验证生成区，再在替换旧 `.app` 前把 SwiftPM 资源中的桥脚本与源码逐字节比对。拷贝后的资源也必须相同。`--skip-build` 复用同一份校验通过的资源。出现旧桥脚本时，重新构建对应的 SwiftPM 配置。
 
 **Rejected alternatives**：不用 `<userData>/keybindings.json`（用户指定既有 settings 通道，且会新增一份独立于 chamber-settings 的持久面）；不新增 A/B 通道（`settings-get/set` 已在 manifest 内）。
+
+**Rejected alternatives（偏好函数装载）**。由 renderer 动态加载会使偏好函数晚于 `documentStart` 可用。手写镜像需要随上游分别同步键码、文档版本和编辑操作的校验规则。只查资源文件是否存在会允许旧的 SwiftPM 缓存通过装配和签名。
 ### 8.5 实机矩阵（打包态全链 + W1–W7）
 
 实机走查与 W1–W7 parity 判据见 [gui-acceptance-checklist.md](../../checklists/acceptance/gui-acceptance-checklist.md) §4.2；性能/体积 A/B 口径见 `scripts/perf/README.md`。
@@ -471,7 +485,6 @@ CI 构建 Release XCTest 时保存本次 SwiftPM 发现的用例清单。执行�
 | G02 客户端元数据注入 | `client-metadata.ts`（构建期内联 `DSH_CLIENT_VERSION`，缺值即抛） | **已闭合**：构建期 define 注入同一键，值从已提交的运行时锁文件派生（`packages/renderer/scripts/dsh-client-version.mjs`） | 已注入（§4.5 client-metadata 行） |
 | G03 诊断报告导出/取回 | `crash-report.ts`、`fatal-recovery.ts`（报告文件 + 10 份轮转 + Finder reveal + 恢复框取报告键） | 只有 `shell-crash.log` + marker；恢复框三键、无取报告 | GAP |
 | G04 插件操作取证链 | `operation-{journal,history,report,report-job,report-worker}.ts`、`desktop-host/operation-diagnostics.ts` | 零实现（无插件操作 journal 消费者） | GAP |
-| G05 fileActions / fileDrag 原生臂 | `preload-app.ts`、`file-actions.ts`、`file-drag{,-files}.ts`、`desktop-host/file-drag.ts` | dshDesktop 缺两成员；页面降级（另存为不可达、拖出 = 下载式） | GAP |
 | P01 安装前任务检查 | `update-error.ts`（preparationFailure 家族）、`desktop-host/update-tasks.ts` | 无安装前检查；`fullscreen-timeout` 是唯一 preparation 失败 | PARTIAL（§4.5 update-error 行） |
 | P04 下载百分比 / verifying | `update-coordinator.ts`、`update-presentation.ts` | Sparkle 不逐条上报百分比，相位表无 verifying | PARTIAL（§4.5 update-presentation 行） |
 | P09 Cmd+W / Cmd+R | `keyboard.ts`（File > Close Page → `page.close`） | AppKit 菜单：Cmd+W = 关窗（hide-to-tray 下表现为 hide）、Cmd+R = 整页重载 | PARTIAL（S-54、14 §D1） |

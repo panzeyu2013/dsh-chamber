@@ -351,7 +351,8 @@ final class ShellLogTests: XCTestCase {
                       "导航失败必须落盘（双击态白屏的唯一本地考古面）")
         XCTAssertTrue(controller.contains("落首载失败说明页"),
                       "首载失败页必须留一条落盘记录")
-        XCTAssertTrue(controller.contains("shellLog(\"[shell] 下载"))
+        let downloads = try source("Sources/DSHChamber/WebDownloads.swift")
+        XCTAssertTrue(downloads.contains("shellLog(\"[shell] 下载"))
 
         let updater = try source("Sources/DSHChamber/AppUpdater.swift")
         XCTAssertTrue(updater.contains("shellLog(\"[shell] nativeUpdatePhase"),

@@ -113,6 +113,30 @@
       "key": "BROWSER_KEYMAP"
     },
     {
+      "channel": "dsh-chamber:artifact-save",
+      "key": "ARTIFACT_SAVE"
+    },
+    {
+      "channel": "dsh-chamber:artifact-reveal",
+      "key": "ARTIFACT_REVEAL"
+    },
+    {
+      "channel": "dsh-chamber:artifact-drag-prepare",
+      "key": "ARTIFACT_DRAG_PREPARE"
+    },
+    {
+      "channel": "dsh-chamber:artifact-drag-cancel",
+      "key": "ARTIFACT_DRAG_CANCEL"
+    },
+    {
+      "channel": "dsh-chamber:artifact-drag-start",
+      "key": "ARTIFACT_DRAG_START"
+    },
+    {
+      "channel": "dsh-chamber:artifact-drag-release",
+      "key": "ARTIFACT_DRAG_RELEASE"
+    },
+    {
       "channel": "desktop_ssh_instances_get",
       "key": "SSH_INSTANCES_GET"
     },
@@ -312,8 +336,8 @@
     }
   ],
   "counts": {
-    "invoke": 64,
+    "invoke": 70,
     "push": 13,
-    "total": 77
+    "total": 83
   }
 }

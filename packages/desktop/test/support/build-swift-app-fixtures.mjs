@@ -6,7 +6,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  MODULE_NAME, RESOURCE_BUNDLE_NAME, buildOutputDir, localizationDir, localizationFile, runBuildSwiftApp,
+  BRIDGE_SHIM_SOURCE, MODULE_NAME, RESOURCE_BUNDLE_NAME, buildOutputDir, localizationDir, localizationFile, runBuildSwiftApp,
 } from '../../../../macos/scripts/build-swift-app.mjs'
 import { PAYLOAD_NODE_RELATIVE } from '../../../../scripts/lib/sidecar-assembly.mjs'
 import { OFFICE_SKILL_FILES } from '../../scripts/prepare-office-assets.mjs'
@@ -106,7 +106,7 @@ export function writeFakeSwiftBuild(config, localizations) {
   rmSync(outputDir, { recursive: true, force: true })
   mkdirSync(bundleDir, { recursive: true })
   writeFileSync(path.join(outputDir, MODULE_NAME), '#!/bin/sh\nexit 0\n')
-  writeFileSync(path.join(bundleDir, 'bridge-shim.js'), '// fake')
+  copyFileSync(BRIDGE_SHIM_SOURCE, path.join(bundleDir, 'bridge-shim.js'))
   for (const [locale, content] of Object.entries(localizations)) {
     mkdirSync(localizationDir(bundleDir, locale), { recursive: true })
     writeFileSync(localizationFile(bundleDir, locale), content)

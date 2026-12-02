@@ -1,6 +1,6 @@
 import { test } from 'node:test'
-import { parseShortcutEnvelope } from '../../shortcut-document.mjs'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
@@ -142,11 +142,9 @@ function key(code: string, keyValue: string, modifiers: { meta?: boolean } = {})
   }
 }
 
-test('the document-start bridge embeds the sidecar shortcut envelope reader byte for byte', () => {
-  const definition = parseShortcutEnvelope.toString().split('\n').map(line => '  ' + line).join('\n')
-  const shim = readFileSync(new URL('../../../../macos/Sources/DSHChamber/Resources/bridge-shim.js', import.meta.url), 'utf8')
-  assert.ok(shim.includes('  // BEGIN GENERATED SHORTCUT ENVELOPE\n'
-    + definition + '\n  // END GENERATED SHORTCUT ENVELOPE'))
+test('the document-start bridge embeds the current pinned shortcut protocol', () => {
+  const generator = fileURLToPath(new URL('../../scripts/sync-shortcut-protocol.mjs', import.meta.url))
+  execFileSync(process.execPath, [generator, '--check'])
 })
 
 test('a late reply from a prior document cannot settle a reused request id', async () => {
@@ -407,19 +405,21 @@ test('严格镜像上游 parseShortcutDocument：合法 null binding 仍 ready�
   assert.deepEqual(plain(okSnapshot.document), { schemaVersion: 2, profiles: { 'desktop:macos': { 'test.open': null } } })
 })
 
-test('edit 候选写前同严格校验：坏 binding 不落盘（write-failed、零 settings-set）', async () => {
+test('edit 按上游协议拒绝坏操作（write-failed、零 settings-set）', async () => {
   const page = document('6f1f6a01-6669-4a09-9c09-000000000009')
   await boot(page, { shortcutsDocument: PERSISTED_TEXT })
   const carrier = carrierOf(page)
   const before = await carrier.shortcuts.get([])
   const attempts = [
-    { code: 'NotAKey', modifiers: [] },
-    { code: 'KeyK', modifiers: ['hyper'] },
-    { code: 'KeyK', modifiers: [], junk: true },
+    { type: 'set', id: 'test.open', binding: { code: 'NotAKey', modifiers: [] } },
+    { type: 'set', id: 'test.open', binding: { code: 'KeyK', modifiers: ['hyper'] } },
+    { type: 'set', id: 'test.open', binding: { code: 'KeyK', modifiers: [], junk: true } },
+    { type: 'set', id: 'test.open' },
+    { type: 'reset-all', profile: 'desktop:windows' },
   ]
-  for (const binding of attempts) {
-    const result = await carrier.shortcuts.edit({ type: 'set', id: 'test.open', binding }, before.revision)
-    assert.equal(result.status, 'write-failed', JSON.stringify(binding))
+  for (const edit of attempts) {
+    const result = await carrier.shortcuts.edit(edit, before.revision)
+    assert.equal(result.status, 'write-failed', JSON.stringify(edit))
   }
   assert.equal(requests(page, 'dsh-chamber:settings-set').length, 0, '非法候选绝不写盘')
 })

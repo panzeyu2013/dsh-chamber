@@ -778,14 +778,11 @@ test('the runtime arm catches a payload-key drift and a channel drift the static
     'a channel drift must fail the runtime arm')
 })
 test('the total-failure branch still exposes the surface with null scalars after 11 rejections (G22/T-12)', async () => {
-  // The browser namespace is Swift-only: the gate main passes the committed
-  // whitelist, so the failure-branch surface has 12 namespaces (11 preload
-  // factories + browser). Passing nothing here enumerated only 11 and made the
-  // helper's own EXPECTED_SURFACE assertion fail.
+  // Include the Swift-only whitelist because degraded hydration must expose it too.
   const failure = await runShimFailureBranch({ shimText: SHIM_SOURCE, swiftOnly: loadSwiftOnlyAdditions() })
   assert.equal(failure.attempts, 11, '1 + INFO_MAX_ATTEMPTS rejections must have been observed')
   assert.deepEqual(failure.scalars, { controlPlaneUrl: null, dshVersion: null, version: null, platform: null })
-  assert.equal(failure.namespaces.length, 12)
+  assert.equal(failure.namespaces.length, EXPECTED_SURFACE.namespaces)
   assert.ok(failure.warnings.some((warning) => /info failed after 10 attempts/.test(warning)), 'the degradation must be loud')
 })
 test('re-injecting the installed shim is a no-op (P-19 marker) (G22)', async () => {

@@ -191,3 +191,45 @@ test('open-in providers are runtime-frozen and cannot mutate whitelist policy', 
   })
   assert.equal(getOpenInApp('vscode')?.id, 'vscode')
 })
+
+test('SSH file targets use the editor file selector for names without extensions', async () => {
+  const opened: string[] = []
+  const ctx = context({ openVscodeUrl: async url => { opened.push(url); return { ok: true } } })
+  const req = { appId: 'vscode', instanceId: 'web-1', path: '/repo/报告 #1?.txt', target: 'file' } as const
+  assert.deepEqual(await runOpenInLaunch(req, ctx), { ok: true })
+  assert.deepEqual(await runOpenInLaunch({ ...req, path: '/repo/README' }, ctx), { ok: true })
+  assert.deepEqual(opened, [
+    'vscode://vscode-remote/ssh-remote+root@h.example.com/repo/%E6%8A%A5%E5%91%8A%20%231%3F.txt:1:1',
+    'vscode://vscode-remote/ssh-remote+root@h.example.com/repo/README:1:1',
+  ])
+  for (const rejected of [
+    { ...req, path: '/repo/actual:3' },
+    { ...req, path: '/repo/folder/' },
+    { ...req, instanceId: 'local' },
+    { ...req, target: 'arbitrary' as 'file' },
+  ]) {
+    assert.equal((await runOpenInLaunch(rejected, ctx)).ok, false)
+  }
+  assert.equal(opened.length, 2)
+})
+
+test('Insiders negotiation and launch belong only to the SSH-capable Swift context', async () => {
+  let detected = false
+  const opened: string[] = []
+  const ctx = {
+    ...context({ vscodeAvailable: () => false }),
+    insiders: {
+      available: () => detected,
+      openUrl: async (url: string) => { opened.push(url); return { ok: true as const } },
+    },
+  }
+  const req = { appId: 'vscodeinsiders', instanceId: 'web-1', path: '/repo/README', target: 'file' } as const
+  assert.deepEqual(listOpenInApps(ctx).find(app => app.id === req.appId), {
+    id: 'vscodeinsiders', displayKind: 'vscode', remoteCapable: true, remoteOnly: true, available: false,
+  })
+  assert.equal((await runOpenInLaunch(req, ctx)).ok, false)
+  detected = true
+  assert.equal((await runOpenInLaunch(req, ctx)).ok, true)
+  assert.equal((await runOpenInLaunch({ ...req, instanceId: 'local' }, ctx)).ok, false)
+  assert.deepEqual(opened, ['vscode-insiders://vscode-remote/ssh-remote+root@h.example.com/repo/README:1:1'])
+})

@@ -33,6 +33,7 @@ export type OpenInSuppressionReason =
   | 'transport-not-ssh'
   /** A non-local source cannot launch the machine’s own apps. */
   | 'source-not-local'
+  | 'app-remote-only'
   /** The app is not installed/available right now. */
   | 'app-unavailable'
   /** A remote source can only use apps with a remote carrier. */
@@ -109,7 +110,7 @@ export function buildOpenInViewModel(input: OpenInViewModelInput): OpenInViewMod
   const accepted = new Set<string>()
   const mainEntries = input.mainEntries ?? []
   // An AVAILABLE main-provider entry owns its id (the IPC override); an unavailable one does not.
-  const mainOverrideIds = new Set(mainEntries.filter(app => app.available).map(app => app.id))
+  const mainOverrideIds = new Set(mainEntries.filter(app => app.available && !app.remoteOnly).map(app => app.id))
   const consider = (app: OpenInApp, channel: OpenInChannel): void => {
     if (sourceClass === 'unsupported') {
       suppressed.push({ id: app.id, channel, reason: unsupportedReason(input.source) })
@@ -117,6 +118,10 @@ export function buildOpenInViewModel(input: OpenInViewModelInput): OpenInViewMod
     }
     if (channel === 'local' && sourceClass === 'remote-ssh') {
       suppressed.push({ id: app.id, channel, reason: 'source-not-local' })
+      return
+    }
+    if (sourceClass === 'local' && app.remoteOnly) {
+      suppressed.push({ id: app.id, channel, reason: 'app-remote-only' })
       return
     }
     if (channel === 'local' && mainOverrideIds.has(app.id)) {

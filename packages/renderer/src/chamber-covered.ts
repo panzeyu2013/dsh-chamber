@@ -108,6 +108,7 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-workflow-run',
   '@deepseek-ai/dsh-client-ui-agent-preset',
   '@deepseek-ai/dsh-client-ui-deliverables',
+  '@deepseek-ai/dsh-client-ui-file-actions',
   // conversation families (first-screen static imports, chamber-entry.ts):
   '@deepseek-ai/dsh-client-ui-session',
   // alpha.1: the Session status table (running / pendingInteraction / completionUnread /

@@ -10,7 +10,7 @@
  * 断言链:
  *  ① preload 的字面量表 == main 侧 DESKTOP_SHORTCUTS_CHANNELS（单源锁步）；
  *  ② preload 用常量调用 invoke/on；main.ts 用常量 handle；bridge 用常量推送；
- *  ③ dshDesktop 顶层键 = protocolVersion/updates/keyboard/shortcuts/deviceInfo；
+ *  ③ dshDesktop 共享键与 Swift 文件动作表面；
  *  ④ 两 flavor 都写 dataset.platform（desktop 判定 + keyboard 必需性的触发点）；
  *  ⑤ Swift shim 的 dshDesktop：keyboard.subscribe 的 DOM 源、shortcuts 适配器、
  *     documentStart 暴露；
@@ -60,7 +60,7 @@ test('② preload 用常量 invoke/on；main 用常量 handle；bridge 用常量
     'main.ts 的 before-input-event 应推送 INPUT')
 })
 
-test('③ dshDesktop 顶层键 = protocolVersion/updates/keyboard/shortcuts/deviceInfo', () => {
+test('③ dshDesktop 共享键与 Swift 文件动作表面', () => {
   const carrier = preload.match(/exposeInMainWorld\('dshDesktop', \{([\s\S]*?)\n  \}\);/)
   assert.ok(carrier !== null, 'preload.cts 应 exposeInMainWorld dshDesktop')
   const keys = new Set<string>()
@@ -76,7 +76,7 @@ test('③ dshDesktop 顶层键 = protocolVersion/updates/keyboard/shortcuts/devi
     const row = /^ {4}([a-zA-Z_$][a-zA-Z0-9_$]*):/.exec(line)
     if (row !== null) shimKeys.add(row[1])
   }
-  assert.deepEqual([...shimKeys].sort(), ['deviceInfo', 'keyboard', 'protocolVersion', 'shortcuts', 'updates'])
+  assert.deepEqual([...shimKeys].sort(), ['deviceInfo', 'fileActions', 'fileDrag', 'keyboard', 'protocolVersion', 'shortcuts', 'updates'])
 })
 
 test('④ 两 flavor 都写 documentElement.dataset.platform', () => {
@@ -95,8 +95,8 @@ test('⑤ Swift shim：DOM 键事件源 + 真 shortcuts 适配器 + documentStar
     'shim 投递的 input 必须带 shortcuts 适配器持有的 revision')
   assert.ok(shim.includes('defineWindowGlobal(\'dshDesktop\', dshDesktopApi)'),
     'shim 必须在 documentStart 暴露 dshDesktop（不依赖 info 水化）')
-  assert.ok(shim.includes('shortcutsApplyEdit(edit)'),
-    'shim 的 shortcuts.edit 必须是真实的会话内事务（非空 stub）')
+  assert.ok(shim.includes("invoke('dsh-chamber:settings-set', { patch: { shortcutsDocument:"),
+    'shim 的 shortcuts.edit 必须通过设置桥持久化')
 })
 
 test('⑦ INFO 的 deviceInfo 描述保持上游 name=value 格式', () => {

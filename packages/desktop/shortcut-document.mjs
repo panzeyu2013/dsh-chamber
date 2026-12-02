@@ -1,4 +1,4 @@
-/** Decode the persisted preference envelope shared by the sidecar and the Swift web bridge. */
+/** Validate the preference envelope before the sidecar stores the raw document. */
 export function parseShortcutEnvelope(raw) {
   let document
   try {

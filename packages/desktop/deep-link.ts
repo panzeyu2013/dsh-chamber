@@ -24,6 +24,7 @@ import { DEEP_LINK_SCHEME, isDeepLinkProtocol } from './deep-link-scheme.ts'
 export interface VscodeLaunchRequest {
   instanceId: string
   path: string
+  target?: 'file'
 }
 
 /** Dependencies main.ts injects into runVscodeLaunch. `transport` must be `ssh`:
@@ -589,6 +590,7 @@ export function buildVscodeRemoteUrl(
   sshPort: number | null,
   remotePath: string,
   newWindow = false,
+  target?: 'file',
 ): { ok: true; url: string } | { ok: false; error: string } {
   if (typeof host !== 'string' || host.length === 0) {
     return { ok: false, error: 'host is required' }
@@ -617,7 +619,15 @@ export function buildVscodeRemoteUrl(
   }
 
   const userPart = user === null || user === '' ? '' : `${encodeURIComponent(user)}@`
-  const url = `vscode://vscode-remote/ssh-remote+${userPart}${authorityHost}${encodeRemotePath(validatedPath.path)}`
+  // VS Code treats a remote protocol path as a directory unless it ends in a
+  // line selector. Its goto parser consumes standalone numeric colon segments,
+  // so refuse names it would reinterpret as another file.
+  if (target === 'file' && (validatedPath.path.endsWith('/') ||
+      validatedPath.path.split(':').slice(1).some(part => !Number.isNaN(Number(part))))) {
+    return { ok: false, error: 'VS Code cannot address this file name through its remote URL protocol' }
+  }
+  const suffix = target === 'file' ? ':1:1' : ''
+  const url = `vscode://vscode-remote/ssh-remote+${userPart}${authorityHost}${encodeRemotePath(validatedPath.path)}${suffix}`
   return { ok: true, url: newWindow ? appendVscodeNewWindowParam(url) : url }
 }
 
@@ -726,6 +736,12 @@ export function detectVscodeAvailability(
  * renderer-button IPC: registry lookup (unknown instance / non-ssh → loud error) →
  * authority construction → availability re-check (defense in depth) → openVscode. Every
  * failure is loud; there is no silent success path. */
+/** Insiders has its own macOS application and URL registration. */
+export function detectVscodeInsidersAvailability(homeDir = os.homedir(), exists = existsSync): boolean {
+  const app = 'Visual Studio Code - Insiders.app'
+  return exists(path.join('/Applications', app)) || exists(path.join(homeDir, 'Applications', app))
+}
+
 async function runVscodeLaunchUnchecked(req: VscodeLaunchRequest, ctx: VscodeLaunchContext): Promise<{ ok: true } | { ok: false; error: string }> {
   // Symmetric validation for the renderer-button IPC path: its instance string is equally
   // untrusted; `local` is the reserved local-instance id (not in the ssh registry).
@@ -738,6 +754,7 @@ async function runVscodeLaunchUnchecked(req: VscodeLaunchRequest, ctx: VscodeLau
   // Local instance: the workspace path lives here — open it as a local folder
   // (vscode://file/), no registry lookup, no authority; availability is still re-checked.
   if (req.instanceId === 'local') {
+    if (req.target === 'file') return { ok: false, error: 'file target requires an SSH source' }
     const built = buildVscodeFileUrl(req.path, newWindow)
     if (!built.ok) return built
     if (!ctx.vscodeAvailable()) {
@@ -756,7 +773,7 @@ async function runVscodeLaunchUnchecked(req: VscodeLaunchRequest, ctx: VscodeLau
   if (instance.transport !== 'ssh') {
     return { ok: false, error: `instance ${req.instanceId} is not an ssh transport instance (transport=${instance.transport})` }
   }
-  const built = buildVscodeRemoteUrl(instance.host, instance.user, instance.sshPort, req.path, newWindow)
+  const built = buildVscodeRemoteUrl(instance.host, instance.user, instance.sshPort, req.path, newWindow, req.target)
   if (!built.ok) {
     return { ok: false, error: built.error }
   }
