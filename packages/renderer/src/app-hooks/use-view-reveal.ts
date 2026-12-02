@@ -9,7 +9,7 @@ import type { ViewSnapshot, ViewStore } from '../host/view-store.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { monotonicNow } from '../monotonic-now.ts'
 import { PERF_MARKS, perfMark } from '../perf-marks.ts'
-import { revealHoldRemainingMs, revealHoldStartedAt, shouldReveal } from '../reveal-gate.ts'
+import { revealHoldStartedAt, shouldReveal, type RevealReason } from '../reveal-gate.ts'
 import { isSessionLoadingSurface, isSessionPresentationReady } from '../session-surface.ts'
 import { isSettledShellState, type ShellState } from '../shell.ts'
 import { runViewTransition, type PaintIntent } from '../view-transition.ts'
@@ -30,9 +30,11 @@ export function useViewReveal(
   shellStates: Readonly<Record<string, ShellState | undefined>>,
   mountedViews: readonly string[],
   liveServerIdsRef: RefObject<ReadonlySet<string>>,
-): void {
+  targetBootDeferred: boolean,
+): boolean {
   const holdStartedAt = useRef<number | null>(null)
   const [revealTick, setRevealTick] = useState(0)
+  const [waitingView, setWaitingView] = useState<ViewSnapshot | null>(null)
   useLayoutEffect(() => {
     const { active: selected, painted, revealSession } = view
     const nowMs = monotonicNow()
@@ -54,11 +56,12 @@ export function useViewReveal(
       targetFailed: (targetState?.error ?? null) !== null,
       targetSessionPending,
       targetSessionLoading,
+      targetBootDeferred,
       holdStartedAtMs: holdStartedAt.current,
       nowMs,
     })
     const ownsReveal = (): boolean => viewStore.getSnapshot() === view
-    const enqueueReveal = (checkLoading = false): void => {
+    const enqueueReveal = (reason: RevealReason): void => {
       // The transition fallback can call flushSync. Leave the layout commit
       // before dispatching and recheck ownership again inside the transition.
       queueMicrotask(() => {
@@ -78,10 +81,13 @@ export function useViewReveal(
         const reveal = (): void => {
           if (!ownsReveal()) return
           if (target !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(target)) return
-          if (checkLoading && surface !== null && revealSession !== undefined
-            && !isSessionLoadingSurface(surface, revealSession) && !isSessionPresentationReady(surface, revealSession)) {
-            setRevealTick(tick => tick + 1)
-            return
+          if (revealSession !== undefined && (reason === 'settled' || reason === 'loading')) {
+            const currentSurface = findInstanceView(target)
+            if (currentSurface === null || (!isSessionPresentationReady(currentSurface, revealSession)
+              && !(reason === 'loading' && isSessionLoadingSurface(currentSurface, revealSession)))) {
+              setRevealTick(tick => tick + 1)
+              return
+            }
           }
           viewStore.paint(target)
           perfMark(PERF_MARKS.appViewReveal, target)
@@ -91,13 +97,12 @@ export function useViewReveal(
       })
     }
     if (verdict.reveal) {
-      enqueueReveal(verdict.reason === 'loading')
+      enqueueReveal(verdict.reason)
       return
     }
     if (verdict.reason !== 'painted') return
-    const remainingMs = revealHoldRemainingMs(holdStartedAt.current, nowMs, targetSessionLoading)
-    if (!(remainingMs > 0)) return
-    const timeout = setTimeout(() => setRevealTick(tick => tick + 1), remainingMs)
+    if (verdict.showWaiting) setWaitingView(view)
+    const timeout = setTimeout(() => setRevealTick(tick => tick + 1), verdict.wakeAfterMs)
     // DOM mutations already arrive as a batch after the conversation commits.
     // Reveal in that turn to avoid waiting behind another render/backfill frame.
     let observedLoading = targetSessionLoading
@@ -107,7 +112,7 @@ export function useViewReveal(
         if (!ownsReveal()) return
         if (isSessionPresentationReady(surface, revealSession)) {
           observer?.disconnect()
-          enqueueReveal()
+          enqueueReveal('settled')
           return
         }
         const loading = isSessionLoadingSurface(surface, revealSession)
@@ -125,5 +130,6 @@ export function useViewReveal(
       clearTimeout(timeout)
       observer?.disconnect()
     }
-  }, [viewStore, view, shellStates, mountedViews, liveServerIdsRef, revealTick])
+  }, [viewStore, view, shellStates, mountedViews, liveServerIdsRef, targetBootDeferred, revealTick])
+  return waitingView === view
 }

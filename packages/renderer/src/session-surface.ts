@@ -74,23 +74,25 @@ interface SessionPresentationRoot {
   } | null
 }
 
-/** The requested body can present either a visible transcript or an editable blank session. */
+const EDITABLE_COMPOSER = '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)'
+
+/** The requested body can present an uncovered transcript or an editable blank session. */
 export function isSessionPresentationReady(root: SessionPresentationRoot, sessionId: string): boolean {
+  if (root.querySelector('.instance-loading') !== null) return false
   const body = root.querySelector('[data-conversation-content]')
   if (body === null || body.getAttribute('data-conversation-session') !== sessionId) return false
   const phase = body.getAttribute('data-content-phase')
   if (phase === 'active') {
     return body.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)') !== null
   }
-  return phase === 'hero' && body.querySelector(
-    '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)',
-  ) !== null
+  return phase === 'hero' && body.querySelector(EDITABLE_COMPOSER) !== null
 }
 
-/** The main panel has bound the requested session and can show its own docked composer. */
+/** The requested session has an uncovered editor while its history loads. */
 export function isSessionLoadingSurface(root: SessionPresentationRoot, sessionId: string): boolean {
+  if (root.querySelector('.instance-loading') !== null) return false
   const body = root.querySelector('[data-chamber-history-loading] [data-conversation-content]')
   return body !== null && body.getAttribute('data-conversation-session') === sessionId
     && body.getAttribute('data-content-phase') === 'active'
-    && body.querySelector('[data-composer-seat]') !== null
+    && body.querySelector(EDITABLE_COMPOSER) !== null
 }

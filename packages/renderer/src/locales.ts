@@ -134,6 +134,7 @@ export const zh = {
   'source.local': '本地实例',
   /** Session title fallback used by the notification body. */
   'session.untitled': '未命名会话',
+  'sessionOpen.switching': '正在打开所选会话…',
   'sessionOpen.waiting': '仍在载入会话内容。若主机迟迟没有响应，可继续等待。',
   'sessionOpen.failed': '会话内容未载入。若主机无响应，重试也无法生成缺失的历史内容。',
   /** Notification title: a session finished its turn. */
@@ -202,6 +203,7 @@ export const en: Record<FrameKey, string> = {
   'fatal.harvestTimeout': 'Instance boot timed out: no response within {seconds}s of mounting (retry or switch source)',
   'source.local': 'Local instance',
   'session.untitled': 'Untitled session',
+  'sessionOpen.switching': 'Opening the selected conversation…',
   'sessionOpen.waiting': 'Still loading this conversation. You can keep waiting for the host.',
   'sessionOpen.failed': 'Conversation content did not load. If the host is unresponsive, retries cannot recreate missing history either.',
   'notification.sessionComplete': 'Session complete',

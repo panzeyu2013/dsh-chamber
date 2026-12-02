@@ -100,7 +100,7 @@ import { createEchoStore } from './host/echo-store.ts'
 import { createCompletedStore } from './host/completed-store.ts'
 import { createFactsStore } from './host/facts-store.ts'
 import { createMountedSourcesStore } from './host/mounted-sources-store.ts'
-import { createViewStore } from './host/view-store.ts'
+import { createViewStore, type ViewSnapshot } from './host/view-store.ts'
 import { createSessionOpenPacer } from './session-open-pacer.ts'
 import { useManagedRuntime } from './host/use-managed-runtime.ts'
 // Settled-boot gap → render decision: the pure module owns the copy key, the retry verdict
@@ -1205,7 +1205,8 @@ export default function App() {
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
   })
 
-  useViewReveal(viewStore, view, shellStates, mountedViews, liveServerIdsRef)
+  const waitingForSession = useViewReveal(viewStore, view, shellStates, mountedViews,
+    liveServerIdsRef, deferredBootIds.has(activeView))
 
   // 挂载视图的 boot 计时 + 条件 watchdog（仅存在未 settle 挂载或待处理收割时建 20s tick；
   // 稳态不建定时器）。隐藏壳常驻后不再有 idle 回收时钟。
@@ -1258,16 +1259,23 @@ export default function App() {
       if (attempt !== openAttemptRef.current || viewStore.getSelectionRevision() !== selectionRevision
         || !sourceLifecyclesRef.current!.owns(owner)) return
     }
-    const revealSession = nativeSidebar && !hotOpen && targetShell?.booted === true ? sessionId : undefined
-    const readySurface = revealSession !== undefined && getOpenIntentsSnapshot()[instanceId] === undefined
+    const revealSession = nativeSidebar && !hotOpen ? sessionId : undefined
+    const readySurface = revealSession !== undefined && targetShell?.booted === true
+      && getOpenIntentsSnapshot()[instanceId] === undefined
       && factsStore.getSnapshot().runtime[instanceId]?.current === sessionId ? findInstanceView(instanceId) : null
     const paintReady = readySurface !== null && isSessionPresentationReady(readySurface, sessionId)
     const intentOwner = hotOpen || paintReady ? undefined : armOpenIntent(instanceId, sessionId)
+    let openingView: ViewSnapshot | undefined
     try {
       selectView(instanceId, undefined, paintReady, revealSession)
+      openingView = viewStore.getSnapshot()
       await openInstanceSession(instanceId, sessionId)
       if (intentOwner === undefined) stepCompletionArmFor(instanceId)
     } catch (err) {
+      if (openingView?.active === instanceId && openingView.revealSession === sessionId
+        && attempt === openAttemptRef.current && viewStore.getSnapshot() === openingView) {
+        viewStore.select(openingView.painted)
+      }
       throw new Error(frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(err) }))
     } finally {
       if (intentOwner !== undefined) releaseOpenIntent(instanceId, intentOwner)
@@ -1391,15 +1399,11 @@ export default function App() {
   // 触发覆盖层——booting/成功态由骨架屏/真实 UI 呈现。
   const activeShellState = shellStates[activeView]
   const activeShellError = activeShellState?.error ?? null
-  // 失败/控制面不可达的**强制揭示**：这两条路径继续用 selected
-  // （用户选的那个失败必须立刻可见），并且不等待揭示门——覆盖层是模态且不透明的，
-  // 没有白帧风险；但屏上不能停在旧视图上等一个永远不会到来的"目标首帧"。直接
-  // viewStore.paint（不走过渡节）：它在同一提交里把 painted 收敛到 selected，覆盖层
-  // 随之独占屏幕。揭示门的 failed/settled 分支是常规路径，这里是兜底（含控制面
-  // 不可达这种与壳状态无关的全局条件）。
+  // A blocking failure owns the screen while its selection is still current.
   useEffect(() => {
     if (activeShellError === null && !controlUnreachable) return
-    if (viewStore.getSnapshot().painted === activeView) return
+    const selection = viewStore.getSnapshot()
+    if (selection.active !== activeView || selection.painted === activeView) return
     viewStore.paint(activeView)
   }, [activeShellError, controlUnreachable, activeView])
   // The failed boot's plugin ids as the official report lists them (shell.ts collectFailedEntries reads
@@ -1427,6 +1431,11 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="app">
+        {waitingForSession && !controlUnreachable && activeShellError === null && (
+          <div className="instance-session-open-recovery" data-chamber-session-reveal-waiting="" role="status">
+            {t('sessionOpen.switching')}
+          </div>
+        )}
         {/* 运行位活性守卫的 L3：L1 对账与 L2 有界 reconnect 都没能收敛时，只给用户两个选择——轻恢复
             （重新连接，不丢页面状态）与重恢复（重新加载应用页面）。绝不自动重载：观测者只呈现，动作由用户决定。 */}
         {visibleStalls.length > 0 && !controlUnreachable && activeShellError === null && (
@@ -1476,10 +1485,7 @@ export default function App() {
           const sourceFingerprint = sourceLifecyclesRef.current!.capture(viewId)?.fingerprint
           const transport = servers.find(server => server.id === viewId)?.transport
           if (sourceFingerprint === undefined || transport === undefined) return null
-          /** reveal gate: read from data this view ALREADY has — the RAW runtime current (never the
-           *  gated projection, which the veil itself hides) and the source's own aggregate, whose
-           *  session rows carry the runtime's `blank` flag. No extra fetch. UNKNOWN ⇒ true on purpose
-           *  (a session not listed yet must keep the veil); a KNOWN non-blank current needs no veil. */
+          // The veil reads raw current and treats an unknown session as blank.
           const currentSessionId = runtimeFacts[viewId]?.current
           const currentSummary = aggregates[viewId]?.sessions.find(session => session.sessionId === currentSessionId)
           const blankCurrent = currentSessionId === undefined
@@ -1517,19 +1523,11 @@ export default function App() {
               onSwitchSource={targetId => switchSourceFromVeil(viewId, targetId)}
               onConnectSource={() => connectSourceFromVeil(viewId)}
               onRequestRetry={() => retryView(viewId)}
-              // The reveal gate. The boot window is covered by the view's own `!settled` veil; this boolean
-              // extends the hold past a clean settle for exactly as long as the shell would NOT show the
-              // requested session. Every input lives in the App: the shell's settled/failed mirror, the RAW
-              // runtime current (never the gated projection, which this gate hides) and that view's blank
-              // flag. Deliberately NOT "any pending open": a view already showing the requested session must
-              // not veil. The hold is `pendingIntent && !failed && !showsRequestedSession && blankCurrent`.
+              // On clean settle, an unrelated blank conversation can still need the veil.
               holdVeil={shouldHoldViewVeil({
                 failed: (shellStates[viewId]?.error ?? null) !== null,
                 pendingIntent: openIntents[viewId] !== undefined,
                 blankCurrent,
-                // `openIntents[viewId] !== undefined` is spelled out on purpose: without it, "no current
-                // AND no intent" would read as "already showing the requested session" (undefined ===
-                // undefined). The rule short-circuits on pendingIntent today; this must not depend on it.
                 showsRequestedSession: openIntents[viewId] !== undefined
                   && shellStates[viewId]?.booted === true
                   && runtimeFacts[viewId]?.current === openIntents[viewId],

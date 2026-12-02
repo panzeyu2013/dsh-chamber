@@ -19,10 +19,10 @@ test('a ready presentation skips the intent round-trip, a cold or different sess
     'the hot path must look at the target shell state')
   assert.match(APP, /const hotOpen = viewStore\.getSnapshot\(\)\.painted === instanceId[\s\S]{0,120}?isSettledShellState\(targetShell\)/,
     'the hot path must require a SETTLED shell (boot keeps the full intent)')
-  assert.match(APP, /const revealSession = nativeSidebar && !hotOpen && targetShell\?\.booted === true \? sessionId : undefined/,
-    'the extra presentation check belongs to warm Swift cross-source opens')
-  assert.match(APP, /const readySurface = revealSession !== undefined && getOpenIntentsSnapshot\(\)\[instanceId\] === undefined\s+&& factsStore\.getSnapshot\(\)\.runtime\[instanceId\]\?\.current === sessionId \? findInstanceView\(instanceId\) : null/,
-    'the fast path requires the matching runtime selection and no outstanding open')
+  assert.match(APP, /const revealSession = nativeSidebar && !hotOpen \? sessionId : undefined/,
+    'a Swift cross-source open keeps its session identity even while the shell is cold')
+  assert.match(APP, /const readySurface = revealSession !== undefined && targetShell\?\.booted === true\s+&& getOpenIntentsSnapshot\(\)\[instanceId\] === undefined\s+&& factsStore\.getSnapshot\(\)\.runtime\[instanceId\]\?\.current === sessionId \? findInstanceView\(instanceId\) : null/,
+    'the fast path requires a booted shell, the matching runtime selection, and no outstanding open')
   assert.match(APP, /const paintReady = readySurface !== null && isSessionPresentationReady\(readySurface, sessionId\)/,
     'the fast path also requires the requested body in the target shell')
   assert.match(APP, /const intentOwner = hotOpen \|\| paintReady \? undefined : armOpenIntent\(instanceId, sessionId\)/,
@@ -48,4 +48,9 @@ test('the hot-open shortcut never skips the real open or bypasses the settled ga
   assert.match(body, /selectView\(instanceId, undefined, paintReady, revealSession\)/, 'the hot path still selects the view')
   assert.match(body, /await openInstanceSession\(instanceId, sessionId\)/, 'the hot path still opens the session')
   assert.equal(body.includes('return'), false, 'no early return may bypass the open')
+})
+
+test('an open rejection can end only its own withheld reveal', () => {
+  assert.match(APP, /openingView = viewStore\.getSnapshot\(\)\s+await openInstanceSession\(instanceId, sessionId\)/)
+  assert.match(APP, /if \(openingView\?\.active === instanceId && openingView\.revealSession === sessionId\s+&& attempt === openAttemptRef\.current && viewStore\.getSnapshot\(\) === openingView\) \{\s+viewStore\.select\(openingView\.painted\)/)
 })

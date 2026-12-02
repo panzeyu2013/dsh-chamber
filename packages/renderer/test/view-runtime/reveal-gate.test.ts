@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { PRESENTATION_THRESHOLDS } from '@dsh-chamber/dsh-stream-state'
 import {
   REVEAL_HOLD_MAX_MS,
   revealHoldRemainingMs,
@@ -55,35 +56,55 @@ test('已 settle：立即揭示（≤1 帧，温壳互切与今天逐帧等价�
   )
 })
 
-test('a settled destination holds until the requested body is ready or the hold expires', () => {
+test('a cold session request retains the outgoing view through shell settle and slow history', () => {
+  const pending = { targetSessionPending: true, holdStartedAtMs: NOW - REVEAL_HOLD_MAX_MS }
+  const waiting = {
+    reveal: false,
+    reason: 'painted',
+    wakeAfterMs: PRESENTATION_THRESHOLDS.surfaceMaxHoldMs - REVEAL_HOLD_MAX_MS,
+    showWaiting: true,
+  }
+  assert.deepEqual(shouldReveal(facts(pending)), waiting)
+  assert.deepEqual(shouldReveal(facts({ ...pending, targetSettled: true })), waiting)
   assert.deepEqual(
-    shouldReveal(facts({ targetSettled: true, targetSessionPending: true, holdStartedAtMs: NOW })),
-    { reveal: false, reason: 'painted' },
+    shouldReveal(facts({ ...pending, targetSettled: true, targetSessionPending: false })),
+    { reveal: true, reason: 'settled' },
   )
-  assert.deepEqual(
-    shouldReveal(facts({ targetSettled: true, targetSessionPending: true, holdStartedAtMs: NOW - REVEAL_HOLD_MAX_MS })),
-    { reveal: true, reason: 'expired' },
-  )
+})
+
+test('a pending session wakes for feedback before the presentation deadline', () => {
+  assert.deepEqual(shouldReveal(facts({ targetSessionPending: true, holdStartedAtMs: NOW - 150 })),
+    { reveal: false, reason: 'painted', wakeAfterMs: 850, showWaiting: false })
+  assert.deepEqual(shouldReveal(facts({
+    targetSessionPending: true,
+    holdStartedAtMs: NOW - PRESENTATION_THRESHOLDS.surfaceMaxHoldMs,
+  })), { reveal: true, reason: 'expired' })
+})
+
+test('a deferred boot still exposes its connect or retry surface at the source hold deadline', () => {
+  assert.deepEqual(shouldReveal(facts({
+    targetSessionPending: true,
+    targetBootDeferred: true,
+    holdStartedAtMs: NOW - REVEAL_HOLD_MAX_MS,
+  })), { reveal: true, reason: 'expired' })
 })
 
 test('only a settled loading surface gets the shorter reveal window', () => {
   const opening = { targetSettled: true, targetSessionPending: true, targetSessionLoading: true }
   assert.deepEqual(shouldReveal(facts({ ...opening, holdStartedAtMs: NOW - 199 })),
-    { reveal: false, reason: 'painted' })
+    { reveal: false, reason: 'painted', wakeAfterMs: 1, showWaiting: false })
   assert.deepEqual(shouldReveal(facts({ ...opening, holdStartedAtMs: NOW - 200 })),
     { reveal: true, reason: 'loading' })
   assert.deepEqual(shouldReveal(facts({ ...opening, targetSettled: false, holdStartedAtMs: NOW - 200 })),
-    { reveal: false, reason: 'painted' })
+    { reveal: false, reason: 'painted', wakeAfterMs: 800, showWaiting: false })
   assert.deepEqual(shouldReveal(facts({ ...opening, targetSessionPending: false, holdStartedAtMs: NOW })),
     { reveal: true, reason: 'settled' })
-  assert.equal(revealHoldRemainingMs(NOW - 199, NOW, true), 1)
-  assert.equal(revealHoldRemainingMs(NOW - 200, NOW), 800)
 })
 
 test('未 settle：持有窗内保持旧视图', () => {
   assert.deepEqual(
     shouldReveal(facts({ holdStartedAtMs: NOW - 400 })),
-    { reveal: false, reason: 'painted' },
+    { reveal: false, reason: 'painted', wakeAfterMs: 600, showWaiting: false },
   )
 })
 
@@ -97,14 +118,14 @@ test('到期：经过 REVEAL_HOLD_MAX_MS 即揭示（边界恰好到期算到期
 test('未锚定（holdStartedAtMs === null）不提前揭示：由调用方在同一拍锚定', () => {
   assert.deepEqual(
     shouldReveal(facts({ holdStartedAtMs: null })),
-    { reveal: false, reason: 'painted' },
+    { reveal: false, reason: 'painted', wakeAfterMs: REVEAL_HOLD_MAX_MS, showWaiting: false },
   )
 })
 
 test('时钟回拨：nowMs < holdStartedAtMs 按未到期处理（宁可多持有，绝不提前揭示）', () => {
   assert.deepEqual(
     shouldReveal(facts({ holdStartedAtMs: NOW + 60_000, nowMs: NOW })),
-    { reveal: false, reason: 'painted' },
+    { reveal: false, reason: 'painted', wakeAfterMs: REVEAL_HOLD_MAX_MS, showWaiting: false },
   )
 })
 

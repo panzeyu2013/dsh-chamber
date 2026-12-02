@@ -35,16 +35,20 @@ const root = (phase: string | null, options: { anchor?: boolean } = {}) => ({
   },
 })
 
-test('early reveal needs the selected main composer in a known history-loading panel', () => {
-  const panel = (id: string, phase: string, composer: boolean, loading = true) => ({
+const EDITOR_QUERY = '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)'
+const veil = { getAttribute: () => null, querySelector: () => null }
+
+test('early reveal needs the selected editor in an uncovered history-loading panel', () => {
+  const panel = (id: string, phase: string, editable: boolean, loading = true, veiled = false) => ({
     querySelector(selector: string) {
+      if (selector === '.instance-loading') return veiled ? veil : null
       assert.equal(selector, '[data-chamber-history-loading] [data-conversation-content]')
       if (!loading) return null
       return {
         getAttribute: (name: string) => name === 'data-content-phase' ? phase : id,
         querySelector(selector: string) {
-          assert.equal(selector, '[data-composer-seat]')
-          return composer ? {} : null
+          assert.equal(selector, EDITOR_QUERY)
+          return editable ? {} : null
         },
       }
     },
@@ -53,19 +57,20 @@ test('early reveal needs the selected main composer in a known history-loading p
   assert.equal(isSessionLoadingSurface(panel('target', 'settling', true), 'target'), false)
   assert.equal(isSessionLoadingSurface(panel('target', 'active', false), 'target'), false)
   assert.equal(isSessionLoadingSurface(panel('target', 'active', true, false), 'target'), false)
+  assert.equal(isSessionLoadingSurface(panel('target', 'active', true, true, true), 'target'), false)
   assert.equal(isSessionLoadingSurface(panel('target', 'active', true), 'target'), true)
 })
 
-test('warm cross-source reveal accepts a matching transcript or an editable blank session', () => {
-  const body = (current: string, phase: string, visibleRows: boolean, editable = false) => ({
+test('cross-source reveal accepts an uncovered matching transcript or editable blank session', () => {
+  const body = (current: string, phase: string, visibleRows: boolean, editable = false, veiled = false) => ({
     querySelector(selector: string) {
+      if (selector === '.instance-loading') return veiled ? veil : null
       assert.equal(selector, '[data-conversation-content]')
       return {
         getAttribute: (name: string) => name === 'data-content-phase' ? phase : current,
         querySelector: (content: string) => {
           if (phase === 'hero') {
-            assert.equal(content,
-              '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)')
+            assert.equal(content, EDITOR_QUERY)
             return editable ? {} : null
           }
           assert.equal(content, '[data-chat-flow-key]:not([hidden]):not([hidden] *)')
@@ -78,10 +83,12 @@ test('warm cross-source reveal accepts a matching transcript or an editable blan
   assert.equal(isSessionPresentationReady(body('target', 'settling', true), 'target'), false)
   assert.equal(isSessionPresentationReady(body('target', 'active', false), 'target'), false)
   assert.equal(isSessionPresentationReady(body('target', 'active', true), 'target'), true)
+  assert.equal(isSessionPresentationReady(body('target', 'active', true, false, true), 'target'), false)
   assert.equal(isSessionPresentationReady(body('old', 'hero', false, true), 'target'), false)
   assert.equal(isSessionPresentationReady(body('target', 'settling', false, true), 'target'), false)
   assert.equal(isSessionPresentationReady(body('target', 'hero', false), 'target'), false)
   assert.equal(isSessionPresentationReady(body('target', 'hero', false, true), 'target'), true)
+  assert.equal(isSessionPresentationReady(body('target', 'hero', false, true, true), 'target'), false)
 })
 
 test('readSessionSurfacePhase：从滚动锚反查相位祖先，缺失/未知一律保守', () => {

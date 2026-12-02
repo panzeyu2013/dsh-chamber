@@ -185,7 +185,9 @@ test('P3：揭幕信号来自会话面 DOM 事实，窗口锚在本次持有起�
   // 否则"改回静态 cut 或漏传第三参"会让命名组硬切静默消失。
   const app = read('../../src/App.tsx')
   const reveal = read('../../src/app-hooks/use-view-reveal.ts')
-  assert.ok(reveal.includes('if (!(remainingMs > 0)) return'), 'the reveal hold timer must refuse a clamped 0')
+  const gate = read('../../src/reveal-gate.ts')
+  assert.ok(gate.includes('if (remaining === 0) return { reveal: true'),
+    'an expired hold reveals without scheduling another timer')
   assert.ok(
     reveal.includes("el.querySelector('.instance-loading') === null ? 'crossfade' : 'cut'"),
     'App 的 paint 判据必须按目标视图落地后的遮罩事实（settled 镜像不是判据）',
@@ -222,16 +224,16 @@ test('P4/W3：可见性由 paintedView 驱动，选择与绘制分离', () => {
     '不得回到 activeView 驱动可见性——那会让持有窗内目标壳提前露出（未 settle 时是 pending）',
   )
   const reveal = read('../../src/app-hooks/use-view-reveal.ts')
-  assert.match(app, /useViewReveal\(viewStore, view, shellStates, mountedViews, liveServerIdsRef\)/u,
-    'the App passes the complete selection snapshot to the reveal hook')
+  assert.match(app, /useViewReveal\(viewStore, view, shellStates, mountedViews,\s+liveServerIdsRef, deferredBootIds\.has\(activeView\)\)/u,
+    'the App passes the selection snapshot and the target recovery fact to the reveal hook')
   assert.match(reveal, /const ownsReveal = .*viewStore\.getSnapshot\(\) === view/u,
     'a replaced session on the same source invalidates the older reveal')
   assert.ok(reveal.split('if (!ownsReveal()) return').length - 1 >= 2,
     'guard across both the microtask and a queued transition')
   assert.ok(reveal.includes('if (viewStore.getSnapshot().painted === target) return'))
   assert.ok(reveal.includes('queueMicrotask('), 'the transition cannot flush inside a layout commit')
-  assert.ok(reveal.includes('revealHoldRemainingMs(holdStartedAt.current, nowMs, targetSessionLoading)'),
-    'both reveal windows use the same monotonic clock and loading fact as the gate')
+  assert.ok(reveal.includes('setTimeout(() => setRevealTick(tick => tick + 1), verdict.wakeAfterMs)'),
+    'the timer uses the gate decision for both reveal and delayed progress feedback')
   assert.ok(reveal.includes('revealHoldStartedAt(holdStartedAt.current, {'),
     'anchor the hold once, including while a user changes targets')
   assert.match(reveal, /isSessionPresentationReady\(surface, revealSession\)/u,
