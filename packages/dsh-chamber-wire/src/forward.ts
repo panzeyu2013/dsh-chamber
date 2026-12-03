@@ -228,7 +228,7 @@ export interface ForwardRecord {
   readonly sourceId: string
   /** 16-bit persisted browser namespace that minted this alias (rotation evidence). */
   readonly namespace: number
-  /** 127.0.0.2..127.0.0.254 — never 127.0.0.1. */
+  /** Swift uses a per-source .localhost name; legacy records use IP aliases. */
   readonly aliasHost: string
   /** Local listener port (>= 1024 when same-port; ephemeral otherwise). */
   readonly localPort: number
@@ -277,13 +277,13 @@ export function forwardAliasHost(octet: number): string {
 }
 
 /**
- * Alias-host predicate: 127.0.0.2 .. 127.0.0.254 only.
- * This is the ONE wire-level spelling; the manager's namespace module has its
- * own leaf constant and a lockstep test proves the two agree on the full grid.
+ * Current Swift aliases and the IPv4 aliases used by the archived carrier.
  */
 export function isForwardAliasHost(value: unknown): value is string {
-  return typeof value === 'string'
-    && /^127\.0\.0\.(?:[2-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$/u.test(value)
+  if (typeof value !== 'string') return false
+  const match = /^(?:127\.0\.0\.([1-9][0-9]{0,2})|dsh-chamber-([1-9][0-9]{0,2})\.localhost)$/u.exec(value)
+  const slot = Number(match?.[1] ?? match?.[2])
+  return slot >= FORWARD_ALIAS_OCTETS.min && slot <= FORWARD_ALIAS_OCTETS.max
 }
 
 /** Local loopback hosts embedded by the v2 browser (local source; no forward). */

@@ -159,6 +159,23 @@ extension BrowserGuestPolicyTests {
         XCTAssertFalse(BrowserGuestPolicy.isForwardAliasHost("127.0.1.2"))
         XCTAssertFalse(BrowserGuestPolicy.isForwardAliasHost("localhost"))
         XCTAssertFalse(BrowserGuestPolicy.isForwardAliasHost(nil))
+        XCTAssertTrue(BrowserGuestPolicy.isForwardAliasHost("dsh-chamber-2.localhost"))
+        XCTAssertTrue(BrowserGuestPolicy.isForwardAliasHost("dsh-chamber-254.localhost"))
+        XCTAssertFalse(BrowserGuestPolicy.isForwardAliasHost("dsh-chamber-02.localhost"))
+        XCTAssertFalse(BrowserGuestPolicy.isForwardAliasHost("dsh-chamber-255.localhost"))
+    }
+
+    func testNamedAliasNavigationProtectsTheControlPlane() {
+        XCTAssertEqual(outcome("http://dsh-chamber-2.localhost:5173/", mayForward: true), .allow)
+        XCTAssertEqual(outcome("http://dsh-chamber-2.localhost:17520/", mayForward: true),
+                       .cancel(reason: "app-host"))
+        XCTAssertEqual(outcome("http://other.localhost:5173/", mayForward: true),
+                       .cancel(reason: "direct loopback"))
+        let record = BrowserGuestForwardRecord(id: "fwd", sourceId: "dsh-first", fingerprint: "fp",
+                                               scheme: "http", aliasHost: "dsh-chamber-2.localhost",
+                                               localPort: 5173)
+        XCTAssertEqual(BrowserGuestForwardTarget.composedURL(record: record, path: "/x")?.absoluteString,
+                       "http://dsh-chamber-2.localhost:5173/x")
     }
 
     func testContentRuleObjectsShape() {
@@ -506,6 +523,24 @@ extension BrowserGuestPolicyTests {
         XCTAssertFalse(matches(ssh, "http://127.0.0.7:51234/x"))
         XCTAssertFalse(matches(ssh, "http://127.0.0.254:51234/"))
         XCTAssertFalse(matches(ssh, "https://example.com/"))
+    }
+
+    func testContentRulesKeepNamedAliasExceptionOffTheControlPlanePort() {
+        let rules = BrowserGuestContentRules.ruleObjects(controlPlanePort: 17520, blocksDirectLoopback: true)
+        func blocks(_ url: String) -> Bool {
+            var blocked = false
+            for rule in rules where matches(filters([rule]), url) {
+                blocked = (rule["action"] as? [String: String])?["type"] == "block"
+            }
+            return blocked
+        }
+        XCTAssertFalse(blocks("http://dsh-chamber-2.localhost:5173/"))
+        XCTAssertFalse(blocks("wss://dsh-chamber-254.localhost:5173/"))
+        XCTAssertTrue(blocks("http://dsh-chamber-02.localhost:5173/"))
+        XCTAssertTrue(blocks("http://dsh-chamber-255.localhost:5173/"))
+        XCTAssertTrue(blocks("http://other.localhost:5173/"))
+        XCTAssertTrue(blocks("https://dsh-chamber-2.localhost:17520/"))
+        XCTAssertTrue(blocks("ws://other.localhost.:17520/"))
     }
 
     func testContentRuleIdentifierIsDeterministicAndContentAddressed() {

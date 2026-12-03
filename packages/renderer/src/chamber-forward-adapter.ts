@@ -29,17 +29,14 @@
  * page reads (`readPageForwardHost` / `readPageBrowserSurface`) take their scope
  * as an argument and default to `globalThis`. No DOM of its own (the guest-key
  * replay seam takes `document` from that page scope), no timers, no Node APIs.
- * The ONLY runtime import is the dependency-free wire frame-error TABLE
- * (`FORWARD_FRAME_ERRORS`, the single source for the launcher's frame-failure
- * tokens); every other wire face is type-only and erased under Node type
- * stripping, and nothing imports the launcher (a deferred chunk) or the desktop
- * host. The wire tables are keyed BY the wire unions, so a new wire state or
+ * Runtime imports come from the dependency-free forward wire module.
+ * The wire tables are keyed BY the wire unions, so a new wire state or
  * error code fails the real type check here; the suite re-reads the wire source
  * and the launcher source to pin the same sets at review time
  * (test/lifecycle/chamber-forward-adapter.test.ts).
  *
- * RECORD SEMANTICS. `bound` means the local listener accepted a probe, not
- * that the remote service is reachable; `stale` passes through unchanged, so a
+ * A `bound` record has an established SSH listener for this launch.
+ * The web engine reports remote service reachability. `stale` passes through, so a
  * reconnecting record renders as stale with a "reopen" action. `closing` /
  * `closed` are transient (the manager removes closed records) and fold into the
  * launcher's non-actionable `binding` bucket: the three-state UI cannot express
@@ -49,6 +46,7 @@
  */
 import {
   FORWARD_FRAME_ERRORS,
+  isForwardAliasHost,
   type ForwardErrorCode as WireForwardErrorCode,
   type ForwardFrameError,
   type ForwardRecord as WireForwardRecord,
@@ -97,7 +95,7 @@ export interface LauncherForwardRecord {
   remotePort: number
   localPort: number
   scheme: 'http' | 'https'
-  /** 127.0.0.2-254 display host (main builds the browser URL from the record id). */
+  /** Display host (main builds the browser URL from the record id). */
   aliasHost: string
   state: LauncherForwardState
   stale: boolean
@@ -241,9 +239,6 @@ function isLauncherFrameUrl(value: unknown): value is string {
   }
 }
 
-/** The alias range 127.0.0.2-254 (never .1/.0/.255); display host only. */
-const ALIAS_HOST = /^127\.0\.0\.(?:[2-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$/u
-
 /** The four wire calls this adapter forwards, in wire order. */
 const FORWARD_METHODS = ['request', 'release', 'list', 'openInBrowser'] as const
 
@@ -350,7 +345,7 @@ function readWireRecord(value: unknown): WireRecordFacts | null {
   if (!isBoundedInteger(targetPort, 1, 65535)) return null
   if (!isBoundedInteger(localPort, 1024, 65535)) return null
   if (scheme !== 'http' && scheme !== 'https') return null
-  if (typeof aliasHost !== 'string' || !ALIAS_HOST.test(aliasHost)) return null
+  if (!isForwardAliasHost(aliasHost)) return null
   if (typeof state !== 'string' || !Object.hasOwn(WIRE_STATE_TO_LAUNCHER, state)) return null
   if (typeof stale !== 'boolean') return null
   const wireState = state as WireForwardState

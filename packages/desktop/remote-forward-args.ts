@@ -154,12 +154,6 @@ export function buildForwardArgs(
   localPort: number,
   targetPort: number,
 ): string[] {
-  const rawSpec: unknown = spec
-  if (typeof rawSpec !== 'object' || rawSpec === null) throw new TypeError('invalid ssh spec')
-  const host = assertHost(spec.host)
-  const user = assertUser(spec.user)
-  const sshPort = spec.sshPort ?? null
-  if (sshPort !== null) assertPortRange(sshPort, 1, 65535, 'ssh port')
   if (!isForwardAliasHost(localHost)) {
     throw new RangeError(
       'invalid forward bind host: expected 127.0.0.'
@@ -167,6 +161,36 @@ export function buildForwardArgs(
     )
   }
   assertPortRange(localPort, 1024, 65535, 'local port')
+  return buildArgs(spec, localHost + ':' + String(localPort), targetPort, [])
+}
+
+/** Current launch only: the supervisor creates this private socket directory. */
+export function buildBrowserSocketForwardArgs(
+  spec: ForwardSshSpec,
+  socketPath: string,
+  targetPort: number,
+): string[] {
+  if (!/^\/tmp\/dsh-br-[0-9a-f]{32}\/ssh\.sock$/u.test(socketPath)) {
+    throw new TypeError('invalid Browser forward socket path')
+  }
+  return buildArgs(spec, socketPath, targetPort, [
+    '-o', 'StreamLocalBindMask=0177',
+    '-o', 'ForkAfterAuthentication=no',
+  ])
+}
+
+function buildArgs(
+  spec: ForwardSshSpec,
+  bindEndpoint: string,
+  targetPort: number,
+  socketArgs: string[],
+): string[] {
+  const rawSpec: unknown = spec
+  if (typeof rawSpec !== 'object' || rawSpec === null) throw new TypeError('invalid ssh spec')
+  const host = assertHost(spec.host)
+  const user = assertUser(spec.user)
+  const sshPort = spec.sshPort ?? null
+  if (sshPort !== null) assertPortRange(sshPort, 1, 65535, 'ssh port')
   assertPortRange(targetPort, 1, 65535, 'target port')
 
   const knownHosts = assertKnownHosts(spec.knownHosts)
@@ -190,10 +214,8 @@ export function buildForwardArgs(
       '-o', 'HostKeyAlias=' + hostKeyAliasFor({ host, sshPort, user }),
       ...sshTrustPins(),
     ]
-  // -L bind part: the alias host is mandatory and the remote side is the fixed
-  // loopback. The port pair uses one colon grammar, validated above.
-  const bind = localHost + ':' + String(localPort) + ':' + FORWARD_TARGET_HOST + ':' + String(targetPort)
-  const args = ['-N', ...connectArgs, ...keepaliveArgs, ...controlArgs, ...hostKeyArgs]
+  const bind = bindEndpoint + ':' + FORWARD_TARGET_HOST + ':' + String(targetPort)
+  const args = ['-N', ...connectArgs, ...keepaliveArgs, ...controlArgs, ...hostKeyArgs, ...socketArgs]
   if (sshPort !== null) args.push('-p', String(sshPort))
   args.push('-L', bind, target)
   return args

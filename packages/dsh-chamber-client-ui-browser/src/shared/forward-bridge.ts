@@ -75,7 +75,7 @@ export interface ForwardRecord {
   /** Local listener port (never below 1024). */
   localPort: number
   scheme: ForwardScheme
-  /** Per-source loopback alias in 127.0.0.2-254 (never 127.0.0.1). */
+  /** Per-source loopback alias. */
   aliasHost: string
   state: ForwardState
   /** A reconnect/port change invalidated this record; the panel offers reopen. */
@@ -156,7 +156,7 @@ export const FORWARD_FRAME_ERRORS: ReadonlySet<ForwardFrameError> = new Set<Forw
   'timeout',
 ])
 
-const ALIAS_HOST = /^127\.0\.0\.(\d{1,3})$/u
+const ALIAS_HOST = /^(?:127\.0\.0\.([1-9][0-9]{0,2})|dsh-chamber-([1-9][0-9]{0,2})\.localhost)$/u
 const RECORD_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const FAILURE_CODES: ReadonlySet<string> = new Set<ForwardFailureCode>([
   'forbidden-source',
@@ -172,11 +172,10 @@ const FAILURE_CODES: ReadonlySet<string> = new Set<ForwardFailureCode>([
   'unknown',
 ])
 
-/** True only for the 127.0.0.2-254 alias range (127.0.0.1 / .0 / .255 are forbidden). */
+/** True for the Swift .localhost aliases and archived IPv4 aliases. */
 export function isBrowserAliasHost(host: string): boolean {
   const match = ALIAS_HOST.exec(host)
-  if (match === null) return false
-  const octet = Number(match[1])
+  const octet = Number(match?.[1] ?? match?.[2])
   return octet >= 2 && octet <= 254
 }
 

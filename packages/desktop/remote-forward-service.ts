@@ -2,12 +2,8 @@
  * remote-forward-service — the production assembly of the Remote Browser
  * forward plane (design 28 §6.1/§7, W0/S1 slice).
  *
- * THE HOLE THIS MODULE FILLS. shell-ipc-browser.ts registers the four
- * dsh-chamber:forward-* channels but, until now, every flavor passed
- * service = null, so each call answered the typed forward_failed
- * ("forward ipc service is not assembled"). This module constructs the real
- * RemoteForwardManager once per process with every side effect that the
- * frozen/registry/budget modules deliberately do NOT own:
+ * This module supplies the source, storage, listener, launcher, and OS edges
+ * for the RemoteForwardManager behind the four Browser forward channels.
  *
  *   - source resolver: registry instance -> ForwardSource (the fingerprint is
  *     re-proved on every call through ctx.matchesNotificationSource, and the
@@ -22,14 +18,12 @@
  *     throws when the exact argv cannot be read (macOS remains fail-closed; win32
  *     uses the CIM adapter in remote-forward-windows.ts) and the reaper keeps
  *     the record;
- *   - ports: alias-host bind/release probes and OS-assigned ephemeral ports
- *     (never 127.0.0.1), plus the 2s TCP listener probe the manager polls;
- *   - child launcher: ssh -N -L alias:port:127.0.0.1:target with shell:false,
- *     POSIX detached process groups, a bounded stderr classifier (auth vs
- *     local-bind), an idempotent stop (process group kill / taskkill /T /F), one
- *     askpass lease per child released exactly once, and a durable ledger record
- *     written BEFORE the launch is reported as started; a child whose start-time
- *     token cannot be read is refused (never faked);
+ *   - on Swift, sidecar-owned loopback listeners relay to a fresh private Unix
+ *     socket. A supervised ssh process group lives as long as the sidecar pipe;
+ *     readiness comes from that launch's Unix socket. The archived TCP launcher
+ *     uses an alias-host probe and a durable child ledger;
+ *   - one askpass lease per child, a bounded stderr classifier, and an
+ *     idempotent stop;
  *   - openExternal: the injected edges.openExternal (void = ok, rejection =
  *     open_failed), deliberately NOT the app-wide 8/10s link bucket;
  *   - authorize: one native edges.showMessage confirmation (cancel is the
@@ -39,13 +33,6 @@
  * TRUST. Every input reaching the manager is already guarded by the registrar
  * (wire guards + sender/frame trust + the fingerprint proof). This module only
  * builds adapters; it never widens what the renderer can ask for.
- *
- * ENVIRONMENT. This tree has no node_modules, no real SSH source,
- * and neither macOS nor Windows: the real ssh/askpass spawn, the packaged
- * private-file adapter, the darwin process probe, and the real ssh/askpass
- * spawn are NOT exercised here. Windows CIM parsing is pure and
- * unit-tested in test/forward/forward-windows.test.ts; the service adapters are
- * driven by fakes in test/forward/forward-service.test.ts.
  */
 
 import { execFile, spawn } from 'node:child_process'
@@ -58,7 +45,7 @@ import { promisify } from 'node:util'
 import { describeError } from './describe-error.ts'
 import { sshCredentialEndpointChanged } from './credential-identity.ts'
 import type { HostMessageOptions } from './host-edges.ts'
-import { buildForwardArgs } from './remote-forward-args.ts'
+import { buildBrowserSocketForwardArgs, buildForwardArgs, FORWARD_CONNECT_TIMEOUT_SECONDS } from './remote-forward-args.ts'
 import type { ForwardSshKnownHosts } from './remote-forward-args.ts'
 import type { HostKeyGuard } from './host-key.ts'
 import { parseWindowsProcessJson, windowsProcessQueryArgs } from './remote-forward-windows.ts'
@@ -71,6 +58,8 @@ import type {
   ForwardProcessSnapshot,
 } from './remote-forward-lifecycle.ts'
 import { RemoteForwardManager } from './remote-forward-manager.ts'
+import { probeBrowserForwardSocket, reserveBrowserForwardListener } from './remote-forward-listener.ts'
+import { BROWSER_FORWARD_SUPERVISOR, browserForwardSocketPath } from './remote-forward-supervisor.ts'
 import type {
   ForwardChild,
   ForwardChildExit,
@@ -158,7 +147,7 @@ export interface ForwardSpawnOptions {
   readonly shell: false
   readonly detached: boolean
   readonly windowsHide: boolean
-  readonly stdio: ['ignore', 'ignore', 'pipe']
+  readonly stdio: ['ignore' | 'pipe', 'ignore', 'pipe']
   readonly env: NodeJS.ProcessEnv
 }
 
@@ -997,12 +986,11 @@ interface ForwardLauncherDeps {
  *   5. exit releases the lease and clears any committed ledger record.
  */
 async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunchInput): Promise<ForwardChild> {
-  // Defense in depth: the manager builds the argv with buildForwardArgs, and the
-  // launcher re-derives it from the same spec and refuses to spawn a deviating
-  // command line (a future manager edit cannot silently drop
-  // ExitOnForwardFailure or retarget the remote side).
-  const expected = buildForwardArgs(input.ssh, input.aliasHost, input.localPort, input.targetPort)
-  if (expected.length !== input.argv.length || expected.some((arg, index) => arg !== input.argv[index])) {
+  const socketPath = input.argv === null ? browserForwardSocketPath() : null
+  const args = socketPath === null
+    ? buildForwardArgs(input.ssh, input.aliasHost, input.localPort, input.targetPort)
+    : buildBrowserSocketForwardArgs(input.ssh, socketPath, input.targetPort)
+  if (input.argv !== null && (args.length !== input.argv.length || args.some((arg, index) => arg !== input.argv?.[index]))) {
     throw new Error('forward argv deviates from buildForwardArgs; refusing to spawn')
   }
   const lease = await deps.authLease(input)
@@ -1020,13 +1008,17 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
   let proc: ForwardSpawnProcessHandle
   try {
     if (!input.isCurrent()) throw new Error('forward source changed before SSH spawn')
-    proc = deps.spawn('ssh', [...input.argv], {
+    const command = socketPath === null ? 'ssh' : process.execPath
+    const commandArgs = socketPath === null ? args : [
+      '--eval', BROWSER_FORWARD_SUPERVISOR, '--', path.dirname(socketPath), ...args,
+    ]
+    proc = deps.spawn(command, commandArgs, {
       shell: false,
       // POSIX process group so a stop/reap kills the whole ssh tree; win32 has
       // no Job Object addon, so taskkill /T covers it.
       detached: deps.platform !== 'win32',
       windowsHide: true,
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: [socketPath === null ? 'ignore' : 'pipe', 'ignore', 'pipe'],
       env,
     })
   } catch (error) {
@@ -1077,6 +1069,12 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
     throw new Error('ssh forward child reported no pid')
   }
 
+  if (socketPath !== null) {
+    // The supervisor owns its process group and cleanup, even if this sidecar
+    // dies before the private listener becomes ready.
+    return { exit, stop, kill: forceKill, socket: { path: socketPath, probe: () => probeBrowserForwardSocket(socketPath) } }
+  }
+
   const confirmStarted = async (): Promise<void> => {
     try {
       const startTime = await deps.startTime(pid)
@@ -1090,7 +1088,7 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
         pid,
         startTime,
         // Process identity probes include the executable in argv.
-        argv: ['ssh', ...input.argv],
+        argv: ['ssh', ...args],
         pgid,
         localHost: input.aliasHost,
         localPort: input.localPort,
@@ -1166,6 +1164,9 @@ export function createRemoteForwardService(
   options: RemoteForwardServiceOptions = {},
 ): RemoteForwardService {
   const platform = options.platform ?? process.platform
+  const swiftListeners = platform === 'darwin' && ctx.deps.ctx.hostFacts?.flavor === 'swift'
+  const probeTimeoutMs = options.probeTimeoutMs
+    ?? (swiftListeners ? FORWARD_CONNECT_TIMEOUT_SECONDS * 1000 + DEFAULT_PROBE_TIMEOUT_MS : undefined)
   const now = options.now ?? ((): number => Date.now())
   const spawnFn = options.spawn ?? (spawn as unknown as ForwardSpawn)
   const stopProcess = options.stopProcess
@@ -1218,6 +1219,7 @@ export function createRemoteForwardService(
       },
       ports,
       probe,
+      ...(swiftListeners ? { reserveListener: reserveBrowserForwardListener } : {}),
       launcher,
       openExternal,
       authorize: (source: ForwardSource, request: { readonly targetPort: number; readonly namespace: number }) =>
@@ -1225,7 +1227,7 @@ export function createRemoteForwardService(
       now,
       ...(options.mintId === undefined ? {} : { mintId: options.mintId }),
       ...(options.timers === undefined ? {} : { timers: options.timers }),
-      ...(options.probeTimeoutMs === undefined ? {} : { probeTimeoutMs: options.probeTimeoutMs }),
+      ...(probeTimeoutMs === undefined ? {} : { probeTimeoutMs }),
       ...(options.probeIntervalMs === undefined ? {} : { probeIntervalMs: options.probeIntervalMs }),
       ...(options.releaseTimeoutMs === undefined ? {} : { releaseTimeoutMs: options.releaseTimeoutMs }),
       ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),

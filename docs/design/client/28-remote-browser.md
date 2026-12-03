@@ -9,7 +9,7 @@
 | 来源 | 地址栏 | 面板内 guest | 系统浏览器 | 说明 |
 |---|---|---|---|---|
 | `local` | 有 | 有 | 有（工具栏 external） | 任意 http(s) 由本机 guest 直接加载；`127.0.0.1`/`localhost` 即本机，不转发 |
-| `dsh` + ssh | 有 | 有 | 有 | target host ∈ {`127.0.0.1`, `localhost`} → forward → alias `127.0.0.n:port` 由 guest 加载；其余 host 直连 |
+| `dsh` + ssh | 有 | 有 | 有 | target host ∈ {`127.0.0.1`, `localhost`} → forward → alias `dsh-chamber-<slot>.localhost:port` 由 guest 加载；其余 host 直连 |
 | `gateway` + ssh | 有 | 有 | 有 | 同 dsh+ssh；目标 = gateway 宿主 loopback |
 | `gateway` + http | 无入口 | — | — | 无 SSH 隧道，远端 loopback 腿没有载体 |
 
@@ -21,7 +21,7 @@
 
 ### 2.1 模块与装配
 
-forward 面 = **Electron-free 根模块**（清单以 `packages/desktop` 中 `remote-forward-*.ts` 与 `shell-ipc-browser.ts` 为单源，全部进根与 `build.files` 的 `*.ts` glob）：`remote-forward-args.ts`、`remote-forward-namespace.ts`、`remote-forward-manager.ts`、`remote-forward-lifecycle.ts`、`remote-forward-service.ts`、`remote-forward-windows.ts`、`shell-ipc-browser.ts`（4 个 IPC registrar + `openInBrowser` 的 main 侧构造/预算）。预算裁决 = 零净增行：棘轮文件不动，source delete/retarget 经 `transport-registry.ts` 的 `setSourceRetiredListener` 收口，退出链各挂一次 `disposeForwardService()`（3s 硬顶）。
+forward 面由 Electron-free 的 `remote-forward-*.ts` 与 `shell-ipc-browser.ts` 装配。Swift 侧由 sidecar 持有 TCP 监听，SSH 子进程由独立监督进程管理。source delete/retarget 经 transport registry 的 source-retirement 回调收口，退出链调用一次 `disposeForwardService()`。
 
 ### 2.2 browserNamespace（持久身份键）
 
@@ -29,11 +29,11 @@ forward 面 = **Electron-free 根模块**（清单以 `packages/desktop` 中 `re
 
 ### 2.3 alias 分配
 
-取值域 2..254，永不 `127.0.0.1/0/255`；`2 + namespace % 253` 起步、`+1` 线性探测、跳过 tombstone，253 槽耗尽 → `alias_exhausted`（显式失败，不复用）；alias 一旦分配即固定（重启/增删其它 source 不变），只有 retarget/delete 才离开；同一 namespace 的多个端口共享同一 alias（cookie 按 host，预期行为，文案明示）。`127.0.0.2–254` 是 chamber 自有 alias，不接收为远端目标。
+持久槽位沿用 2..254，初选 `2 + namespace % 253`，按顺序跳过已分配槽位和墓碑。253 槽耗尽返回 `alias_exhausted`。Swift 把槽位投影成单层标签 `dsh-chamber-<slot>.localhost`，同一来源的端口共用该站点名。删除和改绑退役原槽位。已存储的 IPv4 字段继续保存槽位，现有确认记录沿用 `namespace:targetPort`。
 
 ### 2.4 端口与触发
 
-target 恒 `127.0.0.1:<port>`，main 校验 `1..65535`；forward 目标恒远端 `127.0.0.1`（`localhost` 归一为远端 127.0.0.1 目标，display 保留用户拼写）；`[::1]`、`0.0.0.0`、`127/8` 其它段、远端主机名与公网地址一律**不作 forward 目标**，`http://` 裸 scheme 不是 forward 形态。**same-port** 仅当 `targetPort >= 1024` 且 `127.0.0.n:targetPort` 在 alias 上 bind 成功，否则 ephemeral；本机同端口被占时退 ephemeral，页面里写死的绝对 `127.0.0.1` URL 会打回本机（ssh 来源的 guest 用 content rule 拦直接 loopback 子资源，见 §5）。探测/绑定一律按 alias host；bind 失败不计入重连预算（独立重选上限 3 次后 `bind-failed`）；不从 ssh stderr 文本解析端口。
+远端目标固定为 `127.0.0.1:<port>`，端口范围 1..65535，输入 `localhost` 时地址栏保留该拼写。sidecar 先尝试上次成功的端口及符合条件的远端同号端口，再选临时端口。一个端口必须同时绑定 `127.0.0.1` 与 `::1`。任一地址被占时先撤销本次已持有的监听，再选端口。监听从预留连续持有到释放。转发的首个 HTTP Host 或 TLS ClientHello SNI 必须匹配分配的站点，HTTP 还校验端口。TLS 和升级流继续由远端处理。
 
 ### 2.5 状态与错误码
 
@@ -41,17 +41,17 @@ target 恒 `127.0.0.1:<port>`，main 校验 `1..65535`；forward 目标恒远端
 
 ### 2.6 确认（原生消息）
 
-触发 = 该 source 的 `confirmedPorts` 不含 `namespace:targetPort`；键 = `browserNamespace + targetPort`；文案由 main 从 registry 事实拼（user@host、远端端口、来源 label 不信 renderer），经既有 `HostEdges` 原生消息腿（无新 Swift UI）：目标在面板 guest 内打开（`127.0.0.n:port`）、本地转发端口对本机所有进程可见、页面数据仅在本进程内存中（非持久 store，不落盘）。证书错误走失败条属行为、不在确认文案内。按钮 `打开`/`取消`（取消为默认），不设短超时；已弹出的迟到结果一律丢弃并立即 `release`，返回 `confirmation_late`；确认 await 后复验 fingerprint/identity，不成立同样 `confirmation_late` 并 retire 旧 alias。
+该来源在当前 `namespace:targetPort` 首次转发时弹出原生确认。主进程从 registry 取得目标与来源名称。确认文案说明同机进程可访问转发地址，guest 只在内存中保留站点数据。取消为默认。对话框返回后复验 fingerprint 和 identity，迟到的确认以 `confirmation_late` 结束。
 
 ### 2.7 生命周期与清理
 
-拥有者 = source：无 pin、无 TTL；关闭 forward / 删除 source / retarget / app exit 才回收。子进程登记 `forward-children.json`（0600/ACL；`argv` 是完整 spawn argv，不加密、renderer 不可见）；启动 reaper 要求 `(pid 存活, startTime 匹配, cmdline 含本方案 -L 标记)` 三元成立才杀，无法证明即不杀（fail-closed）；**平台注**：argv/startTime 证据来自 `/proc`（linux）与 CIM（win32）；macOS 没有等价的进程 argv 读取缝，探针判「无法证明」⇒ 不杀（fail-closed），崩溃遗留的 `ssh -N -L` 子进程要等下次显式退出链/人工清理才消失（登记为已知限制）；`kill -9` 的窗口上界 = 下一次启动；flavor 退出链并发 signal 全部 forward，硬顶 3s。release 加固：`closing` → SIGKILL 升级 + 二次有界等待；仍不退保留记录 + `release_timeout`；child 真退出才删。
+来源持有转发，最后一个 tab 释放、来源删除或改绑、退出都会关闭前端监听和已接入连接。重连保留端口，但暂停转发到旧上游。每次 Swift 启动建立全新的 owner-only Unix socket 目录。监督进程用 stdin 管道感知 sidecar 退出，负责停止自己的 SSH 进程组和删除 socket 目录。sidecar 被强杀时，系统先释放其 TCP 监听，管道 EOF 触发监督进程清理上游。旧版 TCP 账本仍按原有身份校验规则处理，无法证明归属的存量进程留待人工处理。
 
 ### 2.8 上限、节流、认证
 
-8/source、32 全局（全局计数含所有 source）；spawn 1/2s/source（含重试，超时等待不丢请求）；`list` 返回 `{perSource, global, perSourceUsed, globalUsed}`；askpass 每 child 一 lease 且 `exit/error/close` 释放，stderr 只做有界分类、不落日志、不回 renderer；连续 3 次 `auth_failed` 后该 source 冷却 60s；`-o` 禁项（argv golden 断言），host/user/port 只从 registry 解析。每条 forward 一条独立 `ssh -N -L`：密钥/agent 无感、密码走 askpass、OTP/2FA 主机必然失败、明确不支持；不做 ControlMaster/`-O forward`。
+8/source、32 全局。每来源 2 秒内最多启动一个子进程，超额等待。每个 SSH 子进程使用独立 askpass 租约，退出释放。stderr 只做有界分类。连续三次认证失败后冷却 60 秒。密钥和 agent 沿正常 SSH 路径，密码走 askpass。OTP/2FA 不在当前载体范围内。每条转发一条独立 OpenSSH 子进程，Swift 端的 `-L` 绑定私有 Unix socket。
 
-转发启动在分配端口和等待节流后复验来源身份及绑定，取凭据时再核对实际 SSH 目的端。若在启动子进程前发现已改绑，释放已取得的 askpass 租约，以 `source_changed` 结束启动。子进程一经启动，管理器就接管停止句柄；确认启动时间并写入账本后才探测监听器。改绑、删除和退出可以回收仍在确认启动的子进程。退出释放租约，并清理已经写入或正在写入的账本记录。
+转发启动在分配端口及节流等待后复验来源身份。取得凭据后、启动子进程前再次核对 SSH 目的端。管理器取得停止句柄后，只探测该次启动的私有 socket。连接成功后才启用侧车监听并发布 `bound`。该状态证明当前 SSH 转发通道已经建立，目标应用的响应由 guest 或系统浏览器判断。
 
 ### 2.9 与 transport 状态的关系
 
@@ -126,7 +126,7 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 ## 5. 安全模型
 
 - **门（对齐上游 `browser-guests`）**：① lease 一次性挂载校验（owner=壳文档、tab/session/source 归属、指纹；`acquire` 在 content rule 就绪等待后复验）；② 主 frame 导航仅 http(s)、无凭据、非 app-host（引擎初始 `about:blank` 例外）；`blob:`/`data:` 与其余 scheme 主 frame cancel（子帧 `blob:`/`data:` allow）；③ 新窗 `createWebViewWith` 一律不建 guest：仅「http(s)、无凭据、非 app-host、且非 POST/PUT/PATCH」→ 推 `browser.openRequested` 由面板开新 tab（按 tab occurrence 限流 6 次/60s），其余丢弃；④ 权限：媒体采集 deny，其余 WebKit 无回调 = 隐式拒；⑤ 下载：navigation action 的 `shouldPerformDownload` cancel + response 的不可展示 MIME cancel（无 `WKDownload` 面）；⑥ HTTP auth：`didReceive challenge` 对 HTTP auth cancel；⑦ 证书：server trust 走 performDefaultHandling（错误自然投影失败条，不做 `certificate-error` 放宽）；`shouldAllowDeprecatedTLS` 返回 false；⑧ 对话框：alert/confirm/prompt 立即关闭；⑨ 数据 store 隔离 + guest 独立进程；⑩ guest 无注入脚本/桥；⑪ URL 只由 main 构造。
-- **app-host 定义**（与上游 `isApplicationHost` 的必要差异）：只拒 **控制面 origin 的 host:port**（`127.0.0.1:cpPort` / `localhost:cpPort` / `[::1]:cpPort`）；`127.0.0.2–254` 与其它端口必须放行（forward alias 与 local 直连依赖）。host 先经 RT-01 归一（尾点 / 十进制 IPv4 / IPv4-mapped IPv6 / `[::1]` 与 `[0:0:0:0:0:0:0:1]` 等全展开 loopback 写法在比较前收敛）再判 loopback/app-host。请求级门 = `WKContentRuleList` **两变体**（`BrowserGuestPolicy.ruleObjects(controlPlanePort:blocksDirectLoopback:)`，输出 WebKit 接受的**顶层规则数组**，`url-filter` 只用 `^`/`$`/`.`/`*`/`+`/`?`/`[...]`/字面量/反斜杠转义——无 `|`、无 `{m,n}`、无分组括号）：**base** = block `http(s)/ws(s)://<cpHost>:<cpPort>/*`（local/非 ssh 源，只挡 cp origin）；**ssh 变体**（mayForward 来源）= base + block 直接 loopback 子资源与 ws（任意端口），用不匹配 alias 段的显式枚举覆盖 `127.0.0.1`/`localhost`/`[::1]` 及其 legacy 写法（`127.1`、`127.0.0.1.`、前导零、`2130706433`、`0x7f000001`、`017700000001`、`[::ffff:127.0.0.1]`/`[::ffff:7f00:1]`、`[0:0:0:0:0:0:0:1]` 等）与 `127/8` 中除 alias 之外的段。两变体**各自独立**编译与就绪（local 只等 base；ssh 失败只影响 mayForward 源）；每次编译 3s 超时并自动重试一次，仍失败才 fail-closed（`content_rules_unavailable`），不以静默降级绕过。未枚举的混合进制/任意前导零逐段写法、其它 IPv6 展开写法与带 userinfo 的子资源 URL 登记 S-59（判据 = 真机 W-17/W-25）。
+- **app-host 定义**（与上游 `isApplicationHost` 的必要差异）：只拒 **控制面 origin 的 host:port**（`127.0.0.1:cpPort` / `localhost:cpPort` / `[::1]:cpPort`），含所有 `*.localhost:cpPort`。host 先经 RT-01 归一（尾点 / 十进制 IPv4 / IPv4-mapped IPv6 / `[::1]` 与 `[0:0:0:0:0:0:0:1]` 等全展开 loopback 写法在比较前收敛）再判 loopback/app-host。请求级门 = `WKContentRuleList` **两变体**（`BrowserGuestPolicy.ruleObjects(controlPlanePort:blocksDirectLoopback:)`，输出 WebKit 接受的**顶层规则数组**，`url-filter` 只用 `^`/`$`/`.`/`*`/`+`/`?`/`[...]`/字面量/反斜杠转义——无 `|`、无 `{m,n}`、无分组括号）：**base** = block `http(s)/ws(s)://<cpHost>:<cpPort>/*`（local/非 ssh 源，只挡 cp origin）；**ssh 变体**（mayForward 来源）= base + block 直接 loopback 子资源与 ws（任意端口），先阻止 `*.localhost` 子域，再为合法的 `dsh-chamber-<slot>.localhost` 开例外，并继续封锁控制面端口。用显式枚举覆盖 `127.0.0.1`/`localhost`/`[::1]` 及其 legacy 写法（`127.1`、`127.0.0.1.`、前导零、`2130706433`、`0x7f000001`、`017700000001`、`[::ffff:127.0.0.1]`/`[::ffff:7f00:1]`、`[0:0:0:0:0:0:0:1]` 等）与 `127/8` 中除 alias 之外的段。两变体**各自独立**编译与就绪（local 只等 base；ssh 失败只影响 mayForward 源）；每次编译 3s 超时并自动重试一次，仍失败才 fail-closed（`content_rules_unavailable`），不以静默降级绕过。未枚举的混合进制/任意前导零逐段写法、其它 IPv6 展开写法与带 userinfo 的子资源 URL 登记 S-59（判据 = 真机 W-17/W-25）。
 - **子帧门**：子帧导航按上游语义拦「非 http(s)/带凭据/app-host」（实现面 = `isMainFrame == false` 分支）。**可拦截性由真机探针定性（guest 页内子帧发起 http(s)/`file://` 导航，观察 `decidePolicyFor navigationAction` 是否投递、`isMainFrame` 取值）**：投递 ⇒ 按上游语义实现、S-59 可闭合；不投递 ⇒ 降级为 `WKContentRuleList` 资源级兜底（顶层规则数组；app-host 与 ssh 来源直接 loopback 子资源）并把探针证据与限制写进 §8-3；反例验收 = 子帧 `file://` 与子帧发起的下载不落盘（W-25/W-28）。
 - **CSP**：Swift 桌面壳 `frame-src blob:`（文档预览），`frame-ancestors 'none'`/XFO/COOP 保持；`ControlPlaneOptions.frameSources` 不再由 Swift sidecar 启动点传（gateway/cli 不变；冻结 Electron 入口保留 v2 扩展，见 [`../../progress/electron-frozen.md`](../../progress/electron-frozen.md) §3）。**ATS**：`NSAllowsArbitraryLoadsInWebContent = true`（guest 任意 http），主文档 ATS 底线不变。
 - **remote-source 残余风险**：远端实例的 client 插件能驱动本页开 browser tab（http(s)/非 app-host），即可让本机 guest 访问本机/内网地址（浏览器语义，但属新可驱动面）——登记 §8；缓解 = URL 类别门不变、guest 无桥/无凭据注入、一条「远端插件不能改变 chamber/dsh 状态」验收。
@@ -154,7 +154,7 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 9. **无 sandbox 开关**：guest 恒隔离（上游桌面同）。
 10. **下载一律取消**：与上游一致（guest 内无下载）。
 11. **站点数据非持久**：重启即失登录态（上游同）；无清除 UI 需求。
-12. **kill -9 窗口、reaper fail-closed、系统代理、OTP/2FA、alias Host 校验、same-port 回退本机、localhost/127.0.0.1 共享 alias origin**：沿用既有登记（§2、[deviations](../../progress/deviations.md)）。
+12. **系统代理、OTP/2FA、localhost 与 127.0.0.1 输入共享 alias origin**。沿用 §2 的约束。本地 relay 校验连接的首个 HTTP 请求或 TLS ClientHello，远端负责随后协议交换和证书。
 13. **网页文件上传**。活动且可见的 guest 主文档在同源校验通过后可以打开原生文件选择面板。WebKit 的文件输入先校验用户手势，面板再显示目标站点并由用户选择普通文件。壳在后台将所选文件复制到该文档的私有临时目录，只把这些副本交给 WebKit。复制失败且请求仍有效时，原生窗口提示检查文件可读性与磁盘空间，文件选择回调按取消结算。目录选择和子 frame 请求取消。切换标签或启动导航会取消未完成的选择，旧文档已收到的副本保留到导航提交，供原表单完成提交。提交新文档、关闭或内容进程终止时撤销副本。 [上传边界](../../../macos/Sources/DSHChamber/BrowserGuestFileUpload.swift)
 14. **元素全屏/画中画**：guest 内 video 全屏依赖 `WKPreferences` 与窗口接管路径，属引擎能力面。
 15. **无障碍占位**：占位 div 只是原生 guest 的几何标记（guest 是壳的兄弟平台视图、自带可访问树）——对辅助技术隐藏（`aria-hidden="true"`）且**不设 `aria-label`**，避免公告一个没有内容的「浏览器」区域；可访问名只由 guest 内容提供。面板其余控件的名字不变：地址输入与工具栏按钮各带自己的 `aria-label`，tab 标题来自 `definition.tsx` 的 `t('type.label')`；失败条用 `role=alert`/`status`。
@@ -165,11 +165,11 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 
 ## 9. 验收与门禁
 
-L1–L6 判据与执行见 [remote-browser-acceptance.md](../../checklists/acceptance/remote-browser-acceptance.md) §E2（L4 真机/打包态；CI 只有 SH-7 短头断言与归档 v2 判据）；门禁集合机器单源 = `scripts/gates/runners/run-checks.mjs`，发布前 `release-preflight` + packaging closure。
+L1–L6 见 [remote-browser-acceptance.md](../../checklists/acceptance/remote-browser-acceptance.md) §E2。macOS 套接字回归覆盖同端口双来源、双栈端口争抢、就绪前接入和 sidecar 强退回收。真实 SSH 与原生 guest 行为按真机清单验证。门禁入口为 `scripts/gates/runners/run-checks.mjs`。
 
 ## 10. 回退 / 迁移
 
-- 迁移：同 tab type / 同 store 键 / 同地址 checkpoint；站点数据非持久 → 无数据迁移；forward namespace/alias 文件与 4 通道不变。
+- 迁移沿用 tab 类型、store 键与逻辑地址。已有 slot 和确认记录无需迁移。转发地址改为 `.localhost` 名称，旧转发 URL 通过逻辑地址重新打开。
 - 回退：无同版本双载体（v2 iframe 载体不在本契约内）；回退 = 退回旧版本 app（其 iframe 契约与安全面随版本保留）。
 - 紧急面：`chamberBrowser` 桥缺失 → 浏览器行不注册（fail-closed），不是 iframe 回退。
 
@@ -187,7 +187,7 @@ L1–L6 判据与执行见 [remote-browser-acceptance.md](../../checklists/accep
 - **整帧/阈值过滤**：被否——阈值 >1px 破坏「≥1px 才上报」契约；几何事件流用因果过滤（祖先链不可滚）而非节流。
 - **服务端抓取渲染（控制面代理取页再内嵌）**：新域（登录态/JS/证书/安全边界全部重做），且把控制面变成任意 URL 抓取面。拒绝。
 - **gateway 隧道（`/chamber/browser/<port>` 反代）**：把控制面变成任意远端端口的执行/转发面。拒绝。
-- **共享 `127.0.0.1` 回退**：远端可控信号触发安全降级；cookie jar 与用户本机服务同源。删除该臂。
+- **由 SSH 争抢已探测的 TCP 端口**会留下释放后重绑的窗口。要求用户注册 `lo0` 别名会给普通安装引入系统前置。Swift 统一使用由 sidecar 连续持有的监听，并按来源生成 `.localhost` 站点名。共享 IP 字面量作为 URL 主机名会让本机页面与转发站点共用 Cookie 主机。
 - **原生子视图在 v2 被否决、v3 重启**：否决理由是「第二套渲染路径与安全边界 + N-ctx 耦合」；v3 的目标（上游桌面一致 + XFO 可用）使该成本成立，且载体面收敛到 Swift 单 flavor。见 ADR-0004。
 - **窄门（只对 `dsh`+ssh 开入口）/ http 来源也给入口**：前者让 gateway+ssh 不可达；后者页签退化成第二个外链入口。维持「除 http 外全部来源」。
 - **pin / retry / subscribe、renderer 内模块 + synthetic id、`sidebarRightTabs` 进导出 inject、一次性 `ctx.get` 探测、`chamberTargetKind` boot fact、把 URL 交给 renderer 构造、https 静默降级、ControlMaster 复用、Windows Job Object、alias 由 sourceId/fingerprint 哈希、加载官方包再打 vendor patch、自研 launcher / 远端转发列表 / 自定义 refusing 面板**：沿用既有否决理由（见 §13 映射与 git 历史）。

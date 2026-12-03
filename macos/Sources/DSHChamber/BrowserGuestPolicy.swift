@@ -6,8 +6,8 @@
 //  BrowserGuestPolicyTests 直接覆盖（本机无 swiftc 时不得宣称编译通过）。
 //
 //  契约要点（design 28:142-148）：
-//  - app-host 门只拒「控制面 origin 的 host:port」（127.0.0.1/localhost/::1 + cpPort）；
-//    127.0.0.2–254 与其它端口必须放行，否则 forward alias / local 直连全废；
+//  - app-host 门覆盖控制面端口上的回环主机，含 .localhost 子域。
+//    合法的转发别名在 Browser 自己的监听端口放行。
 //  - 主 frame 只允许 http(s)、无凭据、非 app-host；引擎初始 about:blank 例外；
 //    blob:/data: 主 frame 一律 cancel（仅子资源/子帧放行）；
 //  - 新窗请求：http(s)、无凭据、非 app-host、且非 POST/PUT/PATCH → 推 openRequested；
@@ -166,14 +166,14 @@ enum BrowserGuestPolicy {
     /// @returns 是否 loopback（经 RT-01 归一后判定）
     static func isLoopbackHost(_ host: String?) -> Bool {
         guard let host = canonicalHost(host) else { return false }
-        return loopbackHosts.contains(host)
+        return loopbackHosts.contains(host) || host.hasSuffix(".localhost")
     }
 
     /// forward 协商的目标主机集：**只** 127.0.0.1/localhost/::1（可被 ssh -L 转发的远端 loopback）。
     /// alias 段 127.0.0.2–254 是本机 listener 地址，**不是**协商目标（V3-C P0-2）。
     static func isForwardTargetHost(_ host: String?) -> Bool {
-        guard let host = host?.lowercased() else { return false }
-        return isLoopbackHost(host) && !isForwardAliasHost(host)
+        guard let host = canonicalHost(host) else { return false }
+        return loopbackHosts.contains(host)
     }
 
     /// URL 是否携带 userinfo（携带则一律拒绝；对齐上游 isAllowedBrowserFrameUrl）。
@@ -219,10 +219,12 @@ enum BrowserGuestPolicy {
                 return .cancel(reason: "app-host")
             }
             guard let host = url.host, !host.isEmpty else { return .cancel(reason: "无 host") }
-            // P0-2：alias 段（127.0.0.2–254）是本机已建好的 listener，必须直接 allow；
-            // forward-needed 只对真正的远端 loopback 目标（127.0.0.1/localhost/::1）发起。
+            // 转发别名直接加载。只有逻辑回环目标参与转发协商。
             if isForwardAliasHost(host) { return .allow }
             if isMainFrame, mayForward, isForwardTargetHost(host) { return .forwardNeeded }
+            if mayForward, canonicalHost(host)?.hasSuffix(".localhost") == true {
+                return .cancel(reason: "direct loopback")
+            }
             return .allow
         }
         // 引擎初始文档：WKWebView 未加载时的 about:blank（design 28:140 不加载引导文档，
@@ -288,12 +290,21 @@ enum BrowserGuestPolicy {
         return clipped.isNull || clipped.isEmpty ? .zero : clipped
     }
 
-    /// forward alias 主机判定：127.0.0.2–254（design 28 §2.3 取值域；127.0.0.1/0/255 永不为 alias）。
+    /// Swift uses .localhost names; retain support for the IPv4 alias spelling.
     static func isForwardAliasHost(_ host: String?) -> Bool {
-        guard let host = canonicalHost(host), host.hasPrefix("127.0.0.") else { return false }
-        let suffix = host.dropFirst("127.0.0.".count)
-        guard let octet = Int(suffix) else { return false }
-        return (2...254).contains(octet)
+        guard let host = canonicalHost(host) else { return false }
+        if host.hasPrefix("127.0.0.") {
+            return isAliasSlot(host.dropFirst("127.0.0.".count))
+        }
+        let prefix = "dsh-chamber-"
+        let suffix = ".localhost"
+        guard host.hasPrefix(prefix), host.hasSuffix(suffix) else { return false }
+        return isAliasSlot(host.dropFirst(prefix.count).dropLast(suffix.count))
+    }
+
+    private static func isAliasSlot(_ text: Substring) -> Bool {
+        guard let slot = Int(text) else { return false }
+        return (2...254).contains(slot) && String(slot) == text
     }
 
     /// guest 内主 frame 命中 loopback 目标且来源可转发 → 需 forward 协商（§2.10）。
@@ -524,10 +535,27 @@ enum BrowserGuestContentRules {
                 }
             }
         }
-        return filters.map { filter in
+        func rule(_ filter: String, action: String = "block") -> [String: Any] {
             ["trigger": ["url-filter": filter, "url-filter-is-case-sensitive": false] as [String: Any],
-             "action": ["type": "block"] as [String: Any]]
+             "action": ["type": action]]
         }
+        var rules = filters.map { rule($0) }
+        let localhostSubdomain = "[a-z0-9_.-]+\\.localhost\\.?"
+        for scheme in schemes {
+            let prefix = "^" + scheme + "://"
+            if blocksDirectLoopback {
+                rules.append(rule(prefix + localhostSubdomain + "[:/?#]"))
+                rules.append(rule(prefix + localhostSubdomain + "$"))
+                for slot in ["[2-9]", "[1-9][0-9]", "1[0-9][0-9]", "2[0-4][0-9]", "25[0-4]"] {
+                    rules.append(rule(prefix + "dsh-chamber-" + slot + "\\.localhost:", action: "ignore-previous-rules"))
+                }
+            }
+            // Apply this after the alias exception. All .localhost names also
+            // resolve to the control plane's address at the control plane port.
+            rules.append(rule(prefix + localhostSubdomain + ":" + port + "[/?#]"))
+            rules.append(rule(prefix + localhostSubdomain + ":" + port + "$"))
+        }
+        return rules
     }
 
     /// 编译 identifier：端口 + 变体位 + 规则内容短哈希。同端口下规则内容随代码

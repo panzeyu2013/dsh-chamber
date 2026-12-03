@@ -312,7 +312,7 @@ test('happy path: bound record, same-port allocation, argv, wire guards', async 
   assert.equal(result.record.boundAt, 1_000)
   assert.equal(h.launcher.launches.length, 1)
   assert.deepEqual(
-    [...h.launcher.launches[0].argv],
+    h.launcher.launches[0].argv,
     buildForwardArgs(source.ssh, '127.0.0.2', 5173, 5173),
   )
   assert.equal(h.ports.isFreeCalls[0].host, '127.0.0.2')
@@ -342,7 +342,7 @@ test('a gateway source forwards over its ssh tunnel (same manager path, gateway 
   assert.equal(result.record.namespace, 0)
   assert.equal(h.launcher.launches.length, 1)
   assert.deepEqual(
-    [...h.launcher.launches[0].argv],
+    h.launcher.launches[0].argv,
     buildForwardArgs(source.ssh, '127.0.0.2', 5173, 5173),
   )
   const list = await h.manager.list({ sourceId: 'gateway-gw-1', sourceFingerprint: FINGERPRINT })
@@ -575,7 +575,9 @@ test('target port below 1024 always gets an ephemeral local port', async () => {
   assert.equal(result.record.localPort, 40_000)
   assert.equal(result.record.targetPort, 80)
   assert.equal(h.ports.ephemeralCalls.length, 1)
-  assert.equal(h.launcher.launches[0].argv[h.launcher.launches[0].argv.indexOf('-L') + 1], '127.0.0.2:40000:127.0.0.1:80')
+  const argv = h.launcher.launches[0].argv
+  assert.ok(argv)
+  assert.equal(argv[argv.indexOf('-L') + 1], '127.0.0.2:40000:127.0.0.1:80')
 })
 
 test('a lost bind race re-allocates an ephemeral port and retries (not a reconnect)', async () => {

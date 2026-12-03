@@ -125,6 +125,7 @@ export const GROUPS = {
     'test/forward/forward-open.test.ts',
     'test/forward/forward-log-redaction.test.ts',
     'test/forward/forward-service.test.ts',
+    { file: 'test/forward/forward-macos-listener.test.ts', guard: 'registered' },
     'test/forward/forward-windows.test.ts',
     { file: 'test/forward/forward-spawn.test.ts', guard: 'registered' },
     { file: 'test/forward/forward-real-ssh.test.ts', guard: 'registered' },

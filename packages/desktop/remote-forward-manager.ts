@@ -47,6 +47,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { buildForwardArgs, type ForwardSshSpec } from './remote-forward-args.ts'
+import type { BrowserForwardListener } from './remote-forward-listener.ts'
 import type { ForwardNamespaceAssignment } from './remote-forward-namespace.ts'
 
 /** Lifecycle states (wire mirror — keep FORWARD_STATES order identical). */
@@ -356,6 +357,8 @@ export interface ForwardChild {
   readonly exit: Promise<ForwardChildExit>
   /** Prove and record the child after the manager has taken ownership. */
   confirmStarted?(): Promise<void>
+  /** A fresh, private Unix socket for this launch on the Swift leg. */
+  readonly socket?: { readonly path: string; probe(): Promise<boolean> }
   /** Idempotent stop request; the adapter owns signal escalation. */
   stop(): void
   /** v2 release hardening: immediate force-kill (adapter-owned); optional seam. */
@@ -373,8 +376,8 @@ export interface ForwardLaunchInput {
   readonly ssh: ForwardSshSpec
   /** Recheck source ownership after launcher awaits, immediately before spawning. */
   readonly isCurrent: () => boolean
-  /** Fully built argv (buildForwardArgs) — the adapter spawns with shell:false. */
-  readonly argv: readonly string[]
+  /** TCP launcher argv. Null selects the supervised private-socket launcher. */
+  readonly argv: readonly string[] | null
 }
 
 /**
@@ -434,6 +437,7 @@ export interface RemoteForwardManagerOptions {
   readonly namespaces: ForwardNamespacePort
   readonly ports: ForwardPortAllocator
   readonly probe: ForwardListenerProbe
+  readonly reserveListener?: (host: string, port: number) => Promise<BrowserForwardListener | null>
   readonly launcher: ForwardChildLauncher
   readonly openExternal: ForwardOpenExternal
   readonly authorize?: ForwardAuthorize
@@ -459,6 +463,7 @@ interface InternalForward {
   launchToken: number
   closed: boolean
   child: ForwardChild | null
+  readonly listener: BrowserForwardListener | null
   exit: ForwardChildExit | null
   reconnectAttempts: number
   bindAttempts: number
@@ -571,6 +576,7 @@ export class RemoteForwardManager {
   readonly #namespaces: ForwardNamespacePort
   readonly #ports: ForwardPortAllocator
   readonly #probe: ForwardListenerProbe
+  readonly #reserveListener: RemoteForwardManagerOptions['reserveListener']
   readonly #launcher: ForwardChildLauncher
   readonly #openExternal: ForwardOpenExternal
   readonly #authorize: ForwardAuthorize | undefined
@@ -587,6 +593,7 @@ export class RemoteForwardManager {
   readonly #internals = new Map<string, InternalForward>()
   /** v2: bumped by revokeAttached; stale in-flight creates must not survive it. */
   #revokeGeneration = 0
+  #stopping = false
   /** v2: (sourceId,targetPort,scheme) -> last bound local port (preferredLocalPort). */
   readonly #preferredPorts = new Map<string, number>()
   /** (aliasHost:localPort) -> forward id; the global ownership table. */
@@ -602,6 +609,7 @@ export class RemoteForwardManager {
     this.#namespaces = options.namespaces
     this.#ports = options.ports
     this.#probe = options.probe
+    this.#reserveListener = options.reserveListener
     this.#launcher = options.launcher
     this.#openExternal = options.openExternal
     this.#authorize = options.authorize
@@ -629,6 +637,7 @@ export class RemoteForwardManager {
    * record still visible for display until release).
    */
   request(args: ForwardRequestArgs): Promise<ForwardRequestResult> {
+    if (this.#stopping) return Promise.resolve(failure('forward_stale'))
     const raw: unknown = args
     if (typeof raw !== 'object' || raw === null) return Promise.resolve(failure('source_unknown'))
     if (!isTargetPort(args.port)) return Promise.resolve(failure('target_port_invalid'))
@@ -825,6 +834,8 @@ export class RemoteForwardManager {
 
   /** App exit / sidecar shutdown: close everything, never throw. */
   async stopAll(): Promise<void> {
+    this.#stopping = true
+    this.#revokeGeneration += 1
     // Stop every child CONCURRENTLY, then bound the whole leg at 3s. Serial
     // 2s releases could exceed the shell's 4.5/5s quit deadline with >3
     // records, and later children would never even receive SIGTERM.
@@ -927,18 +938,37 @@ export class RemoteForwardManager {
     // must win over a create that was already authorized.
     if (this.#revokeGeneration !== generation) return failure('forward_stale')
 
+    const id = this.#mintForwardId()
     const portKey = this.#portKey(source.sourceId, args.port, scheme)
-    const choice = await this.#chooseLocalPort(assignment.aliasHost, args.port, false, portKey)
-    if (this.#revokeGeneration !== generation) return failure('forward_stale')
-    if (!this.#ownsSource(fresh)) return failure('source_changed')
+    const reserve = this.#reserveListener
+    const aliasHost = reserve === undefined
+      ? assignment.aliasHost
+      : 'dsh-chamber-' + assignment.aliasHost.slice('127.0.0.'.length) + '.localhost'
+    const listener = reserve === undefined ? null : await this.#bindListener(reserve, aliasHost, args.port, portKey)
+    const choice = reserve === undefined
+      ? await this.#chooseLocalPort(aliasHost, args.port, false, portKey)
+      : listener === null ? { ok: false, code: 'port_exhausted' } as const : { ok: true, port: listener.port } as const
+    if (this.#revokeGeneration !== generation) {
+      listener?.close()
+      return failure('forward_stale')
+    }
+    if (!this.#ownsSource(fresh)) {
+      listener?.close()
+      return failure('source_changed')
+    }
     if (!choice.ok) return failure(choice.code)
+    const currentLimit = this.#checkLimits(source.sourceId)
+    if (currentLimit !== null) {
+      listener?.close()
+      return { ok: false, error: currentLimit }
+    }
 
     const now = this.#now()
     const record: ForwardRecord = {
-      id: this.#mintForwardId(),
+      id,
       sourceId: source.sourceId,
       namespace: assignment.namespace,
-      aliasHost: assignment.aliasHost,
+      aliasHost,
       localPort: choice.port,
       scheme,
       targetHost: FORWARD_TARGET_HOST,
@@ -960,6 +990,7 @@ export class RemoteForwardManager {
       launchToken: 0,
       closed: false,
       child: null,
+      listener,
       exit: null,
       reconnectAttempts: 0,
       bindAttempts: 0,
@@ -1096,6 +1127,30 @@ export class RemoteForwardManager {
     if (this.#owners.get(key) === record.id) this.#owners.delete(key)
   }
 
+  async #bindListener(
+    reserve: NonNullable<RemoteForwardManagerOptions['reserveListener']>,
+    host: string,
+    targetPort: number,
+    portKey: string,
+  ): Promise<BrowserForwardListener | null> {
+    const preferred = this.#preferredPorts.get(portKey)
+    const candidates = new Set([preferred, targetPort])
+    try {
+      for (const port of candidates) {
+        if (!isLocalPort(port)) continue
+        const listener = await reserve(host, port)
+        if (listener !== null) return listener
+      }
+      for (let attempt = 0; attempt < FORWARD_BIND_ATTEMPTS; attempt += 1) {
+        const listener = await reserve(host, 0)
+        if (listener !== null) return listener
+      }
+    } catch {
+      // No listener remains held when the allocator fails to bind both families.
+    }
+    return null
+  }
+
   async #chooseLocalPort(
     aliasHost: string,
     targetPort: number,
@@ -1175,9 +1230,11 @@ export class RemoteForwardManager {
         return
       }
       this.#patch(id, { state: 'starting', stale: false })
-      let argv: string[]
+      let argv: string[] | null = null
       try {
-        argv = buildForwardArgs(source.ssh, record.aliasHost, record.localPort, record.targetPort)
+        if (internal.listener === null) {
+          argv = buildForwardArgs(source.ssh, record.aliasHost, record.localPort, record.targetPort)
+        }
       } catch {
         this.#fail(id, 'forward_failed')
         return
@@ -1215,12 +1272,19 @@ export class RemoteForwardManager {
         this.#fail(id, 'source_changed')
         return
       }
-      const outcome = await this.#awaitBound(internal, record.aliasHost, record.localPort)
+      const socket = child.socket
+      if (internal.listener !== null && socket === undefined) {
+        this.#fail(id, 'forward_failed')
+        return
+      }
+      const probe = socket === undefined ? () => this.#probe(record.aliasHost, record.localPort) : () => socket.probe()
+      const outcome = await this.#awaitBound(internal, probe)
       if (!isCurrent()) {
         this.#fail(id, 'source_changed')
         return
       }
       if (outcome === 'bound' && internal.exit === null) {
+        if (socket !== undefined) internal.listener?.activate(socket.path)
         this.#patch(id, { state: 'bound', stale: false, error: null, boundAt: this.#now(), frameError: null })
         this.#authFailures.delete(source.sourceId)
         this.#authCooldownUntil.delete(source.sourceId)
@@ -1249,13 +1313,13 @@ export class RemoteForwardManager {
         return
       }
       const bindLike = outcome === 'timeout' || (exit !== null && exit.bindFailed)
-      if (bindLike && internal.bindAttempts < FORWARD_BIND_ATTEMPTS) {
+      if (internal.listener === null && bindLike && internal.bindAttempts < FORWARD_BIND_ATTEMPTS) {
         const reallocated = await this.#reallocate(id, internal)
         if (!reallocated) return
         continue
       }
       if (bindLike) {
-        this.#fail(id, 'local_bind_failed')
+        this.#fail(id, internal.listener === null ? 'local_bind_failed' : 'forward_failed')
         return
       }
       if (!(await this.#waitForReconnect(id, internal))) return
@@ -1264,14 +1328,14 @@ export class RemoteForwardManager {
   }
 
   /** Probe the local listener until bound, exit, timeout or cancellation. */
-  async #awaitBound(internal: InternalForward, host: string, port: number): Promise<'bound' | 'exited' | 'timeout'> {
+  async #awaitBound(internal: InternalForward, probe: () => Promise<boolean>): Promise<'bound' | 'exited' | 'timeout'> {
     const deadline = this.#now() + this.#probeTimeoutMs
     for (;;) {
       if (!this.#alive(internal)) return 'exited'
       if (internal.exit !== null) return 'exited'
       let reachable = false
       try {
-        reachable = await this.#probe(host, port)
+        reachable = await probe()
       } catch {
         reachable = false
       }
@@ -1327,6 +1391,7 @@ export class RemoteForwardManager {
   /** Exit notification for the LAST launch token only. */
   #onChildExit(id: string, internal: InternalForward, launchToken: number, exit: ForwardChildExit): void {
     if (internal.launchToken !== launchToken) return
+    internal.listener?.suspend()
     internal.exit = exit
     internal.child = null
     if (!this.#alive(internal)) return
@@ -1375,6 +1440,7 @@ export class RemoteForwardManager {
     if (internal === undefined || internal.closed) return
     internal.closed = true
     internal.launchToken += 1
+    internal.listener?.close()
     if (internal.reconnectTimer !== null) {
       this.#timers.clearTimeout(internal.reconnectTimer)
       internal.reconnectTimer = null
@@ -1401,6 +1467,7 @@ export class RemoteForwardManager {
     if (internal !== undefined) {
       internal.closed = true
       internal.launchToken += 1
+      internal.listener?.close()
       internal.consumers.clear()
       if (internal.reconnectTimer !== null) {
         this.#timers.clearTimeout(internal.reconnectTimer)
