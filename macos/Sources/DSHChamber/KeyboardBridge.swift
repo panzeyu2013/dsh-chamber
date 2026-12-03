@@ -30,9 +30,15 @@ struct BrowserKeyStroke: Equatable {
     let isRepeat: Bool
 }
 
-/// guest 快捷键桥。
+/// 原生窗口的快捷键录制及 guest 转发。
 @MainActor
 final class KeyboardBridge {
+    static let recordingChannel = "dsh-chamber:shortcuts-recording"
+    static let closeWindowChannel = "dsh-chamber:keyboard-close-window"
+    static let closePageChannel = "dsh-chamber:keyboard-close-page"
+
+    weak var productView: NSView?
+    var isRecording = false
     /// renderer 上报的键位表（按 tab 记账；当前只消费活动 tab 的表）。
     private var keymaps: [String: Set<BrowserKeyboardCombo>] = [:]
     /// 当前活动 guest 的 tabId（由 registry 在 setActive 时同步）。
@@ -79,6 +85,14 @@ final class KeyboardBridge {
     /// - Returns: 交给系统的 NSEvent（nil = 已消费）
     func handle(event: NSEvent) -> NSEvent? {
         guard event.window != nil else { return event }
+        if isRecording {
+            guard event.modifierFlags.contains(.command), let productView, event.window === productView.window,
+                  let responder = event.window?.firstResponder as? NSView,
+                  responder === productView || responder.isDescendant(of: productView) else { return event }
+            // Deliver the physical key to WebKit before AppKit can run a menu command.
+            responder.keyDown(with: event)
+            return nil
+        }
         guard let stroke = Self.stroke(from: event) else { return event }
         guard let decision = Self.consumeDecision(activeTabId: activeTabId,
                                                   guestFocused: isGuestFocused?() ?? false,
@@ -88,6 +102,18 @@ final class KeyboardBridge {
         }
         onInput?(decision.tabId, stroke)
         return nil
+    }
+
+    func handleInvoke(_ method: String, payload: AnyCodable?) -> Bool {
+        if method == Self.recordingChannel {
+            guard case .bool(let active) = payload else { return false }
+            isRecording = active
+            return true
+        }
+        guard method == Self.closeWindowChannel, !isRecording,
+              let window = productView?.window, window.isKeyWindow, window.attachedSheet == nil else { return false }
+        window.performClose(nil)
+        return true
     }
 
     /// 消费决策（纯逻辑，单测直测）：**焦点门是第一判据**——firstResponder 不在活动

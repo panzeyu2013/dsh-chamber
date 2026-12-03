@@ -90,14 +90,17 @@ test('④ vm 执行 stub：manifest 形状 + assert 正/负例', () => {
     push: string[]
     counts: { invoke: number; push: number; total: number }
   }
-  assert.ok(Array.isArray(manifest.invoke) && manifest.invoke.length === 73)
-  assert.ok(Array.isArray(manifest.push) && manifest.push.length === 14)
-  assert.equal(manifest.counts.total, 87)
+  assert.ok(Array.isArray(manifest.invoke) && manifest.invoke.length === 75)
+  assert.ok(Array.isArray(manifest.push) && manifest.push.length === 15)
+  assert.equal(manifest.counts.total, 90)
   // 正例
   vm.runInContext('__dshChamberAssertMethod("dsh-chamber:info")', context)
   vm.runInContext('__dshChamberAssertEvent("dsh-chamber:settings-changed")', context)
   // 通知设置恢复入口通道（design 19 §4）：stub 必须登记，否则 shim 调用被拒。
   vm.runInContext('__dshChamberAssertMethod("dsh-chamber:open-notification-settings")', context)
+  vm.runInContext('__dshChamberAssertMethod("dsh-chamber:shortcuts-recording")', context)
+  vm.runInContext('__dshChamberAssertMethod("dsh-chamber:keyboard-close-window")', context)
+  vm.runInContext('__dshChamberAssertEvent("dsh-chamber:keyboard-close-page")', context)
   // 负例（表外/非字符串/事件当方法）
   assert.throws(() => vm.runInContext('__dshChamberAssertMethod("zzz.unknown")', context))
   assert.throws(() => vm.runInContext('__dshChamberAssertMethod("dsh-chamber:settings-changed")', context))

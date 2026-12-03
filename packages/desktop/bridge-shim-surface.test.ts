@@ -66,6 +66,8 @@ const swiftOnlyPush = new Set(
 )
 const swiftOnlyMethods = new Set(swiftOnlyAdditions.map((entry) => entry.namespace + '.' + entry.method))
 const swiftOnlyNamespaces = new Set(swiftOnlyAdditions.map((entry) => entry.namespace))
+// These implementations back the existing dshDesktop carrier object.
+const swiftDesktopNamespaces = new Set(['desktopKeyboard', 'desktopShortcuts'])
 for (const channel of swiftOnlyInvoke) {
   assert.ok(!swiftOnlyPush.has(channel), `Swift-only 白名单通道不得同时声明两个方向：${channel}`)
 }
@@ -286,7 +288,7 @@ test('③ 顶层面：preload expose 键 == 4 标量 + 11 命名空间；shim �
   const shimKeys = extractShimTopKeys()
   assert.deepEqual(
     shimKeys,
-    new Set([...base, ...swiftOnlyNamespaces]),
+    new Set([...base, ...[...swiftOnlyNamespaces].filter(name => !swiftDesktopNamespaces.has(name))]),
     'shim dshChamberApi 键应为 4 标量 + 11 命名空间 + Swift-only 白名单命名空间',
   )
 })
@@ -311,10 +313,10 @@ test('④ invoke/push 通道集：preload == shim（Swift-only 白名单项除�
   const shimUsedPush = new Set<string>()
   const pushEvents = shimPushEvents()
   for (const namespace of NAMESPACES) {
-    for (const [name, memberText] of memberSpans(shimNamespaceBlock(namespace))) {
+    for (const memberText of memberSpans(shimNamespaceBlock(namespace)).values()) {
       const channel = shimMemberChannel(memberText, pushEvents)
       if (channel === '') continue
-      if (name.startsWith('on')) shimUsedPush.add(channel)
+      if (/\bsubscribe\(PUSH_EVENTS\./u.test(memberText)) shimUsedPush.add(channel)
       else shimInvoke.add(channel)
     }
   }
@@ -327,7 +329,7 @@ test('④ invoke/push 通道集：preload == shim（Swift-only 白名单项除�
       if (name === 'events') continue
       const channel = shimMemberChannel(memberText, pushEvents)
       if (channel === '') continue
-      if (name.startsWith('on')) shimUsedPush.add(channel)
+      if (/\bsubscribe\(PUSH_EVENTS\./u.test(memberText)) shimUsedPush.add(channel)
       else shimInvoke.add(channel)
     }
   }

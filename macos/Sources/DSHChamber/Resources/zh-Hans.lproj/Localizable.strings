@@ -35,6 +35,7 @@
 /* ===== 主菜单：文件 ===== */
 "menu.file" = "文件";
 "menu.closeWindow" = "关闭窗口";
+"menu.closePage" = "关闭页面";
 
 /* ===== 主菜单：编辑 ===== */
 "menu.edit" = "编辑";
@@ -185,4 +186,7 @@
 "panel.openFileTitle" = "选择文件";
 "panel.openFileOrDirectoryTitle" = "选择文件或文件夹";
 "panel.openFilePrompt" = "打开";
+"panel.browserUpload" = "选择要与 %@ 共享的文件。";
+"panel.browserUploadFailed" = "无法准备要上传的文件";
+"panel.browserUploadRetry" = "请确认所选文件可读且磁盘空间充足，再重试。";
 "frame.tooLarge" = "帧超过上限 %d 字节（实际 %d 字节）";

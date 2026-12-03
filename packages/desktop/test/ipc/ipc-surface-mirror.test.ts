@@ -8,6 +8,17 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..')
+interface SwiftOnlyAddition {
+  channel: string
+  key: string
+  direction: 'invoke' | 'push'
+  namespace: string
+  method: string
+  reason: string
+}
+const swiftOnlyAdditions: SwiftOnlyAddition[] = (JSON.parse(
+  readFileSync(join(ROOT, 'packages/desktop/bridge-swift-only-additions.json'), 'utf8'),
+) as { entries: SwiftOnlyAddition[] }).entries
 
 /** The balanced-brace block of one interface/type declaration. For union
  *  aliases (`type X = | {…} | {…}`) the block spans ALL members: after a
@@ -684,11 +695,26 @@ test('the five remaining surfaces keep identical normalized signatures across pr
   }
   // The bridge itself is part of the same contract: a surface exposed on one
   // side and forgotten on the other must fail loudly. Swift-only A-bridge
-  // namespaces (bridge-swift-only-additions.json) exist ONLY on the Swift shim
-  // and the renderer type mirror — preload must never expose them — so the
-  // renderer field set is compared as preload ∪ whitelist namespaces.
+  // namespaces (bridge-swift-only-additions.json) extend either the chamber
+  // bridge or the existing official desktop carrier, as checked below.
   const bridgeFields = interfaceFieldSignatures(preload, 'DshChamberBridge')
-  const swiftOnlyNamespaces = new Set(swiftOnlyAdditions.map((entry) => entry.namespace))
+  const desktopCarrierTypes = new Map([
+    ['desktopKeyboard', ['keyboard', 'DesktopKeyboardApi']],
+    ['desktopShortcuts', ['shortcuts', 'DesktopShortcutsApi']],
+  ])
+  const desktopFields = stripComments(interfaceBlock(renderer, 'DshDesktopCarrier'))
+  const swiftOnlyNamespaces = new Set<string>()
+  for (const { namespace, method } of swiftOnlyAdditions) {
+    const carrier = desktopCarrierTypes.get(namespace)
+    if (carrier === undefined) {
+      swiftOnlyNamespaces.add(namespace)
+      continue
+    }
+    const [field, type] = carrier
+    assert.match(desktopFields, new RegExp(`^\\s*readonly ${field}: ${type}$`, 'm'),
+      `renderer DshDesktopCarrier must expose ${field}`)
+    assert.ok(interfaceMethodNames(renderer, type).includes(method), `${type} must expose ${method}`)
+  }
   const rendererBridgeFields = interfaceFieldSignatures(renderer, 'DshChamberBridge')
   const rendererNonSwiftOnly = rendererBridgeFields.filter((field) => {
     const name = field.split(':')[0].replace('?', '')
@@ -1095,17 +1121,6 @@ const preloadOnChannels = collectPreloadChannels(preload, 'on')
  *  Swift shim 实现、主进程（Electron 侧）按定义零注册——死键检查对它们豁免；
  *  但 preload 不得暴露其通道（只有 shim 实现），且白名单键在 main 侧一旦出现引用
  *  就判红（两侧都注册的通道属于常规通道，不得进白名单）。空表 = 全部 no-op。 */
-interface SwiftOnlyAddition {
-  channel: string
-  key: string
-  direction: 'invoke' | 'push'
-  namespace: string
-  method: string
-  reason: string
-}
-const swiftOnlyAdditions: SwiftOnlyAddition[] = (JSON.parse(
-  readFileSync(join(ROOT, 'packages/desktop/bridge-swift-only-additions.json'), 'utf8'),
-) as { entries: SwiftOnlyAddition[] }).entries
 const swiftOnlyKeys = new Set(swiftOnlyAdditions.map((entry) => entry.key))
 const swiftOnlyChannels = new Set(swiftOnlyAdditions.map((entry) => entry.channel))
 for (const channel of [...preloadInvokeChannels, ...preloadOnChannels]) {

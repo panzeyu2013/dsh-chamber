@@ -149,6 +149,14 @@
       "key": "SESSION_TODO_MENU_PUBLISH"
     },
     {
+      "channel": "dsh-chamber:shortcuts-recording",
+      "key": "SHORTCUTS_RECORDING"
+    },
+    {
+      "channel": "dsh-chamber:keyboard-close-window",
+      "key": "KEYBOARD_CLOSE_WINDOW"
+    },
+    {
       "channel": "desktop_ssh_instances_get",
       "key": "SSH_INSTANCES_GET"
     },
@@ -331,6 +339,10 @@
       "key": "SESSION_TODO_MENU_OPEN"
     },
     {
+      "channel": "dsh-chamber:keyboard-close-page",
+      "key": "KEYBOARD_CLOSE_PAGE"
+    },
+    {
       "channel": "dsh-chamber:system-resume",
       "key": "SYSTEM_RESUME"
     },
@@ -352,8 +364,8 @@
     }
   ],
   "counts": {
-    "invoke": 73,
-    "push": 14,
-    "total": 87
+    "invoke": 75,
+    "push": 15,
+    "total": 90
   }
 }

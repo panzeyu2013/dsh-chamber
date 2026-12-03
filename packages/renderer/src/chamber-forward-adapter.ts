@@ -695,11 +695,9 @@ function projectGuestOpenRequest(value: unknown): GuestOpenRequest | null {
  *
  * TARGET SELECTION (D12). One tab OCCURRENCE owns one guest lease, so the
  * presentation writes `data-chamber-browser-lease="<lease>"` on the placeholder
- * once the lease settles: a lease-carrying push is replayed to THAT element. When
- * the push carries no usable lease (older shim, or the acquire race before the
- * placeholder advertises it) the replay falls back to `data-chamber-browser-tab`,
- * the carrier's tab key. The payload is untrusted: a malformed lease/tab id is a
- * miss, never a throw (this listener runs inside the shim's push dispatch).
+ * once the lease settles. A push with a lease can only reach that placeholder.
+ * An older shim that omits the lease uses `data-chamber-browser-tab`, the carrier's
+ * tab key. A malformed value is ignored during the shim's push dispatch.
  */
 function replayGuestKey(input: unknown, scope: unknown): void {
   if (typeof input !== 'object' || input === null) return
@@ -739,16 +737,13 @@ function queryGuestTarget(document: Document, attribute: string, value: string):
 /**
  * Resolve the Element a guest key replay targets.
  *
- * The lease wins (one occurrence = one placeholder = one shortcut context);
- * without a usable lease the tab key is the fallback so an older shim or a
- * pre-acquire push still reaches the right tab element.
+ * A supplied lease identifies an exact occurrence. Legacy input without a lease
+ * resolves by tab key.
  */
 function guestKeyTarget(document: Document, tabId: string, lease: unknown): Element | null {
-  if (typeof lease === 'string' && GUEST_KEY_LEASE.test(lease)) {
-    const byLease = queryGuestTarget(document, 'data-chamber-browser-lease', lease)
-    if (byLease !== null) return byLease
-  }
-  return queryGuestTarget(document, 'data-chamber-browser-tab', tabId)
+  if (lease === undefined) return queryGuestTarget(document, 'data-chamber-browser-tab', tabId)
+  if (typeof lease !== 'string' || !GUEST_KEY_LEASE.test(lease)) return null
+  return queryGuestTarget(document, 'data-chamber-browser-lease', lease)
 }
 
 /**

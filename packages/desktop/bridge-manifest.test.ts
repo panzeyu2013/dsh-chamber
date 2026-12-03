@@ -132,7 +132,7 @@ test('③ 通道数守恒：固定的通道数与两列表长度自洽', () => {
   // 当前仓库事实（77 = 64 + 13，与 ipc-surface-mirror.test.ts 的集合断言
   // 同一批事实；64 = 62 个命名空间 invoke 成员 + info + native-theme-set）；
   // 通道增删时须与两提交物同步更新。
-  assert.deepEqual(manifest.counts, { invoke: 73, push: 14, total: 87 })
+  assert.deepEqual(manifest.counts, { invoke: 75, push: 15, total: 90 })
   assert.equal(manifest.invoke.length, manifest.counts.invoke)
   assert.equal(manifest.push.length, manifest.counts.push)
   assert.equal(manifest.invoke.length + manifest.push.length, manifest.counts.total)
@@ -175,6 +175,8 @@ test('⑤ 方向抽查：invoke/push 归属与主进程及 Swift 注册一致', 
   assert.equal(directionOf('desktop_ssh_instances_get'), 'invoke')
   assert.equal(directionOf('dsh-chamber:runtime-restart'), 'invoke')
   assert.equal(directionOf('dsh-chamber:session-todo-menu-publish'), 'invoke')
+  assert.equal(directionOf('dsh-chamber:shortcuts-recording'), 'invoke')
+  assert.equal(directionOf('dsh-chamber:keyboard-close-window'), 'invoke')
   // ……与键↔通道配对。
   const info = manifest.invoke.find(entry => entry.channel === 'dsh-chamber:info')
   assert.equal(info?.key, 'INFO')
@@ -198,6 +200,7 @@ test('⑤ 方向抽查：invoke/push 归属与主进程及 Swift 注册一致', 
     'dsh-chamber:browser-input',
     'dsh-chamber:browser-forward-needed',
     'dsh-chamber:session-todo-menu-open',
+    'dsh-chamber:keyboard-close-page',
   ].sort()
   assert.deepEqual(
     manifest.push.map(entry => entry.channel).sort(),

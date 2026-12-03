@@ -97,6 +97,7 @@ export const OVERLAY_SELECTOR = [
   '[data-chamber-overlay]',
   '[role="dialog"]',
   '[role="menu"]',
+  '[data-menu-popup]',
   '[role="alertdialog"]',
   'dialog[open]',
   '[data-chamber-toast]',

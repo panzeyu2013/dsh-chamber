@@ -129,6 +129,60 @@ function installFakeClock(t: { after: (fn: () => void) => void }) {
   return { set: (value: number) => { nowMs = value } }
 }
 
+test('stationary menus and dialogs update guest visibility without rechecking for unrelated details', (t) => {
+  const dom = installFakeDom(t)
+  installFakeClock(t)
+  const Observer = globalThis.MutationObserver
+  t.after(() => { globalThis.MutationObserver = Observer })
+  let changes: ((records: MutationRecord[]) => void) | undefined
+  globalThis.MutationObserver = class {
+    constructor(notify: (records: MutationRecord[]) => void) { changes = notify }
+    observe() {}
+    disconnect() { changes = undefined }
+  } as unknown as typeof MutationObserver
+  Object.defineProperty(dom.host, 'ownerDocument', { value: dom.documents })
+  dom.documents.documentElement = dom.host
+  const popup = dom.foreignOverlay
+  const dialog = Object.assign(dom.createElement('dialog'), { matches: (selector: string) => selector === 'dialog' })
+  const details = Object.assign(dom.createElement('details'), { matches: (selector: string) => selector === 'details' })
+  let popupOpen = false
+  let dialogOpen = false
+  let scans = 0
+  dom.documents.querySelectorAll = (selector: string) => {
+    scans += 1
+    if (popupOpen && selector.includes('[data-menu-popup]')) return [popup]
+    if (dialogOpen && selector.includes('dialog[open]')) return [dialog]
+    return []
+  }
+  const reports: boolean[] = []
+  const presentation = new NativeGuestPresentation({ report: value => reports.push(value.visible), hidden: () => {} }, 'tab-1')
+  presentation.mount('viewport')
+  dom.pumpFrame()
+  const scansAtMount = scans
+  changes?.([{ type: 'attributes', attributeName: 'open', target: details } as unknown as MutationRecord])
+  dom.pumpFrame()
+  assert.equal(scans, scansAtMount)
+
+  const changedPopup = { type: 'attributes', attributeName: 'data-menu-popup', target: popup } as unknown as MutationRecord
+  popupOpen = true
+  changes?.([changedPopup])
+  dom.pumpFrame()
+  popupOpen = false
+  changes?.([changedPopup])
+  dom.pumpFrame()
+
+  const changedDialog = { type: 'attributes', attributeName: 'open', target: dialog } as unknown as MutationRecord
+  dialogOpen = true
+  changes?.([changedDialog])
+  dom.pumpFrame()
+  dialogOpen = false
+  changes?.([changedDialog])
+  dom.pumpFrame()
+  assert.deepEqual(reports, [true, false, true, false, true])
+  presentation.dispose()
+  assert.equal(changes, undefined)
+})
+
 test('classifyScrollTarget: unrelated scrollers are the only skippable class', () => {
   assert.equal(classifyScrollTarget({ targetIsDocument: true, targetIsElement: false, targetContainsHost: false }), 'document')
   assert.equal(classifyScrollTarget({ targetIsDocument: false, targetIsElement: true, targetContainsHost: true }), 'ancestor')

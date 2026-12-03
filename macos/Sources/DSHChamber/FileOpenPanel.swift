@@ -40,6 +40,18 @@ protocol FileOpenPanelPresenting {
 /// 表示用户取消，这里统一空数组交回 delegate）。
 final class SystemFileOpenPanelPresenter: FileOpenPanelPresenting {
     func present(_ request: FileOpenPanelRequest, completion: @escaping ([URL]) -> Void) {
+        let panel = Self.makePanel(request)
+        let finish: (NSApplication.ModalResponse) -> Void = { result in
+            completion(result == .OK ? panel.urls : [])
+        }
+        if let keyWindow = NSApp?.keyWindow {
+            panel.beginSheetModal(for: keyWindow, completionHandler: finish)
+        } else {
+            finish(panel.runModal())
+        }
+    }
+
+    static func makePanel(_ request: FileOpenPanelRequest) -> NSOpenPanel {
         let panel = NSOpenPanel()
         // 面板标题/按钮必须显式键化：留空会走 AppKit 默认，只随系统语言。
         // 显式键化后与页面语言一致；面板内建按钮（打开/取消）仍由 AppKit 按进程本地化。
@@ -53,14 +65,7 @@ final class SystemFileOpenPanelPresenter: FileOpenPanelPresenting {
         if !request.allowedContentTypes.isEmpty {
             panel.allowedContentTypes = request.allowedContentTypes
         }
-        let finish: (NSApplication.ModalResponse) -> Void = { result in
-            completion(result == .OK ? panel.urls : [])
-        }
-        if let keyWindow = NSApp?.keyWindow {
-            panel.beginSheetModal(for: keyWindow, completionHandler: finish)
-        } else {
-            finish(panel.runModal())
-        }
+        return panel
     }
 }
 

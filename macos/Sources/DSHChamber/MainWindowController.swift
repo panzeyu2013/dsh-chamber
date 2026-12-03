@@ -417,33 +417,27 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         hostPaths?.stop()
     }
 
-    /// 构建 WKWebView（含 A 桥注入与消息通道）与主窗口
-    /// 右栏浏览器 v3 装配：guest 层挂在壳 webView 之上（contentView 已是多子视图容器，
-    /// 见 ShellWindowMaterial.swift:35-49，不重排）；registry 独占 lease/store/guest 生命周期。
+    /// 将原生 guest 层和页面快捷键接到主窗口。
     private func installBrowserGuests(window: NSWindow) {
         guard let container = window.contentView else { return }
         let layer = BrowserGuestLayerView(frame: container.bounds)
         container.addSubview(layer, positioned: .above, relativeTo: webView)
         browserLayer = layer
-        // M-A：活动 guest 被切走/隐藏/卸载时把 firstResponder 交回壳 webView，避免键盘
-        // 继续落进看不见的 guest（layer 在 setActive(nil)/setGuestVisible(false)/卸载时触发）。
         layer.returnFocusToShell = { [weak self] in
             guard let self, let window = self.window else { return }
             window.makeFirstResponder(self.webView)
         }
         let keyboard = KeyboardBridge()
+        keyboard.productView = webView
         keyboard.onInput = { [weak self] tabId, stroke in
-            guard let self else { return }
-            // D12：input 载荷带活动 lease（renderer 用 lease 精确定位该 tab 的占位元素；
-            // 无租约/旧 shim 路径时省略键）。
-            let lease = self.browserGuests?.activeLease(forTab: tabId)
+            guard let self, let lease = self.browserGuests?.activeLease(forTab: tabId),
+                  let documentId = self.browserDocuments.currentDocumentId else { return }
             self.emitToPage(event: BrowserIPCChannel.input,
-                            payload: BrowserIPCPayload.inputPayload(tabId: tabId, lease: lease,
-                                                                    stroke: stroke))
+                            payload: BrowserIPCPayload.inputPayload(tabId: tabId, lease: lease, stroke: stroke),
+                            documentId: documentId)
         }
         keyboard.isGuestFocused = { [weak self] in
             guard let self else { return false }
-            // M-A：只有「活动且可见」guest 能消费键盘（隐藏/非活动 guest 一律 pass-through）。
             return self.browserLayer?.isActiveGuestResponder(self.window?.firstResponder) ?? false
         }
         keyboard.install()
@@ -1695,6 +1689,11 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     private func handleInvoke(documentId: String, id: Int, method: String, payload: AnyCodable?) {
         browserDocuments.noteInvoke(documentId: documentId)
+        if method == KeyboardBridge.recordingChannel || method == KeyboardBridge.closeWindowChannel {
+            let accepted = acceptsNativePage(documentId) && keyboardBridge?.handleInvoke(method, payload: payload) == true
+            replyToNativeInvoke(documentId: documentId, id: id, result: .bool(accepted))
+            return
+        }
         if method == SessionTodoStatusMenu.publishChannel {
             let accepted = acceptsNativePage(documentId) && sessionTodoMenu?.publish(payload, documentId: documentId) == true
             replyToNativeInvoke(documentId: documentId, id: id, result: .bool(accepted))
@@ -1787,6 +1786,14 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         guard acceptsNativePage(documentId),
               Self.isSameOriginDocument(url: webView.url?.absoluteString, expectedOrigin: cpOrigin) else { return }
         emitToPage(event: SessionTodoStatusMenu.openChannel, payload: item.openPayload, documentId: documentId)
+    }
+
+    func closeCurrentPage() {
+        guard keyboardBridge?.isRecording == false, window?.isKeyWindow == true, window?.attachedSheet == nil,
+              let documentId = browserDocuments.currentDocumentId, acceptsNativePage(documentId),
+              Self.isSameOriginDocument(url: webView.url?.absoluteString, expectedOrigin: cpOrigin) else { return }
+        let lease = browserLayer?.isActiveGuestResponder(window?.firstResponder) == true ? browserLayer?.activeLease : nil
+        emitToPage(event: KeyboardBridge.closePageChannel, payload: lease.map(AnyCodable.string), documentId: documentId)
     }
 
     private func emitToPage(event: String, payload: AnyCodable?, documentId: String? = nil) {
@@ -2437,24 +2444,15 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hiddenPageStatePushes.reset()
         hostPaths?.invalidatePage()
-        // handler 的 origin 判定以 message.webView?.url 实时值为优先，
-        // 本记录（lastCommittedURL）作兜底（进程终止/测试桩场景）
         bridgeHandler.noteCommitted(url: webView.url?.absoluteString)
-        // 壳文档新 generation（D4）：可信壳文档的**每次** commit 都无条件回收旧 generation
-        // 的 guest（design 28:110）。旧实现按「URL 与上次不同」守卫，导致同 URL reload 的
-        // guest 泄漏；这里回归为无条件回收。分区保留（站点数据随 source 存活，不随壳
-        // reload 清空）。回收覆盖面由 BrowserGuestDocumentReclaim 纯函数单测钉住。
+        // 每次可信文档提交都回收前一代 guest，包括同 URL 重载。
         let committed = webView.url?.absoluteString
         if BrowserGuestDocumentReclaim.shouldReclaim(committedURL: committed,
                                                      controlPlaneOrigin: cpOrigin) {
             let reclaim = browserDocuments.noteCommitted()
             browserGuests?.reclaim(reclaim)
         }
-        // 首个「有内容」的提交才呈现启动主窗——窗口在此之前保持隐藏，绝不先亮
-        // 无内容空窗（Electron 在 controlPlane.start() 完成后才 createMainWindow
-        // 的对偶；失败说明页同为已提交内容，因此失败终态仍可见）。失败页豁免在
-        // 此消费（decidePolicyFor 只观察不消费——两个回调的真实先后顺序因此都
-        // 不影响呈现）。
+        // 首次有内容的提交才展示窗口，包括已提交的失败说明页。
         if presentationGate.shouldPresentOnCommit(url: webView.url?.absoluteString) {
             // 启动 → 首个可呈现提交（主窗呈现触发点）的耗时。
             shellLog(ShellPerf.bootLine("firstFrame \(webView.url?.absoluteString ?? "(未知)")"))
@@ -2608,6 +2606,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     }
 
     private func invalidateNativePageState() {
+        keyboardBridge?.isRecording = false
         artifactTransfer?.invalidatePage()
         hostPaths?.invalidatePage()
         sessionTodoMenu?.clear()

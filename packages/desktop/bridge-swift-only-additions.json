@@ -181,6 +181,33 @@
       "method": "onOpen",
       "reason": "Send an AppKit status-menu selection to the existing renderer session navigation.",
       "design": "design 25 §5.10"
+    },
+    {
+      "channel": "dsh-chamber:shortcuts-recording",
+      "key": "SHORTCUTS_RECORDING",
+      "direction": "invoke",
+      "namespace": "desktopShortcuts",
+      "method": "recording",
+      "reason": "Route recorded physical keys past AppKit menu accelerators.",
+      "design": "design 25 §5.13"
+    },
+    {
+      "channel": "dsh-chamber:keyboard-close-window",
+      "key": "KEYBOARD_CLOSE_WINDOW",
+      "direction": "invoke",
+      "namespace": "desktopKeyboard",
+      "method": "closeWindow",
+      "reason": "Apply the focused window's normal close policy after the page command resolves there.",
+      "design": "design 25 §5.13"
+    },
+    {
+      "channel": "dsh-chamber:keyboard-close-page",
+      "key": "KEYBOARD_CLOSE_PAGE",
+      "direction": "push",
+      "namespace": "desktopKeyboard",
+      "method": "subscribe",
+      "reason": "Route the AppKit File menu action into the painted source's page command.",
+      "design": "design 25 §5.13"
     }
   ]
 }

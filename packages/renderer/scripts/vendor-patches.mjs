@@ -146,6 +146,7 @@ import {
   TRAJECTORY_LIFETIME_EDITS, VIEWPORT_READING_EDITS,
 } from './vendor-interaction-patches.mjs'
 import { deliveryHostPatches, deliveryViewPatches } from './vendor-deliverables-patches.mjs'
+import { SHORTCUT_DOM_EDITS } from './vendor-shortcut-patches.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -960,17 +961,9 @@ function parseSettledMemoized(text: string): ReturnType<typeof parseGfmWithMath>
     ]),
     noRetireForm: 'no stable upstream text shape: the fix is upstream invalidating its own modal cache only on records that can change the modal set (a selector-aware predicate or a targeted observer), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
     vendorFile: 'dsh-client-shortcuts/src/client/dom.ts',
-    reason: 'SECOND ADMITTED CLASS (measured main-thread cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Measured symptom: changedModals cleared the cached dialog NodeList on EVERY mutation record, and a streaming conversation mutates the DOM continuously, so each keydown re-ran document.querySelectorAll(modalSelector) over the whole page (injected probe: 1.45-1.78ms per key with 5 shells, 20-request/200-keystroke fan-out). This edit keeps the invalidate-and-reset edge but fires it only when a record can actually change the modal set: an attribute record (data-menu-popup, or an old role of dialog/menu/aria-modal=true), or a subtree that matches/contains the modal selector. Accepted trade-off: a record that mutates only the node TEXT of a non-modal subtree no longer resets the fixed-input sequence state - the modal set itself cannot change in that case, which is what the cache is for; a style-only change that toggles visibility of the modal root is covered by the role/aria-modal attributes upstream sets when a layer opens/closes.',
-    edits: Object.freeze([
-      Object.freeze({
-        expect: "  const changedModals = (records: MutationRecord[]): void => {\n    if (records.length > 0) dialogs = undefined\n    if (records.some(record => record.type === 'attributes'\n      ? record.attributeName === 'data-menu-popup' || record.oldValue === 'dialog' || record.oldValue === 'true' || containsModal(record.target)\n      : [...record.addedNodes, ...record.removedNodes].some(containsModal))) reset()\n  }",
-        replace: "  const changedModals = (records: MutationRecord[]): void => {\n    // chamber patch: only a record that can change the modal set invalidates the cache.\n    // Upstream cleared it on EVERY mutation, re-running the full-document modal query\n    // per keystroke while a streaming conversation keeps the DOM dirty.\n    const modalChanged = records.some(record => record.type === 'attributes'\n      ? record.attributeName === 'data-menu-popup' || record.oldValue === 'dialog' || record.oldValue === 'true' || record.oldValue === 'menu' || containsModal(record.target)\n      : [...record.addedNodes, ...record.removedNodes].some(containsModal))\n    if (!modalChanged) return\n    dialogs = undefined\n    reset()\n  }",
-      }),
-      Object.freeze({
-        expect: "/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.",
-        replace: "/** chamber patch marker (verify-vendor-patch-applied.mjs): the modal cache is invalidated\n * only by records that can change the modal set (upstream cleared it on every mutation). */\n;(globalThis as { __dshChamberShortcutModalCache?: number }).__dshChamberShortcutModalCache = 1\n" + "/**\n * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.",
-      }),
-    ]),
+    reason: 'SECOND ADMITTED CLASS (measured main-thread cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Measured symptom: changedModals cleared the cached dialog NodeList on EVERY mutation record, and a streaming conversation mutates the DOM continuously, so each keydown re-ran document.querySelectorAll(modalSelector) over the whole page (injected probe: 1.45-1.78ms per key with 5 shells, 20-request/200-keystroke fan-out). This edit keeps the invalidate-and-reset edge but fires it only when a record can actually change the modal set: an attribute record (data-menu-popup, or an old role of dialog/menu/aria-modal=true), or a subtree that matches/contains the modal selector. Accepted trade-off: a record that mutates only the node TEXT of a non-modal subtree no longer resets the fixed-input sequence state - the modal set itself cannot change in that case, which is what the cache is for; a style-only change that toggles visibility of the modal root is covered by the role/aria-modal attributes upstream sets when a layer opens/closes.'
+      + ' Native guest input also needs its actual placeholder as the command target. Lease-resolved replay uses the existing DOM context and command dispatch while ordinary native events keep their upstream path.',
+    edits: SHORTCUT_DOM_EDITS,
   }),
 
   ...SESSION_INTERACTION_PATCHES,

@@ -5,6 +5,17 @@ import XCTest
 @testable import DSHChamber
 
 final class BrowserGuestKeyboardTests: XCTestCase {
+    @MainActor
+    func testNativeRecordingAcceptsOnlyABooleanAndBlocksWindowClose() async {
+        let bridge = KeyboardBridge()
+        XCTAssertFalse(bridge.handleInvoke(KeyboardBridge.recordingChannel, payload: .string("true")))
+        XCTAssertFalse(bridge.isRecording)
+        XCTAssertTrue(bridge.handleInvoke(KeyboardBridge.recordingChannel, payload: .bool(true)))
+        XCTAssertTrue(bridge.isRecording)
+        XCTAssertFalse(bridge.handleInvoke(KeyboardBridge.closeWindowChannel, payload: nil))
+        XCTAssertTrue(bridge.handleInvoke(KeyboardBridge.recordingChannel, payload: .bool(false)))
+        XCTAssertFalse(bridge.isRecording)
+    }
     private func combo(_ code: String, primary: Bool = true) -> BrowserKeyboardCombo {
         BrowserKeyboardCombo(code: code, primary: primary, alt: false, shift: false, control: false)
     }

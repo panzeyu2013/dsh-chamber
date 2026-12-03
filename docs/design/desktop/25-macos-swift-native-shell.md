@@ -369,6 +369,14 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 
 **被否方案**。应用直接授予网页录音会绕过 WebKit 的来源授权。原生壳另行录音并通过桥接传输会重复上游的采集和转写流程。仅隐藏旧输入框会让离屏录音继续进行。派发窗口失焦事件也会影响新来源的其他组件。
 
+### 5.13 关闭页面与录制快捷键
+
+默认 ⌘W 由屏上来源的快捷键注册表解析为 `page.close`，也遵循用户改键。「文件 → 关闭页面」向同一注册表派发该命令。命令优先处理所在的弹窗或右栏页签；没有可关闭的页面时，经可信壳文档的 A 桥调用窗口的 `performClose`，服从窗口关闭设置。「窗口 → 关闭窗口」直接执行已选窗口的关闭策略。右栏 WebKit guest 的按键及菜单动作按租约找到占位元素，经上游快捷键适配器以该页签为目标。 [键盘桥](../../../macos/Sources/DSHChamber/KeyboardBridge.swift) · [Swift-only 通道](../../../packages/desktop/bridge-swift-only-additions.json)
+
+录制器开启时，Swift 将当前主网页焦点收到的 Command 组合键直接交给 WebKit。shim 暂停常规快捷键和关闭页面命令，录制器继续收到物理按键。结束录制或壳文档失效时清除录制状态。sidecar 重启后，可信壳文档在桥恢复就绪时等在途录制请求结算，再向 Swift 重报最新状态。录制器如果已关闭，Swift 随即恢复原生快捷键。原生关窗请求被拒绝时，桥将失败返回给命令调用方。
+
+**被否方案**。为 AppKit 菜单固定登记 ⌘W 会与用户改键后的页面命令争抢按键。仅在 DOM 中拦截录制按键无法阻止 AppKit 抢先执行菜单动作。sidecar 一断开就解除录制会让仍在录制的 Command 组合键触发原生菜单。
+
 ## 6. 数据、状态兼容与共存
 
 ### 6.1 userData 目录
@@ -464,7 +472,7 @@ CI 构建 Release XCTest 时保存本次 SwiftPM 发现的用例清单。执行�
 
 **Rejected alternatives（构建与暂存）**。重新运行 SwiftPM 发现会重复规划同一测试产物。制作镜像前临时移走应用需要在取消时恢复源路径。
 
-- **键盘快捷键桥（pin 升级前对齐）**：官方 `dsh-client-shortcuts` provider 在 desktop 运行时要求 `window.dshDesktop.keyboard`（缺即构造期 `Desktop keyboard bridge unavailable`）。Electron 腿由主进程 `before-input-event` 产出规范化 input（命中组合才投递、`setIgnoreMenuShortcuts`、blur/导航复位），偏好经 `ShortcutPersistence` 落 `<userData>/keybindings.json`（0600 原子写）；Swift 腿在 documentStart 注入的 `dshDesktop` 里以主文档 keydown/keyup 归一化投递，revision 由会话内适配器持有，偏好经 chamber-settings 的 `shortcutsDocument`（`settings-get`/`settings-set` 的原始 JSON 文本，≤65536 字符（UTF-16 code units；ASCII JSON ≈64KiB））持久化、重启恢复——chamber-settings 的损坏纪律不因该字段把整份设置判 corrupt，shim 在 sidecar-ready（或 `info` 成功）后 hydrate，未 hydrate 不写（防默认覆盖磁盘）；`get`/`edit` 都在 hydrate 后再次校验 revision（落定换代不写旧快照）；快照 `status` ∈ loading/ready/unreadable、`error` ∈ read/invalid/future（页面据此区分默认与读坏）；`info` 全败时落 unreadable(read) 而非永久 loading；按上游 `parseShortcutDocument` 同严格校验文档（未知顶层键/profile 名/command id/binding 字形均判 invalid；`edit` 候选写前也走同一校验，坏 binding 不落盘）。`edit` 经 shim 内串行写队列（镜像上游 `ShortcutPersistence` 的 serialize）：后到请求在队内按已提交 revision 重判（同 revision 第二笔 → stale），不会丢更新。Swift 其余边界（accepted，登记 deviations S-54）：不能 `preventDefault`（页面同样收到该键）、无子 frame/webview 与原生菜单源、`closeWindow` loud reject（Cmd+W 由原生菜单承担）。**已知偏差（N5）**：N 个已挂载壳各自持有一份官方 shortcuts 服务，同一物理按键会被每壳派发一次；revision 汇聚只去重内容、不合并派发。这是既有稳态（new/fork/archive 同一先例），不在本 pin 引入；接受并按候选登记（painted 门控 = 后续优化，非阻塞）。
+- **键盘快捷键桥（pin 升级前对齐）**：官方 `dsh-client-shortcuts` provider 在 desktop 运行时要求 `window.dshDesktop.keyboard`（缺即构造期 `Desktop keyboard bridge unavailable`）。Electron 腿由主进程 `before-input-event` 产出规范化 input（命中组合才投递、`setIgnoreMenuShortcuts`、blur/导航复位），偏好经 `ShortcutPersistence` 落 `<userData>/keybindings.json`（0600 原子写）；Swift 腿在 documentStart 注入的 `dshDesktop` 里以主文档 keydown/keyup 归一化投递，revision 由会话内适配器持有，偏好经 chamber-settings 的 `shortcutsDocument`（`settings-get`/`settings-set` 的原始 JSON 文本，≤65536 字符（UTF-16 code units；ASCII JSON ≈64KiB））持久化、重启恢复——chamber-settings 的损坏纪律不因该字段把整份设置判 corrupt，shim 在 sidecar-ready（或 `info` 成功）后 hydrate，未 hydrate 不写（防默认覆盖磁盘）；`get`/`edit` 都在 hydrate 后再次校验 revision（落定换代不写旧快照）；快照 `status` ∈ loading/ready/unreadable、`error` ∈ read/invalid/future（页面据此区分默认与读坏）；`info` 全败时落 unreadable(read) 而非永久 loading；按上游 `parseShortcutDocument` 同严格校验文档（未知顶层键/profile 名/command id/binding 字形均判 invalid；`edit` 候选写前也走同一校验，坏 binding 不落盘）。`edit` 经 shim 内串行写队列（镜像上游 `ShortcutPersistence` 的 serialize）：后到请求在队内按已提交 revision 重判（同 revision 第二笔 → stale），不会丢更新。关闭页面、右栏 guest 与录制期菜单见 §5.13。普通子 frame 的原生按键归属仍见 §9.2。
 
 Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/protocol` 偏好解析与编辑函数。桥接测试会从 pin 重建产物并核对生成块。重生成命令是 `node packages/desktop/scripts/sync-shortcut-protocol.mjs --write`。Node 检查偏好文档外层和长度后按原文持久化。Swift 用上游函数读取、编辑和校验待写文本，在设置桥确认写入后发布该文本解码出的快照。
 
@@ -518,13 +526,13 @@ Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/
 | G04 插件操作取证链 | `operation-{journal,history,report,report-job,report-worker}.ts`、`desktop-host/operation-diagnostics.ts` | 零实现（无插件操作 journal 消费者） | GAP |
 | P01 安装前任务检查 | `update-error.ts`（preparationFailure 家族）、`desktop-host/update-tasks.ts` | 无安装前检查；`fullscreen-timeout` 是唯一 preparation 失败 | PARTIAL（§4.5 update-error 行） |
 | P04 下载百分比 / verifying | `update-coordinator.ts`、`update-presentation.ts` | Sparkle 不逐条上报百分比，相位表无 verifying | PARTIAL（§4.5 update-presentation 行） |
-| P09 Cmd+W / Cmd+R | `keyboard.ts`（File > Close Page → `page.close`） | AppKit 菜单：Cmd+W = 关窗（hide-to-tray 下表现为 hide）、Cmd+R = 整页重载 | PARTIAL（S-54、14 §D1） |
+| P09 页面刷新 | `keyboard.ts`、`page.refresh` | Swift 的 ⌘R 仍整页重载。关闭页面见 §5.13。 | PARTIAL（14 §D1） |
 | P12 宿主启动结构化诊断 | `desktop-host/fatal-diagnostic.ts` | 启动失败只留 stderr 末行与启动日志；候选 = 消费 dsh 已写的 `startup-*.log` | PARTIAL（§4.6 宿主侧文件表） |
 | P13 致命恢复动作集 | `fatal-recovery.ts`（禁用第三方插件 + 备份 profile patch） | 恢复框只有退出 / 重启 / 安全模式重启 | PARTIAL（§4.5 fatal-recovery 行） |
 | P18 `dshDesktop.updates.open` 语义 | `preload-app.ts`（打开壳自有更新对话流） | shim 映射为一次 `update.check`（无消费者） | PARTIAL（design 05 §5 被否方案） |
 | P20 残余：安装前全屏准备 | `update-window.ts`（`fullscreen-timeout`） | 设置行/页面路径已准备；Sparkle 标准窗二次确认路径未覆盖 | PARTIAL（§7 被否方案） |
 | 更新配置失败面 | `update-configuration.ts`、`settings-file.ts`（配置不可读 → 挂起更新） | 无挂起态；失败经失败行 / 技术详情呈现（§7） | PARTIAL |
-| 快捷键残余（S-54） | `keyboard.ts`、`keybindings.ts` | 无子 frame/webview 源与录制期菜单抑制；`closeWindow` loud reject | PARTIAL（§8.4、S-54） |
+| 快捷键残余 | `keyboard.ts`、`keybindings.ts` | 普通子 frame 缺原生键盘事件来源标记。 | PARTIAL（§8.4） |
 | Manage dsh Command | `command-{installation,management,manager-entry}.ts` | 不提供该产品面（用户自行安装 dsh） | INTENT（§1.2 非目标） |
 
 **维护义务**：新增 / 关闭任一行时同步 §4.5 对应行的理由与 §4.6（若涉及手工移植面）；分类变化（GAP/PARTIAL → 已闭合）在本节就地改写并保留可复核锚（不写行号锚）。

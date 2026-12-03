@@ -27,6 +27,7 @@
 /* ===== 主菜单：文件 ===== */
 "menu.file" = "File";
 "menu.closeWindow" = "Close Window";
+"menu.closePage" = "Close Page";
 
 /* ===== 主菜单：编辑 ===== */
 "menu.edit" = "Edit";
@@ -178,4 +179,7 @@
 "panel.openFileTitle" = "Choose a file";
 "panel.openFileOrDirectoryTitle" = "Choose a file or folder";
 "panel.openFilePrompt" = "Open";
+"panel.browserUpload" = "Choose files to share with %@.";
+"panel.browserUploadFailed" = "Couldn’t prepare the files for upload";
+"panel.browserUploadRetry" = "Check that the selected files are readable and that enough disk space is available, then try again.";
 "frame.tooLarge" = "Frame exceeds the %d-byte limit (actual: %d bytes)";

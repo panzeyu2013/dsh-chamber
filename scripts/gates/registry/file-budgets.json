@@ -373,13 +373,13 @@
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3478,
+      "lines": 3477,
       "target": 3272,
       "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first."
     },
     {
       "path": "macos/Sources/DSHChamber/AppDelegate.swift",
-      "lines": 2139,
+      "lines": 2130,
       "target": 2160,
       "note": "FROZEN, no adjudicated target: app lifecycle assembly (env/packaged-path resolution, BridgeClient creation, sidecar start, main window, tray, quit confirmation), including system-shutdown quit confirmation and the visibility-restore legs. The row locks growth only; DSH_CHAMBER_APP_SESSION_ID injection stays non-secret."
     },
@@ -415,7 +415,7 @@
     },
     {
       "path": "packages/renderer/scripts/vendor-patches.mjs",
-      "lines": 1623,
+      "lines": 1616,
       "target": 2000,
       "kind": "ceiling",
       "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton). 2026-11-28: +51 = the assembly.ts open-time fold-cost edit group (second admitted form of class 2) merged from sync; the performance-candidate batch adds 4 more entries (V1b ui-shortcuts/dom, V3 ConversationContent, V4 MarkdownText, V5 ReasoningRow) and withdraws V1/V2 after review found defects. 2026-11-16 / 2026-11-29 / 2026-11-30: maintainer rulings admit those entries and edit groups without a same-machine A/B prerequisite; their reasons read ADMITTED and the 2026-11-30 cleanup removed the waiver/A-B debt wording (decision record = design 09 §3.6). verify-vendor-admission.mjs gates release builds on a literal ADMISSION PENDING reason only (release-preflight runs it in release mode; per entry — group-level exclusion needs a build-time mechanism). review-justified raise."

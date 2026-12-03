@@ -789,33 +789,35 @@ test('guest key replay ignores unknown or mis-cased modifier tokens', () => {
 
 // ── D12: occurrence-targeted replay + one subscription per page ───────────────
 
-test('guest key replay targets the lease placeholder first and falls back to the tab key', () => {
+test('guest key replay uses the tab key only for legacy input without a lease', () => {
   const { pushes, dispatched, selectors } = installBrowserOverFakePage()
   withFakeKeyboardEvent(() => {
     // A lease-carrying push (v3 shim) resolves the occurrence's placeholder.
     pushTo(pushes.input, { tabId: 'tab-1', code: 'KeyT', modifiers: ['meta'], lease: 'lease-7' })
     // No lease (older shim) falls back to the tab key.
     pushTo(pushes.input, { tabId: 'tab-1', code: 'KeyT', modifiers: ['meta'] })
-    // A malformed/unusable lease is treated like an absent one, never a throw.
+    // Malformed input reaches neither selector.
     pushTo(pushes.input, { tabId: 'tab-1', code: 'KeyT', modifiers: ['meta'], lease: 'not a lease' })
+    pushTo(pushes.input, { tabId: 'tab-1', code: 'KeyT', modifiers: ['meta'], lease: null })
   })
   assert.deepEqual(selectors, [
     '[data-chamber-browser-lease="lease-7"]',
     '[data-chamber-browser-tab="tab-1"]',
-    '[data-chamber-browser-tab="tab-1"]',
   ])
-  assert.equal(dispatched.length, 3, 'every input push replays exactly once')
+  assert.equal(dispatched.length, 2)
 })
 
-test('a lease with no matching placeholder falls back to the tab element (acquire race)', () => {
+test('a delayed close from a retired lease cannot reach a replacement with the same tab id', () => {
   const { pushes, dispatched, selectors } = installBrowserOverFakePage({
-    elementFor: (selector, fallback) => (selector.includes('data-chamber-browser-lease') ? null : fallback),
+    elementFor: (selector, replacement) => selector.includes('retired-lease') ? null : replacement,
   })
   withFakeKeyboardEvent(() => {
-    pushTo(pushes.input, { tabId: 'tab-1', code: 'KeyT', modifiers: ['meta'], lease: 'lease-7' })
+    pushTo(pushes.input, { tabId: 'tab-1', code: 'KeyW', modifiers: ['meta'], lease: 'retired-lease' })
+    assert.deepEqual(selectors, ['[data-chamber-browser-lease="retired-lease"]'])
+    assert.equal(dispatched.length, 0)
+    pushTo(pushes.input, { tabId: 'tab-1', code: 'KeyW', modifiers: ['meta'], lease: 'replacement-lease' })
   })
-  assert.deepEqual(selectors, ['[data-chamber-browser-lease="lease-7"]', '[data-chamber-browser-tab="tab-1"]'])
-  assert.equal(dispatched.length, 1, 'the tab fallback still replays the key')
+  assert.equal(dispatched.length, 1, 'the replacement receives only the key addressed to its own lease')
 })
 
 test('the guest key replay subscribes once per page (N-ctx entries never double-dispatch)', () => {

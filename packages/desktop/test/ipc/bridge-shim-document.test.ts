@@ -49,6 +49,7 @@ function document(uuid: string) {
   const documentStub = {
     documentElement,
     addEventListener: () => {},
+    querySelector: (_selector: string): unknown => null,
   }
   runInNewContext(shim, {
     window,
@@ -66,7 +67,7 @@ function document(uuid: string) {
   const dispatch = (type: string, event: Record<string, unknown>): void => {
     for (const listener of listeners.get(type) ?? []) listener(event)
   }
-  return { window, posted, events, eventPostedAt, errors, warnings, documentElement, dispatch }
+  return { window, posted, events, eventPostedAt, errors, warnings, documentElement, documentStub, dispatch }
 }
 
 /** vm 上下文对象的原型与宿主不同：deepStrictEqual 前先归一为纯数据。 */
@@ -123,8 +124,9 @@ function carrierOf(page: ReturnType<typeof document>) {
     shortcuts: {
       get(definitions: readonly unknown[]): Promise<{ revision: string; sequence: number; status: string; error: string | null; usingDefaults: boolean; document: unknown }>
       edit(edit: unknown, revision: string): Promise<{ status: string; snapshot: { revision: string; usingDefaults: boolean; document: unknown; status: string } }>
+      recording(active: boolean): Promise<void>
     }
-    keyboard: { closeWindow(revision: string): Promise<void> }
+    keyboard: { closeWindow(revision: string): Promise<void>; subscribe(listener: (input: unknown) => void): () => void }
   }
 }
 
@@ -536,7 +538,7 @@ test('写请求 reject（桥拒绝）→ write-failed 且不提交内存', async
   assert.deepEqual(after.document, before.document)
 })
 
-test('dshDesktop.shortcuts is a real session transaction; closeWindow is honest about the missing channel', async () => {
+test('dshDesktop.shortcuts saves transactionally and window close uses the accepted revision', async () => {
   const page = document('93b1c2d3-4e5f-4a6b-8c7d-9e0f1a2b3c4d')
   await boot(page)
   const carrier = carrierOf(page)
@@ -554,8 +556,129 @@ test('dshDesktop.shortcuts is a real session transaction; closeWindow is honest 
   assert.notEqual(saved.snapshot.revision, snapshot.revision)
   const stale = await carrier.shortcuts.edit({ type: 'reset-all' }, snapshot.revision)
   assert.equal(stale.status, 'stale')
-  await assert.rejects(carrier.keyboard.closeWindow(saved.snapshot.revision),
-    /native close channel/, '当前 revision 的关窗请求必须 loud（A 桥无 close 通道）')
+  const closing = carrier.keyboard.closeWindow(saved.snapshot.revision)
+  const close = await waitFor(() => lastRequest(page, 'dsh-chamber:keyboard-close-window'))
+  reply(page, close, true)
+  await closing
   await assert.doesNotReject(carrier.keyboard.closeWindow('00000000-0000-4000-8000-000000000000'),
     '过期 revision 的关窗是静默 no-op（upstream 语义）')
+  assert.equal(requests(page, 'dsh-chamber:keyboard-close-window').length, 1)
+
+  const refused = carrier.keyboard.closeWindow(saved.snapshot.revision)
+  reply(page, lastRequest(page, 'dsh-chamber:keyboard-close-window')!, false)
+  await assert.rejects(refused, /native window could not close/)
+})
+
+test('the current document receives its native close-page command outside shortcut recording', async () => {
+  const page = document('f0658a41-588b-4a7f-be1c-8762267f9cfb')
+  const { info } = await boot(page)
+  const carrier = carrierOf(page)
+  const { revision } = await carrier.shortcuts.get([])
+  const received: unknown[] = []
+  const stop = carrier.keyboard.subscribe(input => received.push(input))
+  const emit = page.window.__dshChamberEmit as (...args: unknown[]) => void
+  const closePage = (documentId: string | undefined = info.documentId) =>
+    emit(TOKEN, 'dsh-chamber:keyboard-close-page', null, documentId)
+  closePage('retired-document')
+  assert.deepEqual(received, [])
+  closePage()
+  assert.deepEqual(plain(received), [{ kind: 'menu', commandId: 'page.close', revision }])
+
+  const recording = carrier.shortcuts.recording(true)
+  const begin = await waitFor(() => lastRequest(page, 'dsh-chamber:shortcuts-recording'))
+  assert.equal(begin.payload, true)
+  reply(page, begin, true)
+  await recording
+  closePage()
+  page.dispatch('keydown', key('KeyW', 'w', { meta: true }))
+  await carrier.keyboard.closeWindow(revision)
+  assert.equal(received.length, 1)
+  assert.equal(requests(page, 'dsh-chamber:keyboard-close-window').length, 0)
+
+  const ending = carrier.shortcuts.recording(false)
+  const end = await waitFor(() => lastRequest(page, 'dsh-chamber:shortcuts-recording'))
+  assert.equal(end.payload, false)
+  reply(page, end, true)
+  await ending
+  closePage()
+  assert.equal(received.length, 2)
+  stop()
+  closePage()
+  assert.equal(received.length, 2)
+})
+
+test('sidecar readiness restores the current recording state in the same document', async (t) => {
+  for (const active of [true, false]) {
+    await t.test(active ? 'recorder remained open' : 'recorder closed while offline', async () => {
+      const page = document('b8fb2ad0-640e-4142-8435-31bb27b4f976')
+      const { info } = await boot(page)
+      const carrier = carrierOf(page)
+      const { revision } = await carrier.shortcuts.get([])
+      const recording = carrier.shortcuts.recording(true)
+      reply(page, lastRequest(page, 'dsh-chamber:shortcuts-recording')!, true)
+      await recording
+
+      const reset = page.window.__dshChamberBridgeReset as (token: string) => void
+      const ready = page.window.__dshChamberSidecarReady as (token: string) => void
+      reset(TOKEN)
+      if (!active) {
+        const ending = carrier.shortcuts.recording(false)
+        reply(page, lastRequest(page, 'dsh-chamber:shortcuts-recording')!, null, 'ipc_not_ready')
+        await assert.rejects(ending, /bridge not ready/)
+      }
+      const before = requests(page, 'dsh-chamber:shortcuts-recording').length
+      ready(TOKEN)
+      const restored = await waitFor(() => requests(page, 'dsh-chamber:shortcuts-recording')[before])
+      assert.equal(restored.documentId, info.documentId)
+      assert.equal(restored.payload, active)
+      reply(page, restored, true)
+      await flush()
+      ready(TOKEN)
+      await flush()
+      assert.equal(requests(page, 'dsh-chamber:shortcuts-recording').length, before + 1)
+
+      const closing = carrier.keyboard.closeWindow(revision)
+      const pendingClose = lastRequest(page, 'dsh-chamber:keyboard-close-window')
+      if (active) {
+        assert.equal(pendingClose, undefined, 'an open recorder still owns the native shortcuts')
+      } else {
+        assert.ok(pendingClose, 'closing the editor re-enables native window close')
+        reply(page, pendingClose, true)
+      }
+      await closing
+    })
+  }
+})
+
+test('a reset during the start acknowledgement does not re-arm a failed recording', async () => {
+  const page = document('9177438a-62d7-43cf-bad9-3963067a0b25')
+  await boot(page)
+  const setting = carrierOf(page).shortcuts.recording(true)
+  const reset = page.window.__dshChamberBridgeReset as (token: string) => void
+  const ready = page.window.__dshChamberSidecarReady as (token: string) => void
+  reset(TOKEN)
+  ready(TOKEN)
+  await assert.rejects(setting, /bridge not ready/)
+  const restored = await waitFor(() => requests(page, 'dsh-chamber:shortcuts-recording')[1])
+  assert.equal(restored.payload, false)
+  reply(page, restored, true)
+})
+
+test('a native close-page command with a guest lease targets just that placeholder', async () => {
+  const page = document('45748712-f3d9-4391-b12c-b5629e30eb58')
+  const { info } = await boot(page)
+  const received: unknown[] = []
+  const replayed: unknown[] = []
+  page.window.KeyboardEvent = class { readonly type: string; constructor(type: string) { this.type = type } }
+  page.documentStub.querySelector = selector => selector === '[data-chamber-browser-lease="guest-a"]'
+    ? { dispatchEvent(event: unknown) { replayed.push(event) } } : null
+  const stop = carrierOf(page).keyboard.subscribe(input => received.push(input))
+  const emit = page.window.__dshChamberEmit as (...args: unknown[]) => void
+  emit(TOKEN, 'dsh-chamber:keyboard-close-page', 'retired-lease', info.documentId)
+  assert.deepEqual(received, [])
+  assert.deepEqual(replayed, [])
+  emit(TOKEN, 'dsh-chamber:keyboard-close-page', 'guest-a', info.documentId)
+  assert.deepEqual(plain(replayed), [{ type: 'keydown', chamberClosePage: true }])
+  assert.deepEqual(received, [])
+  stop()
 })

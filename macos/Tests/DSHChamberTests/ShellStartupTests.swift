@@ -765,9 +765,9 @@ final class ShellStartupTests: XCTestCase {
         }
         let closeItem = windowMenu.items.first { $0.action == #selector(NSWindow.performClose(_:)) }
         let miniItem = windowMenu.items.first { $0.action == #selector(NSWindow.performMiniaturize(_:)) }
-        XCTAssertNotNil(closeItem, "窗口菜单应含 performClose（Cmd+W）")
+        XCTAssertNotNil(closeItem, "窗口菜单应保留关闭窗口动作")
         XCTAssertNotNil(miniItem, "窗口菜单应含 performMiniaturize（Cmd+M）")
-        XCTAssertEqual(closeItem?.keyEquivalent, "w")
+        XCTAssertEqual(closeItem?.keyEquivalent, "")
         XCTAssertEqual(miniItem?.keyEquivalent, "m")
     }
 
@@ -1037,17 +1037,17 @@ final class ShellStartupTests: XCTestCase {
     // MARK: - File 组 / Force Reload / Substitutions
 
     /// Electron 默认 macOS 菜单装配次序 = appMenu/fileMenu/editMenu/viewMenu/
-    /// windowMenu（Electron default-menu.ts；fileMenu = File + Close Window）。
-    func testFileMenuCarriesCloseWindowAtElectronPosition() {
+    /// Close Page routes to the renderer registry at the standard File position.
+    func testFileMenuCarriesClosePageAtFilePosition() {
         let menu = AppDelegate.makeMainMenu()
         XCTAssertEqual(menu.items.indices.contains(1) ? menu.items[1].tag : nil, AppDelegate.fileSectionTag,
                        "File 组必须在 App 之后、Edit 之前（Electron 默认菜单次序）")
         guard let fileMenu = section(menu, AppDelegate.fileSectionTag) else {
             return XCTFail("主菜单缺少「文件」子菜单（S-24）")
         }
-        let close = fileMenu.items.first { $0.action == #selector(NSWindow.performClose(_:)) }
-        XCTAssertNotNil(close, "文件菜单应含「关闭窗口」（Electron fileMenu 的 close role）")
-        XCTAssertEqual(close?.keyEquivalent, "w")
+        let close = fileMenu.items.first { $0.action == #selector(AppDelegate.closeCurrentPage(_:)) }
+        XCTAssertEqual(close?.title, NativeText.string(.menuClosePage))
+        XCTAssertEqual(close?.keyEquivalent, "", "The renderer's configured binding owns the key")
     }
 
     func testViewMenuCarriesForceReloadWithShiftCommandR() {

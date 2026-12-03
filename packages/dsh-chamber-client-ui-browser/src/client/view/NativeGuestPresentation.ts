@@ -36,6 +36,7 @@ import {
   OVERLAY_SELECTOR,
   type GuestFrameMeasurement,
 } from '../browser/guest-geometry.ts'
+import { observeGuestOverlays } from './observe-guest-overlays.ts'
 import type { BrowserFrameReport } from '../browser/BrowserBridge.ts'
 
 /** Receives the placeholder report; the carrier sends it to main. */
@@ -67,6 +68,7 @@ export class NativeGuestPresentation implements BrowserPresentation {
   /** E: 遮挡命中测试节流（几何每帧，命中 ≤10Hz + trailing 兜底）。 */
   private lastOcclusionAt = Number.NEGATIVE_INFINITY
   private lastCovered = false
+  private stopOverlayObserver: (() => void) | undefined
   private forceOcclusionCheck = false
   private occlusionTimer: ReturnType<typeof setTimeout> | undefined
   private disposed = false
@@ -101,6 +103,11 @@ export class NativeGuestPresentation implements BrowserPresentation {
     const resizeObserver = new ResizeObserver(schedule)
     resizeObserver.observe(host)
     this.observers.push(resizeObserver)
+    this.stopOverlayObserver = observeGuestOverlays(host.ownerDocument, () => {
+      this.overlayCandidatesAt = Number.NEGATIVE_INFINITY
+      this.forceOcclusionCheck = true
+      this.schedule()
+    })
     // F: 只有文档/占位祖先容器的滚动才可能改变占位 rect；聊天等无关 scroller 物理上
     // 挪不动占位（祖先链 overflow:hidden|clip），跳过它们的每帧几何/命中空转。
     const onScroll = (event: Event): void => {
@@ -183,6 +190,8 @@ export class NativeGuestPresentation implements BrowserPresentation {
   }
 
   private teardown(): void {
+    this.stopOverlayObserver?.()
+    this.stopOverlayObserver = undefined
     if (this.occlusionTimer !== undefined) { clearTimeout(this.occlusionTimer); this.occlusionTimer = undefined }
     for (const observer of this.observers.splice(0)) observer.disconnect()
     for (const entry of this.listeners.splice(0)) entry.target.removeEventListener(entry.type, entry.listener, entry.capture)
@@ -235,7 +244,7 @@ export class NativeGuestPresentation implements BrowserPresentation {
     if (rect.width <= 0 || rect.height <= 0) return false
     // Overlay rects first: a pointer-events:none toast/scrim covers but never hits.
     const overlayRects = this.overlays()
-      .filter(element => element !== host && !host.contains(element) && element.isConnected)
+      .filter(element => element.isConnected && !host.contains(element) && !element.contains(host))
       .map(element => element.getBoundingClientRect())
     if (overlayCandidatesCover(rect, overlayRects)) return true
     if (typeof document.elementsFromPoint !== 'function') return false

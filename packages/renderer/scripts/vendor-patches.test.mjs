@@ -3619,6 +3619,34 @@ test('the modal-cache invalidation ignores non-modal mutations but catches role=
   assert.equal(invalidates([{ type: 'childList', addedNodes: [modalNode], removedNodes: [] }]), true,
     'inserting a modal subtree must invalidate the cache')
 })
+
+test('native guest replay keeps its tab target and cannot fall back from a hidden tab', () => {
+  const source = readFileSync(FILES.shortcutsDom, 'utf8')
+  const patched = applyVendorPatches(IDS.shortcutsDomReal, source)
+  assert.notEqual(patched, undefined)
+  const start = '    const guestReplay = '
+  const end = '    const guarded ='
+  const route = patched.code.slice(patched.code.indexOf(start), patched.code.indexOf(end))
+  const dispatch = patched.code.slice(patched.code.indexOf('    if (native && !guestReplay) return'), patched.code.indexOf('    shortcuts.dispatch'))
+  const calls = []
+  const dispatchKey = evaluateSlice(`function handle(event, element, native) {
+    const context = { target: element }
+${route}
+${dispatch}
+    return true
+}`, {
+    from: 'function handle', loader: 'ts', binding: 'handle',
+    params: { shortcuts: { invoke: (id, ctx) => calls.push([id, ctx.target]) } },
+  })
+  const visible = { matches: () => true, closest: () => null }
+  const hidden = { matches: () => true, closest: () => ({}) }
+  assert.equal(dispatchKey({ isTrusted: false }, visible, true), true)
+  assert.equal(dispatchKey({ isTrusted: true }, visible, true), undefined)
+  assert.equal(dispatchKey({ isTrusted: false, chamberClosePage: true }, hidden, true), undefined)
+  assert.deepEqual(calls, [])
+  assert.equal(dispatchKey({ isTrusted: false, chamberClosePage: true }, visible, true), undefined)
+  assert.deepEqual(calls, [['page.close', visible]])
+})
 test('the transcript slot element is memoized on the slot factory only (executed patched code)', () => {
   const source = readFileSync(FILES.conversationContent, 'utf8')
   const patched = applyVendorPatches(IDS.conversationContentReal, source)

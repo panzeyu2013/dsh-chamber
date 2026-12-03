@@ -82,8 +82,8 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 
 - 宿主：`BrowserGuestLayerView`（isFlipped）挂在壳 `webView` 之上的 contentView 子视图（contentView 已多子视图：shell material + webView，不重排）；`hitTest` 只在活动 guest rect 内命中，其余穿透给壳页面；`visible=false` 时整层不参与命中。
 - 坐标：`points = cssPx * webView.pageZoom`；rect 相对壳 webView bounds 左上角；renderer 用 `ResizeObserver` + 捕获阶段 scroll + `visualViewport`/window resize + `requestAnimationFrame` 合并，只在变化时发（≥1px 或可见性变化）。scroll 只对**文档/占位祖先容器**的滚动响应：占位祖先链为 `overflow:hidden|clip`（右栏 `.rightbarCol` 自身 `overflow:visible`，但不承载内容滚动），聊天等无关 scroller 物理上不能移动占位 rect，事件本身不触发几何测量（trailing 复检会补测一次，≤10Hz；design 28 §4.1，`classifyScrollTarget`）。
-- 遮挡：原生层无法被 DOM 覆盖（§8）——renderer 在占位测量（布局/滚动/可见性变化后经 rAF 合并）上做两类检测（几何每次测量都跑；遮挡检测按本段下述节流）：① 占位 rect 的 9 个采样点（中心 + 四角内缩 + 四边中点）DOM 命中，任一被非占位/非祖先层赢得即 occluded；② overlay 候选（`OVERLAY_SELECTOR`：`[data-chamber-overlay]`/`[role="dialog"]`/`[role="menu"]`/`[role="alertdialog"]`/`dialog[open]`/`[data-chamber-toast]`）的 rect 与占位 rect 相交（覆盖 `pointer-events:none` 遮罩）；候选列表在每次 due 检查时至多刷新一次（周期 100ms；mount 的首个 due 强制刷新，故任一次 due 检查用到的候选龄均 <100ms；forced/trailing 检查复用未过期候选），避免陈旧候选漏判。**两档节流**：几何（占位 rect 测量/上报）每次测量都跑（rect 滞后 ≤1 帧）；遮挡命中（候选 GBCR + 9 点）≤10Hz（`OCCLUSION_CHECK_INTERVAL_MS=100`），几何事件流结束以 trailing 检查补齐，`setOccluded` 强制立即重判——有几何事件流时遮挡判定延迟上界 100ms（+1 帧，后台 timer 可能更晚）。遮挡复检由任意捕获 scroll（含被因果过滤的无关 scroller，它只 arm 一次 trailing 复检，该复检会做一次几何测量、≤10Hz；`setOccluded(true)` 的隐藏期短路）、resize/RO 流与 setOccluded 驱动；浮层打开本身不产生几何事件，依赖后续 scroll/resize 或显式 setOccluded（W-19 已知缺口，见 §8-5）。命中即上报 `occluded=true` 隐藏 guest；rect 为 0/离屏/收起 → hide。
-- 统一信号：`overlayDepth` 计数器尚未实现（浮层来源未统一接线；显式 `setOccluded` seam 保留）；当前判据 = 9 点命中 + overlay 候选 + rect 相交。登记 [TODO](../../progress/TODO.md) D§5 #1；未接入浮层的负例由 W-19 覆盖。
+- 遮挡由占位 rect 的九点 DOM 命中、浮层候选的相交矩形与显式 `setOccluded` 合成。候选含 `data-menu-popup`，因此搜索菜单的输入区也能遮挡 guest。单个文档观察器在候选增删或属性变化时安排下一帧复检。`open` 属性只在原生 `dialog` 上触发这条路径。普通几何变化期间，候选和命中检查按 100ms 节流并在结束后补测。触发遮挡、离屏或面积为空时隐藏 guest。 [覆盖候选](../../../packages/dsh-chamber-client-ui-browser/src/client/browser/guest-geometry.ts) · [浮层观察](../../../packages/dsh-chamber-client-ui-browser/src/client/view/observe-guest-overlays.ts)
+- 统一的浮层生命周期信号仍登记在 [TODO](../../progress/TODO.md) D§5 #1。W-19 覆盖浮层打开、关闭与筛选菜单。
 - 几何传输：每个 lease 最多一条 frame invoke 在飞，随后保留一份最新完整几何与可见状态。回执到达后才提交差异，释放或文档退役会停止旧租约补发。Swift 合并同轮窗口 resize 的裁剪，每次以 guest 原始 CSS 矩形和当前壳边界重算。面积为零时隐藏 guest 并清活动路由，窗口重新扩大时可恢复同一 lease。无变化时跳过 AppKit frame 与活动 guest 操作。
 - 调试面：`DSH_CHAMBER_SHELL_DEBUG` 下 registry 的 `emitRectAudit` 在几何/可见性变化与崩溃重建挂载时打一行 `[shell][browser-guest][rect-debug]`（含 actual/placeholder/差值 ≤1pt 判据），是 W-20 的唯一出口；不提供查询 accessor（查询面已删）。
 
@@ -111,7 +111,9 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 
 `NSEvent.addLocalMonitorForEvents(matching: .keyDown)`：firstResponder 属于 guest、且按键落在 renderer 上报的 `browser.keymap` 表内（code + 四个修饰位精确匹配；primary = 平台主修饰键）→ 推 `browser.input`（带 tabId + lease；renderer 送入 shortcut 管线，target 由 lease 归属的 tab 上下文给出）；表外组合与双键 chord 原样放行（不消费、不丢键）。AppKit 菜单 key equivalents 与页面内快捷键并存；IME/编辑键归 guest。zoom：guest 自带 `pageZoom`，Cmd+±/Cmd+0 作用于**焦点所在 webview**（壳或 guest；实现 = `MainWindowController.zoomIn`/`zoomOut`/`resetPageZoom` 按 `focusedGuestWebView()` 分流），一次按键只缩一个目标、不双投；guest 占位 rect 按壳 `webView.pageZoom` 换算；无应用级 zoom 覆盖（上游同）。
 
-活动 guest 隐藏或拆除前，宿主确认其原生视图持有 firstResponder，再把焦点归还主 WebView。键盘目标按实际活动 lease 发布。后台 guest 崩溃时保留另一活动页签的键盘目标。
+活动 guest 隐藏或拆除前，宿主确认其原生视图持有 firstResponder，再把焦点归还主 WebView。键盘事件绑定当前壳文档和活动 lease。renderer 只在旧载体省略 lease 时按 `tabId` 查找。传入的租约无效或找不到对应占位时，丢弃该事件。后台 guest 崩溃时保留另一活动页签的键盘目标。
+
+**被否方案（按键目标）**。在已知租约找不到占位时按 `tabId` 重试，可能把旧页签的关闭命令交给同编号的新 guest。
 
 ### 4.6 崩溃与重建
 
@@ -145,7 +147,7 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 2. **引擎上限**：WebKit ↔ Chromium 的 UA、媒体/DRM、CSS、右键菜单、自动填充、devtools 面与错误码词汇表不同；「与上游桌面一致」以载体语义为界（[deviations](../../progress/deviations.md) S-64）。
 3. **子帧门的引擎可拦截性待真机探针定性**：若 WKWebView 不对子帧投递导航决策，则子帧安全面降级为 content rule 资源级（顶层规则数组 + WebKit 正则子集；S-59 为 open，判据 = 真机探针（子帧导航是否投递 `decidePolicyFor`））；投递则子帧门按上游语义实现、S-59 可闭合。
 4. **非 GET popup 不可承载**：`createWebViewWith` 拿不到 postBody → POST/PUT/PATCH 新窗一律丢弃（S-60）。
-5. **z-order/几何**：原生层无法被 DOM 覆盖（9 点 DOM 命中 + overlay 候选 selector（100ms 缓存）+ 显式 `setOccluded` seam；遮挡命中 ≤10Hz + trailing（100ms + 1 帧，且后台 timer 节流不保证，真机 W-19/W-20 必测），几何每帧）；rect 受 pageZoom/滚动/DPR/120Hz 影响（S-61）。**已知缺口**：`OVERLAY_SELECTOR` 未含 `[data-menu-popup]`（vendor `Menu` 的 searchable popup 不设 `role=menu`；`[data-chamber-overlay]`/`[data-chamber-toast]` 全仓无生产者），随 TODO D§5 #1 的统一 overlay 信号收口。**另一已知缺口**：浮层打开本身不产生几何事件，且 `setOccluded` 在 renderer 侧没有生产者（唯一调用点 `NativeGuestImpl` 只是把 Swift push 的可选字段转给 presentation）——没有任何 scroll/resize/RO 伴随的 `pointer-events:none` 遮罩要等下一次几何事件（或它触发的 ≤100ms trailing）才被判遮挡；真机 W-19 把该形态记为 INFO（已知缺口），不得记 PASS。
+5. **原生层几何**。DOM 只能通过遮挡事实隐藏原生 guest。窗口缩放、DPR 与 120Hz 事件节奏由 W-19/W-20 真机验证。
 6. **分区键含 source 身份**：同一 workspace 在不同 source 不共享站点数据（S-62）。
 7. **remote-source 可驱动本机 guest 访问内网**：浏览器语义的既有面，登记 + 验收（S-63）。
 8. **guest 进程数/内存**：每 tab 独立 web content process + keep-all 常驻；内存压力下 WebKit 可终止后台进程（崩溃投影承接）。**不设 guest 数量配额**：总量交给 N-ctx 源壳硬上限 12 的释放路径与 WebKit 内存压力；W-22 采内存曲线。
@@ -153,11 +155,13 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 10. **下载一律取消**：与上游一致（guest 内无下载）。
 11. **站点数据非持久**：重启即失登录态（上游同）；无清除 UI 需求。
 12. **kill -9 窗口、reaper fail-closed、系统代理、OTP/2FA、alias Host 校验、same-port 回退本机、localhost/127.0.0.1 共享 alias origin**：沿用既有登记（§2、[deviations](../../progress/deviations.md)）。
-13. **文件选择 = 当前显式拒绝（安全优先）**：guest delegate 收到 `runOpenPanel` 立即 `completionHandler(nil)` 并记日志（符号锚：guest `WKUIDelegate.runOpenPanelWith` 实现，`BrowserGuestRegistry.swift`，显式 `completionHandler(nil)`），不弹 `NSOpenPanel`——WebKit 不暴露「是否用户手势」，且回执会成为远端页面可读的本机文件 URL。**安全开启**前置 = 用户手势证据 + 只回本 guest 的临时授权，登记 [TODO](../../progress/TODO.md) D§5 #5。
+13. **网页文件上传**。活动且可见的 guest 主文档在同源校验通过后可以打开原生文件选择面板。WebKit 的文件输入先校验用户手势，面板再显示目标站点并由用户选择普通文件。壳在后台将所选文件复制到该文档的私有临时目录，只把这些副本交给 WebKit。复制失败且请求仍有效时，原生窗口提示检查文件可读性与磁盘空间，文件选择回调按取消结算。目录选择和子 frame 请求取消。切换标签或启动导航会取消未完成的选择，旧文档已收到的副本保留到导航提交，供原表单完成提交。提交新文档、关闭或内容进程终止时撤销副本。 [上传边界](../../../macos/Sources/DSHChamber/BrowserGuestFileUpload.swift)
 14. **元素全屏/画中画**：guest 内 video 全屏依赖 `WKPreferences` 与窗口接管路径，属引擎能力面。
 15. **无障碍占位**：占位 div 只是原生 guest 的几何标记（guest 是壳的兄弟平台视图、自带可访问树）——对辅助技术隐藏（`aria-hidden="true"`）且**不设 `aria-label`**，避免公告一个没有内容的「浏览器」区域；可访问名只由 guest 内容提供。面板其余控件的名字不变：地址输入与工具栏按钮各带自己的 `aria-label`，tab 标题来自 `definition.tsx` 的 `t('type.label')`；失败条用 `role=alert`/`status`。
 16. **popup 链**：新 tab 请求按发起 tab occurrence 限流 6 次/60s（安全阀，超出静默丢弃；上游无对应上限，登记为安全加固）；OAuth 弹窗环由站点与用户行为决定，无应用侧跨 tab 预算。
 17. **content rule 编译/超时 = fail-closed**：输出 WebKit 接受的顶层规则数组（`url-filter` 只用 `^`/`$`/`.`/`*`/`+`/`?`/`[...]`/字面量/反斜杠转义，无 `|`、无 `{m,n}`、无分组括号）；每变体 3s 超时后自动重试一次，仍失败则该变体的 acquire 报 `content_rules_unavailable`（不静默降级放行）；ssh 变体失败只影响 mayForward 源，local 源只看 base。规则在 acquire 前按 base→ssh 顺序完成编译/就绪，无迟到补装路径（acquire 必须等所需变体 ready 才建 controller）。
+
+**被否方案（文件上传与遮挡）**。回执原始文件路径会扩大 guest 能读取的本机文件范围。仅依赖滚动和尺寸事件无法感知原地打开的无命中浮层。文件输入使用文档私有副本；浮层观察器复用原有候选矩形与命中判定。
 
 ## 9. 验收与门禁
 

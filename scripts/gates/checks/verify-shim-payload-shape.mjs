@@ -125,16 +125,18 @@ export function swiftOnlySurfaceSets(swiftOnly = []) {
  * row. Counts are per `FACTORY_TO_NAMESPACE` namespace.
  */
 export const EXPECTED_SURFACE = {
-  namespaces: 14,
-  members: 85,
-  invoke: 71,
-  push: 14,
+  namespaces: 16,
+  members: 88,
+  invoke: 73,
+  push: 15,
   perNamespace: {
     artifactTransfer: 8,
     badge: 1,
     // Swift-only native guest carrier (design 28 v3 §3): 6 invoke + 4 push.
     browser: 10,
     deepLink: 3,
+    desktopKeyboard: 2,
+    desktopShortcuts: 1,
     desktopSsh: 26,
     // Remote Browser v4 (design 28 §7): 4 invoke, 0 push — v1 polls list().
     forward: 4,
@@ -147,6 +149,13 @@ export const EXPECTED_SURFACE = {
     systemResume: 1,
     update: 6,
   },
+}
+
+/** The shortcut implementations sit on the official dshDesktop carrier. */
+function swiftRuntimeNamespace(surface, desktop, namespace) {
+  if (namespace === 'desktopKeyboard') return desktop?.keyboard
+  if (namespace === 'desktopShortcuts') return desktop?.shortcuts
+  return surface[namespace]
 }
 
 /**
@@ -904,7 +913,7 @@ export async function compareRuntimePayloads({ preloadText, shimText, token = ma
   const preloadNamespaces = new Set(Object.values(FACTORY_TO_NAMESPACE))
   const swiftOnlyRuntimeMembers = new Map()
   for (const entry of swiftOnly.filter(item => !preloadNamespaces.has(item.namespace))) {
-    const members = surface[entry.namespace]
+    const members = swiftRuntimeNamespace(surface, harness.sandbox.dshDesktop, entry.namespace)
     const key = entry.namespace + '.' + entry.method
     if (members === null || typeof members !== 'object') {
       mismatches.push(entry.namespace + ': Swift-only runtime namespace is missing from the shim surface')
@@ -970,8 +979,8 @@ export async function runShimFailureBranch({ shimText, swiftOnly = [], token = m
   // Swift-only whitelist namespaces exist on the shim surface but have no preload
   // factory to enumerate them: count them into the exposed-namespace pin too.
   for (const namespace of new Set(swiftOnly.map(entry => entry.namespace))) {
-    if (!Object.values(FACTORY_TO_NAMESPACE).includes(namespace)
-      && surface[namespace] !== null && typeof surface[namespace] === 'object') {
+    const members = swiftRuntimeNamespace(surface, harness.sandbox.dshDesktop, namespace)
+    if (!Object.values(FACTORY_TO_NAMESPACE).includes(namespace) && members !== null && typeof members === 'object') {
       namespaces.push(namespace)
     }
   }

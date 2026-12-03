@@ -1397,12 +1397,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// 主菜单：App / 文件（Electron 默认 fileMenu 的 Close
-    /// Window 位置）/ 编辑（WebKit 快捷键路由 + 扩展项，含 macOS
-    /// Substitutions 子菜单）/ 显示（Reload/Force Reload/缩放/全屏）/
-    /// 窗口（performClose/performMiniaturize，恢复 Cmd+W/Cmd+M——Electron
-    /// 默认 macOS Window 菜单对偶，design E3）/ 帮助。抽为静态纯函数便于单测
-    /// 断言 selector（构造 NSMenu 无需 NSApp.run）。
+    /// 主菜单按 tag 装配与本地化，关闭页面交给当前文档的快捷键注册表。
     /// 主菜单分区 tag：子菜单接线（windowsMenu/helpMenu/servicesMenu）
     /// 不按**标题**查找——标题本地化后该查找会静默失效。tag 与顺序无关，测试同源引用。
     static let appSectionTag = 1001
@@ -1460,20 +1455,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                         keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
-        // File 组——Electron 默认菜单的 fileMenu role
-        // （{ label: 'File', submenu: [close] }，装配次序 appMenu/fileMenu/
-        // editMenu/viewMenu/windowMenu；macOS 上 close role =「关闭窗口」
-        // Cmd+W，Electron Framework menu-item-roles 实测）。File 组在最前（App 之后、
-        // Edit 之前），保持 App/Edit/显示/Window/Help 结构与 Window 组自带「关闭」
-        // 不变——两条入口同 selector
-        // （performClose:），行为完全一致。
         let fileMenuItem = NSMenuItem()
         fileMenuItem.tag = Self.fileSectionTag
         mainMenu.addItem(fileMenuItem)
         let fileMenu = NSMenu(title: NativeText.string(.menuFile))
-        fileMenu.addItem(withTitle: NativeText.string(.menuCloseWindow),
-                         action: #selector(NSWindow.performClose(_:)),
-                         keyEquivalent: "w")
+        // The page's binding controls the keyboard equivalent, including edits.
+        fileMenu.addItem(withTitle: NativeText.string(.menuClosePage),
+                         action: #selector(AppDelegate.closeCurrentPage(_:)),
+                         keyEquivalent: "")
         fileMenuItem.submenu = fileMenu
 
         let editMenuItem = NSMenuItem()
@@ -1571,7 +1560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                            keyEquivalent: "m")
         windowMenu.addItem(withTitle: NativeText.string(.menuCloseWindow),
                            action: #selector(NSWindow.performClose(_:)),
-                           keyEquivalent: "w")
+                           keyEquivalent: "")
         windowMenu.addItem(withTitle: NativeText.string(.menuZoom),
                            action: #selector(NSWindow.performZoom(_:)),
                            keyEquivalent: "")
@@ -1820,6 +1809,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     // MARK: - 菜单动作（View 组）
+
+    @objc func closeCurrentPage(_ sender: Any?) { mainWindowController?.closeCurrentPage() }
 
     /// 「重新加载」（Cmd+R；Electron 默认菜单 reload role 对偶）。
     @objc func reloadWebView(_ sender: Any?) {

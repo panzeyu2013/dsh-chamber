@@ -579,6 +579,7 @@ final class BrowserGuestRegistry {
 
     private func publishActiveGuestChange(from previous: String?) {
         guard layer.activeLease != previous else { return }
+        if let previous { controllers[previous]?.cancelFileSelection() }
         onActiveGuestChanged?(layer.activeLease.flatMap { controllers[$0]?.tabId })
     }
 
@@ -605,6 +606,8 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     private let onOpenRequested: (_ tabId: String, _ url: String) -> Void
     private let onForwardNeeded: (_ tabId: String, _ lease: String, _ url: String) -> Void
     private let onTerminated: () -> Void
+    private let fileUpload = BrowserGuestFileUpload()
+    private var uploadNavigation: WKNavigation?
 
     private(set) var webView: WKWebView
     /// 当前 guest 的 web content 进程已终止（崩溃投影后置位；reload 走 rebuild）。
@@ -670,6 +673,7 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     /// 加载目标（direct / forward alias 都由 registry 校验）。
     func load(_ url: URL) {
         guard !disposed else { return }
+        fileUpload.cancel()
         lastTarget = url
         error = nil
         // D14：此刻 webView.url 仍是旧页 ⇒ 省略 url/title（地址/标题未定），本次导航的
@@ -681,6 +685,7 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     /// 导航命令。
     func command(_ command: BrowserGuestCommand) {
         guard !disposed else { return }
+        if command != .stop { fileUpload.cancel() }
         switch command {
         case .goBack: if webView.canGoBack { webView.goBack() }
         case .goForward: if webView.canGoForward { webView.goForward() }
@@ -705,6 +710,8 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     ///   的双请求（m4）；命令 reload 保持 false（恢复 checkpoint）。
     func rebuild(skipReload: Bool = false) {
         guard !disposed else { return }
+        fileUpload.resetDocument()
+        uploadNavigation = nil
         let url = lastTarget ?? webView.url
         error = nil
         stateObservations = []
@@ -726,6 +733,7 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     func dispose() {
         disposed = true
         isDisposed = true
+        fileUpload.resetDocument()
         stateObservations = []
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -784,10 +792,14 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     /// 导航开始（design 28 §3 事件表：did-start-navigation → loading=true，**不带 url**）。
     /// D14：此时 webView.url 还是旧页地址，带上它会让 renderer 把旧页 adopt 成本次导航事实。
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        uploadNavigation = navigation
+        fileUpload.cancel()
         publish(loading: true, includeURL: false)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if uploadNavigation === navigation { uploadNavigation = nil }
+        fileUpload.resetDocument()
         publish()
     }
 
@@ -797,11 +809,13 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if uploadNavigation === navigation { uploadNavigation = nil }
         let nsError = error as NSError
         fail(BrowserGuestPolicy.failureProjection(code: nsError.code, description: nsError.localizedDescription))
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if uploadNavigation === navigation { uploadNavigation = nil }
         let nsError = error as NSError
         fail(BrowserGuestPolicy.failureProjection(code: nsError.code, description: nsError.localizedDescription))
     }
@@ -809,6 +823,7 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     /// 崩溃：失败投影 + 通知 registry 销毁视图；lease 保留，reload 时重建（design 28:136）。
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isTerminated = true
+        fileUpload.resetDocument()
         fail(BrowserGuestFailureProjection(code: -1, description: "web content process terminated"))
         onTerminated()
     }
@@ -916,16 +931,29 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
         decisionHandler(.deny)
     }
 
-    /// 文件选择（FW1 ⑤）：显式拒绝——不弹 NSOpenPanel。理由：WebKit 的 runOpenPanel
-    /// 不暴露「是否用户手势」，且返回值会成为远端页面可读取的本机文件 URL；
-    /// 安全优先（显式取消 + 日志），若后续要开面板必须走用户手势证据 + 只回本 guest 的
-    /// 临时授权（登记为最小剩余）。
+    /// WebKit consumes the file input's user gesture before calling this delegate.
     func webView(_ webView: WKWebView,
                  runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping ([URL]?) -> Void) {
-        shellLog("[shell][browser-guest] 拒绝文件选择（guest 无本机文件访问）")
-        completionHandler(nil)
+        let isCurrent = { [weak self, weak webView] in
+            guard let self, let webView, webView === self.webView else { return false }
+            return !self.disposed && !self.isTerminated && self.uploadNavigation == nil
+                && !webView.isHiddenOrHasHiddenAncestor && webView.window?.isVisible == true
+        }
+        guard isCurrent(), let window = webView.window, !parameters.allowsDirectories,
+              let site = BrowserGuestFileUpload.siteLabel(documentURL: webView.url,
+                                                          frameURL: frame.request.url,
+                                                          mainFrame: frame.isMainFrame) else {
+            completionHandler(nil)
+            return
+        }
+        let request = FileOpenPanelRequest.make(
+            allowsMultipleSelection: parameters.allowsMultipleSelection, allowsDirectories: false,
+            allowedContentTypes: MainWindowController.allowedContentTypes(of: parameters))
+        fileUpload.open(request, in: window, site: site, isCurrent: isCurrent, completion: completionHandler)
     }
+
+    func cancelFileSelection() { fileUpload.cancel() }
 }
 

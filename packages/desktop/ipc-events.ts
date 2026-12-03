@@ -95,6 +95,11 @@ export const IPC_CHANNELS = {
   SESSION_TODO_MENU_PUBLISH: 'dsh-chamber:session-todo-menu-publish',
   SESSION_TODO_MENU_OPEN: 'dsh-chamber:session-todo-menu-open',
 
+  // Swift carrier for the official desktop page command and shortcut editor.
+  SHORTCUTS_RECORDING: 'dsh-chamber:shortcuts-recording',
+  KEYBOARD_CLOSE_WINDOW: 'dsh-chamber:keyboard-close-window',
+  KEYBOARD_CLOSE_PAGE: 'dsh-chamber:keyboard-close-page',
+
   SYSTEM_RESUME: 'dsh-chamber:system-resume',
 
   /** Renderer-stall evidence (frame-probe strikes / input-block RTT): main →

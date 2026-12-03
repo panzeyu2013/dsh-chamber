@@ -65,6 +65,7 @@ public enum NativeTextKey: String, CaseIterable {
     case menuQuitApp = "menu.quitApp"
     case menuFile = "menu.file"
     case menuCloseWindow = "menu.closeWindow"
+    case menuClosePage = "menu.closePage"
     case menuEdit = "menu.edit"
     case menuUndo = "menu.undo"
     case menuRedo = "menu.redo"
@@ -184,6 +185,9 @@ public enum NativeTextKey: String, CaseIterable {
     case panelOpenFileTitle = "panel.openFileTitle"
     case panelOpenFileOrDirectoryTitle = "panel.openFileOrDirectoryTitle"
     case panelOpenFilePrompt = "panel.openFilePrompt"
+    case panelBrowserUpload = "panel.browserUpload"
+    case panelBrowserUploadFailed = "panel.browserUploadFailed"
+    case panelBrowserUploadRetry = "panel.browserUploadRetry"
     case frameTooLarge = "frame.tooLarge"
 }
 

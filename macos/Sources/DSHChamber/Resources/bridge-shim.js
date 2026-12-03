@@ -107,16 +107,15 @@
  * + shortcuts. The keyboard arm is DOM-sourced: WKWebView has no Electron
  * before-input-event, so window main-document keydown/keyup events are
  * normalized into the upstream DesktopShortcutInput shape and delivered with
- * the revision owned by the in-memory shortcuts adapter below. Boundary: only
- * main-document key events (no embedded-frame or webview source, no native menu
- * interception, no preventDefault — the page still sees the same key);
- * preference documents persist through the chamber settings store
+ * the revision owned by the in-memory shortcuts adapter below. Child guest
+ * keys and the native Close Page menu action use the focused browser lease.
+ * Recording suspends these dispatch paths, and the Swift window handles the
+ * close fallback. Preference documents persist through the chamber settings store
  * (settings-get/set `shortcutsDocument` raw JSON text, design 25 §8.4) and are
  * re-hydrated on the next launch; until hydration settles the snapshot stays
  * 'loading' and edits answer write-failed, so a default document can never
  * overwrite persisted bindings (an unreadable persisted document keeps defaults
- * and refuses writes). Window close stays owned by the native menu (the A bridge
- * has no close channel, so dshDesktop.keyboard.closeWindow rejects loudly).
+ * and refuses writes).
  *
  * Trust note: page-world injection means page code can observe these globals
  * and forge resolve/emit frames. The Swift-side fences (main frame / origin /
@@ -171,7 +170,7 @@
     return error
   }
 
-  /** The 13 push events the bridge can subscribe to — one constant per event
+  /** One constant per push event
    *  name so every method ↔ event mapping stays literal and reviewable. */
   var PUSH_EVENTS = {
     RENDERER_STALL_EVIDENCE: 'dsh-chamber:renderer-stall-evidence',
@@ -187,7 +186,8 @@
     BROWSER_OPEN_REQUESTED: 'dsh-chamber:browser-open-requested',
     BROWSER_INPUT: 'dsh-chamber:browser-input',
     BROWSER_FORWARD_NEEDED: 'dsh-chamber:browser-forward-needed',
-    SESSION_TODO_MENU_OPEN: 'dsh-chamber:session-todo-menu-open'
+    SESSION_TODO_MENU_OPEN: 'dsh-chamber:session-todo-menu-open',
+    KEYBOARD_CLOSE_PAGE: 'dsh-chamber:keyboard-close-page'
   }
 
   /** The four info scalars, mirroring the preload bridge's top-level fields. */
@@ -306,6 +306,7 @@
 
   function resetPending(token) {
     requireNativeToken(token)
+    recordingRestorePending = true
     var entries = Array.from(pending.values())
     pending.clear()
     for (var i = 0; i < entries.length; i += 1) entries[i].reject(errorFromRejection('ipc_not_ready'))
@@ -317,6 +318,7 @@
     // P08：hydrate 起点之一（另一处 = info 首次成功）。先派事件再 hydrate，渲染端
     // 先看到 ready 边沿，随后的 shortcuts 快照推送才是同一次就绪的后果。
     noteBridgeReady()
+    restoreShortcutRecording()
   }
 
   // ---- push subscriptions ------------------------------------------------
@@ -1048,6 +1050,25 @@
     })
   }
 
+  var recordingShortcut = false
+  var recordingSequence = 0
+  var recordingSettlement = Promise.resolve()
+  var recordingRestorePending = false
+
+  function restoreShortcutRecording() {
+    if (!recordingRestorePending) return
+    recordingRestorePending = false
+    var sequence = recordingSequence
+    // Apply the editor's final state after any invocation rejected by the reset
+    // has settled. A later editor request already carries the newer state.
+    void recordingSettlement.then(function () {
+      if (recordingRestorePending || sequence !== recordingSequence) return
+      return desktopShortcuts.recording(recordingShortcut)
+    }).catch(function (error) {
+      console.error('[dsh-chamber] Failed to restore native shortcut recording:', error)
+    })
+  }
+
   var desktopShortcuts = {
     get: function () {
       // Definitions only describe command ownership; this shim never matches
@@ -1075,16 +1096,27 @@
         if (index !== -1) shortcutsSubscribers.splice(index, 1)
       }
     },
-    recording: function () {
-      // The Swift shell has no menu accelerators to suppress while recording;
-      // the promise contract (and the settings UI's awaiting path) still holds.
-      return Promise.resolve()
+    recording: function (active) {
+      if (typeof active !== 'boolean') return Promise.reject(new TypeError('Invalid shortcut recording state'))
+      var sequence = ++recordingSequence
+      var wasRecording = recordingShortcut
+      recordingShortcut = active
+      desktopHeldCodes = []
+      var request = invoke('dsh-chamber:shortcuts-recording', active).then(function (accepted) {
+        if (accepted !== true) throw new Error('The native window could not change shortcut recording state')
+      }).catch(function (error) {
+        if (sequence === recordingSequence) recordingShortcut = wasRecording && active
+        throw error
+      })
+      recordingSettlement = request.catch(function () {})
+      return request
     }
   }
 
   var desktopInputListeners = []
   var desktopHeldCodes = []
   var desktopKeyListenersInstalled = false
+  var unsubscribeDesktopMenu = noopUnsubscribe
 
   function desktopDeliverInput(input) {
     var snapshot = desktopInputListeners.slice()
@@ -1098,11 +1130,26 @@
     }
   }
 
+  function desktopClosePage(guestLease) {
+    if (recordingShortcut) return
+    if (typeof guestLease === 'string') {
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(guestLease)) return
+      var target = document.querySelector('[data-chamber-browser-lease="' + guestLease + '"]')
+      if (target === null) return
+      var event = new window.KeyboardEvent('keydown', { bubbles: true, composed: true })
+      event.chamberClosePage = true
+      target.dispatchEvent(event)
+      return
+    }
+    desktopDeliverInput({ kind: 'menu', commandId: 'page.close', revision: shortcutsRevision })
+  }
+
   /** Main-document keydown -> upstream DesktopShortcutInput. Held non-modifier
    *  codes form the two-key chord; keyup only feeds that bookkeeping (upstream
    *  never delivers keyups). */
   function desktopKeyDown(event) {
-    if (event.defaultPrevented === true) return
+    if (recordingShortcut || event.defaultPrevented === true) return
+    if (event.isTrusted === false && event.target?.matches?.('[data-chamber-browser-tab]')) return
     if (event.isComposing === true || event.key === 'Dead') return
     if (typeof event.getModifierState === 'function' && event.getModifierState('AltGraph')) return
     var code = event.code
@@ -1160,20 +1207,26 @@
   var desktopKeyboard = {
     subscribe: function (listener) {
       if (typeof listener !== 'function') return noopUnsubscribe
-      if (desktopInputListeners.length === 0) installDesktopKeyListeners()
+      if (desktopInputListeners.length === 0) {
+        installDesktopKeyListeners()
+        unsubscribeDesktopMenu = subscribe(PUSH_EVENTS.KEYBOARD_CLOSE_PAGE, desktopClosePage)
+      }
       desktopInputListeners.push(listener)
       return function unsubscribe() {
         var index = desktopInputListeners.indexOf(listener)
         if (index !== -1) desktopInputListeners.splice(index, 1)
-        if (desktopInputListeners.length === 0) removeDesktopKeyListeners()
+        if (desktopInputListeners.length === 0) {
+          removeDesktopKeyListeners()
+          unsubscribeDesktopMenu()
+          unsubscribeDesktopMenu = noopUnsubscribe
+        }
       }
     },
     closeWindow: function (revision) {
-      // A stale revision is a silent no-op (upstream semantics). A current one
-      // cannot be honored: the native menu owns Cmd+W and the A bridge has no
-      // close channel, so window.close() would be a fake success.
-      if (revision !== shortcutsRevision) return Promise.resolve()
-      return Promise.reject(new Error('Swift desktop keyboard bridge: window close requires a native close channel (not wired)'))
+      if (recordingShortcut || revision !== shortcutsRevision) return Promise.resolve()
+      return invoke('dsh-chamber:keyboard-close-window').then(function (accepted) {
+        if (accepted !== true) throw new Error('The native window could not close')
+      })
     }
   }
 
