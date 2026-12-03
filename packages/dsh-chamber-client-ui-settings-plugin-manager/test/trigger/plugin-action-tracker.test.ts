@@ -1,6 +1,6 @@
 /**
  * 本页插件管理器动作结算边沿（插件刷新收敛的触发面）：vendor pending 谓词注入、
- * busy/enabling/相位覆盖、settled 携带动作开始时刻（restart 事实的 provenance 下限）。
+ * busy/enabling、安装与更新相位覆盖、settled 携带动作开始时刻（restart 事实的 provenance 下限）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,6 +21,7 @@ const ALL_PHASES: Array<InstallState['phase']> = [
 const state = (over: Partial<PluginManagerActionSnapshot> = {}): PluginManagerActionSnapshot => ({
   busy: [],
   install: { phase: 'idle' },
+  update: null,
   ...over,
 })
 
@@ -65,4 +66,21 @@ test('the tracker reports one started/settled edge and the settled edge carries 
 
 test('the in-flight predicate is not exported (only the tracker owns the edge)', () => {
   assert.equal('pluginActionInFlight' in trackerModule, false)
+})
+
+test('update progress keeps the action open until it settles and a retry starts a new action', () => {
+  let clock = 100
+  const tracker = createPluginActionTracker(isPending, () => clock)
+  assert.equal(tracker.observe(state({ update: { phase: 'confirm' } })), null)
+  clock = 200
+  assert.deepEqual(tracker.observe(state({ update: { phase: 'running' } })), { kind: 'started' })
+  clock = 250
+  assert.equal(tracker.observe(state({ update: { phase: 'running' } })), null)
+  clock = 300
+  assert.deepEqual(tracker.observe(state({ update: { phase: 'done' } })), { kind: 'settled', startedAt: 200 })
+  clock = 400
+  assert.deepEqual(tracker.observe(state({ update: { phase: 'running' } })), { kind: 'started' })
+  clock = 500
+  assert.deepEqual(tracker.observe(state({ update: { phase: 'done' } })), { kind: 'settled', startedAt: 400 })
+  assert.equal(tracker.observe(state()), null)
 })

@@ -17,6 +17,18 @@ const control = read('../../../../packages/renderer/src/plugin-refresh-control.t
 const hook = read('../../../../packages/renderer/src/app-hooks/use-bridge-subscriptions.ts')
 const panel = read('../../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx')
 
+test('the embedded manager registers upstream references and forwards update steps', () => {
+  assert.match(pmIndex, /installPluginReference } from '@deepseek-ai\/dsh-client-ui-plugin-manager\/src\/client\/plugin-reference\.ts'/)
+  assert.match(pmIndex, /installPluginReference\(ctx, ctx\.locale\.bind\(MANAGER_NS\)\)/)
+  assert.match(pmIndex, /ctx\.remote\.\$on\('plugin-manager\/update-state',.*controller\.updateProgress\(progress\)/)
+})
+
+test('host changes and connection resets invalidate the embedded manager details', () => {
+  assert.match(pmIndex, /const refresh = \(\): void => \{\s*controller\.details\.reset\(\)/)
+  assert.match(pmIndex, /ctx\.remote\.\$on\('plugin-manager\/changed', refresh\)/)
+  assert.match(pmIndex, /ctx\.on\('connection\/reset', refresh\)/)
+})
+
 test('the manager settle edge calls the control with the action start; a start closes the window', () => {
   assert.match(pmIndex, /createPluginActionTracker\(isInstallPending\)/)
   assert.match(pmIndex, /transition\?\.kind === 'started'\) pluginRefresh\.actionStarted\(\)/)

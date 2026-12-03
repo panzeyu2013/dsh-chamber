@@ -4,8 +4,8 @@
  * WHY the controller's own store instead of `plugin-manager/changed`: that host event
  * carries no provenance (another window, or a change made elsewhere on the same host,
  * fires it too) and no ordering against the client graph push. The controller store is
- * this page's action ledger — `busy` (enable/disable/uninstall/remove) and `install`
- * (install dialog: phase, enabling) are set for the whole action and cleared at settle.
+ * this page's action ledger: `busy` tracks enable/disable/uninstall/remove, `install`
+ * tracks the install dialog, and `update.phase` tracks updates until they settle.
  *
  * The settled transition carries the action's START time on the page wall clock: the
  * shell uses it as the provenance floor for the restart fact, because the host's graph
@@ -24,7 +24,7 @@
  * auto-reload keeps the manual button); flooring at 0 instead would let a previous
  * action's fact reload the page.
  */
-import type { InstallState } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/manager-store.ts'
+import type { InstallState, UpdateState } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/manager-store.ts'
 
 /** Vendor predicate over the install dialog phases (manager-store `isInstallPending`). */
 type InstallPendingPredicate = (phase: InstallState['phase']) => boolean
@@ -33,6 +33,7 @@ type InstallPendingPredicate = (phase: InstallState['phase']) => boolean
 export interface PluginManagerActionSnapshot {
   readonly busy: readonly unknown[]
   readonly install: { readonly phase: InstallState['phase']; readonly enabling?: boolean }
+  readonly update: Pick<UpdateState, 'phase'> | null
 }
 
 /** One edge of the in-flight bit; `settled` names when the action began (page clock). */
@@ -46,6 +47,7 @@ function actionInFlight(state: PluginManagerActionSnapshot, isInstallPending: In
   return state.busy.length > 0
     || state.install.enabling === true
     || isInstallPending(state.install.phase)
+    || state.update?.phase === 'running'
 }
 
 /**

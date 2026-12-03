@@ -14,6 +14,7 @@ import { PluginRefreshToast, type PluginRefreshToastFace } from '@deepseek-ai/ds
 // upstream registration synthesizes it onto the manager face the same way.
 import { createPluginHeaderRef, type PluginHeaderLayoutFace } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/header-scroll.ts'
 import { createNavigationStore } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/navigation-store.ts'
+import { installPluginReference } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/plugin-reference.ts'
 import type { PluginManagerFace } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/manager-store.ts'
 import type { PluginManagerLocaleKey } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/locales.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/slot-contract.ts'
@@ -129,18 +130,21 @@ const MANAGER_CHILDREN = {
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(MANAGER_NS, { zh, en }), 'settings-plugin-manager: manager dictionaries')
   ctx.effect(() => ctx.locale.register(SECTION_NS, sectionLocales), 'settings-plugin-manager: section dictionary')
+  installPluginReference(ctx, ctx.locale.bind(MANAGER_NS))
 
   const controller = new PluginManagerController(ctx)
   ctx.effect(() => () => { controller.dispose() }, 'settings-plugin-manager: controller')
 
   ctx.effect(() => {
     const refresh = (): void => {
+      controller.details.reset()
       if (controller.getSnapshot().status !== 'idle') void controller.load()
     }
     const disposers = [
       ctx.remote.$on('plugin-manager/changed', refresh),
       ctx.remote.$on('plugin-manager/install-log', (chunk: Parameters<PluginManagerController['appendLog']>[0]) => { controller.appendLog(chunk) }),
       ctx.remote.$on('plugin-manager/install-state', (progress: Parameters<PluginManagerController['installProgress']>[0]) => { controller.installProgress(progress) }),
+      ctx.remote.$on('plugin-manager/update-state', (progress: Parameters<PluginManagerController['updateProgress']>[0]) => { controller.updateProgress(progress) }),
       ctx.on('connection/reset', refresh),
     ]
     return () => { for (const dispose of disposers) dispose() }
