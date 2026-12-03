@@ -193,7 +193,7 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-bridge-subscriptions.ts",
-      "lines": 1042,
+      "lines": 1038,
       "target": 984,
       "note": "Bridge-subscription cluster (deep-link/echo/mount snapshot/runtime report). Frozen at its ratified size: single-closure hooks with no identified seam; a split needs input-surface reduction first."
     },
@@ -205,7 +205,7 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-aggregate-refresh.ts",
-      "lines": 641,
+      "lines": 629,
       "target": 658,
       "note": "Aggregate refresh cluster (unary snapshots/bounded waves/edge polling/staleness watchdog). Frozen at its current size (target == lines): these are single-closure hooks with no identified seam; a split needs input-surface reduction first."
     },

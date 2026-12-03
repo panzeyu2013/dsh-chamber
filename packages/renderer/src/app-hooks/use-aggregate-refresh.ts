@@ -20,6 +20,7 @@ import {
   type SessionArchiveLedger,
   type SessionEchoLedger,
 } from '@dsh-chamber/dsh-chamber-client-core'
+import type { SourceLedger } from '../host/source-ledger.ts'
 import type { EchoStore } from '../host/echo-store.ts'
 import type { FactsStore } from '../host/facts-store.ts'
 import type { MountedSourcesStore } from '../host/mounted-sources-store.ts'
@@ -97,7 +98,7 @@ export interface AggregateRefreshDeps {
   mutationRefreshSeqRef: { current: Record<string, number> }
   readyAggregateSourcesRef: { current: Set<string> }
   echoStore: EchoStore
-  snapshotAtRef: { current: Record<string, number> }
+  snapshotAtRef: SourceLedger['snapshotAt']
   mountedSources: MountedSourcesStore
   sourceLifecyclesRef: { current: SourceOwnershipRegistry | null }
 }
@@ -471,27 +472,14 @@ export function useAggregateRefresh(deps: AggregateRefreshDeps): AggregateRefres
       return next
     })
   }
-  // A stale MOUNTED direct-http source additionally gets a lightweight connection
-  // reconnect (bounded by lastReconnectAtRef) so the ctx's own chain re-establishes
-  // the frozen workspace follow — the unary pull only refreshes session rows and
-  // cannot heal the push channel. Cadence: a healthy-but-quiet source rebaselines
-  // after each reconnect (refreshing snapshotAt, so the next reconnect is one
-  // transport threshold later); a truly dead channel retries every backoff window —
-  // bounded churn that keeps probing until the channel heals or the source leaves ready.
-  // tick 主体抽成可即时调用的回调：周期 interval 与 visibilitychange 恢复补偿共用。
+  // Factual refresh uses wall time. Rebuilding a mounted connection requires
+  // a full transport-specific window of observable push silence.
   const runStalenessWatchdogNow = useCallback(() => {
     const now = Date.now()
     const ready = partitionSourceReachability(health, remoteStatus, remoteInstances).ready
     const staleIds = ready
-      .filter(id => isSnapshotStale(snapshotAtRef.current[id], now, AGGREGATE_FALLBACK_POLL_MS))
+      .filter(id => isSnapshotStale(snapshotAtRef.current[id]?.receivedAt, now, AGGREGATE_FALLBACK_POLL_MS))
     if (staleIds.length > 0) runBoundedAggregateWave(staleIds)
-    // The reconnect arm is scoped to DIRECT-HTTP sources (gateway- and dsh-kind
-    // alike); ssh-transport targets are excluded (tunnel keepalive/loopback
-    // stability already protect them), and there is no host-loopback exclusion —
-    // unlike the transport-keepalive arm, this one also heals ctx-level freezes
-    // (e.g. a dsh-restart rebaseline gap), so a local gateway dev target stays
-    // covered and merely bounces every ~2min. Threshold by transport: http 120s
-    // (no upstream heartbeat), ssh 5min last resort, local/unknown skipped.
     const transportBySourceId = new Map(
       remoteInstances.map(instance => [sourceIdForInstance(instance), instance.transport]),
     )
@@ -507,7 +495,7 @@ export function useAggregateRefresh(deps: AggregateRefreshDeps): AggregateRefres
       // a channel dead from first boot never pushes and stays on the unary fallback.
       if (!shouldReconnectStaleMounted({
         mounted: mountedSources.getSnapshot()[id] === true,
-        lastSnapshotAt: snapshotAtRef.current[id],
+        lastSnapshotAt: snapshotAtRef.current[id]?.watchdogAt,
         lastReconnectAt: lastReconnectAtRef.current[id],
         now,
         stalenessMs,

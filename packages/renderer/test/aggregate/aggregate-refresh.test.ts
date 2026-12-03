@@ -28,6 +28,7 @@ import {
   withoutRemovedSourceKeys,
 } from '../../src/aggregate-refresh.ts'
 import { SourceOwnershipRegistry } from '../../src/deep-link-activation.ts'
+import { excludeHiddenPushSilence } from '../../src/host/source-ledger.ts'
 import {
   instanceBasePath,
   isChamberSourceId,
@@ -590,7 +591,10 @@ test('authoritative removal invalidates a deferred unary result and same-id re-a
   const oldDeferredOwner = requestOwners.renew('ssh-readd')
   const original = {
     failuresBySource: { 'ssh-readd': 4, 'ssh-keep': 1 },
-    snapshotAtBySource: { 'ssh-readd': 1_000, 'ssh-keep': 2_000 },
+    snapshotAtBySource: {
+      'ssh-readd': { receivedAt: 1_000, watchdogAt: 1_000 },
+      'ssh-keep': { receivedAt: 2_000, watchdogAt: 2_000 },
+    },
     readySources: new Set(['ssh-readd', 'ssh-keep']),
   }
 
@@ -611,7 +615,7 @@ test('authoritative removal invalidates a deferred unary result and same-id re-a
   // Unrelated sources survive byte-for-byte, and the helper never mutates the
   // caller's snapshot while deriving the authoritative transition.
   assert.equal(invalidated.failuresBySource['ssh-keep'], 1)
-  assert.equal(invalidated.snapshotAtBySource['ssh-keep'], 2_000)
+  assert.equal(invalidated.snapshotAtBySource['ssh-keep']?.receivedAt, 2_000)
   assert.equal(invalidated.readySources.has('ssh-keep'), true)
   assert.equal(original.readySources.has('ssh-readd'), true)
 
@@ -689,7 +693,7 @@ test('authoritative removal delta survives two pulls that both observe the final
     new Set([...liveBefore].filter(sourceId => !removalDelta.has(sourceId))),
     {
       failuresBySource: { 'ssh-readd': 2 },
-      snapshotAtBySource: { 'ssh-readd': 100 },
+      snapshotAtBySource: { 'ssh-readd': { receivedAt: 100, watchdogAt: 100 } },
       readySources: new Set(['ssh-readd']),
     },
   )
@@ -940,6 +944,24 @@ test('shouldReconnectStaleMounted: a recent push keeps the source fresh (no reco
 
 test('shouldReconnectStaleMounted: silence past the threshold reconnects when no attempt is recorded', () => {
   assert.equal(decide({ lastSnapshotAt: NOW - STALENESS_MS - 1, lastReconnectAt: undefined }), true)
+})
+
+test('long hidden periods age the factual baseline while only visible silence can trigger a stale reconnect', () => {
+  const pushes = {
+    quiet: { receivedAt: 0, watchdogAt: 0 },
+    pushedWhileHidden: { receivedAt: 250_000, watchdogAt: 250_000 },
+  }
+  excludeHiddenPushSilence(pushes, 60_000, 380_000)
+  assert.equal(isSnapshotStale(pushes.quiet.receivedAt, 380_000, 30_000), true)
+  assert.equal(pushes.quiet.watchdogAt, 320_000)
+  assert.deepEqual(pushes.pushedWhileHidden, { receivedAt: 250_000, watchdogAt: 380_000 })
+
+  // Keep the first 60s of observation and the next 40s across a second hide.
+  excludeHiddenPushSilence(pushes, 420_000, 800_000)
+  const inputs = { lastSnapshotAt: pushes.quiet.watchdogAt, stalenessMs: AGGREGATE_RECONNECT_HTTP_STALE_MS }
+  assert.equal(decide({ ...inputs, now: 800_000 }), false)
+  assert.equal(decide({ ...inputs, now: 820_001 }), true)
+  assert.equal(decide({ ...inputs, lastSnapshotAt: pushes.pushedWhileHidden.watchdogAt, now: 820_001 }), false)
 })
 
 test('shouldReconnectStaleMounted: a recent reconnect holds off the next attempt (backoff window)', () => {

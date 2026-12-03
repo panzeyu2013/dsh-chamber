@@ -4,6 +4,7 @@
  * dshVersion / 运行时上报）。判定与账本都在既有纯模块；本 hook 只做装配与订阅生命周期，
  * 依赖面显式类型化（无 any）。
  */
+import type { SourceLedger } from '../host/source-ledger.ts'
 import { useCallback, useEffect, type Dispatch, type SetStateAction } from 'react'
 import type { SetLedgerView } from '@dsh-chamber/dsh-stream-state'
 import { planSessionListRefresh, retainSessionLabels, shouldRequestSessionListRefresh } from '../aggregate-refresh.ts'
@@ -286,7 +287,7 @@ export interface BridgeSubscriptionsDeps {
   sessionListRefreshAtRef: { current: Record<string, number> }
   sessionListRefreshPendingRef: { current: Record<string, string[]> }
   settingsTargetRef: { current: string | undefined }
-  snapshotAtRef: { current: Record<string, number> }
+  snapshotAtRef: SourceLedger['snapshotAt']
   mountedSources: MountedSourcesStore
   sourceLifecyclesRef: { current: SourceOwnershipRegistry | null }
   watchdogAggregatesRef: { current: Record<string, InstanceAggregate> }
@@ -795,21 +796,16 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       aggregatePollSeqRef.current[sourceId] = (aggregatePollSeqRef.current[sourceId] ?? 0) + 1
       aggregateRequestOwnersRef.current!.retire([sourceId])
       if (snapshot === undefined) {
-        // Withdraw ONLY a source that never pushed; a source with a last push
-        // keeps its mounted marker and recency, so the unary fallback for it is
-        // never re-enabled.
-        if (snapshotAtRef.current[sourceId] === undefined) {
-          mountedSources.withdraw(sourceId)
-          delete snapshotAtRef.current[sourceId]
-        }
-      } else {
-        mountedSources.mark(sourceId)
-        snapshotAtRef.current[sourceId] = Date.now()
-        // 成功验证：push 与 unary 提交同权，记水位并撤下呈现。
-        factsAtRef.current[sourceId] = Date.now()
-        setUnverified(prev => (prev.includes(sourceId) ? prev.filter(id => id !== sourceId) : prev))
+        // A source with a previous push retains its mounted marker and recency.
+        if (snapshotAtRef.current[sourceId] === undefined) mountedSources.withdraw(sourceId)
+        return
       }
-      if (snapshot === undefined) return
+      mountedSources.mark(sourceId)
+      const receivedAt = Date.now()
+      snapshotAtRef.current[sourceId] = { receivedAt, watchdogAt: receivedAt }
+      // 成功验证：push 与 unary 提交同权，记水位并撤下呈现。
+      factsAtRef.current[sourceId] = receivedAt
+      setUnverified(prev => (prev.includes(sourceId) ? prev.filter(id => id !== sourceId) : prev))
       {
         // TTL first, then retire what the authoritative list covers: an entry it lists has no job left.
         const swept = sweepPendingWorkspaces(echoStore.getSnapshot().workspace, Date.now())

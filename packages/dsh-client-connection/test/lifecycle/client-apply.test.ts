@@ -176,22 +176,29 @@ function fakeBrowserWindow(onLine: boolean): FakeBrowserWindow {
 
 /**
  * Run one probe with the page globals the real seam reads: `window` (the browser
- * network target), `location` (the page location apply forwards) and
- * `navigator` (the liveness network gate). All three are restored afterwards, so
+ * network target), `document` (visibility), `location` (the page location apply
+ * forwards) and `navigator` (the liveness network gate). All are restored afterwards, so
  * every fixture leaves the process-global as it found it.
  */
-async function withFakePage<T>(onLine: boolean, body: (win: FakeBrowserWindow) => Promise<T>): Promise<T> {
+async function withFakePage<T>(onLine: boolean, body: (
+  win: FakeBrowserWindow, doc: EventTarget & { visibilityState: string },
+) => Promise<T>): Promise<T> {
   const win = fakeBrowserWindow(onLine)
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
   const globals = globalThis as Record<string, unknown>
   const previousWindow = globals.window
+  const previousDocument = globals.document
   const previousLocation = globals.location
   const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   globals.window = win
+  globals.document = doc
   globals.location = { search: '', origin: 'http://dsh.internal', hostname: '127.0.0.1' }
   Object.defineProperty(globalThis, 'navigator', { value: win.navigator, configurable: true })
   try {
-    return await body(win)
+    return await body(win, doc)
   } finally {
+    if (previousDocument === undefined) delete globals.document
+    else globals.document = previousDocument
     if (previousWindow === undefined) delete globals.window
     else globals.window = previousWindow
     if (previousLocation === undefined) delete globals.location
@@ -286,6 +293,34 @@ test('source recovery wakes one pending retry without replacing a healthy or off
       loop.stop()
     }
     assert.equal(probe.handle.retryIfWaiting(), false, 'a stopped loop cannot wake a retry')
+  })
+})
+
+test('returning to the visible page keeps a ready source and wakes only the source in backoff', async t => {
+  await withFakePage(true, async (win, doc) => {
+    const realNow = Date.now
+    let elapsed = 0
+    t.mock.method(Date, 'now', () => realNow() + elapsed)
+    const healthy = probedConnection({ basePath: '/api/i/healthy', chamberTransport: 'http' })
+    const failed = probedConnection({ basePath: '/api/i/failed', chamberTransport: 'ssh', failFirst: true })
+    const loops = [healthy.start(), failed.start({ backoffBaseMs: 10_000, backoffMaxMs: 10_000 })]
+    try {
+      await until(() => healthy.states.at(-1) === 'connected' && failed.states.at(-1) === 'connecting', 'ready and backoff')
+      const generation = healthy.handle.generation.getSnapshot()
+      doc.visibilityState = 'hidden'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      elapsed += 125_000
+      doc.visibilityState = 'visible'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      await until(() => failed.states.at(-1) === 'connected', 'the waiting retry to connect')
+      assert.equal(healthy.handle.generation.getSnapshot(), generation)
+      assert.equal(healthy.attempts(), 1)
+      assert.equal(failed.attempts(), 2)
+      win.emit(SYSTEM_RESUME_EVENT)
+      await until(() => healthy.attempts() === 2, 'a subsequent OS wake to replace the ready generation')
+    } finally {
+      for (const loop of loops) loop.stop()
+    }
   })
 })
 

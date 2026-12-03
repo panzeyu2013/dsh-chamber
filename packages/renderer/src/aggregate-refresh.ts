@@ -1,3 +1,4 @@
+import type { PushedSnapshotTime } from './host/source-ledger.ts'
 import type { InstanceAggregate, InstanceSnapshot, SessionRow } from '@dsh-chamber/dsh-chamber-client-core'
 
 /**
@@ -467,7 +468,7 @@ export function refreshPullStillCurrent(opts: {
  *  outside React state so a removal invalidates an old unary result synchronously. */
 export interface AggregateLifecycleState {
   failuresBySource: Record<string, number>
-  snapshotAtBySource: Record<string, number>
+  snapshotAtBySource: Record<string, PushedSnapshotTime>
   readySources: Set<string>
 }
 

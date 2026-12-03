@@ -1,10 +1,7 @@
 /**
- * chamber patch: window/document liveness triggers that force an immediate
- * connection reconnect. The push carrier has no heartbeat, so after OS
- * sleep/wake or a network change the socket can silently die (half-open)
- * without firing close/error and the loop stays "connected" forever. Triggers:
- * `online` and a visible transition after a hidden span ≥ the threshold; all
- * are gated on browser network state.
+ * OS wake and network restoration can invalidate an open socket. Returning to
+ * a long-hidden document only expedites a retry already waiting in backoff.
+ * The host mux and proxy continue monitoring established sockets while hidden.
  */
 
 export interface LivenessWindow {
@@ -20,6 +17,7 @@ export interface LivenessDocument {
 
 export interface LivenessTriggerOptions {
   restart: () => void
+  retryIfWaiting: () => void
   windowEvents?: readonly string[]
   hiddenReconnectThresholdMs?: number
   /** Minimum gap between reconnects; overlapping/flapping triggers must not churn the loop. */
@@ -37,8 +35,6 @@ export interface LivenessTriggerOptions {
 }
 
 export const DEFAULT_HIDDEN_RECONNECT_THRESHOLD_MS = 30_000
-// Unlike upstream, a reconnect re-baselines every open session, so short
-// alt-tabs must not churn the loop: 30 s is the shortest real suspend/hide span.
 /** Default minimum gap between liveness reconnects (= recovery-config `backoffMaxMs` 10_000). */
 export const DEFAULT_MIN_RESTART_INTERVAL_MS = 10_000
 
@@ -62,10 +58,8 @@ export function attachLivenessTriggers(
   const now = options.now ?? Date.now
   // De-dup overlapping triggers: each reconnect re-runs the handshake and re-syncs every session.
   let lastRestart = Number.NEGATIVE_INFINITY
-  const fireRestart = (event?: string): void => {
-    if (event === undefined || !alwaysFire.has(event)) {
-      if (!isOnline()) return
-    }
+  const fireRestart = (event: string): void => {
+    if (!alwaysFire.has(event) && !isOnline()) return
     const at = now()
     if (at - lastRestart < minRestartInterval) return
     lastRestart = at
@@ -79,19 +73,18 @@ export function attachLivenessTriggers(
       windowEntries.push([type, onEvent])
     }
   }
-  let hiddenSince: number | null = null
+  let hiddenSince: number | null = doc?.visibilityState === 'hidden' ? now() : null
   let visibilityListener: (() => void) | undefined
   if (doc !== undefined) {
     visibilityListener = (): void => {
       if (doc.visibilityState === 'hidden') {
-        hiddenSince = now()
+        hiddenSince ??= now()
         return
       }
-      // Visible again: reconnect only after a long hidden span; a short alt-tab must not churn the loop.
-      if (hiddenSince !== null) {
+      if (doc.visibilityState === 'visible' && hiddenSince !== null) {
         const hiddenMs = now() - hiddenSince
         hiddenSince = null
-        if (hiddenMs >= threshold) fireRestart()
+        if (hiddenMs >= threshold && isOnline()) options.retryIfWaiting()
       }
     }
     doc.addEventListener('visibilitychange', visibilityListener)

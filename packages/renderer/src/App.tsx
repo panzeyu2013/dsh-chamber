@@ -1199,7 +1199,7 @@ export default function App() {
   })
   const recentLayoutSource = useRecentPaintedLayout(viewStore, runtimeFacts, memoryAllowsLayout)
   useVisibilityCompensation({
-    runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
+    runStalenessWatchdogRef, snapshotAtRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
   })
 

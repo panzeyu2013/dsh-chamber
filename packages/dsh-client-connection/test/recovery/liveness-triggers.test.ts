@@ -2,7 +2,7 @@
  * node:test for the chamber liveness-triggers patch
  * (packages/dsh-client-connection/src/client/liveness-triggers.ts) — the
  * sleep/wake recovery triggers: window events (system-resume / online)
- * reconnect immediately, a long hidden span reconnects on visibility return,
+ * reconnect immediately, a long hidden span expedites an existing retry,
  * short alt-tabs never reconnect, offline triggers are ignored, and the detach
  * removes every listener.
  */
@@ -59,11 +59,12 @@ function stubDocument(initial: 'visible' | 'hidden' = 'visible') {
  * Attach the triggers to a fresh stub window (and optional stub document),
  * recording every restart. Tests that drive the clock inject now themselves.
  */
-function harness(options: Omit<TriggerOptions, 'restart'> = {}, doc?: ReturnType<typeof stubDocument>) {
+function harness(options: Omit<TriggerOptions, 'restart' | 'retryIfWaiting'> = {}, doc?: ReturnType<typeof stubDocument>) {
   const win = stubTarget()
   const restarts: string[] = []
   const detach = attachLivenessTriggers(win as never, doc as never, {
     restart: () => { restarts.push('restart') },
+    retryIfWaiting: () => { restarts.push('retryIfWaiting') },
     ...options,
   })
   return { win, restarts, detach }
@@ -104,17 +105,20 @@ test('liveness: detach removes window listeners (no further restarts)', () => {
   assert.equal(restarts.length, 0)
 })
 
-// ── visibilitychange: long hidden span → restart on return ────────────────
+// ── visibilitychange: long hidden span → expedite a waiting retry ────────────────
 
-test('liveness: visible again after a long hidden span restarts', () => {
+test('liveness: an ordinary return only expedites a waiting retry and cannot swallow an OS wake', () => {
   let clock = 0
   const doc = stubDocument('visible')
-  const { restarts, detach } = harness({ now: () => clock }, doc)
+  const { win, restarts, detach } = harness({ now: () => clock, windowEvents: ['system-resume'] }, doc)
   // hide, stay hidden past the default threshold, then return
   doc.setVisibility('hidden')
   clock = DEFAULT_HIDDEN_RECONNECT_THRESHOLD_MS + 1
   doc.setVisibility('visible')
-  assert.equal(restarts.length, 1)
+  doc.setVisibility('visible')
+  assert.deepEqual(restarts, ['retryIfWaiting'])
+  win.emit('system-resume')
+  assert.deepEqual(restarts, ['retryIfWaiting', 'restart'])
   detach()
 })
 
@@ -129,14 +133,14 @@ test('liveness: a short hidden span never restarts', () => {
   detach()
 })
 
-test('liveness: an exact-threshold hidden span restarts (>= semantics)', () => {
+test('liveness: the waiting retry is expedited at the exact hidden threshold', () => {
   let clock = 0
   const doc = stubDocument('visible')
   const { restarts, detach } = harness({ hiddenReconnectThresholdMs: 5_000, now: () => clock }, doc)
   doc.setVisibility('hidden')
   clock = 5_000
   doc.setVisibility('visible')
-  assert.equal(restarts.length, 1)
+  assert.deepEqual(restarts, ['retryIfWaiting'])
   detach()
 })
 
@@ -157,12 +161,12 @@ test('liveness: a hidden span resets on each hide transition (re-hide before thr
   const { restarts, detach } = harness({ hiddenReconnectThresholdMs: 10_000, now: () => clock }, doc)
   doc.setVisibility('hidden') // t=0
   clock = 8_000
-  doc.setVisibility('visible') // within threshold → no restart, hiddenSince kept
+  doc.setVisibility('visible') // within threshold; the next hide starts a new observation
   assert.equal(restarts.length, 0)
   doc.setVisibility('hidden') // re-hide resets the clock
   clock = 20_000
   doc.setVisibility('visible')
-  assert.equal(restarts.length, 1)
+  assert.deepEqual(restarts, ['retryIfWaiting'])
   detach()
 })
 
@@ -182,6 +186,7 @@ test('liveness: detach removes the visibilitychange listener', () => {
 test('liveness: undefined window/document is a safe no-op', () => {
   let restarts = 0
   const detach = attachLivenessTriggers(undefined, undefined, {
+    retryIfWaiting: () => assert.fail('no document'),
     restart: () => { restarts += 1 },
     windowEvents: ['online'],
   })
@@ -265,6 +270,7 @@ test('liveness: without an explicit gate the browser navigator.onLine decides', 
   Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true })
   try {
     attachLivenessTriggers(win as never, undefined, {
+      retryIfWaiting: () => assert.fail('no document'),
       restart: () => { restarts.push('restart') },
       windowEvents: ['online'],
     })

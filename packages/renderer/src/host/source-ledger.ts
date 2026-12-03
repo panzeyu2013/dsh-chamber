@@ -18,12 +18,28 @@ export interface RefBox<T> {
   current: T
 }
 
+/** The wall timestamp drives factual refreshes. The watchdog timestamp advances
+ * across hidden intervals so only observable silence can trigger a reconnect. */
+export interface PushedSnapshotTime {
+  readonly receivedAt: number
+  watchdogAt: number
+}
+
+export function excludeHiddenPushSilence(
+  pushes: Readonly<Record<string, PushedSnapshotTime>>, hiddenAt: number, visibleAt: number,
+): void {
+  for (const push of Object.values(pushes)) {
+    // A push delivered while hidden starts accruing silence at the visible edge.
+    push.watchdogAt += Math.max(0, visibleAt - Math.max(hiddenAt, push.watchdogAt))
+  }
+}
+
 export interface SourceLedger {
   /** Last PUSHED-snapshot timestamp per source (ms epoch; absent = never).
    * The staleness watchdog uses recency as its only liveness signal — the
    * unary client exposes no per-source connection state, and a silently dead
    * push channel never fires the producer withdrawal. */
-  snapshotAt: RefBox<Record<string, number>>
+  snapshotAt: RefBox<Record<string, PushedSnapshotTime>>
   /** 最近一次**成功验证事实**（push 或 unary 提交）的时刻：保留视图据此有界化
    * ——超过界限仍无法验证时不保留该 running 断言（design 05）。 */
   factsAt: RefBox<Record<string, number>>

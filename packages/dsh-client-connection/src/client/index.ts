@@ -430,13 +430,13 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
         stopNetworkWatch: carrier === 'local' ? () => {} : watchBrowserNetwork(controller),
       }
       owner = current
-      // chamber patch: reconnect immediately on OS wake, network restore or a
-      // long-hidden window returning. The native reconnect() aborts the generation
-      // in place (no second pump loop); stop() detaches the triggers.
+      // OS wake and online can replace the generation. Window visibility alone
+      // can expedite a parked retry without replaying every open session.
       const detachTriggers = attachLivenessTriggers(
         typeof window === 'undefined' ? undefined : window,
         typeof document === 'undefined' ? undefined : document,
         {
+          retryIfWaiting: () => { controller.retryIfWaiting() },
           restart: () => {
             // A stopped loop must not be resurrected by a stale trigger (the source disposer releases the owner).
             if (!ownsGeneration()) return

@@ -17,6 +17,7 @@
  */
 import { useEffect } from 'react'
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { excludeHiddenPushSilence, type SourceLedger } from '../host/source-ledger.ts'
 import { afterNextPaint } from '../frame-coalescer.ts'
 import { subscribeShellVisibility } from '../shell-visibility.ts'
 
@@ -26,6 +27,7 @@ const MAINTENANCE_DELAY_MS = 120
 
 export interface VisibilityCompensationInputs {
   runStalenessWatchdogRef: { current: () => void }
+  snapshotAtRef: SourceLedger['snapshotAt']
   refreshConnectionsRef: { current: () => Promise<unknown> }
   refreshRemotesRef: { current: () => Promise<unknown> }
   probeManagedRuntimeRef: { current: () => Promise<unknown> }
@@ -37,7 +39,7 @@ export interface VisibilityCompensationInputs {
 
 export function useVisibilityCompensation(inputs: VisibilityCompensationInputs): void {
   const {
-    runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
+    runStalenessWatchdogRef, snapshotAtRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
   } = inputs
   useEffect(() => {
@@ -48,6 +50,7 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
     // 相位边沿记忆：mount 时的相位即基准；只有相位 false→true 才开启新一轮补偿
     // （壳事件同时承载 active，应用激活变化不得重跑补偿轮）。
     let lastPhase = shouldRunBackgroundPhase(document.visibilityState)
+    let hiddenAt = lastPhase ? undefined : Date.now()
     const cancelCompensation = (): void => {
       generation += 1
       cancelPaint?.()
@@ -63,6 +66,11 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
       // 恢复边沿会被当成重复吞掉，该轮 drain/harvest 延后（P2-2）。
       if (!shouldRunBackgroundPhase(document.visibilityState)) return
       const now = Date.now()
+      // An overdue interval can run before the deferred compensation.
+      if (hiddenAt !== undefined) {
+        excludeHiddenPushSilence(snapshotAtRef.current, hiddenAt, now)
+        hiddenAt = undefined
+      }
       if (now - lastCompensationAt < COMPENSATION_DEDUPE_MS) return
       lastCompensationAt = now
       const owner = ++generation
@@ -96,7 +104,10 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
     const notePhaseEdge = (): void => {
       const phase = shouldRunBackgroundPhase(document.visibilityState)
       if (phase && !lastPhase) compensate()
-      if (!phase && lastPhase) cancelCompensation()
+      if (!phase && lastPhase) {
+        hiddenAt = Date.now()
+        cancelCompensation()
+      }
       lastPhase = phase
     }
     const unsubscribeShell = subscribeShellVisibility(notePhaseEdge)
@@ -106,5 +117,5 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
       unsubscribeShell()
       document.removeEventListener('visibilitychange', notePhaseEdge)
     }
-  }, [])
+  }, [snapshotAtRef])
 }
