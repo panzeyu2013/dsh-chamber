@@ -3230,17 +3230,16 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
     }
 
-    /// 媒体采集权限：默认拒绝。Electron 只放行 clipboard-sanitized-write、
-    /// 其余权限请求全拒（main.ts:3832-3834）；WKWebView 只暴露媒体采集这一类
-    /// 权限回调（macOS 12+），因此这里拒绝摄像头/麦克风/屏幕共享，剪贴板与网页
-    /// Notification 的等价面登记在台账。
+    /// 由 WebKit 为可信壳主文档的纯音频请求处理授权。
     func webView(_ webView: WKWebView,
                  requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo,
                  type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        shellLog("[shell] 拒绝媒体采集权限请求（origin=\(origin.host) type=\(type.rawValue)）")
-        decisionHandler(.deny)
+        decisionHandler(ShellMicrophonePermission.decision(
+            for: type, isShellMainFrame: webView === self.webView && frame.isMainFrame && !quitting,
+            documentURL: webView.url, frameURL: frame.request.url,
+            origin: (origin.protocol, origin.host, origin.port), expectedOrigin: cpOrigin))
     }
 
     /// Help 菜单等原生入口复用既有外部打开路径（预算 + NSWorkspace

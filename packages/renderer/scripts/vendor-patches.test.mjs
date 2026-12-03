@@ -95,6 +95,7 @@ const FILES = {
   reasoningRow: VENDOR + 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
   conversationContent: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
   conversationMainPanel: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
+  conversationInputBar: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
   markdownText: VENDOR + 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDom: VENDOR + 'dsh-client-shortcuts/src/client/dom.ts',
   shortcutsIndex: VENDOR + 'dsh-client-shortcuts/src/client/index.ts',
@@ -139,6 +140,7 @@ const IDS = {
   reasoningRowReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/ReasoningRow.tsx',
   conversationContentReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx',
   conversationMainPanelReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
+  conversationInputBarReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx',
   markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDomReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/dom.ts',
   shortcutsIndexReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/index.ts',
@@ -241,6 +243,77 @@ function evaluateSlice(code, { from, to, loader = 'ts', params = {}, binding, tr
   const names = Object.keys(params)
   return new Function(...names, js + NL + 'return ' + binding)(...names.map((name) => params[name]))
 }
+
+test('a hidden source unmounts its composer input activity while keeping the composer', () => {
+  const upstream = readFileSync(FILES.conversationInputBar, 'utf8')
+  const patched = applyVendorPatches(IDS.conversationInputBarReal, upstream)
+  assert.ok(patched)
+
+  function composer(code, sourceId) {
+    const row = code.indexOf('  const rowRef = useRef<HTMLDivElement | null>(null)')
+    const observer = code.indexOf('  useLayoutEffect(() => {\n    const row = rowRef.current', row)
+    const seat = /\{([^{}]*\? null : <div className=\{activity \? css\.activityExpanded : css\.activity\}>[\s\S]*?<\/div>)\}/u.exec(code)
+    assert.ok(row >= 0 && observer > row && seat)
+    const effects = []
+    const listeners = new Set()
+    const renderedActivity = Symbol('input activity')
+    let activityVisible = true
+    let painted
+    const render = evaluateSlice(`function render() {
+${code.slice(row, observer)}
+return (${seat[1]})
+}`, {
+      from: 'function render()',
+      loader: 'tsx',
+      binding: 'render',
+      params: {
+        input: {}, sessionId: 'session', activity: false, css: {}, locked: false, setActivity: () => {},
+        React: { createElement: (_tag, _props, child) => child },
+        renderSlot: () => renderedActivity,
+        useRef: () => ({ current: {
+          closest: () => sourceId === undefined ? null : { dataset: { instance: sourceId } },
+        } }),
+        useState: () => [activityVisible, value => { activityVisible = value }],
+        useLayoutEffect: effect => { effects.push(effect) },
+        getPaintedSource: () => painted,
+        subscribePaintedSource: listener => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+      },
+    })
+    render()
+    const dispose = effects.map(effect => effect())
+    return {
+      show: () => render() === renderedActivity,
+      switchTo: next => { painted = next; for (const listener of listeners) listener() },
+      unmount: () => {
+        for (const cleanup of dispose) cleanup?.()
+        assert.equal(listeners.size, 0)
+      },
+    }
+  }
+
+  const local = composer(patched.code, 'local')
+  assert.equal(local.show(), true)
+  local.switchTo('local')
+  assert.equal(local.show(), true)
+  local.switchTo('dsh-other')
+  assert.equal(local.show(), false)
+  local.switchTo('local')
+  assert.equal(local.show(), true)
+  local.unmount()
+
+  const standalone = composer(patched.code, undefined)
+  standalone.switchTo('dsh-other')
+  assert.equal(standalone.show(), true)
+  standalone.unmount()
+
+  const original = composer(upstream, 'local')
+  original.switchTo('dsh-other')
+  assert.equal(original.show(), true, 'the upstream composer keeps the hidden activity mounted')
+  original.unmount()
+})
 
 test('the conversation viewport reads its three dimensions before applying changed style tokens', () => {
   const raw = readFileSync(FILES.conversationContent, 'utf8')
@@ -1959,10 +2032,10 @@ test('each patch artifact marker matches its own bundled source, and no other (f
       build.onResolve({ filter: /.*/u }, (args) => args.kind === 'entry-point' ? undefined : { external: true })
     },
   }
-  const bundle = async (code, file, loader) => {
+  const bundle = async (code, file, loader, target = 'esnext') => {
     const result = await esbuild.build({
       stdin: { contents: code, resolveDir: dirname(file), sourcefile: basename(file), loader },
-      bundle: true, write: false, minify: true, format: 'esm', platform: 'browser', logLevel: 'silent', plugins: [externalPlugin],
+      bundle: true, write: false, minify: true, format: 'esm', platform: 'browser', target, logLevel: 'silent', plugins: [externalPlugin],
     })
     return result.outputFiles.map((output) => output.text).join(NL)
   }
@@ -2003,6 +2076,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx', key: 'reasoningRow', real: IDS.reasoningRowReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx', key: 'conversationMainPanel', real: IDS.conversationMainPanelReal, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx', key: 'conversationInputBar', real: IDS.conversationInputBarReal, loader: 'tsx', route: '', target: 'es2019' },
     { vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/index.ts', key: 'shortcutsIndex', real: IDS.shortcutsIndexReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/dom.ts', key: 'shortcutsDom', real: IDS.shortcutsDomReal, loader: 'ts', route: '' },
@@ -2020,8 +2094,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     assert.notEqual(patched, undefined, 'the registered patch applies: ' + entry.vendorFile)
     bundled.push({
       entry,
-      patched: await bundle(patched.code, file, entry.loader) + ' ' + entry.route,
-      raw: await bundle(source, file, entry.loader) + ' ' + entry.route,
+      patched: await bundle(patched.code, file, entry.loader, entry.target) + ' ' + entry.route,
+      raw: await bundle(source, file, entry.loader, entry.target) + ' ' + entry.route,
     })
   }
   // The layout marker has no vendorFile (the layout fork publishes the root prop). Give it the

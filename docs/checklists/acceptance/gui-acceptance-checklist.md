@@ -88,6 +88,7 @@
 - **拖会话到右栏**：从侧栏拖会话行到右栏 → 右栏打开该会话（payload `application/x-dsh-session`，非 text/plain）；跨源目标按 rightbar 语义。
 - **主题色**：切主题/系统外观 → 页面级单例 theme-color 同步（`ThemePresenter.start()` 创建一次；多壳无重复）。
 - **插件管理页（C1）**：设置 → 插件管理可打开、不崩；同步行/提示不出现（静态空实现，登记限制）；插件页内可见 connector-account（若 runtime 提供）。
+- **Swift 麦克风语音输入。** 在签名包中启用官方语音输入组合包并配置转写服务。点麦克风后检查授权提示，允许后录制并确认转写进入消息草稿。录音中切换来源，应在新来源上屏后停止旧录音。模拟切换来源后才返回授权，检查旧来源随即释放音轨。拒绝授权时检查失败提示，用右栏网页和子 frame 验证采集请求被拒绝。
 - **HMR 热同步**：安装/启停/卸载插件后页面侧行热更新（per-instance `pluginEvents` 流；Host 重载期应重连而非终断；重启型变更仍提示 restart-required）。
 - **remote-connection 关闭**：本地/网关实例不出现连接配对卡；gateway `/` 恢复认证（匿名 landing 不出现）。
 - **Office 技能与 pypdf**：/office 与技能可用（资产面 = 唯一 `office/SKILL.md`，清单单源 = `prepare-office-assets.mjs` 的 `OFFICE_SKILL_FILES`）；Python 载荷含 pypdf（版本单源 = `packages/desktop/primary-runtime-lock.json` 的 `pythonPackages`；`predev`/dry-run 清单核对）。

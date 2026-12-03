@@ -2,33 +2,69 @@
 //  WebPermissionPolicyTests.swift
 //  DSHChamberTests
 //
-//  网页权限口径的锁步断言。Electron 只放行
-//  `clipboard-sanitized-write`（`main.ts:3832-3834` 的 setPermissionRequestHandler/
-//  setPermissionCheckHandler），其余权限请求全拒；WKWebView 在 macOS 只暴露
-//  「媒体采集」这一类权限回调，其余类别没有可编程面——因此两侧有效的权限姿态
-//  一致的关键就是：媒体采集必须**拒绝**，而不是弹框或默认放行。本文件把这条
-//  钉在源码上（改动该决策即红）。
+//  主窗口和右栏浏览器的媒体采集授权边界。
 //
 import XCTest
+import WebKit
 @testable import DSHChamber
 
 final class WebPermissionPolicyTests: XCTestCase {
-    private func mainWindowControllerSource() throws -> String {
+    private func captureCallback(in file: String) throws -> Substring {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()  // DSHChamberTests
             .deletingLastPathComponent()  // Tests
             .deletingLastPathComponent()  // macos
-            .appendingPathComponent("Sources/DSHChamber/MainWindowController.swift")
-        return try String(contentsOf: url, encoding: .utf8)
+            .appendingPathComponent("Sources/DSHChamber/\(file)")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        let start = try XCTUnwrap(source.range(of: "requestMediaCapturePermissionFor"))
+        let end = try XCTUnwrap(source.range(of: "\n    }", range: start.upperBound..<source.endIndex))
+        return source[start.lowerBound..<end.lowerBound]
     }
 
-    func testMediaCaptureIsDeniedLikeElectronsPermissionPolicy() throws {
-        let source = try mainWindowControllerSource()
-        XCTAssertTrue(source.contains("requestMediaCapturePermissionFor"),
-                      "媒体采集回调必须在（WKWebView 唯一暴露的权限面）")
-        XCTAssertTrue(source.contains("decisionHandler(.deny)"),
-                      "媒体采集必须拒绝（Electron 只放行 clipboard-sanitized-write）")
-        XCTAssertTrue(source.contains("main.ts:3832-3834"),
-                      "注释必须指回 Electron 的权限策略锚点")
+    func testMainWindowScopesCaptureRequestsToTheShell() throws {
+        let callback = try captureCallback(in: "MainWindowController.swift")
+        XCTAssertTrue(callback.contains("decisionHandler(ShellMicrophonePermission.decision("))
+        XCTAssertTrue(callback.contains("webView === self.webView && frame.isMainFrame && !quitting"))
+        XCTAssertTrue(callback.contains("documentURL: webView.url, frameURL: frame.request.url"))
+        XCTAssertTrue(callback.contains("origin: (origin.protocol, origin.host, origin.port), expectedOrigin: cpOrigin"))
+    }
+
+    func testRightSidebarBrowserDeniesMediaCapture() throws {
+        let callback = try captureCallback(in: "BrowserGuestRegistry.swift")
+        XCTAssertTrue(callback.contains("decisionHandler(.deny)"))
+    }
+
+    func testOnlyTrustedMainFrameMicrophoneRequestsCanPrompt() {
+        let proxyPage = URL(string: "http://localhost:17520/api/i/remote/")!
+
+        func decision(type: WKMediaCaptureType = .microphone,
+                      isShellMainFrame: Bool = true,
+                      documentURL: URL? = URL(string: "http://localhost:17520/"),
+                      frameURL: URL? = URL(string: "http://localhost:17520/"),
+                      securityOrigin: (String, String, Int) = ("http", "localhost", 17520)) -> WKPermissionDecision {
+            ShellMicrophonePermission.decision(for: type, isShellMainFrame: isShellMainFrame,
+                                               documentURL: documentURL, frameURL: frameURL,
+                                               origin: securityOrigin, expectedOrigin: "http://localhost:17520")
+        }
+
+        XCTAssertEqual(decision(), .prompt)
+        XCTAssertEqual(decision(type: .camera), .deny)
+        XCTAssertEqual(decision(type: .cameraAndMicrophone), .deny)
+        XCTAssertEqual(decision(isShellMainFrame: false), .deny)
+        XCTAssertEqual(decision(documentURL: nil), .deny)
+        XCTAssertEqual(decision(documentURL: proxyPage), .deny)
+        XCTAssertEqual(decision(frameURL: proxyPage), .deny)
+        XCTAssertEqual(decision(securityOrigin: ("http", "localhost", 17521)), .deny)
+        XCTAssertEqual(decision(securityOrigin: ("http", "localhost", 0)), .deny)
+        XCTAssertEqual(decision(securityOrigin: ("http", "example.com", 17520)), .deny)
+        XCTAssertEqual(decision(securityOrigin: ("https", "localhost", 17520)), .deny)
+    }
+
+    func testImplicitWebKitPortMatchesTheDefaultShellPort() {
+        let shell = URL(string: "http://localhost/")!
+        XCTAssertEqual(ShellMicrophonePermission.decision(for: .microphone, isShellMainFrame: true,
+                                                         documentURL: shell, frameURL: shell,
+                                                         origin: ("http", "localhost", 0),
+                                                         expectedOrigin: "http://localhost"), .prompt)
     }
 }

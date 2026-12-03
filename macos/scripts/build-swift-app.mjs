@@ -115,15 +115,19 @@ export const BRIDGE_SHIM_SOURCE = path.join(macosDir, 'Sources', MODULE_NAME, 'R
  * 因为壳内 ShellLanguagePolicy.appleLanguagesOverride 覆盖的就是这两个值。
  */
 export const LOCALIZATIONS = ['en', 'zh-Hans']
+const MICROPHONE_USAGE_KEY = 'NSMicrophoneUsageDescription'
+const LOCALIZATION_FILENAMES = ['Localizable.strings', 'InfoPlist.strings']
+const LOCALIZATION_FILES = LOCALIZATIONS.flatMap((locale) =>
+  LOCALIZATION_FILENAMES.map((file) => localizationFile('', locale, file)))
 
 /** <Resources>/<locale>.lproj 的精确路径（装配拷贝 / dry-run 打印 / 断言共用）。 */
 export function localizationDir(resourcesDir, locale) {
   return path.join(resourcesDir, `${locale}.lproj`)
 }
 
-/** <Resources>/<locale>.lproj/Localizable.strings 的精确路径。 */
-export function localizationFile(resourcesDir, locale) {
-  return path.join(localizationDir(resourcesDir, locale), 'Localizable.strings')
+/** <Resources>/<locale>.lproj 内的 strings 文件路径。 */
+export function localizationFile(resourcesDir, locale, file = 'Localizable.strings') {
+  return path.join(localizationDir(resourcesDir, locale), file)
 }
 
 /**
@@ -132,31 +136,33 @@ export function localizationFile(resourcesDir, locale) {
  * 的 fail-closed 同纪律。origin 用于把来源（SwiftPM 资源包）写进报错。
  */
 export function assertLocalizationsPresent(resourcesDir, origin = '', exists = existsSync) {
-  const missing = LOCALIZATIONS
-    .map((locale) => localizationFile(resourcesDir, locale))
+  const missing = LOCALIZATION_FILES
+    .map((file) => path.join(resourcesDir, file))
     .filter((file) => !exists(file))
   if (missing.length > 0) {
-    throw new Error('缺本地化资源（.lproj/Localizable.strings）：' + missing.join('、')
+    throw new Error('缺本地化资源：' + missing.join('、')
       + (origin
         ? `（来源 ${origin}——SwiftPM 资源形态变了，或 Package.swift 缺 defaultLocalization / .process("…lproj")？）`
         : ''))
   }
 }
 
+function assertMicrophoneUsageDescription(file, runner = quiet) {
+  const result = runner('plutil', ['-extract', MICROPHONE_USAGE_KEY, 'raw', '-expect', 'string', '-o', '-', file])
+  if (result.status !== 0 || result.stdout.trim() === '') {
+    throw new Error(`麦克风用途说明缺失或无法读取（${MICROPHONE_USAGE_KEY}）：${file}`)
+  }
+}
+
 /**
  * 装配断言（内容级，fail-closed）：本地化文件复制到落点后，落点必须与源
  * **逐字节相等**，且能被系统自带 plutil 解析（`plutil -lint` 非 0 = 坏文件）。
- * 只做存在性断言不够——实测：把源里的 Localizable.strings 清成
- * 0 字节，装配会 EXIT=0 报「完成」，事后 plutil 才报 Cannot parse a NULL or
- * zero-length data。报错与 assertLocalizationsPresent 同风格：中文、带每个落点的
- * 精确路径与 fail-closed 字样。runner 可注入仅为单测；缺省系统 plutil 是 macOS
- * 自带（本脚本本就只在 macOS 跑，已用 codesign/hdiutil），不引入任何 npm 依赖。
- * --dry-run 在调用点之前就返回，不写盘也不跑 plutil。
+ * InfoPlist.strings 同时验证非空的麦克风用途说明。runner 默认使用系统 plutil。
  */
 export function assertLocalizationsContent(sourceResourcesDir, resourcesDir, runner = quiet) {
-  for (const locale of LOCALIZATIONS) {
-    const source = localizationFile(sourceResourcesDir, locale)
-    const destination = localizationFile(resourcesDir, locale)
+  for (const file of LOCALIZATION_FILES) {
+    const source = path.join(sourceResourcesDir, file)
+    const destination = path.join(resourcesDir, file)
     if (!existsSync(destination)) {
       throw new Error('本地化内容断言（fail-closed）：装配落点缺文件 ' + destination
         + '（源 ' + source + '）')
@@ -167,10 +173,14 @@ export function assertLocalizationsContent(sourceResourcesDir, resourcesDir, run
       throw new Error('本地化内容断言（fail-closed）：落点与源不逐字节相等 ' + destination
         + `（源 ${source}：${sourceBytes.length} 字节 / 落点：${destinationBytes.length} 字节）`)
     }
-    const lint = runner('plutil', ['-lint', destination])
-    if (lint.status !== 0) {
-      throw new Error('本地化内容断言（fail-closed）：plutil 拒绝解析 ' + destination
-        + `（exit ${lint.status}）——${(lint.stderr || lint.stdout).trim()}`)
+    if (path.basename(file) === 'InfoPlist.strings') {
+      assertMicrophoneUsageDescription(destination, runner)
+    } else {
+      const lint = runner('plutil', ['-lint', destination])
+      if (lint.status !== 0) {
+        throw new Error('本地化内容断言（fail-closed）：plutil 拒绝解析 ' + destination
+          + `（exit ${lint.status}）——${(lint.stderr || lint.stdout).trim()}`)
+      }
     }
   }
 }
@@ -803,6 +813,7 @@ export function dryRunPlanReport(options) {
     throw new Error('dry-run：CFBundleLocalizations=' + declaredLocalizations.join('/')
       + ' 与本地化资源集 ' + LOCALIZATIONS.join('/') + ' 不一致')
   }
+  const localizationSource = resourceBundleResourcesDir(path.join(buildOutputDir(options.config), RESOURCE_BUNDLE_NAME))
   const lines = [
     `app=${layout.appDir}`,
     `可执行=${layout.executable}`,
@@ -816,12 +827,10 @@ export function dryRunPlanReport(options) {
     `icon=${options.iconPath}（就绪）`,
     // --dry-run 也打印将写入的本地化路径（含 SwiftPM 源是否已构建），
     // 让 CI 的 packaging dry run 能直接核对 Bundle.main 解析层的确切落点。
-    ...LOCALIZATIONS.map((locale) => {
-      // 源 = SwiftPM 资源包（含两种后端形态），经 resourceBundleResourcesDir 归一。
-      const source = localizationFile(resourceBundleResourcesDir(
-        path.join(buildOutputDir(options.config), RESOURCE_BUNDLE_NAME)), locale)
-      return `i18n=${locale}.lproj → ${localizationFile(layout.localizationsDir, locale)}`
-        + `（源 ${existsSync(source) ? '就绪' : '待构建'}）`
+    ...LOCALIZATION_FILES.map((file) => {
+      const label = path.basename(file) === 'Localizable.strings' ? path.dirname(file) : file
+      const ready = existsSync(path.join(localizationSource, file))
+      return `i18n=${label} → ${path.join(layout.localizationsDir, file)}（源 ${ready ? '就绪' : '待构建'}）`
     }),
     options.noZip ? 'zip=（--no-zip 跳过）' : `zip=${layout.zipPath}`,
     options.noDmg ? 'dmg=（--no-dmg 跳过）' : `dmg=${layout.dmgPath}`,
@@ -1149,6 +1158,7 @@ export async function runBuildSwiftApp(
   }
   const bundleResources = resourceBundleResourcesDir(bundleSource)
   assertBridgeShimMatches(bundleResources, expectedBridgeShim)
+  assertLocalizationsPresent(bundleResources, bundleResources)
 
   // 2. 组装。
   rmSync(layout.appDir, { recursive: true, force: true })
@@ -1166,18 +1176,16 @@ export async function runBuildSwiftApp(
   // 的 Bundle.main 与系统框架都按 **Contents/Resources/<lang>.lproj** 解析，故
   // 必须在这个解析层各留一份。顺序 = 断言源 → 拷贝 → 断言目标：两处都带每个缺失
   // 文件的精确路径 loud，绝不产出「zh 系统静默回退英文」的次品。
-  assertLocalizationsPresent(bundleResources, bundleResources)
   for (const locale of LOCALIZATIONS) {
     const destination = localizationDir(layout.resourcesDir, locale)
     rmSync(destination, { recursive: true, force: true })
     cpSync(localizationDir(bundleResources, locale), destination, { recursive: true })
   }
   assertLocalizationsPresent(layout.resourcesDir, bundleResources)
-  // 内容级 fail-closed：存在性断言挡不住 0 字节/截断/复制损坏
-  // 的 Localizable.strings——落点必须与源逐字节相等且 plutil 可解析。
+  // 验证两类文案与源逐字节相等、可由 plutil 解析，且麦克风用途说明非空。
   assertLocalizationsContent(bundleResources, layout.resourcesDir)
-  io.log('[build-swift-app] 本地化 → ' + LOCALIZATIONS
-    .map((locale) => localizationFile(layout.resourcesDir, locale)).join('、'))
+  io.log('[build-swift-app] 本地化 → ' + LOCALIZATION_FILES
+    .map((file) => path.join(layout.resourcesDir, file)).join('、'))
 
   const desktopPkg = JSON.parse(readFileSync(path.join(desktopDir, 'package.json'), 'utf8'))
   const version = typeof desktopPkg.version === 'string' ? desktopPkg.version : '0.0.0'
@@ -1199,6 +1207,7 @@ export async function runBuildSwiftApp(
   writeFileSync(layout.infoPlist, plist)
   const lint = quiet('plutil', ['-lint', layout.infoPlist])
   if (lint.status !== 0) throw new Error(`Info.plist 非法：${lint.stdout}${lint.stderr}`)
+  assertMicrophoneUsageDescription(layout.infoPlist)
   io.log(`[build-swift-app] Info.plist（version=${version}）→ ${layout.infoPlist}`)
 
   // 图标缺件在 electron-builder 是 fatal（app-builder-lib 的

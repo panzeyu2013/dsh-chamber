@@ -241,6 +241,10 @@ test('④b dryRunPlanReport：feed/公钥成对、https、.xml、精确产物名
     /i18n=en\.lproj → \/tmp\/dsh-plan\/dsh-chamber\.app\/Contents\/Resources\/en\.lproj\/Localizable\.strings/)
   assert.match(text,
     /i18n=zh-Hans\.lproj → \/tmp\/dsh-plan\/dsh-chamber\.app\/Contents\/Resources\/zh-Hans\.lproj\/Localizable\.strings/)
+  assert.match(text,
+    /i18n=en\.lproj\/InfoPlist\.strings → \/tmp\/dsh-plan\/dsh-chamber\.app\/Contents\/Resources\/en\.lproj\/InfoPlist\.strings/)
+  assert.match(text,
+    /i18n=zh-Hans\.lproj\/InfoPlist\.strings → \/tmp\/dsh-plan\/dsh-chamber\.app\/Contents\/Resources\/zh-Hans\.lproj\/InfoPlist\.strings/)
 
   // beta feed 必须落在滚动 tag 上（beta.N 才能发现 beta.N+1）——dry-run
   // 计划把通道与滚动 tag 一并标注；版本固定 tag 直接 loud。
@@ -440,6 +444,7 @@ test('④b Mach-O 识别 + 嵌套原生文件枚举（公证前置）', () => {
 })
 
 test('⑦ entitlements 文件是合法 plist 且含最小集', () => {
+  const audioInput = 'com.apple.security.device.audio-input'
   for (const file of ['entitlements.plist', 'entitlements.node.plist', 'entitlements.jit.plist']) {
     const full = path.join(macosDir, file)
     assert.ok(existsSync(full), `${file} 应存在`)
@@ -448,6 +453,9 @@ test('⑦ entitlements 文件是合法 plist 且含最小集', () => {
     const text = readFileSync(full, 'utf8')
     if (file === 'entitlements.plist') {
       assert.ok(text.includes('com.apple.security.cs.disable-library-validation'))
+      assert.match(text, /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/)
+    } else {
+      assert.ok(!text.includes(audioInput), `${file} 不带麦克风权限`)
     }
   }
   // 壳不继承 Electron 的 JIT 权限（那是 V8 需求）；payload Node 与 LibreOffice helper 各自最小集。

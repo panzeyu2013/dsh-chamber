@@ -59,6 +59,12 @@ export const VENDOR_PATCH_MARKERS = [
     present: /releaseTrajectoryView\(\)\s*\{\s*this\.activeTargets\.delete\(["']trajectory["']\)/u,
   },
   {
+    vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
+    what: 'composer input activity finds its owning source',
+    // Vite can lower the optional access to a null check.
+    present: /\.closest\(["']\[data-instance\]["']\)(?:\?\.|\)\s*==\s*null\s*\?\s*void 0\s*:\s*[\w$]+\.)dataset\.instance/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
     what: 'searchable fold attribute write guard',
     present: /\.getAttribute\(["']hidden["']\)\s*!==\s*["']until-found["']|["']until-found["']\s*!==\s*[^;]{0,32}\.getAttribute\(["']hidden["']\)/u,

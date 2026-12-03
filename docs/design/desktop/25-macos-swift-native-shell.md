@@ -245,7 +245,7 @@ macOS WebKit 在**视口层**实现弹性越界：指针停在不可滚动 chrom
 - **对账**：`MainWindowController.swift#reconcilePageFacts` 在 didFinish 以 `snapshotSource()` 再读（同 dark 判定），覆盖首次上报窗口；回调先过 `acceptsReconcile`（与观察器路径共用 `isSameOriginDocument`）才 ingest，失败页/about:blank 静默丢弃；loud 只针对 `evaluateJavaScript` 错误（不致命，观察器路径仍在）。
 - **last-known**：`ShellPageFactsStore` 合并上报并持久化（lang 空/dark 缺失 = 保留旧值；不变即幂等；revision = max(夹紧后的上报值, 旧值 + 1) 且夹在 [0, `maxRevision`=1_000_000]——上报值由页面 postMessage 提供，可构造 `Int.max`，未夹紧时「旧值 + 1」即整型溢出陷阱，落盘载入同样夹紧），键 `native-shell.page-facts`；启动早期只读入口 = `MainWindowController.swift#lastKnownPageFacts`。
 
-**本地化资源与装配**：壳内建文案走 `NativeText.swift#NativeTextKey`（键表）与 `NativeText.swift#NativeText`（取值链优先语言覆盖包 → Bundle.main → SwiftPM 资源包 → rawValue；缺资源显示键名、不谎报翻译）。两份 `Localizable.strings` 在 `macos/Sources/DSHChamber/Resources/{en,zh-Hans}.lproj/`，经 `macos/Package.swift#=literal:defaultLocalization: "en"` 与两个 `.process("…lproj")` 进资源包；装配腿 `macos/scripts/build-swift-app.mjs#LOCALIZATIONS` 的三处同源 = 该常量、Info.plist.template 的 `CFBundleLocalizations`（dry-run 逐字比对）、Package.swift 两个 `.process` 的产物（装配期断言两个 `.lproj` 都在，不做文本解析）；装配腿把 `.lproj` 平移到 `<App>.app/Contents/Resources`（Bundle.main 与系统框架的 preferredLocalizations 只看这一层，资源包内那份只服务 Bundle.module）；`assertLocalizationsPresent` 缺席即 fail，`plistLocalizations` 让 dry-run 声明面与资源面同源。壳内标识符以 `ShellPageLanguage` 的 `localizationIdentifier` 为唯一入口（zh 用 Apple 拼写 `zh-Hans`）；该集合由 `ShellIdentityTests.swift#testLocalizationIdentifiersLockstepAcrossBuildInputs` 机械锁步（读源码比对上述三处 + `LOCALIZATIONS`，少/多/拼写变体即红）；`NativeTextLanguageOverrideTests` 只作「两个方向都能解析到随包 .lproj」的隐式兜底。`CFBundleLocalizations` 是进程偏好集合的声明面（不是翻译清单）：它决定 preferredLocalizations 允许的本地化全集；盘上 .lproj 也参与 Foundation 解析，两者叠加会让 localizations 出现重复项（无功能影响），真正文案来自随包 .lproj。
+**本地化资源与装配**：壳内建文案走 `NativeText.swift#NativeTextKey`（键表）与 `NativeText.swift#NativeText`（取值链优先语言覆盖包 → Bundle.main → SwiftPM 资源包 → rawValue；缺资源显示键名、不谎报翻译）。两份 `Localizable.strings` 在 `macos/Sources/DSHChamber/Resources/{en,zh-Hans}.lproj/`，经 `macos/Package.swift#=literal:defaultLocalization: "en"` 与两个 `.process("…lproj")` 进资源包；装配腿 `macos/scripts/build-swift-app.mjs#LOCALIZATIONS` 的三处同源 = 该常量、Info.plist.template 的 `CFBundleLocalizations`（dry-run 逐字比对）、Package.swift 两个 `.process` 的产物（装配期验证两个 `.lproj` 的必要文件及其内容）；装配腿把 `.lproj` 平移到 `<App>.app/Contents/Resources`（Bundle.main 与系统框架的 preferredLocalizations 只看这一层，资源包内那份只服务 Bundle.module）；`assertLocalizationsPresent` 缺席即 fail，`plistLocalizations` 让 dry-run 声明面与资源面同源。壳内标识符以 `ShellPageLanguage` 的 `localizationIdentifier` 为唯一入口（zh 用 Apple 拼写 `zh-Hans`）；该集合由 `ShellIdentityTests.swift#testLocalizationIdentifiersLockstepAcrossBuildInputs` 机械锁步（读源码比对上述三处 + `LOCALIZATIONS`，少/多/拼写变体即红）；`NativeTextLanguageOverrideTests` 只作「两个方向都能解析到随包 .lproj」的隐式兜底。`CFBundleLocalizations` 是进程偏好集合的声明面（不是翻译清单）：它决定 preferredLocalizations 允许的本地化全集；盘上 .lproj 也参与 Foundation 解析，两者叠加会让 localizations 出现重复项（无功能影响），真正文案来自随包 .lproj。
 
 **应用点与生效时机**（入口：启动期 `AppDelegate.swift#applicationWillFinishLaunching`（last-known，早于 didFinishLaunching 的主菜单构造）与事实变化 `AppDelegate.swift#pageFactsDidChange`）：
 
@@ -360,6 +360,14 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 `artifactTransfer.previewOffice` 接收当前壳文档的 Blob URL、文件名和请求 ID。AppKit 使用 `WKDownload` 写入私有临时目录，校验写入长度后把只读副本交给 `QLPreviewView`。面板显示后立即解除 Blob URL。同一窗口最多持有一个预览。关闭面板、更换预览、切换来源、重载壳文档或 sidecar 失去就绪时取消下载并清除临时副本。文件菜单与工具栏都保留所属来源的取消信号，工具栏还追踪当前文档操作组件的生命周期。实现见 [OfficeQuickLookPreview.swift](../../../macos/Sources/DSHChamber/OfficeQuickLookPreview.swift) 和 [office-preview.tsx](../../../packages/dsh-chamber-client-ui-open-in/src/client/office-preview.tsx)。
 
 **Rejected alternatives**。纹理转发需要 Electron 的接收端和文档编辑生命周期。原生进程直接读取路径无法统一验证本地与远程会话的读权限。JSON 桥传文件内容会引入整文件的编码与拷贝。Quick Look 使用会话读接口和现有 WebKit 文件传输。
+
+### 5.12 麦克风语音输入
+
+来源启用官方语音输入组合包后，输入框通过 WebKit 录音，转写由该来源的 dsh 处理。Swift 只允许主窗口的主 frame 为控制面壳文档发起纯音频授权。当前文档、请求发起文档和 WebKit 报告的安全来源均经校验。匹配时返回 WebKit 的 prompt 决策，由 WebKit 和 macOS 处理用户授权。摄像头、音视频组合采集、子 frame 与右栏网页的采集请求均拒绝。应用包提供中英文麦克风用途说明，音频输入签名权限只授予 Swift 主应用。 [权限判定](../../../macos/Sources/DSHChamber/ShellMicrophonePermission.swift) · [主应用签名权限](../../../macos/entitlements.plist)
+
+切换来源并显示新会话时，旧输入框保留草稿并卸载其输入活动座席。上游语音组件随之释放录音，中止在途转写，授权晚到时也会释放后来取得的音轨。打包时校验基础 `Info.plist` 和两种语言的 `InfoPlist.strings` 都包含非空的用途说明。 [输入活动补丁](../../../packages/renderer/scripts/vendor-interaction-patches.mjs) · [原生包组装](../../../macos/scripts/build-swift-app.mjs)
+
+**被否方案**。应用直接授予网页录音会绕过 WebKit 的来源授权。原生壳另行录音并通过桥接传输会重复上游的采集和转写流程。仅隐藏旧输入框会让离屏录音继续进行。派发窗口失焦事件也会影响新来源的其他组件。
 
 ## 6. 数据、状态兼容与共存
 

@@ -79,6 +79,8 @@ test('⑤ 真实组装：可执行位 / 资源包 / Info.plist 版本 / 图标',
     for (const locale of LOCALIZATIONS) {
       const file = localizationFile(layout.resourcesDir, locale)
       assert.ok(existsSync(file), `装配后缺 ${locale}.lproj/Localizable.strings：${file}`)
+      const microphoneStrings = localizationFile(layout.resourcesDir, locale, 'InfoPlist.strings')
+      assert.ok(existsSync(microphoneStrings), `装配后缺麦克风用途说明：${microphoneStrings}`)
     }
     const plist = readFileSync(layout.infoPlist, 'utf8')
     // 声明面（CFBundleLocalizations）必须与资源集逐字一致——声明了却没资源
@@ -122,7 +124,7 @@ test('⑤ 真实组装：可执行位 / 资源包 / Info.plist 版本 / 图标',
   }
 })
 
-test('⑤b 本地化 fail-closed：缺 .lproj/Localizable.strings 即 loud 带路径（S2）', () => {
+test('⑤b 缺本地化文案或麦克风用途说明文件时报告路径', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-lproj-'))
   try {
     // 两个都缺 → 报错必须逐个列出精确路径与来源（响亮，不猜）。
@@ -137,11 +139,12 @@ test('⑤b 本地化 fail-closed：缺 .lproj/Localizable.strings 即 loud 带�
     for (const locale of LOCALIZATIONS) {
       mkdirSync(localizationDir(dir, locale), { recursive: true })
       writeFileSync(localizationFile(dir, locale), '"common.ok" = "OK";')
+      writeFileSync(localizationFile(dir, locale, 'InfoPlist.strings'), '"NSMicrophoneUsageDescription" = "Test";')
     }
     assert.doesNotThrow(() => assertLocalizationsPresent(dir, '/tmp/from'))
-    // 只缺一侧也 loud（半装配绝不放行）。
-    rmSync(localizationDir(dir, 'zh-Hans'), { recursive: true, force: true })
-    assert.throws(() => assertLocalizationsPresent(dir, '/tmp/from'), /zh-Hans\.lproj/)
+    const microphoneStrings = localizationFile(dir, 'zh-Hans', 'InfoPlist.strings')
+    rmSync(microphoneStrings)
+    assert.throws(() => assertLocalizationsPresent(dir, '/tmp/from'), /zh-Hans\.lproj\/InfoPlist\.strings/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -172,6 +175,9 @@ test('⑤c 本地化内容 fail-closed：0 字节 / 缺 .lproj 的真实装配�
         mkdirSync(localizationDir(dst, locale), { recursive: true })
         writeFileSync(localizationFile(src, locale), '"common.ok" = "OK";\n')
         writeFileSync(localizationFile(dst, locale), '"common.ok" = "OK";\n')
+        for (const dir of [src, dst]) {
+          writeFileSync(localizationFile(dir, locale, 'InfoPlist.strings'), '"NSMicrophoneUsageDescription" = "Test";\n')
+        }
       }
       assert.doesNotThrow(() => assertLocalizationsContent(src, dst))
       writeFileSync(localizationFile(dst, 'en'), '')
@@ -188,6 +194,11 @@ test('⑤c 本地化内容 fail-closed：0 字节 / 缺 .lproj 的真实装配�
         assert.ok(error.message.includes(localizationFile(dst, 'en')), error.message)
         return true
       }, '0 字节 .strings 必须被 plutil 拦下')
+      for (const dir of [src, dst]) {
+        writeFileSync(localizationFile(dir, 'en'), '"common.ok" = "OK";\n')
+        writeFileSync(localizationFile(dir, 'zh-Hans', 'InfoPlist.strings'), '"NSMicrophoneUsageDescription" = " ";\n')
+      }
+      assert.throws(() => assertLocalizationsContent(src, dst), /麦克风用途说明.*zh-Hans\.lproj\/InfoPlist\.strings/)
     } finally {
       rmSync(src, { recursive: true, force: true })
       rmSync(dst, { recursive: true, force: true })

@@ -1114,6 +1114,37 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
     ]),
   }),
   Object.freeze({
+    idSuffixes: Object.freeze(['dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx', 'packages/client/ui-conversation/src/client/skeleton/InputBar.tsx']),
+    vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
+    reason: 'N-ctx input activity lifetime: a source switch hides the old composer without unmounting it or firing document visibilitychange. Mount its input activity only while the owning source is painted so the voice plugin releases active capture and invalidates pending permission grants on unmount. Standalone composers retain upstream behavior.',
+    noRetireForm: 'Retire once upstream exposes the composer activity lifetime for a mounted view that leaves the visible surface.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "import { observeControlRow } from './control-row-layout.ts'",
+        replace: "import { observeControlRow } from './control-row-layout.ts'\nimport { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'",
+      }),
+      Object.freeze({
+        expect: '  const rowRef = useRef<HTMLDivElement | null>(null)',
+        replace: `  const rowRef = useRef<HTMLDivElement | null>(null)
+  const [activityVisible, setActivityVisible] = useState(true)
+  useLayoutEffect(function observeComposerSource() {
+    const sourceId = rowRef.current?.closest<HTMLElement>('[data-instance]')?.dataset.instance
+    if (sourceId === undefined) return
+    const sync = () => {
+      const paintedSource = getPaintedSource()
+      setActivityVisible(paintedSource === undefined || paintedSource === sourceId)
+    }
+    sync()
+    return subscribePaintedSource(sync)
+  }, [])`,
+      }),
+      Object.freeze({
+        expect: '            {input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>',
+        replace: '            {!activityVisible || input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>',
+      }),
+    ]),
+  }),
+  Object.freeze({
     idSuffixes: Object.freeze(["dsh-client-shortcuts/src/client/index.ts", "packages/client/shortcuts/src/client/index.ts"]),
     vendorFile: "dsh-client-shortcuts/src/client/index.ts",
     reason: "N-ctx keyboard ownership: hidden shells have their own command registries. Bind window and native input only while their source is painted. Switching sources resets native and DOM sequence state.",

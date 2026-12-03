@@ -110,6 +110,8 @@ export function writeFakeSwiftBuild(config, localizations) {
   for (const [locale, content] of Object.entries(localizations)) {
     mkdirSync(localizationDir(bundleDir, locale), { recursive: true })
     writeFileSync(localizationFile(bundleDir, locale), content)
+    writeFileSync(localizationFile(bundleDir, locale, 'InfoPlist.strings'),
+      '"NSMicrophoneUsageDescription" = "Microphone test fixture";\n')
   }
   return { outputDir, bundleDir }
 }

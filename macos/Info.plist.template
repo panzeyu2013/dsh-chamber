@@ -88,6 +88,8 @@
     <string>Copyright © 2026 dsh-chamber</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>dsh-chamber uses the microphone to transcribe speech into message drafts.</string>
     <!-- 壳的 WKWebView 直连本机控制面（design 25 §3）：打包态 origin 是
          http://localhost:<port>（AppDelegate.controlPlaneHost）。ATS 对 HTTP
          缺省拒绝，必须显式放行。S-45（2026-12 实机修正）：放行的关键是**正确
