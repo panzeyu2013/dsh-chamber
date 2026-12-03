@@ -233,7 +233,7 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
     what: 'a staged prepend preserves reader position and skips the fallback tail follow',
-    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\(\)[\s\S]{0,2000}?(?:\.current\.opened\s*&&\s*[$\w]+\.beginReaderScroll\([$\w]+\)|if\s*\(\s*[$\w]+\.current\.opened\s*\)\s*[$\w]+\.beginReaderScroll\([$\w]+\))/,
+    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\([\w$]+\)[\s\S]{0,2000}?(?:\.current\.opened\s*&&\s*[$\w]+\.beginReaderScroll\([$\w]+\)|if\s*\(\s*[$\w]+\.current\.opened\s*\)\s*[$\w]+\.beginReaderScroll\([$\w]+\))/,
   },
   {
     what: 'layout fork publishes the per-entry file API and history reveal root props',

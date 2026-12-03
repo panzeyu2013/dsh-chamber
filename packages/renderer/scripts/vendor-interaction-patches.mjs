@@ -461,12 +461,12 @@ export const READER_SCROLL_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect: "export class ChatReading {\n  private sampleTimer: number | null = null",
-    replace: "export class ChatReading {\n  private readerScrollStart: number | null = null\n  private cancelTailFollow: (() => void) | undefined\n  private sampleTimer: number | null = null",
+    replace: "export class ChatReading {\n  private readerScrollStart: number | null = null\n  private tailFollow: { mayClamp: boolean; cancel: () => void } | undefined\n  private sampleTimer: number | null = null",
   }),
   Object.freeze({
     expect: '  setStore(store: PositionStore): void { this.store = store }',
     replace: `  setStore(store: PositionStore): void {
-    if (store !== this.store) this.cancelTailFollow?.()
+    if (store !== this.store) this.tailFollow?.cancel()
     this.store = store
   }`,
   }),
@@ -474,14 +474,17 @@ export const READER_SCROLL_EDITS = Object.freeze([
     expect: `  followTail(behavior: 'instant' | 'smooth' = 'instant'): void {
     const landing = this.viewport.scrollToBottom(this.follow, behavior)`,
     replace: `  followTail(behavior: 'instant' | 'smooth' = 'instant', measured?: ViewportScroll['metrics']): void {
-    this.cancelTailFollow?.()
+    this.tailFollow?.cancel()
     const landing = this.viewport.scrollToBottom(this.follow, behavior, measured)`,
   }),
   Object.freeze({
     expect: "  /**\n   * Follow the tail on the active fold's animation clock.",
-    replace: `  /** Let the size observer land on the new layout. A paint task covers commits with no size notification. */
-  scheduleTailFollow(): void {
-    if (this.cancelTailFollow !== undefined) return
+    replace: `  /** Land after layout. Commits removing tail content can temporarily clamp the offset. */
+  scheduleTailFollow(mayClamp = false): void {
+    if (this.tailFollow !== undefined) {
+      this.tailFollow.mayClamp ||= mayClamp
+      return
+    }
     if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {
       this.followTail()
       return
@@ -489,14 +492,17 @@ export const READER_SCROLL_EDITS = Object.freeze([
     let task: number | undefined
     const frame = requestAnimationFrame(() => {
       task = window.setTimeout(() => {
-        this.cancelTailFollow = undefined
+        this.tailFollow = undefined
         if (!this.pending && this.followingTail && !this.viewport.motion.foldActive()) this.followTail()
       }, 0)
     })
-    this.cancelTailFollow = () => {
-      cancelAnimationFrame(frame)
-      if (task !== undefined) window.clearTimeout(task)
-      this.cancelTailFollow = undefined
+    this.tailFollow = {
+      mayClamp,
+      cancel: () => {
+        cancelAnimationFrame(frame)
+        if (task !== undefined) window.clearTimeout(task)
+        this.tailFollow = undefined
+      },
     }
   }
 
@@ -505,7 +511,7 @@ export const READER_SCROLL_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect: '  private cancelPending(): void {',
-    replace: '  private cancelPending(): void {\n    this.cancelTailFollow?.()',
+    replace: '  private cancelPending(): void {\n    this.tailFollow?.cancel()',
   }),
   Object.freeze({
     expect: `      this.followTail()
@@ -516,16 +522,16 @@ export const READER_SCROLL_EDITS = Object.freeze([
   Object.freeze({
     expect: `      if (this.follow.settle(scroll.metrics)) {
         this.followTail()`,
-    replace: `      if (this.follow.settle(scroll.metrics)) {
+    replace: `      if (this.follow.settle(scroll.metrics) || this.tailFollow?.mayClamp === true) {
         this.followTail('instant', scroll.metrics)`,
   }),
   Object.freeze({
     expect: "    this.viewport.interruptFollow(this.follow)\n  }\n\n  /** Restore the Session's semantic position",
-    replace: "    this.viewport.interruptFollow(this.follow)\n  }\n\n  /** Give input ownership before the browser delivers its first scroll event. */\n  beginReaderScroll(beforeUpwardWheel?: number): void {\n    this.cancelTailFollow?.()\n    this.interruptFollow()\n    if (!this.state.initialized || this.readerScrollStart !== null) return\n    const scroll = this.viewport.readScroll()\n    if (scroll === null) return\n    this.readerScrollStart = Math.max(scroll.metrics.top, beforeUpwardWheel ?? scroll.metrics.top)\n    this.sampleTimer ??= window.setTimeout(this.flushSample, SCROLL_SAMPLE_INTERVAL_MS)\n  }\n\n  get readerPrependNeedsAnchor(): boolean {\n    return this.state.initialized && (!this.followingTail || this.readerScrollStart !== null)\n  }\n\n  /** Shift the current gesture's origin by the history insertion, then retain the reader's anchor. */\n  acceptReaderPrepend(landing: ViewportLanding, previousTop: number): void {\n    if (this.readerScrollStart !== null) this.readerScrollStart += landing.metrics.top - previousTop\n    if (!this.followingTail && landing.position !== null) this.store.save(landing.position)\n  }\n\n  /** Restore the Session's semantic position",
+    replace: "    this.viewport.interruptFollow(this.follow)\n  }\n\n  /** Give input ownership before the browser delivers its first scroll event. */\n  beginReaderScroll(beforeUpwardScroll?: number): void {\n    this.tailFollow?.cancel()\n    this.interruptFollow()\n    if (!this.state.initialized || this.readerScrollStart !== null) return\n    const scroll = this.viewport.readScroll()\n    if (scroll === null) return\n    this.readerScrollStart = Math.max(scroll.metrics.top, beforeUpwardScroll ?? scroll.metrics.top)\n    this.sampleTimer ??= window.setTimeout(this.flushSample, SCROLL_SAMPLE_INTERVAL_MS)\n  }\n\n  get readerPrependNeedsAnchor(): boolean {\n    return this.state.initialized && (!this.followingTail || this.readerScrollStart !== null)\n  }\n\n  /** Shift the current gesture's origin by the history insertion, then retain the reader's anchor. */\n  acceptReaderPrepend(landing: ViewportLanding, previousTop: number): void {\n    if (this.readerScrollStart !== null) this.readerScrollStart += landing.metrics.top - previousTop\n    if (!this.followingTail && landing.position !== null) this.store.save(landing.position)\n  }\n\n  /** Restore the Session's semantic position",
   }),
   Object.freeze({
     expect: "    if (this.follow.animating) return\n    if ((!scroll.movedByReader",
-    replace: "    if (this.follow.animating || (this.readerScrollStart !== null && this.followingTail)) return\n    if ((!scroll.movedByReader",
+    replace: "    if (this.follow.animating) return\n    // A tail removal can clamp before it is measured. Input cancels that pending landing.\n    if (this.followingTail && (this.readerScrollStart !== null || this.tailFollow?.mayClamp === true)) return\n    if ((!scroll.movedByReader",
   }),
   Object.freeze({
     expect: "    this.flushSample()\n  }\n\n  /** Reconcile a layout change",
@@ -638,6 +644,10 @@ export const SCROLL_DELIVERY_EDITS = Object.freeze([
 
 export const VIEWPORT_READING_EDITS = Object.freeze([
   Object.freeze({
+    expect: "const READING_INTENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'beforematch'] as const",
+    replace: "const READING_INTENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'focusin', 'beforematch'] as const",
+  }),
+  Object.freeze({
     expect: '  /** Discard geometry-dependent landing knowledge while retaining scroll attribution. */',
     replace: `  /** Refresh the pre-paint size delivery even when the viewport size did not change. */
   requestOpeningObservation(): boolean {
@@ -653,11 +663,26 @@ export const VIEWPORT_READING_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect: "  intent?: () => void",
-    replace: "  intent?: (beforeUpwardWheel?: number) => void",
+    replace: "  intent?: (beforeUpwardScroll?: number) => void",
   }),
   Object.freeze({
     expect: "    this.events?.intent?.()\n    if (this.paging === null) return",
-    replace: "    // WebKit can update the scroll offset before delivering a wheel event to JS.\n    const beforeUpwardWheel = event.type === 'wheel' && (event as WheelEvent).deltaY < 0\n      ? this.observation.top : undefined\n    this.events?.intent?.(beforeUpwardWheel)\n    if (this.paging === null) return",
+    replace: `    let beforeUpwardScroll: number | undefined
+    if (event.type === 'focusin') {
+      const elements = this.elements
+      const target = event.target as Element | null
+      if (elements === null || target?.closest?.('[data-chat-flow]') !== elements.column) return
+      // Tab can scroll to older content with no wheel or paging key. WebKit can
+      // deliver focus before or after moving the scroller.
+      beforeUpwardScroll = this.observation.top
+      if (elements.scroller.scrollTop >= beforeUpwardScroll - 0.5
+        && target.getBoundingClientRect().top >= elements.scroller.getBoundingClientRect().top) return
+    } else if (event.type === 'wheel' && (event as WheelEvent).deltaY < 0) {
+      // WebKit can also move before dispatching the wheel event.
+      beforeUpwardScroll = this.observation.top
+    }
+    this.events?.intent?.(beforeUpwardScroll)
+    if (this.paging === null) return`,
   }),
   Object.freeze({
     expect: "  /** Clear an unapplied one-shot correction when its page was not consumed. */",
@@ -673,7 +698,15 @@ export const CHAT_VIEW_PREPEND_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect: "    isOpen: openState === 'open',\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,",
-    replace: "    isOpen: openState === 'open', historyStaged,\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll,",
+    replace: "    isOpen: openState === 'open', historyStaged,\n    order, firstSeq, lastKey, running, loadingOlder, historyLoadStatus, hasMore, chatScroll, pendingInputs,",
+  }),
+  Object.freeze({
+    expect: "  const lastKey = order.at(-1) ?? null",
+    replace: "  const lastKey = order.at(-1) ?? null\n  const lastKind = lastKey === null ? undefined : nodeStore.get(lastKey)?.kind",
+  }),
+  Object.freeze({
+    expect: "    lastIsUser: lastKey !== null && nodeStore.get(lastKey)?.kind === 'user',",
+    replace: "    lastIsUser: lastKind === 'user', lastIsTurnTail: lastKind === 'turn-tail',",
   }),
   Object.freeze({
     expect: "import { useChatScroll } from './use-chat-scroll.ts'",
@@ -909,16 +942,28 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts", "packages/client/ui-chat/src/client/chat/use-chat-scroll.ts"]),
     vendorFile: "dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts",
-    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. In a Swift WKWebView background-resume fixture, eight staged prepends caused about 235 ms of synchronous layout through the fallback. Older staged slices now rely on the size observer while tail changes keep the fallback. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Remember whether this ChatView mounted with loaded history so the paired reader and viewport edits can wait for a fresh size delivery before the first paint of an unanchored remount. See the ChatReading entry for the paired measurements.",
-    noRetireForm: "Retire the prepend edits with the paired ChatReading edits when upstream retains reader ownership and the visible anchor across staged inserts. Retire automatic tail scheduling when passive commits stop forcing a synchronous layout and input can still preempt the pending follow.",
+    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. In a Swift WKWebView background-resume fixture, eight staged prepends caused about 235 ms of synchronous layout through the fallback. Older staged slices rely on the size observer. A visible input echo removed during a commit can clamp the scroll offset before a same-height replacement reaches the DOM. Swift WKWebView sampled an 80 px gap and released follow even though the final scroll range was unchanged. Treat a removed echo as a tail commit even when the newest input does not change. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Remember whether this ChatView mounted with loaded history so the paired reader and viewport edits can wait for a fresh size delivery before the first paint of an unanchored remount. See the ChatReading entry for the paired measurements.",
+    noRetireForm: "Retire the prepend edits with the paired ChatReading edits when upstream retains reader ownership and the visible anchor across staged inserts. Retire automatic tail scheduling and the echo-removal landing when upstream avoids forcing layout on passive commits and handles transient scroll clamping during echo replacement without preempting reader input.",
     edits: Object.freeze([
       Object.freeze({
+        expect: "import type { ChatViewSlotProps } from '../contract/slots.ts'",
+        replace: "import type { ChatFlowSlotProps, ChatViewSlotProps } from '../contract/slots.ts'",
+      }),
+      Object.freeze({
         expect: "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
-        replace: "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly historyStaged: boolean\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
+        replace: "export interface ChatScrollInput extends ChatNavigationInput {\n  readonly historyStaged: boolean\n  readonly pendingInputs: ChatFlowSlotProps['pendingInputs']\n  readonly lastIsTurnTail: boolean\n  readonly chatScroll: ChatViewSlotProps['chatScroll']",
       }),
       Object.freeze({
         expect: '    isOpen, order, firstSeq, lastKey, lastIsUser, steeringId, submissionId, submissionSteers, running,',
-        replace: '    isOpen, historyStaged, order, firstSeq, lastKey, lastIsUser, steeringId, submissionId, submissionSteers, running,',
+        replace: '    isOpen, historyStaged, order, firstSeq, lastKey, lastIsUser, lastIsTurnTail, steeringId, submissionId, submissionSteers, pendingInputs, running,',
+      }),
+      Object.freeze({
+        expect: '      order, lastKey, lastIsUser, steeringId, submissionId, submissionSteers, running, loadedTurns,',
+        replace: '      order, lastKey, lastIsUser, lastIsTurnTail, steeringId, submissionId, submissionSteers, pendingInputs, running, loadedTurns,',
+      }),
+      Object.freeze({
+        expect: '    steeringId, submissionId, submissionSteers, running, loadedTurns, chatScroll, deferCompletedTurns, transcriptView,',
+        replace: '    steeringId, submissionId, submissionSteers, pendingInputs, running, loadedTurns, chatScroll, deferCompletedTurns, transcriptView,',
       }),
       Object.freeze({
         expect: `  const content = useRef<{ input: ChatScrollInput; applied: ChatScrollInput | null; opened: boolean }>({
@@ -980,7 +1025,7 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       }),
       Object.freeze({
         expect: '    viewport, reading, processContent, navigationInput, isOpen, order, lastKey, lastIsUser,',
-        replace: '    viewport, reading, processContent, navigationInput, isOpen, historyStaged, order, lastKey, lastIsUser,',
+        replace: '    viewport, reading, processContent, navigationInput, isOpen, historyStaged, order, lastKey, lastIsUser, lastIsTurnTail,',
       }),
       Object.freeze({
         expect: `  const returnToBottom = useCallback(() => {
@@ -1014,7 +1059,7 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       }),
       Object.freeze({
         expect: "      intent: () => { cancelPendingFollow(); reading.interruptFollow() },",
-        replace: "      intent: (beforeUpwardWheel) => {\n        cancelPendingFollow()\n        releaseOpeningRestore()\n        if (content.current.opened) reading.beginReaderScroll(beforeUpwardWheel)\n      },",
+        replace: "      intent: (beforeUpwardScroll) => {\n        cancelPendingFollow()\n        releaseOpeningRestore()\n        if (content.current.opened) reading.beginReaderScroll(beforeUpwardScroll)\n      },",
       }),
       Object.freeze({
         expect: `    const tipChanged = previous === null || current.isOpen !== previous.isOpen
@@ -1025,7 +1070,20 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       navigation.cancel()
       if (current.deferCompletedTurns && reading.followInputFold(false)) return
       reading.followTail()`,
-        replace: `    const tailChanged = previous === null || current.isOpen !== previous.isOpen
+        replace: `    // The closing footer can hide a still-mounted RunningStatus before running clears.
+    let mayClamp = previous !== null && (
+      (previous.running && !current.running) || (current.lastIsTurnTail && current.lastKey !== previous.lastKey)
+    )
+    const previousEchoes = previous?.pendingInputs
+    if (!mayClamp && previousEchoes !== undefined && previousEchoes.length > 0 && previousEchoes !== current.pendingInputs) {
+      mayClamp = current.pendingInputs.length < previousEchoes.length
+      if (!mayClamp) {
+        const keyOf = (input: ChatFlowSlotProps['pendingInputs'][number]) => 'requestId' in input ? input.requestId : input.id
+        const visibleKeys = new Set(current.pendingInputs.map(keyOf))
+        mayClamp = previousEchoes.some(input => !visibleKeys.has(keyOf(input)))
+      }
+    }
+    const tailChanged = mayClamp || previous === null || current.isOpen !== previous.isOpen
       || current.lastKey !== previous.lastKey || current.running !== previous.running
       || current.steeringId !== previous.steeringId || current.submissionId !== previous.submissionId
     const historyChanged = previous !== null
@@ -1036,7 +1094,7 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       // A staged prepend changes the head, so the size observer already owns the tail landing.
       const stagedPrepend = !tailChanged && previous !== null && (current.historyStaged || previous.historyStaged)
         && current.firstSeq !== null && previous.firstSeq !== null && current.firstSeq < previous.firstSeq
-      if (!stagedPrepend) reading.scheduleTailFollow()`,
+      if (!stagedPrepend) reading.scheduleTailFollow(mayClamp)`,
       }),
       Object.freeze({
         expect: "  return {\n    listRef, columnRef, ...state, busyTurn, motion: viewport.motion,",

@@ -948,6 +948,10 @@ function readingHarness(code, { movedByReader, top, floor, animation, canObserve
       if (!this.animating && moved) this.following = this.nearBottom(value)
       return this.following
     },
+    settle(value) {
+      this.animating = false
+      return this.sample(value, true)
+    },
     setFollowing(value) { this.following = value },
   }
   const viewport = {
@@ -1124,6 +1128,62 @@ test('an older staged slice relies on resize to follow the tail', () => {
   }
 })
 
+test('a visible echo removal schedules a tail layout landing while follow owns scrolling', () => {
+  const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
+  const latest = { requestId: 'newer-submission' }
+  const previous = {
+    isOpen: true, historyStaged: false, firstSeq: 20, lastKey: 'turn-status', order: ['turn-status'],
+    steeringId: null, submissionId: latest.requestId, running: true,
+    pendingInputs: [{ requestId: 'older-submission' }, { id: 'inbox-steer' }, latest],
+  }
+  const content = { current: { input: previous, applied: previous, opened: true } }
+  const calls = []
+  const reading = {
+    followingTail: true,
+    pending: false,
+    followInputFold: () => { calls.push('fold'); return true },
+    scheduleTailFollow: (mayClamp) => calls.push(mayClamp ? 'clamp' : 'schedule'),
+  }
+  const processContent = evaluateSlice(code, {
+    from: '  const releaseOpeningRestore = useCallback',
+    to: '  useLayoutEffect(() => {',
+    binding: 'processContent',
+    params: {
+      content, useCallback: callback => callback, reading,
+      navigation: { cancel: () => {}, contentCommitted: () => false, reconcile: () => {} },
+    },
+  })
+  const commit = (next) => {
+    content.current.applied = previous
+    content.current.input = { ...previous, ...next }
+    calls.length = 0
+    processContent()
+    return calls
+  }
+  assert.deepEqual(commit({ pendingInputs: previous.pendingInputs.slice(1) }), ['clamp'],
+    'a durable row can replace an older echo at the same height without changing either latest id')
+  assert.deepEqual(commit({ pendingInputs: [previous.pendingInputs[0], latest] }), ['clamp'],
+    'an Inbox echo can also disappear while the latest submission is still visible')
+  assert.deepEqual(commit({ pendingInputs: previous.pendingInputs.map(input => ({ ...input })) }), [],
+    'refreshing echo data retains its keyed rows')
+  assert.deepEqual(commit({ pendingInputs: [{ requestId: 'replacement' }, previous.pendingInputs[1], latest] }), ['clamp'],
+    'a same-size echo replacement still removes a keyed row')
+  assert.deepEqual(commit({ lastKey: 'streaming-reply', order: ['turn-status', 'streaming-reply'] }), ['schedule'],
+    'an ordinary tail append uses the deferred landing')
+  assert.deepEqual(commit({ running: false }), ['clamp'],
+    'a running status may disappear when the Session stops')
+  assert.deepEqual(commit({ lastKey: 'turn-footer', lastIsTurnTail: true }), ['clamp'],
+    'a completed Turn footer can hide the status before the running bit clears')
+  assert.deepEqual(commit({ pendingInputs: [latest], deferCompletedTurns: true }), ['fold'],
+    'an active input fold retains the scroll clock')
+
+  reading.pending = true
+  assert.deepEqual(commit({ pendingInputs: [latest] }), [], 'an in-flight reader gesture owns the scroll')
+  reading.pending = false
+  reading.followingTail = false
+  assert.deepEqual(commit({ pendingInputs: [latest] }), [], 'an established reading position owns the scroll')
+})
+
 test('local history backfill blocks automatic paging and still allows a manual request', () => {
   const source = readFileSync(FILES.chatNavigation, 'utf8')
   const { code } = applyVendorPatches(IDS.chatNavigation, source)
@@ -1219,6 +1279,53 @@ test('passive commits share a scheduled landing that resize and reader input can
   reading.scheduleTailFollow()
   reading.dispose()
   assert.equal(frames.size, 0)
+})
+
+test('tail layout keeps ownership when a browser clamp delivers scrollend before the follow task', () => {
+  const { code } = applyVendorPatches(IDS.readingReal, readFileSync(FILES.reading, 'utf8'))
+  for (const animating of [false, true]) {
+    let frame
+    const { reading, calls, scroll, expireSample } = readingHarness(code, {
+      movedByReader: true, top: 920, floor: 1000,
+      animation: {
+        requestAnimationFrame(callback) { frame = callback; return 1 },
+        cancelAnimationFrame() { frame = undefined },
+      },
+    })
+    reading.cancelPending()
+    reading.follow.animating = animating
+    reading.scheduleTailFollow()
+    reading.scheduleTailFollow(true)
+    reading.onScroll(scroll)
+    reading.onScrollEnd(true)
+    assert.equal(reading.followingTail, true)
+    assert.equal(reading.pending, false, 'the clamp does not start a reader sample')
+    if (!animating) {
+      assert.equal(calls.scrollToBottom, 0, 'ordinary layout waits for the resize or paint task')
+      frame()
+      expireSample()
+    }
+    assert.equal(calls.scrollToBottom, 1, 'the existing landing reaches the current floor')
+  }
+})
+
+test('a passive tail append allows scroll without a preceding reader intent', () => {
+  const { code } = applyVendorPatches(IDS.readingReal, readFileSync(FILES.reading, 'utf8'))
+  let frame
+  const { reading, calls, scroll } = readingHarness(code, {
+    movedByReader: true, top: 650, floor: 1000,
+    animation: {
+      requestAnimationFrame(callback) { frame = callback; return 1 },
+      cancelAnimationFrame() { frame = undefined },
+    },
+  })
+  reading.cancelPending()
+  reading.scheduleTailFollow()
+  reading.onScroll(scroll)
+  reading.onScrollEnd(true)
+  assert.equal(reading.followingTail, false, 'an ordinary append must preserve native scroll to a focused row')
+  assert.equal(frame, undefined)
+  assert.equal(calls.scrollToBottom, 0)
 })
 
 test('the follow sampler re-pins a residual offset inside the tolerance (executed patched class)', () => {
@@ -2628,9 +2735,10 @@ function createViewportHarness(code, { animate = true, spacer = null, ResizeObse
 
   const geometry = { top: 0, height: 600, content: 2000 }
   const reads = { top: 0, height: 0, content: 0 }
+  const listeners = new Map()
   const scroller = {
     style: {},
-    addEventListener: () => {},
+    addEventListener: (name, listener) => listeners.set(name, listener),
     removeEventListener: () => {},
     ownerDocument: { addEventListener: () => {}, removeEventListener: () => {} },
     querySelector: () => null,
@@ -2698,7 +2806,7 @@ function createViewportHarness(code, { animate = true, spacer = null, ResizeObse
     const pending = frames.splice(0)
     for (const frame of pending) if (frame.callback !== null) frame.callback()
   }
-  return { viewport, geometry, reads, frames, dispatches, flushFrame, scroller }
+  return { viewport, geometry, reads, frames, dispatches, flushFrame, scroller, column, listeners }
 }
 
 test('opening on an unchanged viewport refreshes the size delivery without measuring in the commit', () => {
@@ -2746,6 +2854,41 @@ test('a small native upward wheel stays owned when the compositor moved before t
   assert.equal(reading.pending, false)
   assert.equal(reading.followingTail, false)
   assert.equal(calls.scrollToBottom, 0)
+})
+
+test('focus in older transcript content cancels an overlapping tail clamp landing', () => {
+  const viewportCode = applyVendorPatches(IDS.chatViewportReal, readFileSync(FILES.chatViewport, 'utf8')).code
+  const readingCode = applyVendorPatches(IDS.readingReal, readFileSync(FILES.reading, 'utf8')).code
+  for (const movedBeforeFocus of [false, true]) {
+    const { viewport, geometry, scroller, column, listeners } = createViewportHarness(viewportCode)
+    const { reading, calls, scroll } = readingHarness(readingCode, {
+      movedByReader: false, top: 1400, floor: 1400,
+      animation: { requestAnimationFrame: () => 1, cancelAnimationFrame: () => {} },
+    })
+    reading.cancelPending()
+    reading.scheduleTailFollow(true)
+    viewport.acknowledge({ top: 1400, floor: 1400, height: 600 })
+    geometry.top = 1400
+    scroller.getBoundingClientRect = () => ({ top: 0 })
+    viewport.connect({ intent: (beforeScroll) => reading.beginReaderScroll(beforeScroll) })
+    const onFocus = listeners.get('focusin')
+    assert.ok(onFocus)
+    const target = {
+      closest: selector => selector === '[data-chat-flow]' ? column : null,
+      getBoundingClientRect: () => ({ top: movedBeforeFocus ? 20 : -480 }),
+    }
+    onFocus({ type: 'focusin', target: { ...target, getBoundingClientRect: () => ({ top: 20 }) } })
+    assert.equal(reading.pending, false, 'focusing a visible control keeps the scheduled landing')
+    geometry.top = movedBeforeFocus ? 900 : 1400
+    scroll.metrics.top = geometry.top
+    onFocus({ type: 'focusin', target })
+    scroll.metrics.top = 900
+    scroll.movedByReader = true
+    reading.onScroll(scroll)
+    reading.onScrollEnd(true)
+    assert.equal(reading.followingTail, false, 'native focus scroll takes ownership on either side of focusin')
+    assert.equal(calls.scrollToBottom, 0)
+  }
 })
 
 test('a staged prepend keeps the visible row and reports the shift to the pending reader', () => {
