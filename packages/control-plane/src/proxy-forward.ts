@@ -551,6 +551,8 @@ export interface ProxyForwardDeps {
    * request) — a caller that wants reuse must own the pool's lifetime.
    */
   readonly agents?: ProxyAgentPair
+  /** Cancel when the HTTP request's transport registration is withdrawn. */
+  readonly transportSignal?: AbortSignal
   /**
    * Upload presence: +1 when dispatch starts, -1 when response headers arrive
    * or the request ends. Long RPCs release it at the end of the local write.
@@ -655,6 +657,7 @@ export async function readBody(
   idleTimeoutMs = CLIENT_BODY_IDLE_TIMEOUT_MS,
   expectedBytes?: number,
   totalBudgetMs = 0,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
   const chunks: Buffer[] = []
   const preallocated = expectedBytes !== undefined && Number.isInteger(expectedBytes)
@@ -664,10 +667,11 @@ export async function readBody(
   let size = 0
   const deadlineAt = totalBudgetMs > 0 ? Date.now() + totalBudgetMs : null
   const iterator = req[Symbol.asyncIterator]()
+  const cancelRead = () => { void iterator.return?.().catch(() => {}) }
   while (true) {
     const remaining = deadlineAt === null ? Number.POSITIVE_INFINITY : deadlineAt - Date.now()
     if (remaining <= 0) {
-      void iterator.return?.()
+      cancelRead()
       const error: Error & { code?: string } = new Error(`request body exceeded its total budget of ${totalBudgetMs}ms`)
       error.code = 'request_timeout'
       throw error
@@ -675,28 +679,28 @@ export async function readBody(
     const byTotal = remaining <= idleTimeoutMs
     const waitMs = byTotal ? remaining : idleTimeoutMs
     let timeout: ReturnType<typeof setTimeout> | null = null
-    const next = iterator.next()
+    let onAbort: (() => void) | undefined
     let result: IteratorResult<Buffer>
     try {
-      result = await Promise.race([
-        next,
-        new Promise<never>((_resolve, reject) => {
-          timeout = setTimeout(() => {
-            const error: Error & { code?: string } = new Error(byTotal
-              ? `request body exceeded its total budget of ${totalBudgetMs}ms`
-              : `request body idle for ${idleTimeoutMs}ms`)
-            error.code = 'request_timeout'
-            reject(error)
-          }, waitMs)
-        }),
-      ])
+      result = await new Promise<IteratorResult<Buffer>>((resolve, reject) => {
+        signal?.throwIfAborted()
+        onAbort = () => reject(signal?.reason)
+        signal?.addEventListener('abort', onAbort, { once: true })
+        timeout = setTimeout(() => {
+          const error: Error & { code?: string } = new Error(byTotal
+            ? `request body exceeded its total budget of ${totalBudgetMs}ms`
+            : `request body idle for ${idleTimeoutMs}ms`)
+          error.code = 'request_timeout'
+          reject(error)
+        }, waitMs)
+        void iterator.next().then(resolve, reject)
+      })
     } catch (error) {
-      // Cancel the IncomingMessage iterator too, else a slow client may keep the
-      // socket/request parser alive after the proxy already returned 408.
-      void iterator.return?.()
+      cancelRead()
       throw error
     } finally {
       if (timeout !== null) clearTimeout(timeout)
+      if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
     }
     if (result.done) break
     const chunk = result.value
@@ -704,7 +708,7 @@ export async function readBody(
     if (nextSize > cap) {
       const error: Error & { code?: string } = new Error(`request body exceeds ${cap} bytes`)
       error.code = 'body_too_large'
-      void iterator.return?.()
+      cancelRead()
       throw error
     }
     const normalized = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
@@ -917,7 +921,7 @@ export function matchesLongRpcPath(method: string, pathname: string, paths: read
  * URL's host:port; Host/authority, path, headers and the keep-alive pool key are
  * untouched (Node v24 Agent.getName already includes socketPath). */
 export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target: URL, releaseRequest: () => void, logger: Logger, counters: ProxyForwardCounters, deps: ProxyForwardDeps, extraHeaders?: Record<string, string>, tls?: { spkiPin?: string }, authority?: string, socketPath?: string): Promise<void> {
-  // Select the http/https request by target protocol (the gateway transport target is https://).
+  const transportSignal = deps.transportSignal
   const request = deps.httpRequest ?? (target.protocol === 'https:' ? httpsRequest : httpRequest)
   const method = typeof req.method === 'string' && req.method !== '' ? req.method : 'GET'
   const rawLength = Array.isArray(req.headers['content-length']) ? req.headers['content-length'][0] : req.headers['content-length']
@@ -930,19 +934,14 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
   const hasBody = !methodUsuallyHasNoBody
     || (Number.isFinite(declared) && declared > 0)
     || req.headers['transfer-encoding'] !== undefined
-  // ---- streaming admission (plan P1-1) ------------------------------------
-  // Stream ONLY a body whose length the client DECLARED above the threshold: the
-  // declaration IS the content-length the upstream must see, so nothing has to be
-  // re-derived; a chunked/unknown body keeps the buffered path (and its 32MiB
-  // cap) because it has no honest length to forward.
+  // Stream bodies with a declared length above the threshold. Unknown lengths use the 32MiB buffered cap.
   const streamThreshold = deps.streamThresholdBytes ?? STREAM_REQUEST_BODY_THRESHOLD_BYTES
   const streaming = hasBody
     && deps.streamRequestBody === true
     && typeof req.pipe === 'function'
     && Number.isFinite(declared)
     && declared > streamThreshold
-  /** The upload-flush seams, applied to BOTH size-derived budgets so a test that
-   *  shrinks the scale cannot leave one leg at production size. */
+  // Both body legs share the same budget overrides.
   const budgetOptions = {
     ...(deps.uploadMinBytesPerSec === undefined ? {} : { minBytesPerSec: deps.uploadMinBytesPerSec }),
     ...(deps.uploadMaxBudgetMs === undefined ? {} : { maxMs: deps.uploadMaxBudgetMs }),
@@ -986,11 +985,13 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     processBufferedRequestBytes += bodyReservation
     const inboundBudgetMs = proxyInboundBudgetMs(hasDeclaredLength ? declared : readCap, budgetOptions)
     try {
-      body = await readBody(req, readCap, deps.clientBodyIdleTimeoutMs, hasDeclaredLength ? declared : undefined, inboundBudgetMs)
+      body = await readBody(req, readCap, deps.clientBodyIdleTimeoutMs, hasDeclaredLength ? declared : undefined, inboundBudgetMs, transportSignal)
+      transportSignal?.throwIfAborted()
     } catch (bodyError) {
       releaseBodyReservation()
-      counters.failures += 1
       releaseRequest()
+      if (transportSignal?.aborted) return
+      counters.failures += 1
       const code = (bodyError as Error & { code?: string }).code
       if (code === 'request_timeout') {
         writeError(res, 408, 'request_timeout', 'request body upload timed out', logger)
@@ -1077,6 +1078,7 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
   const cleanupClientListeners = (): void => {
     req.removeListener('aborted', onClientClose)
     res.removeListener('close', onClientClose)
+    transportSignal?.removeEventListener('abort', onClientClose)
   }
   const onClientClose = () => {
     if (responseEnded) return
@@ -1086,10 +1088,14 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     controller.abort()
     releaseRequest()
   }
-  // IncomingMessage 'close' means parsing completed, not that the peer left;
-  // abort only on the explicit 'aborted' signal or an unfinished ServerResponse close.
+  // IncomingMessage 'close' also fires after successful parsing.
   req.on('aborted', onClientClose)
   res.on('close', onClientClose)
+  transportSignal?.addEventListener('abort', onClientClose, { once: true })
+  if (transportSignal?.aborted) {
+    onClientClose()
+    return
+  }
   const timeoutAbort = (): void => {
     cleanupClientListeners()
     stopBodySource()
@@ -1503,27 +1509,8 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
       res.end()
     })
   })
-  // ---------------------------------------------------------------------------
-  // Streaming request body (plan P1-1, design 27 §3.4 "streaming" mode)
-  //
-  // The buffered path above pays the inbound leg and the flush leg SEQUENTIALLY
-  // and holds the whole body resident in between. Here the client leg and the
-  // upstream leg are ONE overlapped transfer:
-  //
-  //   req.pipe(counter).pipe(upstream)
-  //
-  //   - `content-length` is the client's DECLARATION (never recomputed),
-  //   - ONE size-derived budget covers the transfer, charged from the FIRST body
-  //     byte (inbound ≡ flush in the wire table; streaming charges the larger
-  //     leg, never both),
-  //   - the upstream header window is armed only AFTER `upstream` 'finish', so a
-  //     slow uplink can never burn the upstream's silence window,
-  //   - zero body bytes are consumed before the upstream request exists and, for
-  //     a pinned target, before secureConnect proved the peer key,
-  //   - exactly ONE consumer: no [Symbol.asyncIterator] anywhere on this path.
-  //
-  // Every teardown (finish, client abort, cap, budget, upstream failure) settles
-  // ONCE: no pipe, listener or timer survives it.
+  // Streaming (design 27 §3.4) uses one pipe and one budget from the first body byte.
+  // Dispatch waits for the upstream peer proof and headers get their own window after 'finish'.
   // ---------------------------------------------------------------------------
   if (streaming) {
     let streamSettled = false

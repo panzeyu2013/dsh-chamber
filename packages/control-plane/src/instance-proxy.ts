@@ -456,7 +456,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
   /** In-flight HTTP/SSE keyed by transport. Pending WS ownership is kept by the shared
    *  pendingUpgrades tracker, established WS ownership on ProxyLiveStream. Revocation must
    *  terminate traffic already authenticated with the old transport/token. */
-  const liveHttpByTransport = new Map<string, Set<ProxyResponse>>()
+  const liveHttpByTransport = new Map<string, Map<ProxyResponse, AbortController>>()
   /** Landlords of traffic the proxy does not track itself (the page channel's
    *  per-subscription upstreams); notified from inside revokeTransportTraffic. */
   const transportRevokedListeners = new Set<(connectionId: string) => void>()
@@ -579,40 +579,50 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
     else bulkTransfers.set(connectionId, next)
   }
 
-  function trackHttp(connectionId: string, res: ProxyResponse): void {
-    const responses = liveHttpByTransport.get(connectionId) ?? new Set<ProxyResponse>()
-    responses.add(res)
+  function trackHttp(connectionId: string, res: ProxyResponse): AbortSignal {
+    const lifetime = new AbortController()
+    const responses = liveHttpByTransport.get(connectionId) ?? new Map<ProxyResponse, AbortController>()
+    responses.set(res, lifetime)
     liveHttpByTransport.set(connectionId, responses)
     const release = () => {
-      responses.delete(res)
-      if (responses.size === 0) liveHttpByTransport.delete(connectionId)
+      if (responses.delete(res) && responses.size === 0 && liveHttpByTransport.get(connectionId) === responses) {
+        liveHttpByTransport.delete(connectionId)
+      }
+    }
+    const cancel = () => {
+      lifetime.abort()
+      release()
     }
     res.once('finish', release)
-    res.once('close', release)
-    res.once('error', release)
+    res.once('close', cancel)
+    res.once('error', cancel)
+    return lifetime.signal
   }
 
   function revokeTransportTraffic(connectionId: string): void {
     const responses = liveHttpByTransport.get(connectionId)
     liveHttpByTransport.delete(connectionId)
-    for (const res of responses ?? []) {
-      // If the request body already left the writable queue, the host may have
-      // applied a mutation. Answer a classified after-body failure before tearing
-      // the socket down; a bare destroy would look retryable to the client.
-      if (!res.headersSent && (res as ProxyResponse & { [UPSTREAM_BODY_FINISHED]?: boolean })[UPSTREAM_BODY_FINISHED] === true) {
-        try {
-          writeError(
-            res,
-            502,
-            'upstream_failed',
-            'the instance transport was replaced after the request body was sent; the host may have applied it',
-            logger,
-            { phase: 'after-body' },
-          )
-          continue
-        } catch { /* fall through to destroy */ }
+    for (const [res, lifetime] of responses ?? []) {
+      try {
+        // A flushed body may have applied a mutation. Queue its classified
+        // response before cancelling the upstream request.
+        if (!res.headersSent && (res as ProxyResponse & { [UPSTREAM_BODY_FINISHED]?: boolean })[UPSTREAM_BODY_FINISHED] === true) {
+          try {
+            writeError(
+              res,
+              502,
+              'upstream_failed',
+              'the instance transport was replaced after the request body was sent; the host may have applied it',
+              logger,
+              { phase: 'after-body' },
+            )
+            continue
+          } catch { /* fall through to destroy */ }
+        }
+        try { res.destroy() } catch { /* already closed */ }
+      } finally {
+        lifetime.abort()
       }
-      try { res.destroy() } catch { /* already closed */ }
     }
     pendingUpgrades.closeAll(connectionId)
     for (const stream of [...liveStreams]) {
@@ -799,7 +809,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       // Captured at dispatch: late progress/failure callbacks of this request must not
       // be attributed to a replacement incarnation of the same connectionId.
       const generation = generationOf(connectionId)
-      if (connectionId !== null) trackHttp(connectionId, res)
+      const transportSignal = connectionId === null ? undefined : trackHttp(connectionId, res)
       let released = false
       const releaseRequest = () => {
         if (released) return
@@ -833,6 +843,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
           id: parsed.id,
           responseBasePath: `/api/i/${parsed.id}`,
           agents: agentsFor(connectionId),
+          ...(transportSignal === undefined ? {} : { transportSignal }),
           ...(connectionId === null ? {} : {
             streamOwner: connectionId,
             onBodyTransfer: (delta: 1 | -1, bytes: number) => trackBulkTransfer(connectionId, generation, delta, bytes),

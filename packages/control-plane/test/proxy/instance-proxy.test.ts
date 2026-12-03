@@ -383,6 +383,103 @@ test('transport replacement and unregister revoke already-open HTTP/SSE and WS c
   assert.equal(gone.status, 503)
 })
 
+test('transport replacement cancels a pending body read before dispatch', async () => {
+  const upstream = fakeHttpRequest(() => ({ response: { status: 200, headers: {}, body: 'ok' } }))
+  const proxy = proxyFor(upstream.fn)
+  proxy.registerTransport('dsh:body', 'http://127.0.0.1:22001')
+  let deliverChunk!: (chunk: IteratorResult<Buffer>) => void
+  const pendingChunk = new Promise<IteratorResult<Buffer>>(resolve => { deliverChunk = resolve })
+  const request = fakeRequest('/api/i/dsh-body/api/session/create', 'POST', { 'content-length': '5' })
+  let returned = 0
+  let reading = false
+  request[Symbol.asyncIterator] = () => ({
+    async next() {
+      if (reading) return { done: true, value: undefined }
+      reading = true
+      return pendingChunk
+    },
+    async return() {
+      returned += 1
+      return { done: true, value: undefined }
+    },
+    [Symbol.asyncIterator]() { return this },
+  })
+
+  const response = fakeResponse()
+  const handling = proxy.handleHttp(request, response)
+  proxy.registerTransport('dsh:body', 'http://127.0.0.1:22002')
+  const settledBeforeInput = await Promise.race([
+    handling.then(() => true),
+    new Promise<boolean>(resolve => { setImmediate(() => resolve(false)) }),
+  ])
+  deliverChunk({ done: false, value: Buffer.from('hello') })
+  await handling
+  assert.equal(upstream.calls.length, 0, 'old registration never dispatches')
+  assert.equal(settledBeforeInput, true, 'revocation settles even if the client sends nothing further')
+  assert.equal(returned, 1)
+  assert.equal(response.destroyed, true)
+  assert.equal(proxy.getDiagnostics().bufferedRequestBytes, 0)
+  assert.equal(proxy.getDiagnostics().activeHttpRequests, 0)
+
+  const nextResponse = fakeResponse()
+  await proxy.handleHttp(fakeRequest('/api/i/dsh-body/api/session/list'), nextResponse)
+  assert.equal(nextResponse.status, 200)
+  assert.equal(upstream.calls[0].url.port, '22002')
+})
+
+for (const event of ['close', 'error'] as const) {
+  test(`a downstream ${event} cancels a buffered request before transport replacement`, async () => {
+    const upstream = fakeHttpRequest(() => ({ response: { status: 200, headers: {}, body: 'ok' } }))
+    const proxy = proxyFor(upstream.fn)
+    proxy.registerTransport('dsh:body', 'http://127.0.0.1:22001')
+    let deliverEnd!: () => void
+    const pendingEnd = new Promise<void>(resolve => { deliverEnd = resolve })
+    const request = fakeRequest('/api/i/dsh-body/api/session/create', 'POST', { 'content-length': '5' })
+    request[Symbol.asyncIterator] = async function* () {
+      yield Buffer.from('hello')
+      await pendingEnd
+    }
+    const response = fakeResponse()
+    const handling = proxy.handleHttp(request, response)
+
+    if (event === 'close') response.destroy()
+    else (response as unknown as EventEmitter).emit('error', new Error('downstream closed'))
+    proxy.registerTransport('dsh:body', 'http://127.0.0.1:22002')
+    const settledBeforeEnd = await Promise.race([
+      handling.then(() => true),
+      new Promise<boolean>(resolve => { setImmediate(() => resolve(false)) }),
+    ])
+    deliverEnd()
+    await handling
+
+    assert.equal(upstream.calls.length, 0)
+    assert.equal(settledBeforeEnd, true)
+    assert.equal(proxy.getDiagnostics().bufferedRequestBytes, 0)
+    assert.equal(proxy.getDiagnostics().activeHttpRequests, 0)
+  })
+}
+
+test('a late close from the old response keeps the replacement response revocable', async () => {
+  const upstream = fakeHttpRequest(() => ({
+    response: { status: 200, headers: { 'content-type': 'text/event-stream' }, body: null },
+  }))
+  const proxy = proxyFor(upstream.fn)
+  const request = () => fakeRequest('/api/i/dsh-body/api/session/list')
+  const oldResponse = fakeResponse()
+  oldResponse.destroy = () => { oldResponse.destroyed = true }
+  proxy.registerTransport('dsh:body', 'http://127.0.0.1:22001')
+  await proxy.handleHttp(request(), oldResponse)
+
+  proxy.registerTransport('dsh:body', 'http://127.0.0.1:22002')
+  const replacement = fakeResponse()
+  await proxy.handleHttp(request(), replacement)
+  ;(oldResponse as unknown as EventEmitter).emit('close')
+  proxy.unregisterTransport('dsh:body')
+
+  assert.equal(replacement.destroyed, true)
+  assert.equal(proxy.getDiagnostics().activeHttpRequests, 0)
+})
+
 test('transport health: suspect forwards, down fails new requests without revoking in-flight traffic', async () => {
   const upstream = fakeHttpRequest(() => ({
     response: { status: 200, headers: { 'content-type': 'text/event-stream' }, body: null },
