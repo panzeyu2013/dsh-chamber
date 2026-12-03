@@ -179,8 +179,9 @@ test('the checkout row renders as an action seat row, never as a workspace row',
   // double-click rename gate early-returns for a checkout row.
   assert.ok(SECTION.includes('{checkout && (') && SECTION.includes('{!checkout && !workspace.ungrouped && !workspace.synthetic && ('),
     'the host workspace kebab cluster is gated off the checkout row')
-  assert.ok(SECTION.includes('|| workspace.synthetic === true || checkout) return'),
-    'a checkout row never arms the inline rename')
+  assert.match(SECTION, /const workspaceMenu = checkout[^?]+ \? undefined : sidebarRowMenu/u)
+  assert.match(SECTION, /onDoubleClick=\{\(event\) => \{[\s\S]*?if \(menuOpen \|\| workspaceMenu === undefined/u,
+    'a checkout row never offers the host workspace menu or arms inline rename')
   // The header folds like the old worktree row; the state key is the row's own.
   assert.ok(SECTION.includes('aria-expanded={!folded}'))
   assert.ok(SECTION.includes('const folded = viewPrefs.folded[accountStateKey] === true'))
@@ -198,26 +199,24 @@ test('the checkout row renders as an action seat row, never as a workspace row',
     'a checkout row never mounts the host-workspace occupant')
   assert.ok(SECTION.includes("renderWorkspaceGit('sidebar.workspace.git', { wide }, {"),
     'the occupant receives the column state (the plugin hides itself on the rail)')
-  // Keyboard reachability for the seat: the fold button is the tab stop (as on
-  // the old worktree row) and focus reuses the shared .rowActionsVisible reveal.
-  assert.ok(SECTION.includes('(menuOpen[workspaceKey] === true || keyboardFocusKey === workspaceKey)'),
+  // The row is the tab stop and focus reuses the shared reveal.
+  assert.ok(SECTION.includes('(menuOpen || keyboardFocusKey === workspaceKey)'),
     'the shared keyboard reveal state drives the checkout occupant too')
   assert.equal(/data-checkout-row[^{]*\{[^}]*data-git-occupant[^}]*display/u.test(CSS), false,
     'no resident occupant rule: checkout rows reveal on hover like every workspace row')
 })
 
-test('the row renders branch title, count and no empty-state placeholder', () => {
+test('the row renders its branch title and uses the shared session window', () => {
   assert.ok(SECTION.includes('checkoutRowFacts(server.id, workspace, workspace.title)'))
   assert.ok(SECTION.includes("checkoutFacts.branch, checkoutFacts.path ?? ''"),
     'the title carries a branch/path tooltip (a checkout row has no hover card)')
   assert.equal(SECTION.includes('data-chamber-checkout-health'), false, 'the in-row health badge is retired')
-  assert.ok(SECTION.includes('{visibleSessionCount > 0 && ('), 'the session count badge is shared with host rows')
-  // A 0-session checkout row keeps its header and renders nothing under it — the
-  // same shape a host workspace row has when it holds no sessions; the count
-  // badge already says 0..N is legal.
+  assert.doesNotMatch(SECTION, /\bcc\.workspaceCount\b/u, 'workspace headers omit the session total')
+  assert.ok(SECTION.includes("t('sessions.expand', { n: hiddenVisibleCount })"),
+    'the overflow control still labels how many sessions it can reveal')
   assert.ok(SECTION.includes('gitRow\n                                    ? cc.foldToggleGit'),
     'the header gutter keeps the worktree/checkout branch glyph + chevron swap')
-  // pin / archive / count parity: the placed sessions ride the SAME account order and
+  // The placed sessions use the same account order and
   // the SAME pin partition pipeline as a host row (only the account id is the source's).
   assert.ok(SECTION.includes('const accountId = checkoutFamilyMainOf(workspace) ?? workspace.id'),
     'a checkout row reads the SOURCE session account for its order')

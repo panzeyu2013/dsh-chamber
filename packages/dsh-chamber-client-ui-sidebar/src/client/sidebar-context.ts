@@ -21,7 +21,7 @@ import type { PanelMoreControls } from './sidebar-root-chrome.tsx'
 
 export interface RenameTarget {
   sourceId: string
-  kind: 'session' | 'workspace'
+  kind: 'workspace'
   id: string
   value: string
 }
@@ -256,9 +256,10 @@ export interface SidebarSectionContextValue {
   armBlankGhostForClick: () => void
 
   rowErrors: Readonly<Record<string, string>>
-  menuOpen: Readonly<Record<string, boolean>>
-  toggleMenu: (key: string) => void
-  closeMenu: (key: string) => void
+  useContextMenu: SidebarRootComponentProps['useContextMenu']
+  rowMenuOpener: string | null
+  workspaceT: SidebarRootComponentProps['workspaceT']
+  onRenameSession: (source: ChamberServerAggregate, sessionId: string, currentTitle: string) => void
   sortMenuOpen: string | null
   setSortMenuOpen: Dispatch<SetStateAction<string | null>>
   renaming: RenameTarget | null
@@ -283,7 +284,7 @@ export interface SidebarSectionContextValue {
    * alpha.1 reading mark (row menu mark read/unread): `unread` is the DESIRED state
    * (`true` = mark unread). Transport = page-level unary `sessionStatus/mark` for the
    * row's own source (a row rendered by a foreign shell still writes its own source);
-   * gated by that source's reading seat (`use-reading-seat.ts`).
+   * gated by that source's reading seat.
    */
   onMarkSessionRead: (server: ChamberServerAggregate, sessionId: string, unread: boolean) => void
   onForkSession: (server: ChamberServerAggregate, session: { id: string; title: string }) => void

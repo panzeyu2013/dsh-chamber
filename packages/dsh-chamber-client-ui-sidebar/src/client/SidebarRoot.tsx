@@ -81,18 +81,22 @@ export function SidebarRoot({
   drawer = false,
   startSession,
   useRemoteAccess,
+  useContextMenu,
   beginSessionNavigation,
   toggleSidebar,
   selectPanel,
   setPinned,
+  closeRowMenu,
   usePanels,
   useEntryPins,
   useEntryActions,
+  useRowMenuOpener,
   usePanelInfo,
   useShortcuts,
   shortcutBridge,
   chamberInstanceId,
   directoryBrowserT,
+  workspaceT,
   t,
   renderSlot,
   renderFactorySlot,
@@ -143,6 +147,12 @@ export function SidebarRoot({
   } = useSidebarProjection(chamberInstanceId)
   const { wide, column, lastWideWidth, pointerInside, setPointerInside, cancelLinger, armLinger } =
     useSidebarCollapse(collapsed, width, painted, drawer)
+  const rowMenuOpener = useRowMenuOpener((opener: string | null) => opener)
+  useLayoutEffect(() => {
+    if (rowMenuOpener === null) return
+    const anchor = column.current?.ownerDocument.getElementById(rowMenuOpener)
+    if (!painted || collapsed || anchor == null || !column.current?.contains(anchor)) closeRowMenu()
+  }, [rowMenuOpener, painted, collapsed, column, servers, viewPrefs, closeRowMenu])
   // 0.2.2-alpha.3 drawer semantics (vendor ui-sidebar): a narrow frame presents the
   // retained sidebar as a modal layer; Escape / outside press closes it, and focus
   // returns to the opener (or the rail toggle) after a drawer collapse.
@@ -176,12 +186,12 @@ export function SidebarRoot({
   useSidebarClickGuard()
   const { clearOpenRowError } = useSidebarOpenOutcomes({ setRowErrors })
   const {
-    renaming, setRenaming, menuOpen, toggleMenu, closeMenu, sortMenuOpen, setSortMenuOpen, commitRename,
+    renaming, setRenaming, sortMenuOpen, setSortMenuOpen, commitRename,
   } = useSidebarMenus({ servers, runAction, painted })
   // 对话框状态先于会话动作：归档的两段式确认层归 dialogs 所有（单层规则在
   // 那里执行一次），行级归档入口只在宿主拒绝后代 dialogs.openArchiveConfirm 武装它。
-  const dialogs = useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors, beginSessionNavigation })
-  const { onOpenArchiveManager, openWorkspaceBrowser, onDeleteWorkspace, openArchiveConfirm } = dialogs
+  const dialogs = useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation })
+  const { onOpenArchiveManager, openWorkspaceBrowser, onDeleteWorkspace, openArchiveConfirm, onRenameSession } = dialogs
   const { onForkSession, onNewSession, onArchiveSession, onUnarchiveSession, onPinSession, onMarkSessionRead } =
     useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation })
 
@@ -203,12 +213,10 @@ export function SidebarRoot({
     chamberBridge.requestOpenSession(serverId, sessionId)
   }, [clearOpenRowError])
 
-  // chamber（会话待办区）：受守卫的打开——与行点击同一权威，另加行点击已有的两道守卫：
-  // 拖拽尾部点击抑制（suppressClickRef）与同会话内联重命名排除（打开正在编辑的会话会丢编辑）。
+  // The sidebar's attention strip shares the row's navigation guards.
   const requestTodoOpen = (sourceId: string, sessionId: string): void => {
-    if (suppressClickRef.current) return
-    if (renaming !== null && renaming.kind === 'session'
-      && renaming.sourceId === sourceId && renaming.id === sessionId) return
+    if (suppressClickRef.current || (dialogs.sessionRename?.sourceId === sourceId
+      && dialogs.sessionRename.sessionId === sessionId)) return
     openSession(sourceId, sessionId)
   }
 
@@ -232,8 +240,7 @@ export function SidebarRoot({
     commitCheckoutDrag,
     commitServerDrag,
     armBlankGhostForClick,
-    toggleMenu,
-    closeMenu,
+    onRenameSession,
     commitRename,
     onOpenArchiveManager,
     openWorkspaceBrowser,
@@ -283,7 +290,9 @@ export function SidebarRoot({
     ghostExpiry,
     // ghost 到期版本不进这份值：它走 SidebarGhostTickContext，只让会话行表重算到期门。
     rowErrors,
-    menuOpen,
+    useContextMenu,
+    rowMenuOpener,
+    workspaceT,
     sortMenuOpen,
     setSortMenuOpen,
     renaming,
@@ -300,7 +309,7 @@ export function SidebarRoot({
     checkoutDrag, setCheckoutDrag, serverDrag, setServerDrag,
     suppressClickRef,
     dragPressOnButtonRef, sessionDropCommitted, workspaceDropCommitted, checkoutDropCommitted, serverDropCommitted,
-    ghostExpiry, rowErrors, menuOpen, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
+    ghostExpiry, rowErrors, useContextMenu, rowMenuOpener, workspaceT, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
     openSession, notices, showNotice,
   ])
 
@@ -549,6 +558,7 @@ export function SidebarRoot({
         servers={servers}
         t={t}
         directoryBrowserT={directoryBrowserT}
+        workspaceT={workspaceT}
         onNewSession={onNewSession}
       />
 

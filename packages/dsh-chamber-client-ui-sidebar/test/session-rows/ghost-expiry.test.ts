@@ -149,7 +149,7 @@ test('a fired timer removes itself from the armed timer list', () => {
 test('the row renderer gates on the expiry of the same source-scoped slot', () => {
   // 行门读 ctx 上的同一 ref、同一 source-scoped key；裸 session.id 回退会跨来源串号
   // （克隆实例可携带相同 session UUID）且永远命中不了 arm 写入的 key。
-  assert.match(ROWS, /const \{ rowErrors, menuOpen, renaming, ghostExpiry \} = useSidebarSection\(\)/u,
+  assert.match(ROWS, /const \{ rowErrors, ghostExpiry \} = useSidebarSection\(\)/u,
     'the gate must read the expiry ref through the section context')
   assert.match(ROWS, /const ghostSlot = \(sessionId: string\): string => ghostSlotKey\(server\.id, sessionId\)/u)
   assert.match(ROWS,

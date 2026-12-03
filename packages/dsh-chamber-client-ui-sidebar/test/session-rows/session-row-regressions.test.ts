@@ -12,6 +12,7 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import { serversProjectionSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { partitionPinnedSessions } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
+import { sessionHoverStatuses } from '../../src/client/session-hover-status.ts'
 import { server as aggregate } from '../support/derive-fixtures.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
@@ -85,8 +86,8 @@ test('a lost dragend cannot leave the click-suppress flag stuck', () => {
 })
 
 test('archived rows are unopenable, not merely styled', () => {
-  assert.ok(ROWS.includes("if (session.archived === true) {\n          showNotice(server.id)\n          return\n        }"),
-    'the row click guard must return before the open path')
+  assert.match(ROWS, /const activate = \(\): void => \{\s*if \(session\.archived === true\) \{\s*showNotice\(server\.id\)\s*return/u,
+    'the shared pointer and keyboard activation guard returns before the open path')
   assert.ok(SEARCH.includes("if (archived) {\n                                      showNotice(server.id)\n                                      return\n                                    }"),
     'the search hit guard must return before openSession')
 })
@@ -105,11 +106,33 @@ test('the focus hand-back records the pre-unmount state before updating it', () 
     'the old same-commit wipe must be gone')
 })
 
-test('the archived hover card reports 已归档 instead of done/idle', () => {
-  // additive（上游 Rows.tsx:432-454）：状态行只在归档+done/idle 时被滤掉，归档行总是追加。
-  assert.ok(ROWS.includes('&& !(session.archived === true'))
-  assert.ok(ROWS.includes('{session.archived === true && ('))
-  assert.ok(ROWS.includes("t('row.archived')"))
+test('the hover card renders concurrent activity and unread status in upstream order', () => {
+  const t = (key: string): string => key
+  const session = { id: 's1' }
+  const runtime = { sessions: { s1: { running: true, pending: 'question', runningSubagents: 2, completed: true } } } as const
+  assert.deepEqual(sessionHoverStatuses(aggregate('local', { runtime }), session, t), [
+    { state: 'warning', label: 'status.waitingAnswer' },
+    { state: 'ongoing', label: 'status.subagentsRunning.other' },
+    { state: 'done', label: 'status.unread' },
+  ])
+  assert.deepEqual(sessionHoverStatuses(aggregate('local'), session, t), [{ state: 'idle', label: 'status.idle' }])
+  const failed = aggregate('local', { runtime: { sessions: { s1: { completed: true, failed: true } } } })
+  assert.deepEqual(sessionHoverStatuses(failed, session, t), [{ state: 'error', label: 'status.failed' }])
+})
+
+test('archived hover cards keep live statuses, suppress unread and idle, and append the archive label', () => {
+  const t = (key: string): string => key
+  const session = { id: 's1', archived: true, running: true }
+  const runtime = { sessions: { s1: { running: true, runningSubagents: 1, completed: true } } }
+  assert.deepEqual(sessionHoverStatuses(aggregate('local', { runtime }), session, t), [
+    { state: 'ongoing', label: 'status.running' },
+    { state: 'ongoing', label: 'status.subagentsRunning.one' },
+  ])
+  assert.deepEqual(sessionHoverStatuses(aggregate('local', { runtime: { ...runtime, stale: true } }), session, t), [
+    { state: 'ongoing', label: 'status.running' },
+  ])
+  assert.deepEqual(sessionHoverStatuses(aggregate('local'), { id: 's1', archived: true }, t), [])
+  assert.match(ROWS, /session\.archived === true && \(\s*<div className=\{clsx\(cc\.hoverStatus, cc\.hoverArchived\)\}>\s*<IconArchiveOutlineRegular size=\{14\} \/>\s*<span>\{workspaceT\('row\.archived'\)\}<\/span>/u)
 })
 
 test('updated-mode bookkeeping survives a filter-hidden window (no re-promotion on re-exposure)', () => {

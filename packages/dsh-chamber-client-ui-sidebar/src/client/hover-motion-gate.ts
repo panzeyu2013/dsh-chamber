@@ -5,7 +5,7 @@
  * 本机 headless Chromium 149 实测：提交后 t≈347ms 收到 pointerover/pointerenter/
  * mouseover/mouseenter（clientX/Y 与按下时相同，同期 0 个 pointermove），随后 :hover 也
  * 命中它。于是三条"指针进入"路径在用户并未指向该行时被触发：① :hover 揭示树（行洗色 +
- * 文件夹→chevron + 计数徽标换 +/kebab + git 占位者换入）——即"删除会话时对应的 workspace
+ * 文件夹→chevron + 显示新建会话、更多菜单及 Git 动作）——即"删除会话时对应的 workspace
  * 闪一下"；② RowHoverCard 的 onPointerEnter → 800ms 停留后卡片自己弹开；③ 会话标题跑马灯
  * onPointerEnter → 标题自己开始爬行。本模块只回答一件事：这次进入是不是"行自己滑过来"的。
  *

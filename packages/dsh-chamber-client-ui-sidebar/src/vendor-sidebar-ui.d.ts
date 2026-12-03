@@ -1,0 +1,58 @@
+// Upstream surfaces loaded by the renderer's composite, with the part this package consumes.
+declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
+  import type { HTMLAttributes } from 'react'
+  import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
+
+  export interface ContextMenuTargetMap {}
+  export type ContextMenuTarget = {
+    [Kind in keyof ContextMenuTargetMap]: { readonly kind: Kind; readonly value: ContextMenuTargetMap[Kind] }
+  }[keyof ContextMenuTargetMap]
+
+  export interface MenuAction {
+    readonly id: string
+    readonly label: string
+    readonly icon?: { readonly key: string }
+    readonly commandId?: string
+    readonly disabled?: boolean
+    readonly danger?: boolean
+    readonly separatorBefore?: boolean
+    readonly afterContent?: boolean
+    readonly run?: () => void | Promise<void>
+  }
+
+  type TriggerProps = Pick<HTMLAttributes<HTMLElement>, 'onContextMenu' | 'onKeyDown' | 'tabIndex'>
+  export type UseContextMenu = () => {
+    getTriggerProps(target: ContextMenuTarget | undefined, handlers?: TriggerProps, opener?: string): TriggerProps
+  }
+
+  export interface ContextMenus {
+    readonly active: HostObservable<ContextMenuTarget | null>
+    readonly opener: HostObservable<string | null>
+    register<Kind extends keyof ContextMenuTargetMap>(contribution: {
+      id: string; target: Kind; order: number
+      observe?(target: ContextMenuTargetMap[Kind]): readonly Pick<HostObservable<unknown>, 'subscribe'>[]
+      resolve(target: ContextMenuTargetMap[Kind]): readonly MenuAction[]
+    }): () => void
+    close(): void
+  }
+
+  export interface ContextMenuButtonProps {
+    readonly target: ContextMenuTarget
+    readonly label: string
+    readonly size?: 'row' | 'sm'
+    readonly opener?: string
+  }
+}
+
+declare module '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/RenameSession.tsx' {
+  import type { ReactNode } from 'react'
+  import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
+
+  export interface SessionRenameTarget { sessionId: string; currentTitle: string }
+  export function SessionRenameDialog(props: {
+    useRenameRequest: <T>(select: (value: SessionRenameTarget | null) => T) => T
+    settleSessionRename: () => void
+    renameSession: (sessionId: string, title: string) => Promise<void>
+    t: Translate
+  }): ReactNode
+}

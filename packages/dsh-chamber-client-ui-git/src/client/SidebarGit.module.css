@@ -8,10 +8,7 @@
   /* display: inline-flex is the REVEALED value. At rest the sidebar takes this
      container out of the layout entirely (`.workspaceHeader [data-git-occupant]`,
      0,2,0 — it beats this 0,1,0 rule): an in-flow zero-width flex item still
-     consumes the header's 4px gap, so a resting mount is invisible while its gap
-     is not, and every git row parked its count badge 4px off the shared right
-     column (design 08 §3.2). The CONTAINER hook, not just the action hook, is
-     load-bearing for the row's right edge. */
+     consumes 4px of title space (design 08 §3.2). */
   display: inline-flex;
   align-items: center;
   /* 2px: the sidebar sheet's own gap value (the sidebar's comment owns the

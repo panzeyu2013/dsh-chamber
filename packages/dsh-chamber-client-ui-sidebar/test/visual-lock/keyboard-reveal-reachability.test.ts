@@ -43,9 +43,10 @@ test('the workspace row arms .rowActionsVisible from keyboard focus', () => {
   )
   assert.match(
     section,
-    /\(menuOpen\[workspaceKey\] === true \|\| keyboardFocusKey === workspaceKey\)\s*\n\s*&& cc\.rowActionsVisible/u,
+    /\(menuOpen \|\| keyboardFocusKey === workspaceKey\)\s*&& cc\.rowActionsVisible/u,
     'kebab-open and keyboard focus reveal through the same class',
   )
+  assert.match(section, /const menuOpen = rowMenuOpener === menuOpener/u)
   assert.match(
     section,
     /event\.target\.matches\(':focus-visible'\)[\s\S]{0,120}?setKeyboardFocusKey\(workspaceKey\)/u,
@@ -124,7 +125,7 @@ test('no stylesheet flips these hooks on :focus-visible again', () => {
   // part with an archive-manager part that legitimately keys on :has(:focus-visible).
   const selectors = [...sidebarCss.matchAll(/([^{}]+)\{/gu)]
     .flatMap(match => normalize(match[1] ?? '').split(',').map(part => part.trim()))
-  for (const hook of ['.rowActions', '.sourceActions', '[data-git-action]', '[data-git-occupant]', '.workspaceCount']) {
+  for (const hook of ['.rowActions', '.sourceActions', '[data-git-action]', '[data-git-occupant]']) {
     assert.ok(
       !selectors.some(selector => selector.includes(hook) && selector.includes(':focus-visible')),
       hook + ': a :focus-visible display flip is visible but NOT Tab-reachable (see the docstring)',

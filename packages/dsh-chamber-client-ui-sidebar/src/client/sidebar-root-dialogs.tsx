@@ -1,20 +1,23 @@
 /**
  * Chamber dialog layers: add-workspace directory browser, per-source archive
- * manager, armed workspace-delete confirm, and the archive-active confirm the
- * host's refusal arms. One hook owns the state, the openers and the
- * single-dialog-layer predicate; one component renders the four layers.
+ * manager, workspace-delete and archive-active confirmations, and session
+ * rename. One hook owns the state, openers and single-dialog-layer predicate.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DirectoryBrowser } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client/DirectoryBrowser.tsx'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { createHostDirectory, getInstanceClient, listHostDirectory } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { createHostDirectory, getInstanceClient, listHostDirectory, renameSession } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import { SessionRenameDialog, type SessionRenameTarget } from '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/RenameSession.tsx'
 import { archiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { createWorkspaceForSource, deleteWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 import { getWorkspaceGitFlag } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { ArchiveManagerDialog } from './ArchiveManagerDialog.tsx'
 import { SessionArchiveConfirmDialog } from './SessionArchiveConfirmDialog.tsx'
+import { actionErrorText } from './action-error-copy.ts'
+import { findConnectedSidebarSource } from './sidebar-row-menu.ts'
 import type { SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
 import type { SidebarRootComponentProps } from './contract/slots.ts'
 import type { RunActionWithOutcome } from './sidebar-root-actions.ts'
@@ -32,8 +35,19 @@ interface WorkspaceDeleteTarget {
   orphaned: boolean
 }
 
-export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors, beginSessionNavigation }: {
+interface SessionRenameRequest extends SessionRenameTarget {
+  sourceId: string
+  sourceFingerprint: string
+}
+
+// The body-portaled rename dialog can outlive the source switch that opened
+// it. Keep other Chamber dialogs gated in the newly visible shell as well.
+let activeSessionRename: SessionRenameRequest | null = null
+
+export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation }: {
   servers: readonly ChamberServerAggregate[]
+  painted: boolean
+  chamberInstanceId: string | undefined
   runActionWithOutcome: RunActionWithOutcome
   setRowErrors: Dispatch<SetStateAction<Record<string, string>>>
   beginSessionNavigation: () => AbortSignal
@@ -45,6 +59,7 @@ export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors,
   // workspace/unarchiveSession）与逐行/多选 purge 都在对话框内。整集删除没有独立按钮：勾选
   // select-all 再确认计数删除，purge 绝不覆盖对话框列不出的行；破坏性调用在对话框内确认。
   const [archiveManagerServerId, setArchiveManagerServerId] = useState<string | null>(null)
+  const [sessionRename, setSessionRename] = useState<SessionRenameRequest | null>(null)
   // Focus restore：对话框关闭时把焦点还给打开它的归档入口按钮，否则键盘用户会落到 <body>。
   const archiveManagerOpenerRef = useRef<HTMLElement | null>(null)
 
@@ -76,13 +91,46 @@ export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors,
     archivePending: false,
   })
 
-  function otherChamberDialogOpen(self: 'delete' | 'archive' | 'browser' | 'sessionArchive'): boolean {
+  function otherChamberDialogOpen(self: 'delete' | 'archive' | 'browser' | 'sessionArchive' | 'sessionRename'): boolean {
     const open = openLayersRef.current
     return (self !== 'delete' && open.delete)
       || (self !== 'archive' && open.archive)
       || (self !== 'browser' && open.browser)
       || (self !== 'sessionArchive' && open.sessionArchive)
+      || (self !== 'sessionRename' && activeSessionRename !== null)
   }
+
+  const onRenameSession = ({ id: sourceId, sourceFingerprint }: ChamberServerAggregate, sessionId: string, currentTitle: string): void => {
+    if (!painted || activeSessionRename !== null || otherChamberDialogOpen('sessionRename')) return
+    if (findConnectedSidebarSource(sourceId, sourceFingerprint) === undefined) return
+    const request = { sourceId, sourceFingerprint, sessionId, currentTitle }
+    activeSessionRename = request
+    setSessionRename(request)
+  }
+  const closeSessionRename = useCallback((request: SessionRenameRequest) => {
+    if (activeSessionRename !== request) return
+    activeSessionRename = null
+    setSessionRename(null)
+  }, [])
+  useEffect(() => {
+    if (sessionRename === null) return
+    const closeIfObsolete = (): void => {
+      const visible = getPaintedSource()
+      const leftBothSources = chamberInstanceId !== undefined && visible !== undefined
+        && visible !== chamberInstanceId && visible !== sessionRename.sourceId
+      if (leftBothSources || findConnectedSidebarSource(sessionRename.sourceId, sessionRename.sourceFingerprint) === undefined) {
+        closeSessionRename(sessionRename)
+      }
+    }
+    closeIfObsolete()
+    const unsubscribePainted = subscribePaintedSource(closeIfObsolete)
+    const unsubscribeServers = chamberBridge.subscribe(closeIfObsolete)
+    return () => {
+      unsubscribePainted()
+      unsubscribeServers()
+      if (activeSessionRename === sessionRename) activeSessionRename = null
+    }
+  }, [sessionRename, chamberInstanceId, closeSessionRename])
 
   /** 添加工作区入口（来源头的 `+`）走本 opener 而不暴露原始 setter——单层规则必须在打开处
    *  执行，而不是每个调用点。 */
@@ -395,6 +443,7 @@ export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors,
     addingWorkspace, addingWorkspaceBusy, archiveManagerServerId,
     deleteTarget, deletePending, deleteError, deleteBodyRef,
     archiveConfirm, archiveConfirmPending, archiveConfirmError, archiveConfirmBodyRef,
+    sessionRename, onRenameSession, closeSessionRename,
     openWorkspaceBrowser, onOpenArchiveManager, onDeleteWorkspace, openArchiveConfirm,
     closeArchiveManager, closeDeleteWorkspace, confirmDeleteWorkspace,
     closeArchiveConfirm, confirmArchive,
@@ -402,24 +451,45 @@ export function useSidebarDialogs({ servers, runActionWithOutcome, setRowErrors,
   }
 }
 
-/** The three dialog layers, rendered at the shell root. */
-export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, onNewSession }: {
+/** The sidebar dialogs, rendered at the shell root. */
+export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, workspaceT, onNewSession }: {
   dialogs: ReturnType<typeof useSidebarDialogs>
   servers: readonly ChamberServerAggregate[]
   t: SidebarRootComponentProps['t']
   directoryBrowserT: SidebarRootComponentProps['directoryBrowserT']
+  workspaceT: SidebarRootComponentProps['workspaceT']
   onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void
 }) {
   const {
     addingWorkspace, addingWorkspaceBusy, archiveManagerServerId,
     deleteTarget, deletePending, deleteError, deleteBodyRef,
     archiveConfirm, archiveConfirmPending, archiveConfirmError, archiveConfirmBodyRef,
+    sessionRename, closeSessionRename,
     closeArchiveManager, closeDeleteWorkspace, confirmDeleteWorkspace,
     closeArchiveConfirm, confirmArchive,
     browseListDirectory, browseCreateDirectory, browsePick, browseClose,
   } = dialogs
   return (
     <>
+      {sessionRename !== null && (
+        <SessionRenameDialog
+          useRenameRequest={select => select(sessionRename)}
+          settleSessionRename={() => { closeSessionRename(sessionRename) }}
+          renameSession={async (sessionId, title) => {
+            const { sourceId, sourceFingerprint } = sessionRename
+            if (activeSessionRename !== sessionRename || findConnectedSidebarSource(sourceId, sourceFingerprint) === undefined) {
+              throw new Error(t('action.instanceUnavailable'))
+            }
+            try {
+              await renameSession(getInstanceClient(sourceId), sessionId, title)
+            } catch (error) {
+              throw new Error(actionErrorText(error, t))
+            }
+            if (findConnectedSidebarSource(sourceId, sourceFingerprint) !== undefined) chamberBridge.requestRefresh(sourceId)
+          }}
+          t={workspaceT}
+        />
+      )}
       {/* 添加工作区目录浏览器（单实例；仅在选定来源时挂载——重新挂载即重置对话框）。 */}
       {addingWorkspace !== null && (
         <DirectoryBrowser

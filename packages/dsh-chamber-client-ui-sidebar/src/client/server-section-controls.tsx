@@ -1,23 +1,13 @@
-/** Small shared JSX leaves of the chamber sidebar ServerSection subtree: the
- *  inline rename form shared by the workspace header and the session rows. */
-import clsx from 'clsx'
+/** Inline rename for a workspace header. */
 import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { useSidebarSection } from './sidebar-context.ts'
 import cc from './sidebar-chamber.module.css'
 
-  // The rename edit UI, rendered in place at the renamed entity: 'sessionRow'
-  // swaps a session row's slot; 'workspaceHeader' embeds the form INSIDE the header
-  // row in place of the title/orphan-badge/count/git/occupant/hover actions (no extra
-  // list row; the header keeps its fold toggle/gutter). Enter commits; Escape cancels from anywhere in the form.
-export function ServerSectionRenameForm({ placeholder, mode }: { placeholder: string; mode: 'sessionRow' | 'workspaceHeader' }) {
+export function ServerSectionRenameForm({ placeholder }: { placeholder: string }) {
   const { t, renaming, setRenaming, commitRename } = useSidebarSection()
   return (
     <form
-      className={clsx(
-        cc.inlineForm,
-        mode === 'sessionRow' && cc.sessionNested,
-        mode === 'workspaceHeader' && cc.workspaceInlineForm,
-      )}
+      className={`${cc.inlineForm} ${cc.workspaceInlineForm}`}
       onClick={(event) => {
         // stopPropagation also stops the native event, so the document-level pending-click
         // canceller never sees this click — every propagation-stopping control clears the pending itself (pending-click.ts INVARIANT).
@@ -36,7 +26,7 @@ export function ServerSectionRenameForm({ placeholder, mode }: { placeholder: st
         className={cc.inlineInput}
         autoFocus
         // The treeitem label (title span) is swapped out while editing, so the input
-        // carries the rename action as its accessible name (shared by both form modes).
+        // carries the rename action as its accessible name.
         aria-label={t('action.rename')}
         placeholder={placeholder}
         value={renaming?.value ?? ''}

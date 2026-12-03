@@ -1,6 +1,6 @@
 /**
  * One workspace group's session-row list of the chamber sidebar ServerSection
- * subtree: ghost-gated rows, their HoverCards, inline rename swap and the
+ * subtree: ghost-gated rows, their hover cards, rename gestures, and the
  * per-row action-error slots. Each row is a module-level `memo` component whose
  * props are per-row VALUES (the stable server/session references plus booleans,
  * the drop marker and the error strings), so re-rendering the group skips every
@@ -9,36 +9,31 @@
  * being passed down as a render-time clock: a `now` prop changes every render
  * and would defeat the memo.
  */
-import { Fragment, memo, useEffect, useMemo, useRef, type HTMLAttributes } from 'react'
+import { Fragment, memo, useEffect, useId, useRef, useState, type HTMLAttributes } from 'react'
 import clsx from 'clsx'
 import {
-  IconArchiveOutlineRegular, IconBranchOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
-  IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, MarqueeText, Menu,
-  Tooltip, useHoverMarquee, useRowDragPreview, writeClipboard, type MenuItem,
+  IconArchiveOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, MarqueeText,
+  StateDot, Tooltip, isBehindModal, useHoverMarquee, useRowDragPreview, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-// alpha.3 的 copy 字形不在本包 tsc 解析到的 primitives barrel 面里（运行时/bundler 正常），
-// 走包已导出的 ./src/* 子路径；上游 SessionId 菜单项正是这一个字形。
-import {
-  IconCopyOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
+import type { MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { relativeTimeBucket } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
-import { clearPendingClick, noteSessionRowClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
+import { clearPendingClick, consumePendingSessionRowClick, noteSessionRowClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { acknowledgeSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
 import { RowHoverCard } from './RowHoverCard.tsx'
-import { ServerSectionRenameForm } from './server-section-controls.tsx'
-import { ROW_CARD_OPEN_DELAY_MS, dragOverState, rowHalf } from './server-section-model.ts'
+import { readingReadyOf } from './reading-seat.ts'
+import { sidebarRowMenu } from './sidebar-row-menu.ts'
+import { sessionHoverStatuses } from './session-hover-status.ts'
+import { ROW_CARD_OPEN_DELAY_MS, dragOverState, findProjectedRow, rowHalf } from './server-section-model.ts'
 import { useServerSectionSessionState } from './server-section-session-state.tsx'
 import { useSidebarGhostTick, useSidebarSection } from './sidebar-context.ts'
 import { ghostSlotKey } from './ghost-expiry.ts'
-import { SessionTimestamp } from './SessionTimestamp.tsx'
 import cc from './sidebar-chamber.module.css'
 
 export interface ServerSectionSessionRowsProps {
   server: ChamberServerAggregate
-  readingReady: boolean
   workspace: ChamberServerWorkspace
   sessions: readonly ChamberServerWorkspace['sessions'][number][]
   currentId: string | undefined
@@ -69,14 +64,11 @@ type SidebarSession = ChamberServerWorkspace['sessions'][number]
  */
 interface SessionRowProps {
   server: ChamberServerAggregate
-  readingReady: boolean
   session: SidebarSession
   current: boolean
   ghost: boolean
   marker: 'before' | 'after' | null
   activeSessionDrag: boolean
-  menuOpenRow: boolean
-  renamingRow: boolean
   sessionDragError: string | undefined
   sessionActionError: string | undefined
   /** The SOURCE workspace account the sessions belong to (wire commit target). */
@@ -99,13 +91,13 @@ interface SessionRowProps {
 }
 
 const SessionRow = memo(function SessionRow({
-  server, readingReady, session, current, ghost, marker, activeSessionDrag, menuOpenRow, renamingRow,
+  server, session, current, ghost, marker, activeSessionDrag,
   sessionDragError, sessionActionError, accountKey, placementId, checkoutPath, synthetic, ungrouped,
   flat, reveal, revealFocus,
 }: SessionRowProps) {
   const {
     t,
-    setRenaming,
+    onRenameSession,
     sessionDrag,
     workspaceDrag,
     serverDrag,
@@ -120,14 +112,24 @@ const SessionRow = memo(function SessionRow({
     onUnarchiveSession,
     onPinSession,
     showNotice,
-    toggleMenu,
-    closeMenu,
-    useShortcuts,
+    useContextMenu,
+    rowMenuOpener,
+    workspaceT,
+    renderFactorySlot,
     renderSessionSeat,
     chamberInstanceId,
     onMarkSessionRead,
   } = useSidebarSection()
   const rowRef = useRef<HTMLDivElement | null>(null)
+  const menuOpener = useId()
+  const menuOpenRow = rowMenuOpener === menuOpener
+  const [keyboardFocus, setKeyboardFocus] = useState(false)
+  const { getTriggerProps } = useContextMenu()
+  // The click that activates a macOS window can be omitted. Require the first
+  // press to have reached this title before accepting a native double-click.
+  const renameArmed = useRef(false)
+  const disarmRename = useRef(() => { renameArmed.current = false }).current
+  useEffect(() => () => window.removeEventListener('blur', disarmRename), [disarmRename])
   const titleRef = useRef<HTMLSpanElement | null>(null)
   const marquee = useHoverMarquee(titleRef, { hold: menuOpenRow })
   const dragPreview = useRowDragPreview(cc.rowDragPreview)
@@ -146,19 +148,11 @@ const SessionRow = memo(function SessionRow({
     if (revealFocus) row.focus({ preventScroll: true })
     acknowledgeSearchReveal(server.id, session.id)
   }, [reveal, revealFocus, ghost, server.id, session.id])
-  // The channel's own completion-unread bit decides the DIRECTION (mark read vs unread);
-  // facts/derived reminders never enter it (the Host reading record is the only authority).
-  const unread = server.runtime?.sessions[session.id]?.completed === true
   // 上游 SessionId 菜单项的动作：复制完整会话 id，成功/失败各一条瞬态提示（design 06 §3.4）。
   const copySessionId = async (sourceId: string, sessionId: string): Promise<void> => {
     const copied = await writeClipboard(sessionId)
     showNotice(sourceId, copied ? 'sessionIdCopied' : 'sessionIdCopyFailed')
   }
-  // 菜单键帽来自页面快捷键目录（上游 RenameSessionMenuItem / ForkSessionMenuItem /
-  // ArchiveSessionMenuItem 同款选择）：命令未注册时行缺席，键帽与 aria 一并消失。
-  const renameShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.rename'))
-  const forkShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.fork'))
-  const archiveShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.archive'))
   const {
     sessionStateLabel, sessionStatePending, sessionStateMarker, sessionStateFailed, sessionStateDot,
   } = useServerSectionSessionState()
@@ -168,73 +162,76 @@ const SessionRow = memo(function SessionRow({
     return unit === 'now' ? t('time.now') : t('time.ago', { t: t(`time.${unit}`, { n }) })
   }
 
-  // 行菜单条目（4 对象 + 4 元素 + 4 次 t()）每次渲染重建：按 t 与 session.pinned 记忆化——
-  // 两者是文案与字形的全部输入，locale / 置顶态不变时同一数组跨渲染复用。
-  const menuItems = useMemo((): MenuItem[] => [
-    // 归档行上 pin 两个入口缺席（上游 PinSession 的 `if (archived) return null` 早退）；
-    // 归档项在归档行上翻转为「恢复」（上游 ArchiveSession 同一菜单项的两个方向）。
-    ...(session.archived === true
-      ? []
-      : [{
-        // 上游 PinSession 的菜单入口（order 100，先于 rename 的 200）：本仓按该文件逐字移植
-        // 菜单项形态（无分隔线/快捷键）。图标照上游 markup 传 14；本仓菜单是 compact 档，
-        // `.compactList .itemIcon svg` 会把它覆盖成 12px（design 06 §7 的 pin 实测值）。
-        id: 'pin',
-        label: t(session.pinned === true ? 'menu.unpinSession' : 'menu.pinSession'),
-        icon: session.pinned === true ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />,
-      }]),
-    {
-      id: 'rename',
-      label: t('action.rename'),
-      shortcut: renameShortcut,
-      icon: <IconEditOutlineRegular size={14} />,
-    },
-    // 上游 ui-workspace 的 read-state 菜单项（order 250，位于 rename 之后）：标签按该行当前
-    // 未读位翻转，reading 未就绪时禁用；归档行不出现（上游 archived 早退——归档行自身不
-    // 呈现提醒，mark 会制造用户无法通过阅读清除的幻影）。动作走页面级 unary（跨源）。
-    ...(session.archived === true ? [] : [{
-      id: 'mark',
-      label: t(unread ? 'menu.markRead' : 'menu.markUnread'),
-      disabled: !readingReady,
-      icon: unread ? <IconMailReadOutlineRegular size={14} /> : <IconMailUnreadOutlineRegular size={14} />,
-    }]),
-    {
-      id: 'fork',
-      label: t('menu.fork'),
-      shortcut: forkShortcut,
-      icon: <IconBranchOutlineRegular size={14} />,
-    },
-    {
-    // 归档动词的两个出口之一（行菜单项；同文件另有行内悬停钮）：安静会话直接归档（只隐藏行，
-    // 不触碰会话日志）；宿主因仍有活跃工作而拒绝时才走两段式——
-    // 行菜单武装确认层，确认后带 stopActivity 重发。字形尺寸是对
-    // compact 槽位的刻意光学例外：compact 把图标槽缩到 14px，但 20
-    // 原生的归档字形保持 16，才与旁边按 14 画的 16 原生字形同视觉
-    // 重量（flex 槽容忍 +2px）。
-      id: 'archive',
-      label: t(session.archived === true ? 'menu.unarchiveSession' : 'menu.archiveSession'),
-      // 归档行不带归档快捷键（上游 `shortcut={archived ? undefined : shortcut}`）。
-      shortcut: session.archived === true ? undefined : archiveShortcut,
-      icon: session.archived === true ? <IconUnarchiveOutlineRegular size={16} /> : <IconArchiveOutlineRegular size={16} />,
-    },
-    {
-      // 上游 SessionId（order 450，排在归档之后）：复制完整会话 id；反馈走来源级瞬态通道。
-      id: 'sessionId',
-      label: t('menu.sessionId'),
-      icon: <IconCopyOutlineRegular size={14} />,
-    },
-  ], [t, session.pinned, session.archived, unread, readingReady, renameShortcut, forkShortcut, archiveShortcut])
+  const canRename = !ghost && session.blank !== true
+  const requestRename = (target: SidebarSession): void => {
+    clearPendingClick()
+    disarmRename()
+    onRenameSession(server, target.id, target.title)
+  }
+  const rowMenu = ghost || session.blank === true ? undefined : sidebarRowMenu(menuOpener, server, menuServer => {
+    const menuSession = findProjectedRow(menuServer, session.id)?.session
+    if (menuSession === undefined || menuSession.blank === true) return []
+    const archived = menuSession.archived === true
+    const pinned = menuSession.pinned === true
+    // Reading marks follow the merged bit even when the resting row shows activity instead.
+    const unread = menuServer.runtime?.sessions[menuSession.id]?.completed === true
+    const readingReady = readingReadyOf(menuServer.id)
+    const run = (action: () => void | Promise<void>) => () => {
+      if (!suppressClickRef.current) return action()
+    }
+    const actions: MenuAction[] = []
+    if (!archived) actions.push({
+      id: 'pin',
+      label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession'),
+      icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
+      run: run(() => { onPinSession(menuServer, menuSession.id, pinned) }),
+    })
+    actions.push({
+      id: 'rename', label: t('action.rename'), commandId: 'session.rename',
+      icon: { key: 'workspace.rename' }, run: run(() => { requestRename(menuSession) }),
+    })
+    if (!archived) actions.push({
+      id: 'mark', label: t(unread ? 'menu.markRead' : 'menu.markUnread'),
+      commandId: 'session.toggleRead', disabled: !readingReady,
+      icon: { key: unread ? 'workspace.markRead' : 'workspace.markUnread' },
+      run: run(() => { onMarkSessionRead(menuServer, menuSession.id, !unread) }),
+    })
+    actions.push(
+      {
+        id: 'fork', label: t('menu.fork'), commandId: 'session.fork',
+        icon: { key: 'workspace.fork' }, run: run(() => { onForkSession(menuServer, menuSession) }),
+      },
+      {
+        id: 'copy', label: t('menu.sessionId'), icon: { key: 'workspace.copy' }, separatorBefore: true,
+        run: run(() => copySessionId(menuServer.id, menuSession.id)),
+      },
+      {
+        id: 'archive', label: t(archived ? 'menu.unarchiveSession' : 'menu.archiveSession'),
+        ...archived ? {} : { commandId: 'session.archive' },
+        icon: { key: archived ? 'workspace.unarchive' : 'workspace.archive' },
+        separatorBefore: true, afterContent: true,
+        run: run(() => {
+          if (archived) onUnarchiveSession(menuServer, menuSession.id)
+          else onArchiveSession(menuServer, menuSession.id, menuSession.displayTitle)
+        }),
+      },
+    )
+    return actions
+  })
+  const activate = (): void => {
+    if (session.archived === true) {
+      showNotice(server.id)
+      return
+    }
+    armBlankGhostForClick()
+    openSession(server.id, session.id)
+  }
   const sessionKey = `${server.id}/session/${session.id}`
-  // 会话行（上提以便 HoverCard 包裹）。单击立即打开、零延迟；
-  // 模块级 pending（按 sessionId 记）只判定同一会话在
-  // DOUBLE_CLICK_WINDOW_MS 内的第二次点击 → 内联重命名，其余点击记
-  // pending 后立即打开。suppressClickRef（拖拽尾随 click）入口即生效，
-  // 行外点击取消 pending（document 监听）；行渲染 data-session-id 供壳
-  // 做包含判定；标题用官方 displayTitle（绝不渲染"未命名会话"）。
   const sessionTitleText = session.displayTitle
   const sessionRow = (
     <div
       ref={rowRef}
+      id={menuOpener}
       className={clsx(
         cc.sessionRow,
         ghost && cc.sessionGhost,
@@ -246,7 +243,37 @@ const SessionRow = memo(function SessionRow({
       )}
       role="treeitem"
       aria-selected={current}
-      tabIndex={-1}
+      {...getTriggerProps(rowMenu, {
+        tabIndex: ghost ? -1 : 0,
+        onContextMenu(event) {
+          clearPendingClick()
+          disarmRename()
+          if (suppressClickRef.current || isBehindModal(event.currentTarget)) event.preventDefault()
+        },
+        onKeyDown(event) {
+          const menuKey = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
+          if (menuKey) {
+            clearPendingClick()
+            disarmRename()
+          }
+          if (suppressClickRef.current || isBehindModal(event.currentTarget)) {
+            if (menuKey) event.preventDefault()
+            return
+          }
+          if (ghost || event.defaultPrevented || event.target !== event.currentTarget
+            || (event.key !== 'Enter' && event.key !== ' ')
+            || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          clearPendingClick()
+          activate()
+        },
+      }, menuOpener)}
+      onFocus={(event) => {
+        if (event.target instanceof Element && event.target.matches(':focus-visible')) setKeyboardFocus(true)
+      }}
+      onBlur={(event) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setKeyboardFocus(false)
+      }}
       // 归档行不可打开（上游 aria-description 同键）：点击就地提示，不进入打开流程。
       aria-description={session.archived === true ? t('toast.archivedNotOpenable') : undefined}
       data-session-id={session.id}
@@ -325,36 +352,26 @@ const SessionRow = memo(function SessionRow({
           const half = session.blank === true ? 'after' : rowHalf(event)
           commitSessionDrag(server, sessionDrag, { id: session.id, half })
         }}
-      onClick={() => {
-        if (suppressClickRef.current) return
-        // ghost 行是不可交互的布局占位（visibility:hidden，点击到不了）；防御性守卫。
-        if (ghost) return
-        // 归档行占据原槽位但不可打开：就地提示（上游 notifyArchivedNotOpenable），
-        // 不 arm pending、不进入打开流程。
-        if (session.archived === true) {
-          showNotice(server.id)
+      onClick={(event) => {
+        if (event.button !== 0 || event.defaultPrevented || suppressClickRef.current || ghost || menuOpenRow || isBehindModal(event.currentTarget)
+          || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
+        const titleClick = canRename && event.detail > 0 && titleRef.current?.contains(event.target)
+        if (titleClick && server.id === chamberInstanceId
+          && consumePendingSessionRowClick(server.id, session.id)) {
+          requestRename(session)
           return
         }
-        // 菜单展开或本行重命名进行中：忽略整次点击（不 arm、不开会话）。
-        if (menuOpenRow || renamingRow) return
-        // 单击立即打开（零延迟）：pending 只回答"是否同一会话在窗口内的
-        // 第二次点击"，那次进入内联重命名；其余记 pending 后立即打开。
-        // openSession 幂等，误判的慢第二次点击只重开（no-op），绝不可能误改名。
-        if (noteSessionRowClick(server.id, session.id)) {
-          // 空白"新建会话"占位行无内容可改名——双击不得进入内联重命名（会把暂存会话改名写到 wire）。
-          if (session.blank === true) return
-          setRenaming({
-            sourceId: server.id,
-            kind: 'session',
-            id: session.id,
-            value: session.title,
-          })
-          return
+        // The first click on another instance swaps the visible shell. Keep a
+        // title-only fallback for pairs whose second click hits the new DOM.
+        if (titleClick && session.archived !== true && server.id !== chamberInstanceId) {
+          if (event.detail === 1) noteSessionRowClick(server.id, session.id)
+          // A slow switch still delivers dblclick to this title. Let it open
+          // the dialog without restarting the navigation from the first click.
+          else if (event.detail === 2 && renameArmed.current) return
+        } else {
+          clearPendingClick()
         }
-        // 打开真实会话会把活动 current 从空白行切走，App 随后重派生——同步先 arm
-        // ghost 槽占住布局位，列表在双击窗口内不位移，第二次点击仍落在目标行。
-        armBlankGhostForClick()
-        openSession(server.id, session.id)
+        activate()
       }}
       onPointerEnter={(event) => {
         // 行位移把本行搬到静止指针下时浏览器会合成 pointerenter（hover-motion-gate.ts 头注
@@ -375,81 +392,42 @@ const SessionRow = memo(function SessionRow({
           （上游「归档/空白行槽留空」同语义）。 */}
       {session.archived !== true && session.blank !== true && server.id === chamberInstanceId
         && renderSessionSeat('sidebar.session.row.leading', { sessionId: session.id })}
-      <MarqueeText ref={titleRef} className={cc.sessionTitle}>
+      <MarqueeText
+        ref={titleRef}
+        className={cc.sessionTitle}
+        onMouseDown={(event) => {
+          if (!canRename || event.button !== 0 || event.detail !== 1) return
+          renameArmed.current = true
+          window.addEventListener('blur', disarmRename, { once: true })
+        }}
+        onDoubleClick={canRename ? (event) => {
+          event.stopPropagation()
+          if (renameArmed.current && !suppressClickRef.current && !isBehindModal(event.currentTarget)) requestRename(session)
+        } : undefined}
+      >
         {session.blank === true ? t('session.new') : sessionTitleText}
       </MarqueeText>
       {session.archived !== true && session.blank !== true && server.id === chamberInstanceId
         && renderSessionSeat('sidebar.session.row.trailing', { sessionId: session.id })}
       {/* 空白（新建）行是临时占位：kebab（含 fork/归档）作用于不存在的内容，整簇隐藏。 */}
-      {session.blank !== true && (
+      {rowMenu !== undefined && (
       <span
-        className={clsx(cc.rowActions, menuOpenRow && cc.rowActionsVisible)}
-        onClick={(event) => {
-          // 不变量（见 pending-click.ts 头）：stopPropagation 必须与 clearPendingClick 成对。
-          event.stopPropagation()
+        className={clsx(cc.rowActions, (menuOpenRow || keyboardFocus) && cc.rowActionsVisible)}
+        onClickCapture={(event) => {
           clearPendingClick()
+          disarmRename()
+          if (!suppressClickRef.current && !isBehindModal(event.currentTarget)) return
+          event.preventDefault()
+          event.stopPropagation()
         }}
+        onClick={(event) => { event.stopPropagation() }}
       >
-        <Menu
-          // 同上：保留 `closeOnPointerLeave`，用 `compact`。
-          compact
-          portal
-          closeOnPointerLeave
-          align="end"
-          open={menuOpenRow}
-          onClose={() => closeMenu(sessionKey)}
-          onSelect={(id: string) => {
-            // 与三个行内按钮同一条本仓约定：菜单在 portal 里，"按住 kebab 拖动行、在菜单上松手"
-            // 的尾随 click 会被当成一次菜单选择。pin 是首项，最容易被这一击命中；四个动作共用此门。
-            if (suppressClickRef.current) return
-            closeMenu(sessionKey)
-            if (id === 'rename') {
-              setRenaming({
-                sourceId: server.id,
-                kind: 'session',
-                id: session.id,
-                value: session.title,
-              })
-            } else if (id === 'fork') {
-              onForkSession(server, session)
-            } else if (id === 'archive') {
-              // 归档行走恢复方向（上游同一菜单项的两个方向）。
-              if (session.archived === true) {
-                onUnarchiveSession(server, session.id)
-              } else {
-                // 标题随行传入：拒绝相位（两段式确认）要用它。
-                onArchiveSession(server, session.id, session.displayTitle)
-              }
-            } else if (id === 'pin') {
-              onPinSession(server, session.id, session.pinned === true)
-            } else if (id === 'mark') {
-              // Desired state = NOT the current unread bit (upstream: markSession(id, !unread));
-              // a read is clamped to the Host's completedTurn (see session-status-marks.ts).
-              onMarkSessionRead(server, session.id, !unread)
-            } else if (id === 'sessionId') {
-              void copySessionId(server.id, session.id)
-            }
-          }}
-          items={menuItems}
-          anchor={(
-            <button
-              type="button"
-              className={cc.actionIcon}
-              // 行标题即无障碍名。
-              aria-label={t('action.menu.session', { name: sessionTitleText })}
-              aria-haspopup="menu"
-              aria-expanded={menuOpenRow}
-              onClick={(event) => {
-                event.stopPropagation()
-                if (suppressClickRef.current) return
-                clearPendingClick()
-                toggleMenu(sessionKey)
-              }}
-            >
-              <IconEllipsisOutlineRegular size={16} />
-            </button>
-          )}
-        />
+        {renderFactorySlot('contextMenu.button', {
+          target: rowMenu,
+          label: t('action.menu.session', { name: sessionTitleText }),
+          size: 'row',
+          opener: menuOpener,
+        })}
         {/* 独立归档钮：上游 `session-actions/ArchiveSession.tsx` 的
             `ArchiveSessionRowButton`（注册进 `sidebar.workspaces.session.row.action`，
             order 100）——同一动作簇里 kebab 之后的第二个成员。归档行上该钮翻转为
@@ -501,8 +479,6 @@ const SessionRow = memo(function SessionRow({
         )}
       </span>
       )}
-      {session.blank !== true && session.updatedAt !== undefined && session.updatedAt > 0
-        && session.updatedAt <= 8.64e15 && <SessionTimestamp updatedAt={session.updatedAt} />}
       {/* 尾部状态槽：行右缘的圆环/圆点。hover 时行动作簇换入、本槽换出
           （真正的替换，无占位）；role 条件式，空槽不得注册 live region。 */}
       <span
@@ -539,10 +515,7 @@ const SessionRow = memo(function SessionRow({
   )
   return (
     <Fragment>
-      {renamingRow ? (
-        <ServerSectionRenameForm placeholder={session.title} mode="sessionRow" />
-      ) : (
-        <RowHoverCard
+      <RowHoverCard
           anchor={sessionRow}
           content={(now: number) => (
             <div className={cc.hoverContent}>
@@ -553,20 +526,17 @@ const SessionRow = memo(function SessionRow({
               {/* 座席转移（补丁 13）：上游把座席放在状态行**之前**（状态行保持尾行，Rows.tsx:442）；
                   只对本实例的行求值（外来源行没有本实例 occupant 的事实面）。 */}
               {server.id === chamberInstanceId && renderSessionSeat('sidebar.session.row.hover', { sessionId: session.id })}
-              {/* 归档行：上游只把 done/idle 状态行滤掉（用**派生静息 kind**判，不能用原始 running 位——
-                  父行 running=false 而子代理仍在跑时状态行必须保留），归档行总是最后追加（Rows.tsx:432-454）。 */}
-              {sessionStateLabel(server, session) !== undefined
-                && !(session.archived === true
-                  && sessionStateMarker(server, session).state === 'completed') && (
-                <div className={cc.hoverStatus}>
-                  <span className={clsx(cc.sessionStateSlot, sessionStatePending(server, session) !== undefined && cc.sessionStateSlotPending)}>
-                    {sessionStateDot(server, session)}
-                  </span>
-                  <span>{sessionStateLabel(server, session)}</span>
+              {sessionHoverStatuses(server, session, workspaceT).map(status => (
+                <div className={cc.hoverStatus} key={status.label}>
+                  <StateDot state={status.state} />
+                  <span>{status.label}</span>
                 </div>
-              )}
+              ))}
               {session.archived === true && (
-                <div className={cc.hoverStatus}><span>{t('row.archived')}</span></div>
+                <div className={clsx(cc.hoverStatus, cc.hoverArchived)}>
+                  <IconArchiveOutlineRegular size={14} />
+                  <span>{workspaceT('row.archived')}</span>
+                </div>
               )}
             </div>
           )}
@@ -575,8 +545,7 @@ const SessionRow = memo(function SessionRow({
           copyText={session.blank === true ? undefined : sessionTitleText}
           copyLabel={t('action.copy')}
           copiedLabel={t('hover.copied')}
-        />
-      )}
+      />
       {sessionDragError !== undefined && (
         <div className={clsx(cc.rowError, cc.sessionNested)} role="alert">{sessionDragError}</div>
       )}
@@ -588,10 +557,10 @@ const SessionRow = memo(function SessionRow({
 })
 
 export function ServerSectionSessionRows({
-  server, readingReady, workspace, sessions, currentId, sessionMarker, activeSessionDrag, isGhostSession, flat,
+  server, workspace, sessions, currentId, sessionMarker, activeSessionDrag, isGhostSession, flat,
   dragAccountKey, dragPlacementId, dragCheckoutPath, revealSessionId, revealFocus,
 }: ServerSectionSessionRowsProps) {
-  const { rowErrors, menuOpen, renaming, ghostExpiry } = useSidebarSection()
+  const { rowErrors, ghostExpiry } = useSidebarSection()
   // 订阅 ghost 到期版本（独立 context）：到期只重算本行表，不会换主 ctxValue、不会重渲行组件。
   useSidebarGhostTick()
   const ghostSlot = (sessionId: string): string => ghostSlotKey(server.id, sessionId)
@@ -600,16 +569,14 @@ export function ServerSectionSessionRows({
   return (
     <>
       {sessions.map((session) => {
-        const sessionKey = `${server.id}/session/${session.id}`
         const sessionDragError = hasRowErrors ? rowErrors[`${server.id}/session-drag/${session.id}`] : undefined
         const sessionActionError = !hasRowErrors ? undefined
-          : rowErrors[`${server.id}/session/${session.id}/rename`]
-            ?? rowErrors[`${server.id}/session/${session.id}/archive`]
+          : rowErrors[`${server.id}/session/${session.id}/archive`]
             ?? rowErrors[`${server.id}/session/${session.id}/unarchive`]
             ?? rowErrors[`${server.id}/session/${session.id}/pin`]
             ?? rowErrors[`${server.id}/session/${session.id}/fork`]
             // 打开失败落在同一槽位（低优先级——同一行的
-            // rename/archive/pin/fork 失败优先，且每行只显示这一条），key 与写入方共享。
+            // archive/pin/fork 失败优先，且每行只显示这一条），key 与写入方共享。
             ?? rowErrors[openErrorKey(server.id, session.id)]
         // 空白行在不再 current 后仍被投影 = GHOST：App 按
         // BLANK_GHOST_GRACE_MS 保留它，使列表在双击窗口内不位移。
@@ -622,15 +589,11 @@ export function ServerSectionSessionRows({
           <SessionRow
             key={session.id}
             server={server}
-            readingReady={readingReady}
             session={session}
             current={session.id === currentId}
             ghost={ghost}
             marker={sessionMarker(session.id)}
             activeSessionDrag={activeSessionDrag}
-            menuOpenRow={menuOpen[sessionKey] === true}
-            renamingRow={renaming !== null && renaming.sourceId === server.id
-              && renaming.kind === 'session' && renaming.id === session.id}
             sessionDragError={sessionDragError}
             sessionActionError={sessionActionError}
             accountKey={dragAccountKey}

@@ -5,10 +5,7 @@
  * The occupant action hides itself (`display: none` on `.headerGitAction`), but that is
  * not enough: the mount renders a CONTAINER span (`.headerGit`, SidebarGit.module.css)
  * that stays an in-flow flex item at rest — and a zero-width flex item still consumes
- * the header's `gap: 4px`. Every row carrying git facts therefore parked its count badge
- * 4px off the shared right column (the session rows' trailing state slots, the todo
- * count pill) while a facts-less row kept its badge flush: one column, two x positions,
- * re-split whenever git facts landed, plus 4px of title width spent on nothing. The
+ * the header's `gap: 4px`, leaving 4px less room for the title. The
  * container carries its own cross-package hook (`data-git-occupant`) that the sidebar
  * keeps out of the layout at rest and returns on exactly the states that reveal the
  * action.
@@ -22,10 +19,7 @@
  * focus) — so the two can never disagree; (4) the hook crosses the package
  * boundary as an attribute alone, never through a hashed class name.
  *
- * This is a MECHANISM lock, not a pixel lock: the repository has no browser harness, so
- * the pixel contract itself (the badge's 4px inset sharing the session state slots' /
- * todo pill's right column, unchanged by git facts landing) stays a real-engine
- * measurement against this stylesheet (design 08 §3.2).
+ * The assertions check the markup and selectors that produce the layout.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -65,20 +59,6 @@ const selectors = (rule: Rule): string[] => rule.selector.split(',').map(part =>
 
 const displayRules = (hook: string): Rule[] =>
   rules(sidebarCss).filter(rule => rule.selector.includes(hook) && /\bdisplay\s*:/u.test(rule.declarations))
-
-test('the checkout mount precedes the count badge (the badge stays the rest row-end element)', () => {
-  // The checkout mount renders the whole reveal cluster (the three actions). It
-  // still sits BEFORE the count badge, so the badge is the row-end element at rest
-  // on every row (one shared right column, the invariant this whole mechanism
-  // exists for); the revealed cluster grows to its left and the sidebar swaps the
-  // badge out.
-  const checkoutMount = serverSection.indexOf('workspaceId: workspace.familyMainId ?? workspace.id,')
-  assert.notEqual(checkoutMount, -1, 'the checkout mount exists')
-  assert.ok(
-    checkoutMount < serverSection.indexOf('cc.workspaceCount'),
-    'the checkout mount (the whole reveal cluster) renders before the count badge',
-  )
-})
 
 test('the mount stays before (left of) the sidebar cluster', () => {
   const render = serverSection.indexOf(MOUNT_CONTEXT)

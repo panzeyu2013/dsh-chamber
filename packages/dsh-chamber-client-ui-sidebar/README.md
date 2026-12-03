@@ -93,8 +93,8 @@ The shell declares and renders the three holes the alpha.2 official
   sources and search-result rows therefore carry no schedule mark. State-dot
   priority and the current-session highlight (single-selection) are described
   under "Chamber third round (design 06)" below.
-- Workspace groups fold via the header chevron (session-count badge); fold
-  state persists in localStorage view prefs (`dsh-chamber.sidebar.v1`). The
+- Workspace groups fold via the header chevron. Their fold state persists in
+  localStorage view prefs (`dsh-chamber.sidebar.v1`). The
   resting folder glyph carries the same state — open while expanded, closed
   while folded (upstream `ui-workspace` ProjectRowItem parity; the open side
   keeps the primitives' 1px-stroke `IconFolderOpenOutlineRegular`; design 08 §3.2).
@@ -188,11 +188,11 @@ The shell declares and renders the three holes the alpha.2 official
   SAME control offers `sessions.collapse` and reports `aria-expanded` — its
   hidden count comes from an expansion-independent window, so the collapse
   entry point survives its own expansion.
-- Menus and header controls keep upstream's interaction but chamber's density:
-  all three row/header menus (session kebab, workspace kebab, view options) pass
-  primitive's `compact` form; the official default (40px rows / 14px labels)
-  and `dense` (34px) are deliberately not used, since they read a full size
-  larger than our own 26px rows; `closeOnPointerLeave` stays. The source header's built-in
+- Workspace rows expand or collapse on click or Enter/Space. Session rows open
+  on the same gestures, and double-clicking the title opens the upstream rename
+  dialog. Right-click, Shift+F10, the Menu key, and the ellipsis open the
+  shared context menu for the row's own source. View options use the compact menu.
+  The source header's built-in
   controls (view options / add workspace / search / archive manager) ride the
   `Tooltip` instead of a borrowed native `title`; every `sidebar.panellist`
   entry (the owning source's true entry, a mounted foreign source's published

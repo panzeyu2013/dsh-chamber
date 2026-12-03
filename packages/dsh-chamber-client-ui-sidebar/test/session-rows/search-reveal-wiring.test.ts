@@ -46,7 +46,7 @@ test('row scrolls nearest, focuses only on keyboard, then acknowledges', () => {
   assert.match(ROWS, /if \(revealFocus\) row\.focus\(\{ preventScroll: true \}\)/)
   assert.equal((ROWS.match(/acknowledgeSearchReveal\(server\.id, session\.id\)/g) ?? []).length, 2,
     'ghost and normal paths both acknowledge')
-  assert.match(ROWS, /tabIndex=\{-1\}/)
+  assert.match(ROWS, /tabIndex: ghost \? -1 : 0/)
 })
 
 test('open failure clears the pending reveal', () => {

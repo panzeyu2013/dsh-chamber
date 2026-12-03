@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { ContextMenus } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { indexSubagentDescendants } from '@dsh-chamber/dsh-chamber-client-core/subagent-lineage'
 // Liveness evidence (design 14 §D4): the baseline verification records WHY a probe did
 // not answer, and a deadline that expired while the page was not scheduled never books
@@ -23,6 +24,7 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core'
 import type { SidebarRootInjected, SidebarWorkspaceGitContext } from './contract/slots.ts'
 import { SidebarRoot } from './SidebarRoot.tsx'
+import { observeSidebarRowMenu, SIDEBAR_ROW_MENU } from './sidebar-row-menu.ts'
 import { SidebarLeadingControls } from './SidebarLeadingControls.tsx'
 import { currentAfterRetentionUpdate, resolveInstanceListFace } from './instance-list-face.ts'
 import {
@@ -129,7 +131,7 @@ const RUNNING_DIVERGENCE_FLOOR_MS = 30_000
  */
 export const inject = [
   'slots', 'layout', 'sessions', 'workspaces', 'uiSession', 'uiSession.sessionStatus',
-  'uiWorkspace', 'locale', 'shortcuts',
+  'uiWorkspace', 'locale', 'shortcuts', 'contextMenus',
 ]
 
 /**
@@ -141,6 +143,15 @@ export const inject = [
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: sidebar dictionaries')
+  const contextMenus = ctx.get('contextMenus') as ContextMenus
+  const rowMenuActive = () => contextMenus.active.getSnapshot()?.kind === SIDEBAR_ROW_MENU
+  ctx.effect(() => contextMenus.register({
+    target: SIDEBAR_ROW_MENU,
+    id: SIDEBAR_ROW_MENU,
+    order: 100,
+    observe: target => [...observeSidebarRowMenu(target), ctx.locale],
+    resolve: ({ actions }) => actions(),
+  }), 'dsh-chamber: sidebar row context menu')
 
   // 会话创建归因的只读仪表：挂到页面全局一次（幂等）；无 IPC 即可按标签读取 blank 计数。
   ctx.effect(() => { publishSessionCreationInstrument() }, 'dsh-chamber: session-creation instrument')
@@ -183,10 +194,17 @@ export function apply(ctx: ClientContext): void {
     // 必须响亮失败而不是静默丢点击。
     selectPanel: (id) => { ctx.layout.selectPanel(id) },
     setPinned: pins.setPinned,
+    closeRowMenu: () => {
+      if (rowMenuActive()) contextMenus.close()
+    },
     hooks: {
       panels: panels.source,
       entryPins: pins.unpinned,
       entryActions,
+      rowMenuOpener: {
+        getSnapshot: () => rowMenuActive() ? contextMenus.opener.getSnapshot() : null,
+        subscribe: listener => contextMenus.opener.subscribe(listener),
+      },
       // Page shortcut catalog: the layout fork registers `sidebar.left.toggle`,
       // ui-workspace registers `session.new`; the seat shows each effective binding.
       shortcuts: (ctx as ClientContext & {
@@ -197,6 +215,7 @@ export function apply(ctx: ClientContext): void {
     chamberInstanceId: (ctx as any).chamberInstanceId as string | undefined,
     // 应用内目录浏览器对话框文案：由 directory-picker 包（每次 boot 都挂载）拥有该命名空间。
     directoryBrowserT: ctx.locale.bind('directory-browser'),
+    workspaceT: ctx.locale.bind('workspace'),
     // P1-4: bridge readiness gates each keycap; the bridge itself republishes any
     // instance's official command-store edge onto the page request bus.
     shortcutBridge: shortcutBridge.ready,

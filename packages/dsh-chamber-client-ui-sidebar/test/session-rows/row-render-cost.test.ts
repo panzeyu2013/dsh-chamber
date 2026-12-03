@@ -48,25 +48,26 @@ test('the row is a module-level memo component with value props and no render cl
   assert.ok(openAt !== -1 && clockAt > openAt, 'the clock is read inside the open-only card body')
 })
 
-test('the row derives nothing itself: 13 state faces share the one memoized derivation', () => {
+test('resting state faces share one cached derivation and hover status is demand-driven', () => {
   assert.doesNotMatch(ROWS, /sessionRowState\(/, 'the row must not call the pure leaf directly')
-  const faces = ROWS.match(/sessionState(?:Label|Pending|Marker|Dot)\(server, session\)/g) ?? []
-  // 13 = 12 + 归档悬停卡的 done/idle 替换判定（同样只经 sessionRowStateOf，不新增派生）。
-  assert.equal(faces.length, 13, 'the row renders marker/label/pending/dot + the archived-hover branch (' + faces.length + ' reader calls)')
-  // 每个 reader 原文不动地经同一个 sessionRowStateOf……
+  const cardContent = ROWS.indexOf('content={(now: number) => (')
+  assert.ok(cardContent !== -1)
+  assert.doesNotMatch(ROWS.slice(0, cardContent), /sessionHoverStatuses\(/)
+  assert.match(ROWS.slice(cardContent), /sessionHoverStatuses\(server, session, workspaceT\)/)
   for (const reader of ['sessionStateLabel', 'sessionStatePending', 'sessionStateMarker', 'sessionStateDot'])
     assert.match(HOOK, new RegExp('const ' + reader + ' = [\\s\\S]{0,240}?sessionRowStateOf\\(server, session\\)'))
-  // ……而 sessionRowStateOf 对 (facts 身份, running, stale, archived) 只有一个槽：
-  // 首次调用派生并填槽，其余 12 次读数命中 slot.result（行为见 row-state-cache.test.ts）。
   assert.match(HOOK, /const rowStateCache = useMemo\(\(\) => createSessionRowStateCache<SessionRowStateResult>\(\), \[\]\)/)
   assert.match(HOOK, /const slot = rowStateCache\.slot\(facts, session\.running, server\.runtime\?\.stale, session\.archived === true\)/)
   assert.match(HOOK, /if \(slot\.result !== undefined\) return slot\.result/)
   assert.match(HOOK, /slot\.result = result/)
 })
 
-test('the row menu items are memoized on the dictionary', () => {
-  assert.match(ROWS, /const menuItems = useMemo\(\(\): MenuItem\[\] => \[/)
-  assert.match(ROWS, /items=\{menuItems\}/)
+test('row menu actions are built when the upstream overlay resolves the captured row', () => {
+  const plugin = read('../../src/client/index.ts')
+  assert.match(ROWS, /sidebarRowMenu\(menuOpener, server, menuServer => \{[\s\S]*?const actions: MenuAction\[\] = \[\]/)
+  assert.match(plugin, /resolve: \(\{ actions \}\) => actions\(\)/)
+  assert.match(ROWS, /getTriggerProps\(rowMenu, \{[\s\S]*?\}, menuOpener\)/)
+  assert.match(ROWS, /renderFactorySlot\('contextMenu\.button', \{\s*target: rowMenu,[\s\S]*?opener: menuOpener,/)
 })
 
 test('the section memoizes its context value: stable actions + state-only deps', () => {
@@ -159,7 +160,7 @@ test('the sidebar projection freezes behind the page-level painted source (read-
 })
 test('every page-level store the sidebar reads also rides the painted gate', () => {
   // C1b 扩面：投影之外，section/header 仍直接订阅页面级 store（git flags / search / panel
-  // axis / todo prefs / reading seat）。它们必须经 sidebar-painted.ts 的同一道闸，否则隐藏壳
+  // axis / todo prefs）。它们必须经 sidebar-painted.ts 的同一道闸，否则隐藏壳
   // 仍会随每次布局发布/搜索击键重渲（design 06 §2.5 的「同闸覆盖」）。
   const PAINTED = read('../../src/client/sidebar-painted.ts')
   assert.match(PAINTED, /export const SidebarPaintedContext = createContext\(true\)/)
@@ -180,8 +181,10 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.match(HEADER, /usePaintedExternalStore\(subscribePanelAxes/)
   const TODO = stripComments(read('../../src/client/SessionTodoArea.tsx'))
   assert.match(TODO, /usePaintedExternalStore\(subscribeTodoPrefs, getTodoPrefs\)/)
-  const READING = stripComments(read('../../src/client/use-reading-seat.ts'))
-  assert.match(READING, /usePaintedExternalStore\(subscribeReadingSeats/)
+  const READING = stripComments(read('../../src/client/sidebar-row-menu.ts'))
+  assert.match(READING, /getSnapshot: \(\) => readingReadyOf\(sourceId\), subscribe: subscribeReadingSeats/)
+  assert.doesNotMatch(SECTION, /subscribeReadingSeats|useReadingReady/,
+    'the popup observes reading readiness only while open')
   const ROOT = stripComments(read('../../src/client/SidebarRoot.tsx'))
   assert.match(ROOT, /<SidebarPaintedContext\.Provider value=\{painted\}>/,
     'SidebarRoot must provide the painted fact')

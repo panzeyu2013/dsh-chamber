@@ -20,10 +20,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
+import type { ContextMenuButtonProps, UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { ShortcutBridgeReady } from '../shortcut-bridge.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
+    'contextMenu.button': { scope: 'root'; props: ContextMenuButtonProps }
     'sidebar.panel.icon': {
       scope: 'root'
       props: SidebarPanelIconOwnerProps & { readonly id: string }
@@ -225,11 +227,13 @@ export type SidebarRootInjected = {
    *  of the owning ctx's layout). */
   selectPanel: (id: MainPanelId) => void
   setPinned: (id: string, pinned: boolean) => void
+  closeRowMenu: () => void
   /** Private reactive sources bound to framework selector hooks. */
   hooks: {
     panels: HostObservable<readonly SidebarPanelMetadata[]>
     entryPins: HostObservable<readonly string[]>
     entryActions: HostObservable<boolean>
+    rowMenuOpener: HostObservable<string | null>
     /** The page shortcut catalog (`ctx.shortcuts.catalog`): effective keycap/aria per registered command. */
     shortcuts: HostObservable<readonly SidebarShortcutEntry[]>
   }
@@ -239,6 +243,7 @@ export type SidebarRootInjected = {
   /** chamber: the directory-browser dialog's copy (`directory-browser` namespace,
    *  mounted by every boot); the wire calls come from each source's own ctx. */
   directoryBrowserT: Translate
+  workspaceT: Translate
   /** Page shortcut bridge readiness (P1-4): false hides the matching keycap/aria
    *  while the button itself stays usable. */
   shortcutBridge?: HostObservable<ShortcutBridgeReady>
@@ -248,7 +253,10 @@ export type SidebarRootInjected = {
  *  shares, this package's injected callbacks and the locale seat. */
 export type SidebarRootComponentProps =
   PropsRuntime<'sidebar'>
-  & { useRemoteAccess: (action: 'session/create') => boolean }
+  & {
+    useRemoteAccess: (action: 'session/create') => boolean
+    useContextMenu: UseContextMenu
+  }
   & PropsRenderSlots<
     | 'sidebar.brand.mark'
     | 'sidebar.brand.name'

@@ -8,8 +8,7 @@
    exactly like the session rows' hover swap), workspace groups and session
    rows under a connected source (the synthetic ungrouped bucket renders as
    a muted workspace group with sessions only; groups fold via a header
-   chevron and carry a session count at the right — hover swaps the count
-   for the `+`/kebab actions; session rows nest a tight tree level under
+   chevron and reveal `+`/kebab actions on hover; session rows nest a tight tree level under
    their workspace header), color dots (remote sources carry a stable
    per-source accent; the local source uses the default), the
    channel-reported current-session row highlight (official selected tint)
@@ -28,7 +27,7 @@
    rename/delete; session row: three-dot kebab menu with
    rename/fork/archive plus the dedicated archive icon button that now sits
    after that kebab — upstream `ArchiveSessionRowButton`'s row-action seat,
-   06 §7; the same verb also stays in the menu), inline rename, the
+   06 §7; the same verb also stays in the menu), workspace inline rename, the
    snapshot-fetch error line
    and inline failure text. Rides the official shell geometry (SidebarRoot
    column, fold states); this sheet owns only the region content. */
@@ -388,11 +387,8 @@
   bottom: -2px;
 }
 
-/* chamber (06 §4.3): per-session STATE indicators — this
-   slot is NOT a server-identity marker (the source header dot owns
-   identity). It sits at the row's RIGHT edge (trailing the hover actions,
-   never replaced by them). Fixed 10px slot (always laid out, empty for the
-   normal state) so row right edges stay aligned across states. Running
+/* Session state (06 §4.3) sits at the row's trailing edge at rest. The
+   10px slot is empty for idle sessions. Running
    renders the official StateDot ongoing ring; completed-but-unread renders the
    chamber brand-blue 6px `.stateCompleted` dot, not the
    official `StateDot` `done` green: it is the source header
@@ -413,13 +409,6 @@
   justify-content: center;
   width: 10px;
   height: 10px;
-}
-
-.sessionTime {
-  flex: none;
-  color: var(--dsw-alias-label-caption);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* 静息置顶标记（上游 Rows.module.css 的 .pinIndicator）：居中的 14px 实心针、caption 墨色，
@@ -599,6 +588,11 @@
   font-size: 12px;
   line-height: 20px;
   color: #ADB2B8;
+}
+
+.hoverArchived svg {
+  flex-shrink: 0;
+  margin: 0 -4px;
 }
 
 .chamberList {
@@ -786,21 +780,11 @@
   align-items: center;
   gap: 4px;
   padding: 3px 4px;
-  /* FIXED height (26px = 3px pad + 20px actions + 3px pad, border-box): the
-     hover swap (count -> `+`/kebab actions, 16px -> 20px content) must not
-     change the header height — see .sessionRow for the layout-shift/flicker
-     rationale. */
+  /* The fixed 26px box fits the 20px actions and keeps the row steady when
+     the cluster appears. See .sessionRow for the layout-shift rationale. */
   box-sizing: border-box;
   height: 26px;
-  /* POINTER: the header is not itself clickable (fold/actions live
-     in their own buttons; a single click on the header does nothing — rename
-     is the double click, the `+`/kebab are the hover actions), but an arrow
-     under the .workspaceGroup pointer would make the cursor
-     flip arrow↔pointer at every workspace header while scanning the list.
-     The official ui-workspace rows are pointer everywhere; the header is a
-     hover-interactive control surface (hover tint + revealed action
-     cluster + fold chevron), so the pointer affordance wins for scan
-     consistency (design 05 §2 parity with the official surface). */
+  /* The header toggles the Workspace and the trailing buttons own their actions. */
   cursor: pointer;
   /* Uniform 3px vertical margin for EVERY workspace — derived worktree and
      plain workspace alike (the project-start 10px gap is removed so
@@ -814,6 +798,7 @@
    token; the dialog's header is a sibling surface, not a .workspaceHeader
    subclass). */
 .workspaceHeader:hover:not([data-hover-gate]),
+.workspaceMenuOpen,
 .archiveManagerGroupHeader:hover {
   background: var(--dsw-alias-interactive-bg-hover);
 }
@@ -981,27 +966,6 @@
   transform: rotate(0deg);
 }
 
-/* Session count badge: small tertiary pill, shown only when sessions exist.
-   Sits at the workspace header's right end at rest (the actions take no
-   space until shown); on hover / keyboard focus / open-menu its slot is
-   taken by the row actions (+ / kebab) — a true swap. Digits are
-   RIGHT-aligned: the pill is the trailing element of every row,
-   so a shared right edge gives every workspace's count the same distance
-   from the row end regardless of digit count — centered text inside the
-   min-width content box set 1-digit counts visibly further left than
-   2-digit counts. */
-.workspaceCount {
-  flex: none;
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 16px;
-  text-align: right;
-  color: var(--dsw-alias-label-tertiary);
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
 .workspaceTitle {
   flex: 1;
   min-width: 0;
@@ -1062,6 +1026,7 @@
 /* Programmatic search-reveal focus (tabIndex=-1); P1-5 later makes rows a Tab
    stop. The ring follows the shared icon-button language, inset so the 26px
    row box does not grow. */
+.workspaceHeader:focus-visible,
 .sessionRow:focus-visible {
   outline: 1px solid var(--dsw-alias-brand-primary);
   outline-offset: -1px;
@@ -1140,14 +1105,7 @@
    swapped OUT — a true replacement, not a fade-over-an-invisible-gap.
    Reveal is pointer-safe and keyboard-reachable: it keys on row hover and on
    `.rowActionsVisible` (kebab-open or keyboard focus) — never on plain :focus.
-   SESSION ROWS are
-   pointer-only: the row itself has no focus seat (no tabIndex/roving), so the
-   row cluster has the :hover half only. Chromium focuses a clicked button on
-   mousedown, so a :focus-within reveal would keep the hover-revealed content
-   (git occupant actions, row actions) visible after the pointer leaves a
-   just-clicked row — a folded git row then showed its count AND a stray
-   branch/delete action at rest, and the count column lost its shared right
-   edge. For the same reason keyboard focus rides the JS state (armed only for
+   Chromium focuses a clicked button on mousedown. Keyboard focus rides the JS state (armed only for
    :focus-visible targets) instead of a CSS `:has(:focus-visible)` rule:
    Blink's Tab navigation does not treat a `:has()`-invalidated display change
    as focusable, so a CSS-only keyboard reveal leaves the cluster visible but
@@ -1187,18 +1145,9 @@
   display: inline-flex;
 }
 
-/* Occupant CONTAINER rest/reveal (design 08 §3.2). The action hook above only
-   hides the button; the container (`[data-git-occupant]`, the `.headerGit` span in
-   SidebarWorkspaceGitLine.tsx) stays an in-flow flex item at rest — and a
-   zero-width item still consumes this header's `gap: 4px`, which parks every git
-   row's count badge 4px off the shared right column (the session rows' trailing
-   state slots / the todo count pill) while a facts-less row keeps its badge
-   flush: one column, two x positions, re-split whenever git facts land. Hiding
-   the whole item takes it out of the flow AND out of the a11y tree (its only
-   button is `display: none` anyway) on exactly the states that reveal the action,
-   so the two hooks cannot disagree — `test/visual-lock/git-occupant-rest-flow.test.ts`
-   locks the selector sets in step. Placement is untouched: the container stays
-   before (left of) the cluster. */
+/* Hide the Git container at rest so even an empty flex item cannot take 4px
+   of title space. Reveal the container and its buttons on the same states
+   (design 08 §3.2 and test/visual-lock/git-occupant-rest-flow.test.ts). */
 .workspaceHeader [data-git-occupant] {
   display: none;
 }
@@ -1222,23 +1171,11 @@
   opacity: .42;
 }
 
-/* The row/header state indicators swap OUT while the actions are in: on
-   hover, or while the cluster is visible (kebab menu open or keyboard focus,
-   `.rowActionsVisible`). */
+/* The actions replace the session indicators on hover or while the row menu is open. */
 .sessionRow:hover:not([data-hover-gate]) .sessionStateSlot,
 .sessionRow:has(.rowActionsVisible) .sessionStateSlot,
-.sessionRow:hover:not([data-hover-gate]) .sessionTime,
-.sessionRow:has(.rowActionsVisible) .sessionTime,
 .sessionRow:hover:not([data-hover-gate]) .pinSlot,
 .sessionRow:has(.rowActionsVisible) .pinSlot {
-  display: none;
-}
-
-/* The workspace header's count badge swaps OUT while the actions are in: on
-   hover, or while the cluster is visible (kebab menu open or keyboard focus,
-   `.rowActionsVisible`). */
-.workspaceHeader:hover:not([data-hover-gate]) .workspaceCount,
-.workspaceHeader:has(.rowActionsVisible) .workspaceCount {
   display: none;
 }
 
@@ -1402,11 +1339,6 @@
   outline-offset: 1px;
 }
 
-/* The kebab renders the primitives glyph AS IS: the
-   official 16px horizontal triple-dot row at its native size. No
-   rotated-90° 14px variant is used; the `.actionIcon` box stays
-   20×20, so the hit area does not shrink with the glyph. */
-
 .actionButton {
   /* flex: none — the rename-form buttons must never be squeezed by the
      flex row before the input starves (extreme narrow sidebars). */
@@ -1465,17 +1397,16 @@
   word-break: break-word;
 }
 
-/* Session-scoped inline rename / error lines nest with the session rows
+/* Session-scoped error lines nest with the session rows
    (26px, matching .sessionRow's left padding against the workspace list).
-   Declared AFTER .inlineForm/.rowError so the left padding overrides their
-   shorthand/margin for session-level UI. */
+   The left padding overrides .rowError for session-level UI. */
 .sessionNested {
   padding-left: 26px;
 }
 
 /* Workspace in-place rename (行内重命名): the edit form embeds INSIDE the
    workspace header row, in the slot of the trailing content (title / orphan
-   badge / count / git occupant / hover actions) it replaces. As a header
+   badge / git occupant / hover actions) it replaces. As a header
    flex child it must fill like the title did — flex: 1 plus min-width: 0
    ALLOWS shrinking below the input's intrinsic width (the same truncate/
    scroll behavior .workspaceTitle has) — and drop the standalone form's own
@@ -1707,7 +1638,7 @@
   /* 28px left: the caption shares the strip's text column (40px — where the
      row titles and the source labels below start). 4px right (not 8): the
      count pill is pinned by .todoTitle's flex:1 and ends on the same right
-     column as the rows' trailing state slots and the workspace count pills. */
+     column as the rows' trailing state slots. */
   padding: 2px 4px 2px 28px;
 }
 
@@ -1725,8 +1656,7 @@
 
 .todoCount {
   flex: none;
-  /* 12px: the design's own type floor (06 §7 排版条) and the size of the
-     .workspaceCount pill this one is column-matched to. */
+  /* Follow the sidebar's type floor (design 06 §7). */
   font-size: 12px;
   line-height: 16px;
   padding: 0 6px;
@@ -2089,9 +2019,8 @@
    here, not the nav's git-branch glyph — chevron swap on hover/focus, folded
    rotation) and
    the workspaceAccentStyle accent var — so a group stays visually bound to
-   its workspace row in the session list. It does NOT reuse .workspaceHeader
-   itself: that class hides its count on hover expecting the nav action
-   cluster this dialog does not have. The ungrouped bucket renders chevron
+   its workspace row in the session list. The dialog's header has its own count
+   and no navigation action cluster. The ungrouped bucket renders chevron
    only (no folder, no accent) — nav parity. */
 .archiveManagerGroup {
   display: flex;

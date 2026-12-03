@@ -220,7 +220,7 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
   // 0.2.3-alpha.1: the sidebar producer reads the extracted Session status service
   // (`uiSession.sessionStatus`) directly instead of the old nested cast.
   ['@dsh-chamber/dsh-chamber-client-ui-sidebar',
-    ['slots', 'layout', 'sessions', 'workspaces', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'locale', 'shortcuts']],
+    ['slots', 'layout', 'sessions', 'workspaces', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'locale', 'shortcuts', 'contextMenus']],
   ['@dsh-chamber/dsh-chamber-client-ui-git', ['slots', 'locale']],
   ['@dsh-chamber/dsh-chamber-client-ui-open-in', ['slots', 'locale']],
   ['@deepseek-ai/dsh-client-ui-settings', ['remote', 'remote.settings']],

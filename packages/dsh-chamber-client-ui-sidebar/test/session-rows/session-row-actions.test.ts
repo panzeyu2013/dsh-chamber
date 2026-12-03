@@ -34,15 +34,17 @@ const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const CSS = readCss('../../src/client/sidebar-chamber.module.css')
 
 /** The blank-row gate line that hides the whole action cluster (official `!row.blank`). */
-const BLANK_GATE = 'session.blank !== true && ('
+const BLANK_GATE = 'rowMenu !== undefined && ('
 /** The row action strip's opening tag. */
-const CLUSTER = 'className={clsx(cc.rowActions, menuOpenRow && cc.rowActionsVisible)}'
+const CLUSTER = 'className={clsx(cc.rowActions, (menuOpenRow || keyboardFocus) && cc.rowActionsVisible)}'
+const MENU_BUTTON = "renderFactorySlot('contextMenu.button'"
 
 test('the session row renders the upstream archive hover button inside the action cluster', () => {
   const gate = ROWS.indexOf(BLANK_GATE)
   const cluster = ROWS.indexOf(CLUSTER)
   const button = ROWS.indexOf(`<Tooltip label={t(session.archived === true ? 'actions.unarchive' : 'actions.archive')} side="bottom" align="end" delayMs={500}>`)
-  const kebab = ROWS.indexOf('items={menuItems}')
+  const kebab = ROWS.indexOf(MENU_BUTTON)
+  assert.match(ROWS, /const rowMenu = ghost \|\| session\.blank === true \? undefined : sidebarRowMenu/u)
   assert.ok(gate !== -1 && cluster > gate, 'the action cluster stays inside the blank-row gate')
   assert.ok(button > cluster, 'the archive button lives in the row action cluster (hover reveal), not beside it')
   assert.ok(kebab > cluster && kebab < button,
@@ -89,17 +91,22 @@ test('the archive funnel guards an in-flight click and clears it by identity', (
 })
 
 test('the hover reveal is the shared cluster rule, not a second mechanism', () => {
-  // 归档钮不新增揭示规则：cluster 仍由行 hover / kebab 展开切进切出。注意行簇**没有**
-  // 键盘焦点入口（session 行无 focus 座席；键盘焦点那一半只属于 workspace 头，见 CSS 注释
-  // 与 design 06 §7 的已登记取舍）。
-  // hover 半边带行位移门控（design 06 §7）：被位移搬到静止指针下、而指针并未移动的行不得认领
-  // 揭示——门控只是给同一条共享簇规则加一个属性条件，不是第二条揭示机制。
+  // 保留行位移门控。键盘焦点和菜单展开都走同一个动作簇。
   assert.match(CSS, /\.sessionRow:hover:not\(\[data-hover-gate\]\) \.rowActions \{/u)
+  assert.ok(ROWS.includes(CLUSTER))
+})
+
+test('the session shows its relative update time only in the hover card', () => {
+  const rowStart = ROWS.indexOf('const sessionRow = (')
+  const cardStart = ROWS.indexOf('<RowHoverCard', rowStart)
+  assert.ok(rowStart >= 0 && cardStart > rowStart, 'the row and its hover card both render')
+  assert.doesNotMatch(ROWS.slice(rowStart, cardStart), /\bsession\.updatedAt\b/u)
+  assert.match(ROWS.slice(cardStart), /cc\.hoverTime\}>\{hoverTimeLabel\(session\.updatedAt, now\)\}/u)
 })
 
 test('the pin surfaces are the upstream forms: menu order 100 first, hover button 200 rightmost, sparse set marker', () => {
   // 上游座席顺序：菜单项 pin(100) 先于 rename(200)；行动作 archive(100) 先于 pin(200)，pin 是最右成员。
-  const kebab = ROWS.indexOf('items={menuItems}')
+  const kebab = ROWS.indexOf(MENU_BUTTON)
   const archive = ROWS.indexOf(`<Tooltip label={t(session.archived === true ? 'actions.unarchive' : 'actions.archive')}`)
   const pin = ROWS.indexOf(`{t(session.pinned === true ? 'actions.unpin' : 'actions.pin')}`)
   assert.ok(kebab !== -1 && archive > kebab && pin > archive,
@@ -122,20 +129,15 @@ test('the pin surfaces are the upstream forms: menu order 100 first, hover butto
     'the button calls the pin funnel with the row own pinned state (toggle direction)')
   assert.ok(pinButton.includes('{session.pinned === true ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />}'),
     'the 14px fill/outline pair, exactly as upstream passes size')
-  // 菜单项：pin 是数组第一项（order 100），标签/字形随 pinned 切换，依赖里带上该字段。
-  const menuEnd = ROWS.indexOf('], [t, session.pinned')
-  assert.notEqual(menuEnd, -1, 'the menu memo deps line must exist (a -1 end would widen the slice silently)')
-  const menu = ROWS.slice(ROWS.indexOf('const menuItems = useMemo'), menuEnd)
-  assert.ok(menu.indexOf("id: 'pin'") !== -1 && menu.indexOf("id: 'pin'") < menu.indexOf("id: 'rename'"),
-    'the pin menu item leads the list (upstream menu order 100)')
-  assert.ok(menu.includes("label: t(session.pinned === true ? 'menu.unpinSession' : 'menu.pinSession')"))
-  // alpha.1 起菜单 memo 还依赖 reading-mark 的两个输入（行未读位 = 标签方向、来源 reading
-  // 座席就绪 = 禁用门）：漏掉任一都会让 mark 项显示过期方向/可用性。pin/archived 仍在依赖里。
-  assert.ok(ROWS.includes('], [t, session.pinned, session.archived, unread, readingReady, renameShortcut, forkShortcut, archiveShortcut])'),
-    'the memo must depend on session.pinned/session.archived (toggle labels) and unread/readingReady (mark item)')
-  // 断言到分支体本身：只查字符串的话，悬停钮那处调用就能满足它，清空菜单分支也全绿。
-  assert.match(ROWS, /else if \(id === 'pin'\) \{\n\s*onPinSession\(server, session\.id, session\.pinned === true\)/u,
-    'the kebab item reaches the same funnel (branch body, not just the string)')
+  const menuStart = ROWS.indexOf('const rowMenu = ')
+  const menuEnd = ROWS.indexOf('const activate = ', menuStart)
+  assert.ok(menuStart !== -1 && menuEnd > menuStart)
+  const menu = ROWS.slice(menuStart, menuEnd)
+  assert.deepEqual([...menu.matchAll(/id: '([^']+)'/gu)].map(match => match[1]),
+    ['pin', 'rename', 'mark', 'fork', 'copy', 'archive'])
+  assert.ok(menu.includes("label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession')"))
+  assert.match(menu, /run: run\(\(\) => \{ onPinSession\(menuServer, menuSession\.id, pinned\)/u,
+    'the menu action keeps the owning source and uses the same pin funnel')
   // 静息标记：上游 PinnedIndicator（role=img + row.pinned 双名 + 14px 实心针），稀疏出现，
   // 落在状态槽之后，并与状态槽共用同一条 hover 换出规则。
   const markerAt = ROWS.indexOf('{session.pinned === true && (')
@@ -171,10 +173,10 @@ test('the pin surfaces are the upstream forms: menu order 100 first, hover butto
   const chainFrom = ROWS.indexOf('const sessionActionError = ')
   const chainTo = ROWS.indexOf('openErrorKey(', chainFrom)
   assert.ok(chainFrom !== -1 && chainTo !== -1, 'the row error chain must exist as one block')
-  const chainOrder = ['/rename`]', '/archive`]', '/unarchive`]', '/pin`]', '/fork`]'].map(marker => ROWS.slice(chainFrom, chainTo).indexOf(marker))
-  assert.ok(chainOrder.every(at => at !== -1), 'the chain must name all five action keys')
+  const chainOrder = ['/archive`]', '/unarchive`]', '/pin`]', '/fork`]'].map(marker => ROWS.slice(chainFrom, chainTo).indexOf(marker))
+  assert.ok(chainOrder.every(at => at !== -1), 'the chain must name all four action keys')
   assert.deepEqual(chainOrder, [...chainOrder].sort((a, b) => a - b),
-    'the chain order stays rename → archive → unarchive → pin → fork (a reordered key masks the newer failure)')
+    'the chain order stays archive → unarchive → pin → fork (a reordered key masks the newer failure)')
 })
 
 test('the pin funnel mirrors the archive funnel: in-flight guard by key, toggle direction, refresh after success', () => {
@@ -223,8 +225,8 @@ test('the archived row is the upstream form: grayed, unopenable, unpinnable, arc
     'archived rows are undroppable sources, and blank (provisional) rows are excluded like upstream')
   assert.ok(ROWS.includes('showNotice(server.id)'))
   assert.ok(ROWS.includes('{session.archived === true ? null : sessionStateDot(server, session)}'))
-  // pin 两个出口在归档行缺席（菜单项 spread 门 + 悬停钮包裹门），静息标记由 derive 保证。
-  assert.ok(ROWS.includes('...(session.archived === true'))
+  // 归档行隐藏两个 pin 入口。静息标记由 derive 保证。
+  assert.match(ROWS, /if \(!archived\) actions\.push\(\{\s*id: 'pin'/u)
   assert.ok(ROWS.includes('{session.archived !== true && ('))
   // 恢复漏斗：与归档同一条 keyed 行动作。
   assert.ok(SESSIONS.includes('const key = `${server.id}/session/${sessionId}/unarchive`'))

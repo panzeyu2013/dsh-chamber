@@ -337,10 +337,7 @@ export function SidebarWorkspaceGitLine({
           hook (`data-git-occupant`): the sidebar keeps it out of the layout at
           rest (`.workspaceHeader [data-git-occupant]`, 0,2,0 — it beats this
           span's own `.headerGit` 0,1,0), because an in-flow zero-width flex item
-          still consumes the header's 4px gap: while the mount renders no action
-          it stays invisible yet still eats that gap, parking every git row's
-          count badge 4px off the shared right column (the session rows' state
-          slots / the todo count pill; design 08 §3.2). Placement is a contract —
+          still consumes 4px of title space (design 08 §3.2). Placement is a contract —
           the occupant stays before (left of) the cluster, pinned by the git
           package's `test/locks/slot-contract.test.ts`; only its rest-state
           footprint is collapsed here. Revealed by the HOST on the same states as

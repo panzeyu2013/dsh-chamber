@@ -29,7 +29,7 @@ Swift 窗口（WKWebView，单 frame，载控制面 origin）→ dsh 官方前�
 - **会话行标签 = 官方链**：`durable title → cwd 目录名 → 会话 id`，在侧边栏单点解析（`packages/dsh-chamber-client-core/src/derive.ts` 的 `sessionDisplayTitle`，两个快照构造都经它接线，并作为必需字段 `SessionRow.displayTitle` 携带）；该字段进**两个发布签名**（`instanceSnapshotSignature`、`serversProjectionSignature`），标签单独变化也重发布。「未命名会话」只保留三处声明的例外：归档管理器的 durable 名列（design 24 语义）、待办条 `SessionTodoArea` 与通知体（`renderer/App.tsx`）在该行完全不在投影里时的字典化兜底（后者受 frame-locale 审计 T15 约束）。
 - **`+` 优先复用草稿**。工作区行和添加工作区的完成路径共享动作。聚合提供候选，上游 `session.create` 复核空白状态、归档状态与成员关系，侧栏使用宿主返回的 id。页面按来源与工作区共用在途请求，重按同一工作区沿用该请求并刷新导航意图。 派生 checkout 行的目录核验见 [设计 08 §4.2](../plugins/08-git-worktree-plugin.md)。
 - **当前来源的当前会话行高亮**（含所在 workspace 组着色）：当前会话 id 经运行时事实通道（`server.runtime?.current`，06 §4）——每个来源自己的 ctx 上报自身 `sessions.list` 快照投影，任意来源均可达，组件不订阅任何 store。
-- workspace 组可**折叠**（组头 chevron + 会话数徽标）：折叠态持久化于 localStorage 视图偏好（`dsh-chamber.sidebar.v1`，06 §3——共享实时存储，跨 ctx 实时联动）。
+- 工作区组通过组头的折叠按钮收展。折叠态持久化于 localStorage 视图偏好（`dsh-chamber.sidebar.v1`，06 §3——共享实时存储，跨 ctx 实时联动）。
 - 不属任何 workspace 的游离会话落在来源末位合成的"未分组"桶（仅会话行，无 workspace 操作）；subagent 来源的子会话与 side 分叉会话都不进入导航列表（上游 ui-workspace `tree.ts` 同规：`origin` 为 `subagent`/`side` 的行不渲染）；blank 会话按官方 `(!blank || current)` 规则——**活动来源的当前空白"新会话"行进入导航列表**（以 New Session 标签呈现；仅活动来源投影，与其他来源当前会话视觉的 06 §4.3 全局单选门控一致），其余空白行不入列表。
 - 已连接来源的聚合拉取失败时以错误行呈现（不冒充"无工作区"）；全部来源断开时显示空态提示。
 - **顶带（`--dsh-frame-top-clearance` / 76px 拖拽带 / `data-animating`）不采用**：上游这套规则服务的是「渲染在 `#root` 之外的系统级浮层 / 透明窗菜单」——给它们留出可拖拽带并驱动进出动画。chamber 三处自有浮层都在 `#root` 内，窗口拖拽由原生壳自己的拖拽矩形与 `installWindowDragRecall`（boot 内核首挂时安装）负责，移植顶带只会与壳的拖拽处理叠出一层没有消费面的留白；`leading` 侧的 `--dsh-frame-leading-clearance` 仍照上游计价（上条，occupancy 是真实消费面）。**不含侧栏自己的顶部带**（ui-sidebar 的 `.topStrip`，52px、负 margin 抵消 root 内距、开关停在带内）：它是侧栏列内的排布，消费面就是红绿灯让位与开关本身（与 `shell.leading` 座同高，收展不跳位）；该带在 macOS 隐藏标题栏下必需：缺失时字标会贴在红绿灯下沿。该带与 logo 行同时按上游打 `data-window-drag`（窗口 chrome 行标记，必带清单见 ui-theme 的 `CHROME_ROWS`）：Swift 壳据此把它们当窗口拖动面（design 25 §5.5）；Electron 腿的 `base.css` app-region 规则读同一批标记；窗口侧的红绿灯行（首灯中心 23,25）、材质与全屏标记见 design 25 §5.6。
@@ -59,7 +59,7 @@ Swift 窗口（WKWebView，单 frame，载控制面 origin）→ dsh 官方前�
 - 上游 ui-workspace 的归档/恢复/过滤贡献走 `sidebar.workspaces` 洞；chamber 保留声明但从不渲染该洞，故这些贡献在 chamber 为死件，归档/恢复由 chamber 列表与归档管理器承担（design 24 §1）。
 - 已连接来源提供"添加工作区"（来源头部按钮，官方 project-add 字形 `IconProjectAddOutlineRegular`，upstream-alignment T7）：打开该来源的应用内目录浏览对话框（§4 同一 browse 表面，不做手敲路径表单），确认的路径走该来源的 workspace.create（须为该实例宿主上已存在的目录；远程路径 = 远端服务器路径）。
 - 悬停操作与新建工作区成功后，经 chamberBridge.requestRefresh(sourceId) 立即重拉该来源聚合（v1 轮询 + 操作后刷新）。
-- **交互面扩展（详见 06）**：来源头 hover 操作簇提供**会话排序切换**（显式排序菜单——官方 ViewOptionsMenu 模式，勾选标记当前模式，取代盲切循环，06 §2.2）；workspace 头/会话行**双击重命名**（会话行单击立即打开、二次点击进入重命名，06 §2.2）；workspace 头/会话行悬停显示**信息卡片**（workspace：标题/展示路径/绝对创建时间/点卡复制 cwd，路径为绝对路径（本仓范围选择：`dsh-api-remotes` 的 home 事实可达，但本仓不缩写，06 §7）；会话行：标题/相对时间/状态点/复制标题，06 §7）。**挂载门 = 创建时间存在**（与上游 `row.createdAt === void 0` 同门）：未挂载来源的 workspace echo 行只有 path、没有 createdAt，此时不挂卡——投影稀疏写字段（不可解析 ⇒ 缺席，绝不写 NaN），`createdAt` 是唯一创建事实。
+- **交互面扩展（详见 06）**：来源头 hover 操作簇提供**会话排序切换**（显式排序菜单——官方 ViewOptionsMenu 模式，勾选标记当前模式，取代盲切循环，06 §2.2）；单击工作区行收展、双击工作区表头或会话标题重命名（06 §2.2）；workspace 头/会话行悬停显示**信息卡片**（workspace：标题/展示路径/绝对创建时间/点卡复制 cwd，路径为绝对路径（本仓范围选择：`dsh-api-remotes` 的 home 事实可达，但本仓不缩写，06 §7）；会话行：标题/相对时间/状态点/复制标题，06 §7）。**挂载门 = 创建时间存在**（与上游 `row.createdAt === void 0` 同门）：未挂载来源的 workspace echo 行只有 path、没有 createdAt，此时不挂卡——投影稀疏写字段（不可解析 ⇒ 缺席，绝不写 NaN），`createdAt` 是唯一创建事实。
 - New Session → 当前活动来源新建会话。
 
 #### 2.2.1 打开意图、工作区回声与会话回声

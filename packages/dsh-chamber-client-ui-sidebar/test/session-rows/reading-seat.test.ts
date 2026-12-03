@@ -8,10 +8,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
   publishReadingSeat, readingReadyOf, readingSeatOf, subscribeReadingSeats,
 } from '../../src/client/reading-seat.ts'
+import { observeSidebarRowMenu, sidebarRowMenu } from '../../src/client/sidebar-row-menu.ts'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
+import { server } from '../support/derive-fixtures.ts'
 
 test('reading seats: publish/refresh/retire with subscriber notifications', () => {
   let notifications = 0
@@ -54,14 +57,36 @@ test("reading seats are per-source: one source readiness never lends another its
   }
 })
 
-test('a section reads its own seat once and passes readiness to its memoized rows', () => {
-  const hook = stripComments(readFileSync(new URL('../../src/client/use-reading-seat.ts', import.meta.url), 'utf8'))
-  const section = stripComments(readFileSync(new URL('../../src/client/ServerSection.tsx', import.meta.url), 'utf8'))
-  const rows = stripComments(readFileSync(new URL('../../src/client/ServerSectionRows.tsx', import.meta.url), 'utf8'))
-  assert.match(hook, /readingReadyOf\(sourceId\)/u, 'one seat lookup per rendered source id')
-  assert.match(hook, /subscribeReadingSeats/u, 'seat publication/retirement drives the external store')
-  assert.match(section, /const readingReady = useReadingReady\(server\.id\)/u)
-  assert.match(section, /<ServerSectionSessionRows\s+server=\{server\}\s+readingReady=\{readingReady\}/u)
-  assert.match(rows, /<SessionRow\s+key=\{session\.id\}\s+server=\{server\}\s+readingReady=\{readingReady\}/u)
-  assert.doesNotMatch(rows, /useReadingReady|useSidebarPainted/u, 'a paint-only change must not reach every row through reading readiness')
+test('an open row menu follows source facts and reading readiness until its source is replaced', () => {
+  const source = server('dsh-a')
+  const previous = [...chamberBridge.getServers()]
+  chamberBridge.publish([source])
+  const target = sidebarRowMenu('row', source, current => [{
+    id: 'mark', label: current.label, disabled: !readingReadyOf(current.id),
+  }])
+  const resolve = target.value.actions
+  let items = resolve()
+  const detach = observeSidebarRowMenu(target.value).map(input => input.subscribe(() => { items = resolve() }))
+  const retireOther = publishReadingSeat('dsh-b', { ready: true })
+  const retire = publishReadingSeat(source.id, { ready: false })
+  try {
+    assert.deepEqual(items, [{ id: 'mark', label: source.label, disabled: true }])
+    const retireReady = publishReadingSeat(source.id, { ready: true })
+    try {
+      assert.equal(items[0]?.disabled, false)
+      chamberBridge.publish([{ ...source, label: 'updated' }])
+      assert.equal(items[0]?.label, 'updated')
+      chamberBridge.publish([{ ...source, sourceFingerprint: 'b'.repeat(64) }])
+      assert.deepEqual(items, [])
+    } finally {
+      retireReady()
+    }
+  } finally {
+    for (const unsubscribe of detach) unsubscribe()
+    retire()
+    retireOther()
+    chamberBridge.publish(previous)
+  }
+  const plugin = stripComments(readFileSync(new URL('../../src/client/index.ts', import.meta.url), 'utf8'))
+  assert.match(plugin, /observe: target => \[\.\.\.observeSidebarRowMenu\(target\), ctx\.locale\]/u)
 })

@@ -10,14 +10,15 @@
  * composition and the sort-menu anchor-cleanup; the header, search surface,
  * rows and pure helpers live in the sibling ServerSection* / server-section-*.
  */
-import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, memo, useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import clsx from 'clsx'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
-  IconBranchOutlineRegular, IconChevronRightOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
-  IconFolderCloseRegular, IconFolderOpenOutlineRegular, IconNewChatOutlineRegular, IconTrashOutlineRegular, Menu, Tooltip,
+  IconBranchOutlineRegular, IconChevronRightOutlineRegular,
+  IconFolderCloseRegular, IconFolderOpenOutlineRegular, IconNewChatOutlineRegular, IconTrashOutlineRegular, Tooltip, isBehindModal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { RowHoverCard } from './RowHoverCard.tsx'
+import { sidebarRowMenu } from './sidebar-row-menu.ts'
 import { chamberBridge, type ChamberServerAggregate, type ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
   deriveLocalSearchMatches, mergeSearchResults, orderUngroupedSessions,
@@ -45,7 +46,6 @@ import { ServerSectionHeader } from './ServerSectionHeader.tsx'
 import { ServerSectionSearchCapsule, ServerSectionSearchResults } from './ServerSectionSearch.tsx'
 import { useServerSectionReveal } from './use-server-section-reveal.ts'
 import { ServerSectionSessionRows, WorkspaceDragRow } from './ServerSectionRows.tsx'
-import { useReadingReady } from './use-reading-seat.ts'
 // Row motion is upstream's own animator, ported verbatim into ./rows (the vendor
 // file is an `export class`, so registry C16's vendor-source pass-through — which
 // only admits a relative import of an `export function` — cannot register it).
@@ -83,9 +83,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     workspaceDropCommitted,
     checkoutDropCommitted,
     rowErrors,
-    menuOpen,
-    toggleMenu,
-    closeMenu,
+    useContextMenu,
+    rowMenuOpener,
+    renderFactorySlot,
     renaming,
     setRenaming,
     onNewSession,
@@ -93,6 +93,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     setArchivedFilter,
     notices,
   } = useSidebarSection()
+  const { getTriggerProps } = useContextMenu()
+  const menuPrefix = useId()
   // 工作区行的 New Session 键帽/aria 来自页面快捷键目录（上游 ProjectRowItem 同款选择）。
   const newSessionShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.new'))
   // 归档筛选三态（per-source 视图选项）：搜索腿、only 空态与行集都由它决定。
@@ -113,7 +115,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
 
   const painted = useSidebarPainted()
   const search = usePaintedSourceSearch(server.id, state => state)
-  const readingReady = useReadingReady(server.id)
   const searchRoot = useRef<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement | null>(null)
   /** 展开搜索时聚焦输入框；必须在胶囊挂载后（见下方 effect）。 */
@@ -160,7 +161,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
    * 行内重命名表单的 input 带 autoFocus（文本输入聚焦即匹配 `:focus-visible`，本行的
    * `onFocus` 因此会把键置为本行），而四条结束路径（提交 / Escape / 取消 / 保存）都在焦点
    * 仍在行内时卸载表单：Chromium 不发 blur、React 也不为被移除的 target 合成 onBlur，悬留
-   * 的键会让该行的 hover 簇常驻、计数徽标同被换出。重命名一结束就清（design 08 §3.2）。
+   * 的键会让该行的操作簇常驻。重命名一结束就清（design 08 §3.2）。
    */
   const inlineRenameActive = renaming !== null && renaming.sourceId === server.id
   const prevInlineRenameActive = useRef(false)
@@ -675,13 +676,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           // flat 直接用已对账+已分区的 flatSessions，不再走 sessionsOf（否则同一
                           // 账号在本渲染里被 reconcile+partition 第二遍，见性能修订）。
                           const sessions = flatAccount ? flatSessions : sessionsOf(workspace)
-                          // sessionsOf may include a departed blank GHOST row, so the count
-                          // would be +1 for up to BLANK_GHOST_GRACE_MS; count only
-                          // non-ghost sessions (the same predicate the rows use).
-                          const visibleSessionCount = sessions.reduce(
-                            (count, session) => count + (isGhostSession(session) ? 0 : 1),
-                            0,
-                          )
                           // 窗口只限制渲染，当前会话始终可见。
                           const rowsExpanded = sessionRowsExpanded[accountStateKey] === true
                           const currentSessionIndex = currentId === undefined
@@ -736,9 +730,11 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           })
                           const showDisclosure = disclosureWindow.hiddenCount > 0 && sessions
                             .some((session, index) => index >= disclosureWindow.renderCount && !isGhostSession(session))
+                          // The overflow label counts only sessions outside the window, excluding blank ghosts.
                           const hiddenVisibleCount = sessionWindow.hiddenCount === 0 ? 0
-                            : visibleSessionCount - visibleSessions
-                              .reduce((count, session) => count + (isGhostSession(session) ? 0 : 1), 0)
+                            : sessions.reduce((count, session, index) => (
+                              index >= sessionWindow.renderCount && !isGhostSession(session) ? count + 1 : count
+                            ), 0)
                           const allRowsVisible = hiddenVisibleCount === 0
                           const marker = workspaceDragMarker(workspace) ?? checkoutDragMarker(workspace)
                           // 会话拖拽的**放置**身份：一个账号可以渲染成两行（源行 + 它的
@@ -776,15 +772,38 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                             for (const session of visibleSessions) rowKeys.push(`session:${session.id}`)
                             if (showDisclosure) rowKeys.push(`more:${workspace.id}`)
                           }
-                          // The workspace header row, hoisted so real workspaces wrap it
-                          // in a HoverCard (the ungrouped bucket has no workspace and no
-                          // rename). Double click enters inline rename, whose form replaces
-                          // the trailing content INSIDE this row; inner-button clicks never
-                          // trigger it, and single clicks need no delay — the header itself
-                          // is not clickable (fold is on the chevron).
+                          const menuOpener = `${menuPrefix}:${workspace.id}`
+                          const menuOpen = rowMenuOpener === menuOpener
+                          const armWorkspaceRename = (title = workspace.title): void => {
+                            setRenaming({ sourceId: server.id, kind: 'workspace', id: workspace.id, value: title })
+                          }
+                          const workspaceMenu = checkout || workspace.ungrouped || workspace.synthetic
+                            || isWorktree || renamingThisWorkspace ? undefined : sidebarRowMenu(menuOpener, server, menuServer => {
+                              const target = menuServer.workspaces.find(row => row.id === workspace.id)
+                              if (target === undefined || target.ungrouped || target.synthetic) return []
+                              return [
+                                {
+                                  id: 'rename', label: t('action.rename'), icon: { key: 'workspace.rename' },
+                                  run: () => { if (!suppressClickRef.current) armWorkspaceRename(target.title) },
+                                },
+                                {
+                                  id: 'delete', label: t('delete.workspace'), icon: { key: 'workspace.delete' },
+                                  danger: true, separatorBefore: true,
+                                  run: () => {
+                                    if (!suppressClickRef.current) onDeleteWorkspace(menuServer, target.id, target.title)
+                                  },
+                                },
+                              ]
+                            })
+                          const toggleFold = (): void => {
+                            if (suppressClickRef.current) return
+                            clearPendingClick()
+                            toggleWorkspaceFold(server.id, workspace.id)
+                          }
                           const workspaceHeader = (
                             <WorkspaceDragRow
-                              className={clsx(cc.workspaceHeader, renamingThisWorkspace && cc.workspaceRenaming)}
+                              id={menuOpener}
+                              className={clsx(cc.workspaceHeader, menuOpen && cc.workspaceMenuOpen, renamingThisWorkspace && cc.workspaceRenaming)}
                               // Per-workspace icon accent: deterministic and
                               // selection-independent (the current-session row carries its
                               // own selected tint); undefined for the ungrouped bucket, so
@@ -792,11 +811,35 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                               style={workspaceAccent}
                               data-chamber-row={workspaceKey}
                               data-row-key={`workspace:${workspace.id}`}
-                              // 派生 checkout 行头：与旧 worktree 行同形——有独立折叠钮（Tab 可达，
+                              // 派生 checkout 行头：与旧 worktree 行同形——整行可折叠（Tab 可达，
                               // 焦点揭示 Git 座席），无 kebab/rename；主行折叠仍隐藏整族。
                               data-checkout-row={checkout ? '' : undefined}
                               role="treeitem"
                               aria-expanded={!folded}
+                              {...getTriggerProps(workspaceMenu, {
+                                tabIndex: 0,
+                                onContextMenu(event) {
+                                  clearPendingClick()
+                                  if (workspaceMenu !== undefined && (suppressClickRef.current || isBehindModal(event.currentTarget))) event.preventDefault()
+                                },
+                                onKeyDown(event) {
+                                  if (isBehindModal(event.currentTarget) || suppressClickRef.current) {
+                                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) event.preventDefault()
+                                    return
+                                  }
+                                  if (event.defaultPrevented || renamingThisWorkspace || event.target !== event.currentTarget
+                                    || (event.key !== 'Enter' && event.key !== ' ')
+                                    || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
+                                  event.preventDefault()
+                                  toggleFold()
+                                },
+                              }, menuOpener)}
+                              onClick={(event) => {
+                                if (event.button !== 0 || event.defaultPrevented || renamingThisWorkspace
+                                  || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)
+                                  || isBehindModal(event.currentTarget) || event.target.closest('button,a,input,select,textarea,[role="button"],[contenteditable]')) return
+                                toggleFold()
+                              }}
                               draggable={!renamingThisWorkspace
                                 && workspace.ungrouped !== true && workspace.synthetic !== true}
                               // The git occupant (create/remove) cannot reach
@@ -814,16 +857,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                 // click must not re-arm from the stale title (it would wipe
                                 // the text being typed).
                                 if (renamingThisWorkspace) return
-                                if (menuOpen[workspaceKey] === true || workspace.ungrouped === true
-                                  || workspace.synthetic === true || checkout) return
-                                if (isWorktree) return
-                                if (event.target instanceof HTMLElement && event.target.closest('button') !== null) return
-                                setRenaming({
-                                  sourceId: server.id,
-                                  kind: 'workspace',
-                                  id: workspace.id,
-                                  value: workspace.title,
-                                })
+                                if (menuOpen || workspaceMenu === undefined || isBehindModal(event.currentTarget)) return
+                                if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,[role="button"],[contenteditable]')) return
+                                armWorkspaceRename()
                               }}
                               // 键盘焦点揭示（design 08 §3.2）：Tab 进入本行、以及随后进入簇内按钮时
                               // 把 `.rowActionsVisible` 置位；焦点离开整行才收。React 的 onFocus/onBlur
@@ -926,11 +962,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                     : (workspace.ungrouped !== true && cc.foldToggleFolder),
                                 )}
                                 aria-label={folded ? t('workspace.expand') : t('workspace.collapse')}
-                                onClick={() => {
-                                  if (suppressClickRef.current) return
-                                  clearPendingClick()
-                                  toggleWorkspaceFold(server.id, workspace.id)
-                                }}
+                                tabIndex={-1}
+                                onClick={toggleFold}
                               >
                                 <IconChevronRightOutlineRegular size={14} className={cc.foldChevron} />
                                 {gitRow && (
@@ -953,7 +986,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                 // In-place rename: the form replaces the header's trailing
                                 // content INSIDE the row — fold toggle + gutter stay, so the
                                 // row keeps its identity and no input row is appended.
-                                <ServerSectionRenameForm placeholder={workspace.title} mode="workspaceHeader" />
+                                <ServerSectionRenameForm placeholder={workspace.title} />
                               ) : (
                                 <>
                                   <span
@@ -1016,8 +1049,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                   )}
                                   {checkout && checkoutFacts?.path !== undefined && (
                                     // 派生 checkout 行：workspaceId 仍是**源 main workspace** id（动作落在它上面），
-                                    // checkout 只带 display 身份；没有 path 的派生行不挂座席。位置在计数徽标**之前**
-                                    // （揭示簇在计数徽标左侧、静息不可见；徽标保持每行共享右列）——理由见 git-occupant-rest-flow。
+                                    // checkout 只带 display 身份。带 path 的派生行在表头挂载 Git 动作簇。
                                     renderWorkspaceGit('sidebar.workspace.git', { wide }, {
                                       hookContext: {
                                         sourceId: server.id,
@@ -1031,9 +1063,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                       },
                                     })
                                   )}
-                                  {visibleSessionCount > 0 && (
-                                    <span className={cc.workspaceCount}>{visibleSessionCount}</span>
-                                  )}
                                   {!checkout && workspace.ungrouped !== true && workspace.synthetic !== true && (
                                     // The per-workspace Git occupant sits INSIDE the header row
                                     // as the `.rowActions` cluster's SIBLING right before it (the
@@ -1041,9 +1070,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                     // the create/delete action, and a workspace with no git facts
                                     // renders nothing at all. The mount carries `data-git-occupant`
                                     // so the sidebar keeps it OUT of the layout at rest — an in-flow
-                                    // zero-width item still consumes the header's 4px gap and would
-                                    // park this row's count badge off the shared right column
-                                    // (design 08 §3.2).
+                                    // zero-width item still consumes 4px of title space (design 08 §3.2).
                                     renderWorkspaceGit('sidebar.workspace.git', { wide }, {
                                       hookContext: { sourceId: server.id, workspaceId: workspace.id },
                                     })
@@ -1055,7 +1082,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                     <span
                                       className={clsx(
                                         cc.rowActions,
-                                        (menuOpen[workspaceKey] === true || keyboardFocusKey === workspaceKey)
+                                        (menuOpen || keyboardFocusKey === workspaceKey)
                                           && cc.rowActionsVisible,
                                       )}
                                       aria-hidden="true"
@@ -1065,19 +1092,18 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                     <span
                                       className={clsx(
                                         cc.rowActions,
-                                        (menuOpen[workspaceKey] === true || keyboardFocusKey === workspaceKey)
+                                        (menuOpen || keyboardFocusKey === workspaceKey)
                                           && cc.rowActionsVisible,
                                       )}
-                                      onClick={(event) => {
-                                        // INVARIANT (pending-click.ts): a control that stops
-                                        // propagation MUST clear the pending itself — the
-                                        // document-level listener never sees the native event,
-                                        // and a surviving pending makes a later click on the
-                                        // same session spuriously enter rename.
-                                        event.stopPropagation()
-                                        clearPendingClick()
-                                      }}
+                                      onClickCapture={clearPendingClick}
+                                      onClick={event => { event.stopPropagation() }}
                                     >
+                                      {workspaceMenu !== undefined && renderFactorySlot('contextMenu.button', {
+                                        target: workspaceMenu,
+                                        label: t('action.menu.workspace', { name: workspace.title }),
+                                        size: 'row',
+                                        opener: menuOpener,
+                                      })}
                                       {/* Upstream ProjectRowItem: the per-workspace New Session
                                           control is the new-chat glyph in a bottom-aligned tooltip that
                                           carries the effective `session.new` keycap; the tooltip label is
@@ -1105,64 +1131,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                           <IconNewChatOutlineRegular />
                                         </button>
                                       </Tooltip>
-                                      {!isWorktree && (
-                                      <Menu
-                                        // `closeOnPointerLeave` matches upstream; `compact` is the
-                                        // primitives' compact list (24px row / 11px type —
-                                        // default item 34px, denseList item 30px, both taller
-                                        // than the sidebar's 26px rows).
-                                        compact
-                                        portal
-                                        closeOnPointerLeave
-                                        align="end"
-                                        open={menuOpen[workspaceKey] === true}
-                                        onClose={() => closeMenu(workspaceKey)}
-                                        onSelect={(id: string) => {
-                                          closeMenu(workspaceKey)
-                                          if (id === 'rename') {
-                                            setRenaming({
-                                              sourceId: server.id,
-                                              kind: 'workspace',
-                                              id: workspace.id,
-                                              value: workspace.title,
-                                            })
-                                          } else if (id === 'delete') {
-                                            onDeleteWorkspace(server, workspace.id, workspace.title)
-                                          }
-                                        }}
-                                        items={[
-                                          {
-                                            id: 'rename',
-                                            label: t('action.rename'),
-                                            icon: <IconEditOutlineRegular size={14} />,
-                                          },
-                                          {
-                                            id: 'delete',
-                                            // Upstream's copy for the workspace delete entry.
-                                            label: t('delete.workspace'),
-                                            danger: true,
-                                            icon: <IconTrashOutlineRegular size={14} />,
-                                          },
-                                        ]}
-                                        anchor={(
-                                          <button
-                                            type="button"
-                                            className={cc.actionIcon}
-                                            aria-label={t('action.menu.workspace', { name: workspace.title })}
-                                            aria-haspopup="menu"
-                                            aria-expanded={menuOpen[workspaceKey] === true}
-                                            onClick={(event) => {
-                                              event.stopPropagation()
-                                              if (suppressClickRef.current) return
-                                              clearPendingClick()
-                                              toggleMenu(workspaceKey)
-                                            }}
-                                          >
-                                            <IconEllipsisOutlineRegular size={16} />
-                                          </button>
-                                        )}
-                                      />
-                                      )}
                                     </span>
                                   )}
                                 </>
@@ -1246,7 +1214,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                     </div>
                                   )}
                                   openDelayMs={ROW_CARD_OPEN_DELAY_MS}
-                                  disabled={menuOpen[workspaceKey] === true || renamingThisWorkspace
+                                  disabled={menuOpen || renamingThisWorkspace
                                     || workspaceDrag !== null || sessionDrag !== null || serverDrag !== null}
                                   copyText={workspace.path}
                                   copyLabel={t('action.copy')}
@@ -1278,7 +1246,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                             <>
                               <ServerSectionSessionRows
                                 server={server}
-                                readingReady={readingReady}
                                 workspace={workspace}
                                 sessions={visibleSessions}
                                 currentId={currentId}

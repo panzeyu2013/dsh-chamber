@@ -71,7 +71,7 @@ chamber 自研侧边栏插件（设计 05 §2）：拷贝官方 ui-sidebar 外�
   投进会话投影（事实在 Host 任务目录）。外来源会话行与
   搜索结果行因此都不带定时任务标记。状态点优先级与当前会话高亮（全局单选）见下方
   "第三轮（设计 06）"。
-- workspace 组可**折叠**（组头 chevron + 会话数徽标）；折叠状态持久化于
+- 工作区组通过组头的折叠按钮收展。折叠状态持久化于
   localStorage 视图偏好（`dsh-chamber.sidebar.v1`）。组头 folder 字形同样
   自带状态——展开=开启文件夹 / 折叠=闭合文件夹（上游 `ui-workspace`
   ProjectRowItem 状态机制 parity；展开态沿用 primitives 的 1px 描边
@@ -141,10 +141,8 @@ chamber 自研侧边栏插件（设计 05 §2）：拷贝官方 ui-sidebar 外�
 - 行窗口是**双向披露**：还有隐藏行时条带给 `sessions.expand {n}`（上游文案），
   展开后**同一个**控件给 `sessions.collapse` 并上报 `aria-expanded`——隐藏计数
   取自与展开无关的窗口，故收起入口不会被自己的那次展开吃掉。
-- 菜单与来源头控件：交互按上游、**密度按 chamber**。三个菜单（session kebab /
-  workspace kebab / 视图选项）一律用原语的 `compact` 形态；官方默认（40px 行 /
-  14px 标签）与 `dense`（34px）比我们自己 26px 的列表行整整大一圈，故不用；
-  `closeOnPointerLeave` 保留。
+- 工作区行支持单击或 Enter/Space 收展，会话行用同样的操作打开，双击会话标题打开上游改名对话框。
+  右键、Shift+F10、菜单键及省略号均打开行所属来源的上下文菜单。视图选项沿用紧凑菜单。
   来源头内建控件（视图选项/添加工作区/搜索/归档管理器）改骑官方 `Tooltip`（不再借用原生
   `title`）；每个 `sidebar.panellist` 入口（owning 来源的真身 / 已挂载外来源的已发布
   条目 / 未挂载来源的默认回落时钟）各加一枚紧凑动作、沿用同形 Tooltip，

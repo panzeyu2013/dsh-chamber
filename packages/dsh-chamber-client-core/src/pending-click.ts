@@ -1,8 +1,7 @@
 /**
- * Global double-click-rename pending slot（对齐 OpenChamber immediate-open +
- * 双击改名模型）: a row opens on the SINGLE click with zero delay and enters
- * inline rename on a second click. openSession is idempotent, so a misjudged
- * slow double click only re-opens and can NEVER accidentally rename.
+ * Pending title click for double-click rename across a shell switch. Native
+ * double-click handles pairs within one shell. A first click on a foreign
+ * session title opens the session immediately and records the pair here.
  * MUST be global across N-ctx shells (a cross-source double click lands click2
  * in a different SidebarRoot tree) and keyed by (sourceId, sessionId) — NOT a
  * DOM node — since cloned instances can carry the same session UUID.
@@ -15,12 +14,8 @@ import { assertSingletonModule } from './singleton.ts'
 assertSingletonModule('pending-click')
 
 /**
- * Max gap between two clicks on the SAME session that still reads as
- * "double click → rename" (latency-free rename gap, not the OS double-click
- * interval). 350ms is deliberately slower than macOS's ~500ms default (a slower
- * double click falls back to an idempotent re-open; the kebab rename is the a11y
- * fallback) and stays under the 450ms blank-row ghost grace (derive.ts), so a
- * second click can never land on a shifted list.
+ * Time to match a second title click after a shell switch. The short fallback
+ * stays inside the 450ms blank-row ghost grace in the shell that armed it.
  */
 export const DOUBLE_CLICK_WINDOW_MS = 350
 
@@ -38,15 +33,21 @@ let pending: PendingClick | null = null
 /**
  * Note a session-row click and answer whether it is the SECOND click of a
  * deliberate double click on the SAME (sourceId, sessionId): false = record and
- * open immediately (zero delay); true = consume and enter inline rename. The
+ * open immediately (zero delay); true = consume and request rename. The
  * window is one-sided: a slow/misjudged second click re-opens, never renames.
  */
 export function noteSessionRowClick(sourceId: string, sessionId: string, now = performance.now()): boolean {
+  if (consumePendingSessionRowClick(sourceId, sessionId, now)) return true
+  pending = { sourceId, sessionId, at: now }
+  return false
+}
+
+/** Complete a click pair begun on a title in a different shell without arming a new pair. */
+export function consumePendingSessionRowClick(sourceId: string, sessionId: string, now = performance.now()): boolean {
   if (pending !== null && pending.sourceId === sourceId && pending.sessionId === sessionId && now - pending.at <= DOUBLE_CLICK_WINDOW_MS) {
     pending = null
     return true
   }
-  pending = { sourceId, sessionId, at: now }
   return false
 }
 

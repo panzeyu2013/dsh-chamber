@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   clearPendingClick,
+  consumePendingSessionRowClick,
   isClickInsidePendingRow,
   noteSessionRowClick,
 } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
@@ -55,6 +56,16 @@ test('clearPendingClick drops the pending — a later same-session click starts 
   assert.equal(firstClick('s1', 0), false)
   clearPendingClick()
   assert.equal(noteSessionRowClick('srcA', 's1', 100), false) // cleared → open path, not rename
+})
+
+test('the newly visible shell can finish only a pair armed by the old shell', () => {
+  firstClick('s1', 100)
+  assert.equal(consumePendingSessionRowClick('srcB', 's1', 140), false)
+  assert.equal(consumePendingSessionRowClick('srcA', 's2', 150), false)
+  assert.equal(consumePendingSessionRowClick('srcA', 's1', 200), true)
+  assert.equal(consumePendingSessionRowClick('srcA', 's1', 220), false)
+  firstClick('s1', 1000)
+  assert.equal(consumePendingSessionRowClick('srcA', 's1', 1001 + DOUBLE_CLICK_WINDOW_MS), false)
 })
 
 const rowWith = (sessionId: string) => ({ getAttribute: (name: string) => (name === 'data-session-id' ? sessionId : null) })

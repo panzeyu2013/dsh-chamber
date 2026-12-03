@@ -1,10 +1,8 @@
-/** Per-row/source menu state and inline-rename machine: the kebab-menu registry,
- *  the dedicated sort-menu id, the armed rename target and its commit. */
+/** Per-source sort menu and inline workspace rename. */
 
 import { useEffect, useState } from 'react'
 import { usePaintedSourceSearch } from './sidebar-painted.ts'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { getInstanceClient, renameSession } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { renameWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 import type { RenameTarget } from './sidebar-context.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
@@ -15,21 +13,7 @@ export function useSidebarMenus({ servers, runAction, painted }: {
   /** Shell-level hook: it runs ABOVE SidebarPaintedContext, so the gate is passed in. */
   painted: boolean
 }) {
-  // Hover-action state: the inline rename target and the open kebab menus (keyed by workspace/session).
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
-
-  const [menuOpen, setMenuOpen] = useState<Record<string, boolean>>({})
-  const toggleMenu = (key: string): void => {
-    setMenuOpen(prev => ({ ...prev, [key]: prev[key] !== true }))
-  }
-  const closeMenu = (key: string): void => {
-    setMenuOpen(prev => {
-      if (prev[key] !== true) return prev
-      const next = { ...prev }
-      delete next[key]
-      return next
-    })
-  }
 
   // Sort menu open state — DEDICATED (sourceId | null), not a `menuOpen` key: a
   // `${sourceId}/…` key could collide with a real workspace's key (workspace ids are
@@ -59,9 +43,7 @@ export function useSidebarMenus({ servers, runAction, painted }: {
   useEffect(() => {
     if (renaming === null) return
     const server = servers.find(candidate => candidate.id === renaming.sourceId)
-    const alive = server !== undefined && (renaming.kind === 'workspace'
-      ? server.workspaces.some(workspace => workspace.id === renaming.id)
-      : server.workspaces.some(workspace => workspace.sessions.some(session => session.id === renaming.id)))
+    const alive = server?.workspaces.some(workspace => workspace.id === renaming.id) === true
     if (!alive) setRenaming(null)
   }, [servers, renaming])
 
@@ -69,17 +51,15 @@ export function useSidebarMenus({ servers, runAction, painted }: {
     if (renaming === null) return
     const target = renaming
     setRenaming(null)
-    runAction(`${target.sourceId}/${target.kind}/${target.id}/rename`, async () => {
-      const client = getInstanceClient(target.sourceId)
-      if (target.kind === 'session') await renameSession(client, target.id, target.value)
+    runAction(`${target.sourceId}/workspace/${target.id}/rename`, async () => {
       // The PATCH half of the workspace echo: an echo row's title is `basenameOf(path)`,
       // so on a source whose shell is not mounted the rename looks like a no-op until
       // the mount push arrives; published by the single funnel with the wire call.
-      else await renameWorkspaceForSource(target.sourceId, target.id, target.value)
+      await renameWorkspaceForSource(target.sourceId, target.id, target.value)
       chamberBridge.requestRefresh(target.sourceId)
     })
   }
   return {
-    renaming, setRenaming, menuOpen, toggleMenu, closeMenu, sortMenuOpen, setSortMenuOpen, commitRename,
+    renaming, setRenaming, sortMenuOpen, setSortMenuOpen, commitRename,
   }
 }

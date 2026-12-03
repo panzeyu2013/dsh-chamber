@@ -215,7 +215,7 @@ test('the section root, the marquee and the hover card all honour the gate', () 
   assert.match(ROWS, /if \(event\.currentTarget\.hasAttribute\(HOVER_GATE_ATTR\)\) return\s+marquee\.onPointerEnter\(event\)/u)
   assert.match(ROWS, /onPointerLeave=\{marquee\.onPointerLeave\}/u)
   assert.match(ROWS, /useHoverMarquee\(titleRef, \{ hold: menuOpenRow \}\)/u)
-  assert.match(ROWS, /<MarqueeText ref=\{titleRef\} className=\{cc\.sessionTitle\}>/u)
+  assert.match(ROWS, /<MarqueeText\s+ref=\{titleRef\}\s+className=\{cc\.sessionTitle\}/u)
   assert.match(CARD, /import \{ HOVER_GATE_SELECTOR \} from '\.\/hover-motion-gate\.ts'/u)
   // 从锚点内部找门控行：FLIP 把行 transform 到旧位时事件目标可能是锚点自身，向上找会漏判。
   assert.match(CARD, /anchor\.querySelector\(HOVER_GATE_SELECTOR\) !== null\) return/u)
@@ -237,7 +237,6 @@ test('every row-level hover reveal carries the gate clause', () => {
     '.workspaceHeader:hover:not([data-hover-gate]) [data-git-action]:disabled,',
     '.sessionRow:hover:not([data-hover-gate]) .sessionStateSlot,',
     '.sessionRow:hover:not([data-hover-gate]) .pinSlot,',
-    '.workspaceHeader:hover:not([data-hover-gate]) .workspaceCount,',
     '.sessionRow:hover:not([data-hover-gate]) .sessionTitle {',
   ]
   for (const selector of required) assert.ok(CSS.includes(selector), `缺少门控条款：${selector}`)

@@ -13,20 +13,19 @@ function onDocumentClick(event: MouseEvent): void {
 }
 
 export function useSidebarClickGuard(): void {
-  // Single click opens IMMEDIATELY (zero delay); double-click-to-rename is detected by click
-  // timestamps on the SAME session id, so no timer delays an open. DOUBLE_CLICK_WINDOW_MS is
-  // only a RENAME guard: openSession is idempotent, so a misjudged slow second click only
-  // re-opens and can NEVER accidentally rename. The pending stays MODULE-level and
-  // sessionId-keyed (not a per-tree ref or DOM node): each boot mounts its own SidebarRoot
-  // tree, so click1 can switch shells between clicks and click2 would land in a different
-  // one. Rows render `data-session-id`, matched via closest() on outside clicks, so
-  // cancellation works even when the pending row lives in another shell's DOM. Only outside
-  // clicks reach the guard (the row's onClick replaces the pending first); a button that
-  // stops propagation must clear the pending itself. The mounted sidebars share one guard.
+  // A click on a foreign title can replace the sidebar between presses.
+  // Cancel that shared click pair on a click outside the row or on window blur.
+  // Buttons that stop propagation cancel the pair at the control.
   useEffect(() => {
-    if (++owners === 1) document.addEventListener('click', onDocumentClick)
+    if (++owners === 1) {
+      document.addEventListener('click', onDocumentClick)
+      window.addEventListener('blur', clearPendingClick)
+    }
     return () => {
-      if (--owners === 0) document.removeEventListener('click', onDocumentClick)
+      if (--owners === 0) {
+        document.removeEventListener('click', onDocumentClick)
+        window.removeEventListener('blur', clearPendingClick)
+      }
     }
   }, [])
 }
