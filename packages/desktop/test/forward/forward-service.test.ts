@@ -734,6 +734,93 @@ test('retarget: a new identity closes the old child and rotates the alias + conf
   assert.equal(stale, undefined, 'the previous identity record is gone')
 })
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(resolvePromise => { resolve = resolvePromise })
+  return { promise, resolve }
+}
+
+test('retarget during port allocation prevents the old launch from acquiring credentials', async t => {
+  const h = new Harness()
+  h.probe.reachable = true
+  const selectingPort = deferred<void>()
+  const portFree = deferred<boolean>()
+  const service = h.create({
+    ports: {
+      isFree: () => {
+        selectingPort.resolve()
+        return portFree.promise
+      },
+      ephemeral: host => h.ports.ephemeral(host),
+    },
+  })
+  t.after(() => service.dispose())
+  const request = service.request(requestArgs())
+  await selectingPort.promise
+  h.retarget('replacement.example.com')
+  await service.retireSource(SOURCE_ID)
+  portFree.resolve(true)
+
+  assertTypedRefusal(await request, 'source_changed')
+  assert.equal(h.leases.length, 0)
+  assert.equal(h.spawn.calls.length, 0)
+})
+
+test('retarget during credential acquisition releases the lease before any spawn', async t => {
+  const h = new Harness()
+  h.probe.reachable = true
+  const acquiringLease = deferred<void>()
+  const credentialLease = deferred<TransportSpawnLease>()
+  let releases = 0
+  const service = h.create({
+    authLease: () => {
+      acquiringLease.resolve()
+      return credentialLease.promise
+    },
+  })
+  t.after(() => service.dispose())
+  const request = service.request(requestArgs())
+  await acquiringLease.promise
+  h.retarget('replacement.example.com')
+  await service.retireSource(SOURCE_ID)
+  credentialLease.resolve({ env: {}, release: () => { releases += 1 } })
+
+  assertTypedRefusal(await request, 'source_changed')
+  assert.equal(h.spawn.calls.length, 0)
+  assert.equal(releases, 1)
+  assert.deepEqual(h.ledgerChildren(), [])
+})
+
+test('retarget stops a spawned child while its startup proof is still pending', async t => {
+  const h = new Harness()
+  h.probe.reachable = true
+  const checkingStartTime = deferred<void>()
+  const startTime = deferred<string>()
+  const service = h.create({
+    releaseTimeoutMs: 100,
+    startTime: () => {
+      checkingStartTime.resolve()
+      return startTime.promise
+    },
+  })
+  t.after(() => service.dispose())
+  const request = service.request(requestArgs())
+  await checkingStartTime.promise
+  assert.equal(h.spawn.calls.length, 1)
+
+  h.retarget('replacement.example.com')
+  const retired = await service.retireSource(SOURCE_ID)
+  const stoppedBeforeProof = h.stopCalls.length
+  const releasedBeforeProof = h.leases[0].released
+  startTime.resolve('linux:12345')
+
+  assertTypedRefusal(await request, 'source_changed')
+  assert.equal(retired.released, 1)
+  assert.equal(stoppedBeforeProof, 1)
+  assert.equal(releasedBeforeProof, 1)
+  assert.deepEqual(h.ledgerChildren(), [])
+})
+
 // ---------------------------------------------------------------------------
 // 5. Stores fail closed (corrupt namespace / ledger never becomes empty state)
 // ---------------------------------------------------------------------------

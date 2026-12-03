@@ -354,6 +354,8 @@ export interface ForwardChildExit {
 export interface ForwardChild {
   /** Resolves exactly once when the child is gone. */
   readonly exit: Promise<ForwardChildExit>
+  /** Prove and record the child after the manager has taken ownership. */
+  confirmStarted?(): Promise<void>
   /** Idempotent stop request; the adapter owns signal escalation. */
   stop(): void
   /** v2 release hardening: immediate force-kill (adapter-owned); optional seam. */
@@ -369,14 +371,16 @@ export interface ForwardLaunchInput {
   readonly targetPort: number
   readonly scheme: ForwardScheme
   readonly ssh: ForwardSshSpec
+  /** Recheck source ownership after launcher awaits, immediately before spawning. */
+  readonly isCurrent: () => boolean
   /** Fully built argv (buildForwardArgs) — the adapter spawns with shell:false. */
   readonly argv: readonly string[]
 }
 
 /**
  * Spawn seam (real implementation: remote-forward-service spawns with
- * shell:false + POSIX detached, acquires one askpass lease, and writes the
- * child ledger BEFORE reporting the launch).
+ * shell:false + POSIX detached and acquires one askpass lease). Return the
+ * stoppable child as soon as it is spawned so retirement can reach it.
  */
 export interface ForwardChildLauncher {
   launch(input: ForwardLaunchInput): ForwardChild | Promise<ForwardChild>
@@ -852,6 +856,10 @@ export class RemoteForwardManager {
     return sourceId + '\u0000' + String(targetPort) + '\u0000' + scheme
   }
 
+  #ownsSource(source: ForwardSource): boolean {
+    return this.#sources.resolve(source.sourceId, source.fingerprint)?.identity === source.identity
+  }
+
   async #requestOnce(
     args: ForwardRequestArgs,
     consumer: ForwardConsumer | undefined,
@@ -921,6 +929,8 @@ export class RemoteForwardManager {
 
     const portKey = this.#portKey(source.sourceId, args.port, scheme)
     const choice = await this.#chooseLocalPort(assignment.aliasHost, args.port, false, portKey)
+    if (this.#revokeGeneration !== generation) return failure('forward_stale')
+    if (!this.#ownsSource(fresh)) return failure('source_changed')
     if (!choice.ok) return failure(choice.code)
 
     const now = this.#now()
@@ -974,8 +984,7 @@ export class RemoteForwardManager {
     // by a source that no longer exists. retireSource() can only close records
     // that existed when it ran, so re-prove the identity after the last await and
     // close what THIS request created.
-    const live = this.#sources.resolve(source.sourceId, source.fingerprint)
-    if (live === null || live.identity !== source.identity) {
+    if (!this.#ownsSource(fresh)) {
       void this.#releaseRecord(record.id).catch(() => 'closed' as const)
       return failure('source_changed')
     }
@@ -1151,6 +1160,7 @@ export class RemoteForwardManager {
 
   /** Launch + probe loop; owns bind retries and bounded reconnects. */
   async #start(id: string, internal: InternalForward, source: ForwardSource): Promise<void> {
+    const isCurrent = () => this.#alive(internal) && this.#ownsSource(source)
     for (;;) {
       if (!this.#alive(internal)) return
       const record = this.#records.get(id)
@@ -1160,6 +1170,10 @@ export class RemoteForwardManager {
         return
       }
       if (!(await this.#waitForSpawnSlot(source.sourceId, () => this.#alive(internal)))) return
+      if (!isCurrent()) {
+        this.#fail(id, 'source_changed')
+        return
+      }
       this.#patch(id, { state: 'starting', stale: false })
       let argv: string[]
       try {
@@ -1182,20 +1196,30 @@ export class RemoteForwardManager {
           targetPort: record.targetPort,
           scheme: record.scheme,
           ssh: source.ssh,
+          isCurrent,
           argv,
         })
+        if (!isCurrent()) {
+          child.stop()
+          this.#fail(id, 'source_changed')
+          return
+        }
+        internal.child = child
+        void child.exit.then(exit => this.#onChildExit(id, internal, launchToken, exit))
+        if (child.confirmStarted !== undefined) await child.confirmStarted()
       } catch {
-        this.#fail(id, 'forward_failed')
+        this.#fail(id, isCurrent() ? 'forward_failed' : 'source_changed')
         return
       }
-      if (!this.#alive(internal)) {
-        child.stop()
+      if (!isCurrent()) {
+        this.#fail(id, 'source_changed')
         return
       }
-      internal.child = child
-      void child.exit.then(exit => this.#onChildExit(id, internal, launchToken, exit))
       const outcome = await this.#awaitBound(internal, record.aliasHost, record.localPort)
-      if (!this.#alive(internal)) return
+      if (!isCurrent()) {
+        this.#fail(id, 'source_changed')
+        return
+      }
       if (outcome === 'bound' && internal.exit === null) {
         this.#patch(id, { state: 'bound', stale: false, error: null, boundAt: this.#now(), frameError: null })
         this.#authFailures.delete(source.sourceId)

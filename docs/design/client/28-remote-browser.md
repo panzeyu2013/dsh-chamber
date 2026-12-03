@@ -51,6 +51,8 @@ target 恒 `127.0.0.1:<port>`，main 校验 `1..65535`；forward 目标恒远端
 
 8/source、32 全局（全局计数含所有 source）；spawn 1/2s/source（含重试，超时等待不丢请求）；`list` 返回 `{perSource, global, perSourceUsed, globalUsed}`；askpass 每 child 一 lease 且 `exit/error/close` 释放，stderr 只做有界分类、不落日志、不回 renderer；连续 3 次 `auth_failed` 后该 source 冷却 60s；`-o` 禁项（argv golden 断言），host/user/port 只从 registry 解析。每条 forward 一条独立 `ssh -N -L`：密钥/agent 无感、密码走 askpass、OTP/2FA 主机必然失败、明确不支持；不做 ControlMaster/`-O forward`。
 
+转发启动在分配端口和等待节流后复验来源身份及绑定，取凭据时再核对实际 SSH 目的端。若在启动子进程前发现已改绑，释放已取得的 askpass 租约，以 `source_changed` 结束启动。子进程一经启动，管理器就接管停止句柄；确认启动时间并写入账本后才探测监听器。改绑、删除和退出可以回收仍在确认启动的子进程。退出释放租约，并清理已经写入或正在写入的账本记录。
+
 ### 2.9 与 transport 状态的关系
 
 `ready` 无记录 → 允许 `request`；`ready` 有记录 → 幂等复用（只更新 path）；`connecting/degraded/error` → 不预门；identity 变化 → 全部关闭 + 轮换 alias。transport 断开时有界 reconnect（成功后重置预算），失败 UI 可重试。**传输机制切换（ssh↔http）不退役逻辑来源**：forward 腿按宿主 change set 的 `forwardRevoke` 关闭（旧壳的租约随其 ctx teardown 释放，`forward.release` 幂等），逻辑来源身份、proof 与 durable 通知账本保留；新壳按新 boot transport 重算入口——http 来源不注册 Browser（§1 入口门），ssh 来源重新 acquire + 重新确认。

@@ -56,6 +56,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { describeError } from './describe-error.ts'
+import { sshCredentialEndpointChanged } from './credential-identity.ts'
 import type { HostMessageOptions } from './host-edges.ts'
 import { buildForwardArgs } from './remote-forward-args.ts'
 import type { ForwardSshKnownHosts } from './remote-forward-args.ts'
@@ -192,7 +193,7 @@ export interface RemoteForwardServiceOptions {
   /** Platform start-time token: /proc/<pid>/stat or ps -o lstart=. null = refuse. */
   readonly startTime?: (pid: number) => Promise<string | null>
   /** Askpass material for exactly one child (null = key/agent auth). */
-  readonly authLease?: (sourceId: string) => TransportSpawnLease | null | Promise<TransportSpawnLease | null>
+  readonly authLease?: (input: ForwardLaunchInput) => TransportSpawnLease | null | Promise<TransportSpawnLease | null>
   readonly processProbe?: ForwardProcessProbe
   readonly killer?: ForwardKiller
   /** Startup reaper over the durable ledger (default on; never kills unprovable records). */
@@ -917,13 +918,15 @@ async function defaultStartTime(pid: number, platform: NodeJS.Platform): Promise
  * the workspace link tree (ssh-provider reaches the control-plane facade).
  * Verification target: a password-auth source on a real machine.
  */
-async function defaultAuthLease(ctx: ShellIpcCtx, sourceId: string): Promise<TransportSpawnLease | null> {
+async function defaultAuthLease(ctx: ShellIpcCtx, input: ForwardLaunchInput): Promise<TransportSpawnLease | null> {
+  const { acquireSshAuthLease } = await import('./ssh-provider.ts')
   const instance = ctx.deps.ctx.transportManager
     .listInstances()
-    .find(candidate => candidate.kind + '-' + candidate.id === sourceId)
-  if (instance === undefined) return null
-  const module = await import('./ssh-provider.ts')
-  return module.acquireSshAuthLease(instance)
+    .find(candidate => candidate.kind + '-' + candidate.id === input.sourceId)
+  if (!input.isCurrent() || instance?.transport !== 'ssh' || sshCredentialEndpointChanged(instance, input.ssh)) {
+    throw new Error('forward source changed before SSH credential acquisition')
+  }
+  return acquireSshAuthLease(instance)
 }
 
 /** Bounded stderr capture for one child (classified, never logged). */
@@ -975,28 +978,23 @@ function childExit(proc: ForwardSpawnProcessHandle, stderrText: () => string): P
 interface ForwardLauncherDeps {
   readonly ledger: ForwardChildLedger
   readonly spawn: ForwardSpawn
-  readonly authLease: (sourceId: string) => TransportSpawnLease | null | Promise<TransportSpawnLease | null>
+  readonly authLease: NonNullable<RemoteForwardServiceOptions['authLease']>
   readonly startTime: (pid: number) => Promise<string | null>
   readonly stopProcess: (target: { readonly pid: number; readonly pgid: number | null }, isAlive?: () => boolean) => void
   readonly platform: NodeJS.Platform
 }
 
 /**
- * Spawn one forward child and record it BEFORE reporting the launch.
+ * Spawn one forward child and hand its stop handle to the manager.
  *
  * Ordering (crash-safety, design 28 §3/§8):
  *   1. askpass lease acquired (one generation per child);
  *   2. ssh spawned with shell:false — the argv comes from buildForwardArgs, so no
  *      registry string can become a second word;
- *   3. the start-time token is read; when it cannot be read the child is stopped
- *      and the launch is refused (no fabricated identity — the reaper must be
- *      able to prove a leftover before it may kill it);
- *   4. the ledger record is committed; only then is the child reported as
- *      started. ssh -N can only bind after auth + request, so in practice the
- *      record lands before the listener exists; the residual window is bounded
- *      and covered by the next start's reaper;
- *   5. exit (normal or failed) removes the record and releases the lease exactly
- *      once; an unexpected exit leaves no in-memory state behind.
+ *   3. the manager takes ownership of the stoppable child;
+ *   4. confirmStarted proves the start time and commits the ledger before the
+ *      manager probes the listener;
+ *   5. exit releases the lease and clears any committed ledger record.
  */
 async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunchInput): Promise<ForwardChild> {
   // Defense in depth: the manager builds the argv with buildForwardArgs, and the
@@ -1007,7 +1005,7 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
   if (expected.length !== input.argv.length || expected.some((arg, index) => arg !== input.argv[index])) {
     throw new Error('forward argv deviates from buildForwardArgs; refusing to spawn')
   }
-  const lease = await deps.authLease(input.sourceId)
+  const lease = await deps.authLease(input)
   let released = false
   const releaseLease = (): void => {
     if (released) return
@@ -1021,6 +1019,7 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
   const env: NodeJS.ProcessEnv = lease === null ? { ...process.env } : { ...process.env, ...lease.env }
   let proc: ForwardSpawnProcessHandle
   try {
+    if (!input.isCurrent()) throw new Error('forward source changed before SSH spawn')
     proc = deps.spawn('ssh', [...input.argv], {
       shell: false,
       // POSIX process group so a stop/reap kills the whole ssh tree; win32 has
@@ -1039,7 +1038,10 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
   const pgid = pid === null || deps.platform === 'win32' ? null : pid
   let exited = false
   const exit = childExit(proc, childStderrText(proc))
-  void exit.then(() => { exited = true })
+  void exit.then(() => {
+    exited = true
+    releaseLease()
+  })
   let stopped = false
   const stop = (): void => {
     if (stopped || pid === null) return
@@ -1075,50 +1077,34 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
     throw new Error('ssh forward child reported no pid')
   }
 
-  let startTime: string | null
-  try {
-    startTime = await deps.startTime(pid)
-  } catch {
-    startTime = null
+  const confirmStarted = async (): Promise<void> => {
+    try {
+      const startTime = await deps.startTime(pid)
+      if (exited) return
+      if (startTime === null || startTime === '') {
+        throw new Error('cannot prove the ssh forward child start time; refusing to forward')
+      }
+      await deps.ledger.add({
+        forwardId: input.forwardId,
+        sourceId: input.sourceId,
+        pid,
+        startTime,
+        // Process identity probes include the executable in argv.
+        argv: ['ssh', ...input.argv],
+        pgid,
+        localHost: input.aliasHost,
+        localPort: input.localPort,
+        targetPort: input.targetPort,
+      })
+      // Attach after the write, including when the child exited during it.
+      void exit.then(() => deps.ledger.remove(input.forwardId).catch(() => undefined))
+    } catch (error) {
+      stop()
+      releaseLease()
+      throw error
+    }
   }
-  if (startTime === null || startTime === '') {
-    stop()
-    releaseLease()
-    throw new Error('cannot prove the ssh forward child start time; refusing to forward')
-  }
-
-  try {
-    await deps.ledger.add({
-      forwardId: input.forwardId,
-      sourceId: input.sourceId,
-      pid,
-      startTime,
-      // The ledger stores the FULL spawned argv, including the program name.
-      // The OS identity probe (/proc/<pid>/cmdline, Windows CIM CommandLine)
-      // returns argv[0] too; storing only buildForwardArgs() made every real
-      // child an identity_mismatch at the next-start reaper.
-      argv: ['ssh', ...input.argv],
-      pgid,
-      localHost: input.aliasHost,
-      localPort: input.localPort,
-      targetPort: input.targetPort,
-    })
-  } catch (error) {
-    stop()
-    releaseLease()
-    throw error
-  }
-
-  // The listener attaches after the ledger write. A real ChildProcess that
-  // already exited would have emitted 'exit' into the stream's buffered state
-  // (stderr) / been missed (exit); the manager's probe then reports a bind-like
-  // timeout and the ledger tombstone is reaped at the next start.
-  void exit.then(() => {
-    releaseLease()
-    // A failed removal only leaves a tombstone for the next start's reaper.
-    void deps.ledger.remove(input.forwardId).catch(() => undefined)
-  })
-  return { exit, stop, kill: forceKill }
+  return { exit, stop, kill: forceKill, confirmStarted }
 }
 
 /** The manager's launcher seam over launchForwardChild. */
@@ -1185,7 +1171,7 @@ export function createRemoteForwardService(
   const stopProcess = options.stopProcess
     ?? createDefaultStopProcess(platform, spawnFn, options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS)
   const startTime = options.startTime ?? ((pid: number) => defaultStartTime(pid, platform))
-  const authLease = options.authLease ?? ((sourceId: string) => defaultAuthLease(ctx, sourceId))
+  const authLease = options.authLease ?? ((input: ForwardLaunchInput) => defaultAuthLease(ctx, input))
   const ports = options.ports ?? createNetPortAllocator()
   const probe = options.probe ?? createNetListenerProbe()
   const processProbe = options.processProbe ?? createDefaultProcessProbe(platform)
