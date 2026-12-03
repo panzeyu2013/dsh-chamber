@@ -320,13 +320,16 @@ test('stream-health evidence: the page notice is timer-driven and the parked-loa
   assert.match(view, /escalationBlocked: observed\?\.resyncInFlight === true \|\| observed\?\.openInFlight === true/)
 })
 
-test('only the outgoing conversation is inert and a switch has no corner notice', () => {
+test('only the outgoing conversation is inert and slow navigation has its own status', () => {
   const app = stripComments(source('../../../renderer/src/App.tsx'))
   const view = stripComments(source('../../../renderer/src/components/InstanceView.tsx'))
+  const presentation = stripComments(source('../../../renderer/src/app-hooks/use-session-selection-presentation.ts'))
   assert.match(app, /awaitingSession = view\.revealSession !== undefined \|\| openIntents\[activeView\] !== undefined/)
-  assert.match(app, /holdOutgoingConversation=\{paintedView === viewId && activeView !== viewId && awaitingSession\}/)
-  assert.match(view, /\{active && settled && !holdOutgoingConversation && !veilVisible && failureOverlayVisible !== true && openRecovery !== 'quiet' && \(\s*<div className="instance-session-open-recovery"/)
-  assert.doesNotMatch(app + view, /openingSessionSource|sessionOpen\.opening/)
-  assert.match(view, /if \(!holdOutgoingConversation \|\| root === null\) return[\s\S]*?querySelector<HTMLElement>\('\[data-conversation-content\]:not\(\[inert\]\)'\)[\s\S]*?held\.inert = true/)
-  assert.match(view, /new MutationObserver\(lockConversation\)\s*observer\.observe\(root, \{ childList: true, subtree: true \}\)\s*return \(\) => \{\s*observer\.disconnect\(\)\s*if \(held !== null\) held\.inert = false/)
+  assert.match(app, /holdOutgoingConversation=\{paintedView === viewId && activeView !== viewId && awaitingSession && view\.revealSignal === undefined\}/)
+  assert.match(view, /\(waitingForSelection \|\| switchAction !== undefined\) && \(\s*<div className="instance-session-open-recovery" data-chamber-session-reveal-waiting=/)
+  assert.match(view, /!waitingForSelection && showOpenRecovery && openRecovery !== 'quiet'/)
+  assert.match(presentation, /root\.querySelector<HTMLElement>\('\[data-conversation-content\]'\)/)
+  assert.match(presentation, /const lock = selection === undefined \? holdOutgoingConversation : !targetBody/)
+  assert.match(presentation, /if \(held !== null\) held\.inert = true/)
+  assert.match(presentation, /const observer = new MutationObserver\(reconcile\)[\s\S]*?observer\.disconnect\(\)[\s\S]*?if \(held !== null\) held\.inert = false/)
 })

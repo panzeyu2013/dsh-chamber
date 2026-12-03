@@ -5,9 +5,9 @@
  * every event callback, microtask and resident guard must read the latest pair
  * synchronously — they used to read render-time ref mirrors of two useStates.
  *
- * retire() is the load-bearing operation: an authoritative roster removal falls
- * back to `fallback` for BOTH fields in one synchronous beat (before React
- * commits), so a callback firing in between can never act on a retired view.
+ * retire() replaces retired ids in one synchronous beat (before React commits),
+ * so a callback firing in between can never act on a retired view. When only the
+ * pending session source retires, the outgoing view stays selected and painted.
  */
 
 import { createListenerSet } from '@dsh-chamber/dsh-chamber-client-core'
@@ -18,6 +18,7 @@ export interface ViewSnapshot {
   painted: string
   /** A cross-source navigation waiting for this session's main body. */
   revealSession?: string
+  revealSignal?: AbortSignal
 }
 
 export interface WarmHistoryOpening {
@@ -35,7 +36,7 @@ export function scopeWarmHistoryOpening(
 ): (sessionId: string) => WarmHistoryOpening | undefined {
   return (sessionId) => {
     const eligible = (view: ViewSnapshot): boolean => ownsShell() && view.active === sourceId
-      && view.painted !== sourceId && view.revealSession === sessionId
+      && view.painted !== sourceId && view.revealSession === sessionId && view.revealSignal?.aborted !== true
     if (!eligible(store.getSnapshot())) return undefined
 
     let released = false
@@ -72,7 +73,7 @@ export function scopeWarmHistoryOpening(
             cancel = schedule(() => {
               if (disposed) return
               if (!ownsShell()) { close(); return }
-              if (store.getSnapshot() === view) publish()
+              if (store.getSnapshot() === view && eligible(view)) publish()
             })
           }
           // A replaced request leaves this body parked. A new request or direct
@@ -90,27 +91,23 @@ export interface ViewStore {
   subscribe(listener: () => void): () => void
   /** Synchronous latest pair for callbacks, microtasks and guards. */
   getSnapshot(): ViewSnapshot
-  /** Changes only when active selection changes, even if it later returns to the same source. */
-  getSelectionRevision(): number
   /** The most recently hidden shell, with a distinct object per switch. */
   getLastHidden(): { sourceId: string } | undefined
   /** Commit a selection. A ready presentation can land in the same snapshot. */
-  select(viewId: string, paintReady?: boolean, revealSession?: string): void
+  select(viewId: string, paintReady?: boolean, revealSession?: string, revealSignal?: AbortSignal): void
   /** Land a view on screen. */
   paint(viewId: string): void
-  /** Authoritative retirement: both fields fall back in the same beat. */
+  /** Authoritative retirement updates selection and visibility in the same beat. */
   retire(retired: ReadonlySet<string>, fallback: string): void
 }
 
 export function createViewStore(initial: string): ViewStore {
   let snapshot: ViewSnapshot = { active: initial, painted: initial }
-  let selectionRevision = 0
   let lastHidden: { sourceId: string } | undefined
   const listeners = createListenerSet()
   const emit = (next: ViewSnapshot): void => {
     if (next.active === snapshot.active && next.painted === snapshot.painted
-      && next.revealSession === snapshot.revealSession) return
-    if (next.active !== snapshot.active) selectionRevision += 1
+      && next.revealSession === snapshot.revealSession && next.revealSignal === snapshot.revealSignal) return
     if (next.painted !== snapshot.painted) lastHidden = { sourceId: snapshot.painted }
     snapshot = next
     listeners.notify()
@@ -118,18 +115,22 @@ export function createViewStore(initial: string): ViewStore {
   return {
     subscribe: listeners.subscribe,
     getSnapshot: () => snapshot,
-    getSelectionRevision: () => selectionRevision,
     getLastHidden: () => lastHidden,
-    select(viewId, paintReady, revealSession) {
+    select(viewId, paintReady, revealSession, revealSignal) {
       const painted = paintReady ? viewId : snapshot.painted
-      emit({ active: viewId, painted, ...(painted === viewId || revealSession === undefined ? {} : { revealSession }) })
+      const reveal = painted === viewId || revealSession === undefined
+        ? {} : { revealSession, ...(revealSignal === undefined ? {} : { revealSignal }) }
+      emit({ active: viewId, painted, ...reveal })
     },
     paint(viewId) { emit({ active: snapshot.active, painted: viewId }) },
     retire(retired, fallback) {
-      const active = retired.has(snapshot.active) ? fallback : snapshot.active
       const painted = retired.has(snapshot.painted) ? fallback : snapshot.painted
+      const active = !retired.has(snapshot.active) ? snapshot.active
+        : snapshot.revealSignal === undefined ? fallback : painted
       const revealSession = active === snapshot.active && active !== painted ? snapshot.revealSession : undefined
-      emit({ active, painted, ...(revealSession === undefined ? {} : { revealSession }) })
+      const revealSignal = revealSession === undefined ? undefined : snapshot.revealSignal
+      emit({ active, painted, ...(revealSession === undefined ? {} : { revealSession }),
+        ...(revealSignal === undefined ? {} : { revealSignal }) })
     },
   }
 }

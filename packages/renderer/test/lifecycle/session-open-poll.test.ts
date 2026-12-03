@@ -440,6 +440,27 @@ test('openInstanceSession: the supersede record is PER SOURCE — an open on ano
   )
 })
 
+test('a page navigation aborts a warm source poll before a newer source opens', async (t) => {
+  const slow = 'ssh-test-aborted-warm-open'
+  const fast = 'ssh-test-latest-warm-open'
+  shellTestScope(t, { silentConsole: false })
+  await bootInstanceShell(slow, `/api/i/${slow}`, {} as HTMLElement, () => {})
+  const stale = new AbortController()
+  __testSetSessionsListed(false)
+  const staleOpen = openInstanceSession(slow, 'not-yet-listed', stale.signal)
+  assert.equal(__testSessionListSubscriberCount(), 1)
+  stale.abort()
+  await staleOpen
+  assert.equal(__testSessionListSubscriberCount(), 0)
+  __testSetSessionsListed(true)
+  __testPublishSessionList()
+  const latest = openInstanceSession(fast, 'session-latest')
+  await bootInstanceShell(fast, `/api/i/${fast}`, {} as HTMLElement, () => {})
+  await latest
+  t.mock.timers.tick(8_500)
+  assert.deepEqual(__testOpenedSessions(), [{ label: 'entry-2', sessionId: 'session-latest' }])
+})
+
 test('openInstanceSession: the request record is dropped for a same-id re-add — the new incarnation is never judged superseded', async (t) => {
   // This is the invariant disposeInstanceShell's own
   // comment states ("a same-id re-add is a new generation, and its first open

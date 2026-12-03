@@ -4,6 +4,7 @@ import { WAIT_SCHEDULER } from './wait-scheduler.ts'
 interface PendingOpen {
   sessionId: string
   isCurrent?: () => boolean
+  signal?: AbortSignal
   /** Absolute total-wait deadline captured at enqueue; flush must not reset it. */
   deadline: number
   resolve(): void
@@ -40,7 +41,8 @@ export class PendingOpenQueue {
     this.#timeoutMs = timeoutMs
   }
 
-  enqueue(instanceId: string, sessionId: string, isCurrent?: () => boolean): Promise<void> {
+  enqueue(instanceId: string, sessionId: string, isCurrent?: () => boolean, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve()
     // One deadline expressed as pollMs === boundMs (first inspection = whole window), cancellation
     // via AbortSignal — that separation is why waitForCondition is the right primitive here
     // (withDeadline exposes no cancel handle).
@@ -52,10 +54,20 @@ export class PendingOpenQueue {
       const pending = {} as PendingOpen
       pending.sessionId = sessionId
       if (isCurrent !== undefined) pending.isCurrent = isCurrent
+      if (signal !== undefined) pending.signal = signal
       pending.deadline = Date.now() + this.#timeoutMs
       pending.resolve = resolve
       pending.reject = reject
-      pending.cancel = () => controller.abort()
+      const abandon = () => {
+        this.#drop(instanceId, pending)
+        pending.cancel()
+        resolve()
+      }
+      pending.cancel = () => {
+        signal?.removeEventListener('abort', abandon)
+        controller.abort()
+      }
+      signal?.addEventListener('abort', abandon, { once: true })
       entry = pending
       queued.push(pending)
       this.#byInstance.set(instanceId, queued)
@@ -74,6 +86,7 @@ export class PendingOpenQueue {
       if (outcome !== 'expired') return
       if (entry === undefined) return
       this.#drop(instanceId, entry)
+      entry.cancel()
       if (entry.isCurrent?.() === false) entry.resolve()
       else entry.reject(new Error(`实例 ${instanceId} 启动超时，会话 ${sessionId} 未打开`))
     })
@@ -89,11 +102,11 @@ export class PendingOpenQueue {
     else this.#byInstance.set(instanceId, remaining)
   }
 
-  flush(instanceId: string, dispatch: (sessionId: string, deadline: number, isCurrent?: () => boolean) => Promise<void>): number {
+  flush(instanceId: string, dispatch: (sessionId: string, deadline: number, isCurrent?: () => boolean, signal?: AbortSignal) => Promise<void>): number {
     const queued = this.#take(instanceId)
     for (const pending of queued) {
       try {
-        void dispatch(pending.sessionId, pending.deadline, pending.isCurrent).then(pending.resolve, pending.reject)
+        void dispatch(pending.sessionId, pending.deadline, pending.isCurrent, pending.signal).then(pending.resolve, pending.reject)
       } catch (error) {
         // A synchronous throw from dispatch must not strand the pending
         // promise: #take already cancelled its bound, so settle it explicitly.

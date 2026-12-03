@@ -120,6 +120,7 @@ test('every audited frame string is dictionary-owned (no inline literals remain)
     'use-view-scheduler.ts': readCode('../../src/app-hooks/use-view-scheduler.ts'),
     'use-bridge-subscriptions.ts': readCode('../../src/app-hooks/use-bridge-subscriptions.ts'),
     'use-notifications.ts': readCode('../../src/app-hooks/use-notifications.ts'),
+    'use-session-navigation.ts': readCode('../../src/app-hooks/use-session-navigation.ts'),
     // 共享 chrome（重载动作）：不持文案（label 由 frame 传入），但仍按 frame 按钮审计
     //（官方 Button 原子、无内联字面量）。
     'ReloadPageButton.tsx': readCode('../../src/components/ReloadPageButton.tsx'),
@@ -140,7 +141,8 @@ test('every audited frame string is dictionary-owned (no inline literals remain)
     }
   }
   // …and the sites use the dictionary instead (each audited site, explicitly).
-  const app = frameSources['App.tsx'] + '\n' + frameSources['host/servers.ts'] + '\n' + frameSources['use-view-scheduler.ts'] + '\n' + frameSources['use-bridge-subscriptions.ts'] + '\n' + frameSources['use-notifications.ts'] + '\n' + frameSources['ReloadPageButton.tsx']
+  const app = Object.entries(frameSources).filter(([file]) => file !== 'InstanceView.tsx')
+    .map(([, source]) => source).join('\n')
   for (const call of [
     "t('fatal.boot.title')", "t('fatal.controlPlane.title')", "t('action.retry')",
     "t('action.switchServer')", "t('fatal.entries.title')", "t('source.local')",
@@ -155,14 +157,15 @@ test('every audited frame string is dictionary-owned (no inline literals remain)
     // assembled outside any render, so they read the document language at throw
     // time through the module's out-of-render reader.
     "frameText(locale, 'error.unknown')",
-    "frameText(readDocumentLocale(), 'open.failed.sourceGone', { source: instanceId })",
-    "frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(err) })",
+    "frameText(readDocumentLocale(), 'open.failed.sourceGone', { source: sourceId })",
+    "frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(error) })",
     "frameText(readDocumentLocale(), 'open.failed.sourceRebuilt', { source: open.sourceId })",
   ]) {
     assert.ok(app.includes(call), `App.tsx must render copy through ${call}`)
   }
   assert.ok(frameSources['InstanceView.tsx'].includes("frameText(locale, 'boot.loading', { label })"))
   assert.ok(frameSources['InstanceView.tsx'].includes("frameText(locale, 'boot.loadingHint')"))
+  assert.ok(frameSources['InstanceView.tsx'].includes("frameText(locale, 'sessionOpen.switching')"))
   // 可操作遮罩的每一句都在字典里（键集审计见上）。
   for (const call of [
     // The deferred veil has TWO reasons (manual disconnect / ready-but-link-down): C9's

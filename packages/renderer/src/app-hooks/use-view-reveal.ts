@@ -10,8 +10,10 @@ import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { monotonicNow } from '../monotonic-now.ts'
 import { PERF_MARKS, perfMark } from '../perf-marks.ts'
 import { revealHoldStartedAt, shouldReveal, type RevealReason } from '../reveal-gate.ts'
-import { isSessionLoadingSurface, isSessionPresentationReady } from '../session-surface.ts'
-import { isSettledShellState, type ShellState } from '../shell.ts'
+import {
+  isSessionLoadingSurface, isSessionPresentationReady, isSessionSurfaceBound, SESSION_PRESENTATION_ATTRIBUTES,
+} from '../session-surface.ts'
+import { isSettledShellState, readInstanceSessionStreamHealth, type ShellState } from '../shell.ts'
 import { runViewTransition, type PaintIntent } from '../view-transition.ts'
 
 export function findInstanceView(instanceId: string): HTMLElement | null {
@@ -31,21 +33,28 @@ export function useViewReveal(
   mountedViews: readonly string[],
   liveServerIdsRef: RefObject<ReadonlySet<string>>,
   targetBootDeferred: boolean,
-): boolean {
+): void {
   const holdStartedAt = useRef<number | null>(null)
   const [revealTick, setRevealTick] = useState(0)
-  const [waitingView, setWaitingView] = useState<ViewSnapshot | null>(null)
   useLayoutEffect(() => {
-    const { active: selected, painted, revealSession } = view
+    const { active: selected, painted, revealSession, revealSignal } = view
+    if (revealSignal?.aborted) return
     const nowMs = monotonicNow()
     holdStartedAt.current = revealHoldStartedAt(holdStartedAt.current, { inFlight: selected !== painted, nowMs })
     const targetState = shellStates[selected]
     const targetSettled = isSettledShellState(targetState)
     const targetMountable = selected === LOCAL_INSTANCE_ID
       || (mountedViews.includes(selected) && liveServerIdsRef.current.has(selected))
+    // Keep the outgoing sidebar through the mount commit, connection deferral,
+    // and any boot failure reported back to the requesting row.
+    const preserveSidebar = revealSignal !== undefined && shellStates[painted]?.booted === true
+    if (preserveSidebar && (!targetMountable || targetBootDeferred || targetState?.error != null)) return
+    const sessionReady = (root: HTMLElement, sessionId: string): boolean =>
+      isSessionPresentationReady(root, sessionId) || (isSessionSurfaceBound(root, sessionId)
+        && readInstanceSessionStreamHealth(selected, sessionId)?.openState === 'error')
     const surface = revealSession !== undefined && targetSettled ? findInstanceView(selected) : null
     const targetSessionPending = revealSession !== undefined
-      && (surface === null || !isSessionPresentationReady(surface, revealSession))
+      && (surface === null || !sessionReady(surface, revealSession))
     const targetSessionLoading = revealSession !== undefined && surface !== null
       && isSessionLoadingSurface(surface, revealSession)
     const verdict = shouldReveal({
@@ -60,7 +69,7 @@ export function useViewReveal(
       holdStartedAtMs: holdStartedAt.current,
       nowMs,
     })
-    const ownsReveal = (): boolean => viewStore.getSnapshot() === view
+    const ownsReveal = (): boolean => !revealSignal?.aborted && viewStore.getSnapshot() === view
     const enqueueReveal = (reason: RevealReason): void => {
       // The transition fallback can call flushSync. Leave the layout commit
       // before dispatching and recheck ownership again inside the transition.
@@ -83,7 +92,7 @@ export function useViewReveal(
           if (target !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(target)) return
           if (revealSession !== undefined && (reason === 'settled' || reason === 'loading')) {
             const currentSurface = findInstanceView(target)
-            if (currentSurface === null || (!isSessionPresentationReady(currentSurface, revealSession)
+            if (currentSurface === null || (!sessionReady(currentSurface, revealSession)
               && !(reason === 'loading' && isSessionLoadingSurface(currentSurface, revealSession)))) {
               setRevealTick(tick => tick + 1)
               return
@@ -97,11 +106,11 @@ export function useViewReveal(
       })
     }
     if (verdict.reveal) {
+      if (preserveSidebar && verdict.reason === 'expired') return
       enqueueReveal(verdict.reason)
       return
     }
     if (verdict.reason !== 'painted') return
-    if (verdict.showWaiting) setWaitingView(view)
     const timeout = setTimeout(() => setRevealTick(tick => tick + 1), verdict.wakeAfterMs)
     // DOM mutations already arrive as a batch after the conversation commits.
     // Reveal in that turn to avoid waiting behind another render/backfill frame.
@@ -110,7 +119,7 @@ export function useViewReveal(
       ? undefined
       : new MutationObserver(() => {
         if (!ownsReveal()) return
-        if (isSessionPresentationReady(surface, revealSession)) {
+        if (sessionReady(surface, revealSession)) {
           observer?.disconnect()
           enqueueReveal('settled')
           return
@@ -123,7 +132,7 @@ export function useViewReveal(
     if (surface !== null) {
       observer?.observe(surface, {
         subtree: true, childList: true, attributes: true,
-        attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-chamber-history-loading', 'hidden', 'contenteditable'],
+        attributeFilter: [...SESSION_PRESENTATION_ATTRIBUTES],
       })
     }
     return () => {
@@ -131,5 +140,4 @@ export function useViewReveal(
       observer?.disconnect()
     }
   }, [viewStore, view, shellStates, mountedViews, liveServerIdsRef, targetBootDeferred, revealTick])
-  return waitingView === view
 }

@@ -10,7 +10,7 @@
  *     （绝不把死视图留在屏上等一个永远不来的揭示）；3. 目标 boot 失败 ⇒ 立即揭示（失败覆盖层
  *     模态且不透明）；4. 壳已 settle 且指定会话正文可呈现 ⇒ 立即揭示；
  *  5. 目标是已绑定的非空会话且在加载历史 ⇒ 给正文一个短窗口，随后先展示目标输入栏；
- *  6. 指定会话尚不能显示 ⇒ 保留旧界面，1s 后给出等待反馈，由共享呈现期限兜底。
+ *  6. 指定会话尚不能显示 ⇒ 保留旧界面，由共享呈现期限兜底。
  *  7. 只切来源或目标启动被推迟 ⇒ 沿用 1s 窗口，显示目标壳或连接/重试入口。
  * `holdStartedAtMs === null` 表示窗口未锚定，调用方在同一拍建立起点。
  *
@@ -21,7 +21,7 @@
 
 import { PRESENTATION_THRESHOLDS } from '@dsh-chamber/dsh-stream-state'
 
-/** Source-only hold bound and the time to show feedback for a pending session. */
+/** Source-only hold bound. */
 export const REVEAL_HOLD_MAX_MS = 1_000
 /** Give fast opens time to show the transcript before revealing a loading conversation. */
 const SESSION_LOADING_HOLD_MS = 200
@@ -54,7 +54,7 @@ export type RevealReason = 'steady' | 'painted' | 'unmountable' | 'settled' | 'f
 export type RevealVerdict =
   | { reveal: true, reason: Exclude<RevealReason, 'steady' | 'painted'> }
   | { reveal: false, reason: 'steady' }
-  | { reveal: false, reason: 'painted', wakeAfterMs: number, showWaiting: boolean }
+  | { reveal: false, reason: 'painted', wakeAfterMs: number }
 
 /** 规则见文件头（顺序即优先级）。 */
 export function shouldReveal(facts: RevealFacts): RevealVerdict {
@@ -68,13 +68,7 @@ export function shouldReveal(facts: RevealFacts): RevealVerdict {
     : awaitingSession ? PRESENTATION_THRESHOLDS.surfaceMaxHoldMs : REVEAL_HOLD_MAX_MS
   const remaining = revealHoldRemainingMs(facts.holdStartedAtMs, facts.nowMs, limit)
   if (remaining === 0) return { reveal: true, reason: loading ? 'loading' : 'expired' }
-  const feedback = awaitingSession ? revealHoldRemainingMs(facts.holdStartedAtMs, facts.nowMs) : null
-  return {
-    reveal: false,
-    reason: 'painted',
-    wakeAfterMs: feedback !== null && feedback > 0 ? Math.min(remaining, feedback) : remaining,
-    showWaiting: feedback === 0,
-  }
+  return { reveal: false, reason: 'painted', wakeAfterMs: remaining }
 }
 
 /**

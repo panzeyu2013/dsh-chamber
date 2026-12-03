@@ -12,17 +12,47 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   armOpenIntent,
+  beginSessionNavigation,
+  cancelSessionNavigation,
   clearOpenIntents,
   EARLY_OPEN_BUDGET_MS,
   EARLY_OPEN_RETRY_MS,
+  finishSessionSelection,
   getOpenIntent,
+  getSessionSelection,
   projectableCurrent,
   releaseOpenIntent,
   shouldEarlyOpenSession,
   shouldHoldViewVeil,
   subscribeOpenIntent,
+  subscribeSessionSelection,
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { __resetOpenIntentsForTests } from '../../../dsh-chamber-client-core/src/open-intent.ts'
+
+test('only the latest selection can hand off, including A → B → A and same-id source replacement', (t) => {
+  const a = { sourceId: 'a', sourceFingerprint: 'a1', sessionId: 'shared-id' }
+  const b = { ...a, sourceId: 'b', sourceFingerprint: 'b1' }
+  const published: Array<string | undefined> = []
+  const unsubscribe = subscribeSessionSelection(() => published.push(getSessionSelection()?.sourceFingerprint))
+  t.after(() => { unsubscribe(); cancelSessionNavigation(); __resetOpenIntentsForTests() })
+
+  const initial = beginSessionNavigation(a)
+  const pending = beginSessionNavigation(b)
+  const earlyOpen = armOpenIntent(b.sourceId, b.sessionId, pending)
+  assert.equal(initial.aborted, true)
+  assert.equal(getOpenIntent(b.sourceId), b.sessionId)
+  const latest = beginSessionNavigation({ ...a, sourceFingerprint: 'a2' })
+  assert.equal(pending.aborted, true)
+  assert.equal(getOpenIntent(b.sourceId), undefined, 'a hidden shell cannot early-open a superseded target')
+  releaseOpenIntent(b.sourceId, earlyOpen)
+  finishSessionSelection(initial)
+  cancelSessionNavigation(pending)
+  assert.equal(getSessionSelection()?.signal, latest)
+
+  finishSessionSelection(latest)
+  assert.equal(latest.aborted, false, 'handing off selection leaves the host request alone')
+  assert.deepEqual(published, ['a1', 'b1', 'a2', undefined])
+})
 
 test('the last open owns the slot even when two clicks target the same session', () => {
   __resetOpenIntentsForTests()

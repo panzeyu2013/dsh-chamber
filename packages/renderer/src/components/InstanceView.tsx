@@ -47,6 +47,7 @@ import { activeSymptomSinceMs, advanceContentStallStreak, openStallSymptomActive
 import { documentReloadBudgetStorage, shouldReloadDocument } from '../document-reload-budget.ts'
 import { readRendererStallStrikes } from '../renderer-stall-evidence.ts'
 import type { ViewStore } from '../host/view-store.ts'
+import { useSessionSelectionPresentation } from '../app-hooks/use-session-selection-presentation.ts'
 
 /**
  * One small store for the facts this view's async callbacks must read.
@@ -102,6 +103,7 @@ interface InstanceViewProps {
   keepHiddenLayout?: boolean
   /** The displayed conversation belongs to the outgoing source. */
   holdOutgoingConversation?: boolean
+  sessionSwitchAction?: { signal: AbortSignal, reason: BootDeferralReason, run: () => void } | undefined
   /** 服务器显示名（骨架屏文案）。 */
   label: string
   /** 框架文案语言：App 按文档语言解析后传入；本组件只渲染，不读文档语言。 */
@@ -161,6 +163,7 @@ export default function InstanceView({
   sourcePhase, bootDeferReason, failureOverlayVisible, switchTargets, onSwitchSource, onConnectSource, onRequestRetry,
   currentSessionId, currentSessionKnownBlank,
   holdOutgoingConversation,
+  sessionSwitchAction,
 }: InstanceViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   /** App 算好的推迟事实（undefined = 不推迟）：本组件只消费它，不再从 sourcePhase 反推。 */
@@ -632,24 +635,15 @@ export default function InstanceView({
     }
   }, [active, instanceId])
 
-  useLayoutEffect(() => {
-    const root = containerRef.current
-    if (!holdOutgoingConversation || root === null) return
-    let held: HTMLElement | null = null
-    const lockConversation = (): void => {
-      if (held !== null && root.contains(held)) return
-      if (held !== null) held.inert = false
-      held = root.querySelector<HTMLElement>('[data-conversation-content]:not([inert])')
-      if (held !== null) held.inert = true
-    }
-    lockConversation()
-    const observer = new MutationObserver(lockConversation)
-    observer.observe(root, { childList: true, subtree: true })
-    return () => {
-      observer.disconnect()
-      if (held !== null) held.inert = false
-    }
-  }, [holdOutgoingConversation, retryToken])
+  const { selection, waiting: waitingForSelection } = useSessionSelectionPresentation({
+    containerRef, instanceId, sourceFingerprint, retryToken,
+    visible: active && !veilVisible && failureOverlayVisible !== true,
+    holdOutgoingConversation: holdOutgoingConversation === true,
+    failedSessionId: openRecovery === 'failed' ? currentSessionId : undefined,
+  })
+  const switchAction = selection !== undefined && selection.signal === sessionSwitchAction?.signal
+    ? sessionSwitchAction : undefined
+  const showOpenRecovery = selection === undefined || (selection.sourceId === instanceId && selection.sessionId === currentSessionId)
 
   return (
     <div className={shellHeld ? `${viewClass} instance-veil-held` : viewClass} data-instance={instanceId}
@@ -657,7 +651,18 @@ export default function InstanceView({
       {/* 每次重试换一个容器元素：挂死尝试的 AppWebEntry 仍持有旧容器，复用会让新 boot
           页追加进已有 root（"一容器一 root"不变量）；旧容器随 key 变更被摘除。 */}
       <div key={retryToken ?? 0} ref={containerRef} className="instance-shell" />
-      {active && settled && !holdOutgoingConversation && !veilVisible && failureOverlayVisible !== true && openRecovery !== 'quiet' && (
+      {(waitingForSelection || switchAction !== undefined) && (
+        <div className="instance-session-open-recovery" data-chamber-session-reveal-waiting="">
+          <span role="status">{frameText(locale, 'sessionOpen.switching')}</span>
+          {switchAction !== undefined && (
+            <Button variant="outline" onClick={() => { if (!switchAction.signal.aborted) switchAction.run() }}>
+              {frameText(locale, switchAction.reason === 'manual-disconnect' ? 'action.connect' : 'action.retry')}
+            </Button>
+          )}
+        </div>
+      )}
+      {active && settled && !holdOutgoingConversation && !veilVisible && failureOverlayVisible !== true
+        && !waitingForSelection && showOpenRecovery && openRecovery !== 'quiet' && (
         <div className="instance-session-open-recovery" data-chamber-session-open-recovery={openRecovery}
           role={openRecovery === 'failed' ? 'alert' : 'status'}>
           <span>{frameText(locale, openRecovery === 'failed' ? 'sessionOpen.failed' : 'sessionOpen.waiting')}</span>

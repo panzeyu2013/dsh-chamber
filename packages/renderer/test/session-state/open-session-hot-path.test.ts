@@ -11,46 +11,43 @@ import { fileURLToPath } from 'node:url'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
-const APP = read('../../src/App.tsx')
+const OPEN = read('../../src/app-hooks/use-session-navigation.ts')
 const INTENT = read('../../../dsh-chamber-client-core/src/open-intent.ts')
 
 test('a ready presentation skips the intent round-trip, a cold or different session keeps it', () => {
-  assert.match(APP, /const targetShell = shellStates\[instanceId\]/,
+  assert.match(OPEN, /const targetShell = shellStates\[sourceId\]/,
     'the hot path must look at the target shell state')
-  assert.match(APP, /const hotOpen = viewStore\.getSnapshot\(\)\.painted === instanceId[\s\S]{0,120}?isSettledShellState\(targetShell\)/,
+  assert.match(OPEN, /const hotOpen = viewStore\.getSnapshot\(\)\.painted === sourceId && isSettledShellState\(targetShell\)/,
     'the hot path must require a SETTLED shell (boot keeps the full intent)')
-  assert.match(APP, /const revealSession = nativeSidebar && !hotOpen \? sessionId : undefined/,
+  assert.match(OPEN, /const revealSession = swiftSidebar && !hotOpen \? sessionId : undefined/,
     'a Swift cross-source open keeps its session identity even while the shell is cold')
-  assert.match(APP, /const readySurface = revealSession !== undefined && targetShell\?\.booted === true\s+&& getOpenIntentsSnapshot\(\)\[instanceId\] === undefined\s+&& factsStore\.getSnapshot\(\)\.runtime\[instanceId\]\?\.current === sessionId \? findInstanceView\(instanceId\) : null/,
+  assert.match(OPEN, /const readySurface = revealSession !== undefined && targetShell\?\.booted === true && isCurrent\(\)\s+&& getOpenIntentsSnapshot\(\)\[sourceId\] === undefined \? findInstanceView\(sourceId\) : null/,
     'the fast path requires a booted shell, the matching runtime selection, and no outstanding open')
-  assert.match(APP, /const paintReady = readySurface !== null && isSessionPresentationReady\(readySurface, sessionId\)/,
+  assert.match(OPEN, /const paintReady = readySurface !== null && isSessionPresentationReady\(readySurface, sessionId\)/,
     'the fast path also requires the requested body in the target shell')
-  assert.match(APP, /const intentOwner = hotOpen \|\| paintReady \? undefined : armOpenIntent\(instanceId, sessionId\)/,
+  assert.match(OPEN, /const intentOwner = hotOpen \|\| paintReady \? undefined : armOpenIntent\(sourceId, sessionId, signal\)/,
     'a hot open must not arm the page-wide intent')
-  assert.match(APP, /if \(intentOwner !== undefined\) releaseOpenIntent\(instanceId, intentOwner\)/,
+  assert.match(OPEN, /if \(intentOwner !== undefined\) releaseOpenIntent\(sourceId, intentOwner\)/,
     'a hot open must not release an intent it never armed')
-  assert.match(APP, /if \(intentOwner === undefined\) stepCompletionArmFor\(instanceId\)/,
+  assert.match(OPEN, /if \(owns\(\) && intentOwner === undefined\) stepCompletionArmFor\(sourceId\)/,
     'a hot open emits no openIntents edge, so it must step the read arm explicitly')
-  assert.match(APP, /shellStates, stepCompletionArmFor\]\)/,
-    'openSession must depend on the settled shell state and the completion step')
   // intent 仍是跨源/冷 boot 的唯一门：热开分支只跳过它的读写，不删除契约本身。
-  assert.match(INTENT, /export function armOpenIntent\(sourceId: string, sessionId: string\): symbol/)
+  assert.match(INTENT, /export function armOpenIntent\(sourceId: string, sessionId: string, signal\?: AbortSignal\): symbol/)
   assert.match(INTENT, /export function shouldHoldViewVeil\(opts: \{/)
 })
 
-test('the hot-open shortcut never skips the real open or bypasses the settled gate', () => {
-  const start = APP.indexOf('const targetShell = shellStates[instanceId]')
-  assert.ok(start >= 0, 'the hot-path predicate must exist')
-  const tryAt = APP.indexOf('try {', start)
-  const finallyAt = APP.indexOf('} finally {', tryAt)
-  assert.ok(tryAt > start && finallyAt > tryAt, 'the hot path keeps a try/finally around the open')
-  const body = APP.slice(tryAt, finallyAt)
-  assert.match(body, /selectView\(instanceId, undefined, paintReady, revealSession\)/, 'the hot path still selects the view')
-  assert.match(body, /await openInstanceSession\(instanceId, sessionId\)/, 'the hot path still opens the session')
-  assert.equal(body.includes('return'), false, 'no early return may bypass the open')
+test('the sidebar highlight can paint before dispatch and WebKit feedback waits for presentation', () => {
+  assert.match(OPEN, /const signal = beginSessionNavigation\(preview \? \{ sourceId, sourceFingerprint: owner\.fingerprint, sessionId \}/)
+  const begin = OPEN.indexOf('const signal = beginSessionNavigation')
+  const paint = OPEN.indexOf('await waitForPaint(signal)', begin)
+  const select = OPEN.indexOf('selectView(sourceId, undefined, paintReady, revealSession, signal)', paint)
+  const dispatch = OPEN.indexOf('await openInstanceSession(sourceId, sessionId, signal)', select)
+  const presented = OPEN.indexOf('await waitForPresentation(signal, deadline)', dispatch)
+  assert.ok(0 <= begin && begin < paint && paint < select && select < dispatch && dispatch < presented)
 })
 
 test('an open rejection can end only its own withheld reveal', () => {
-  assert.match(APP, /openingView = viewStore\.getSnapshot\(\)\s+await openInstanceSession\(instanceId, sessionId\)/)
-  assert.match(APP, /if \(openingView\?\.active === instanceId && openingView\.revealSession === sessionId\s+&& attempt === openAttemptRef\.current && viewStore\.getSnapshot\(\) === openingView\) \{\s+viewStore\.select\(openingView\.painted\)/)
+  assert.match(OPEN, /const owns = \(\) => !signal\.aborted && lifecycles\.owns\(owner\)/)
+  assert.match(OPEN, /if \(view\.revealSignal === signal \|\| \(view\.revealSignal\?\.aborted && getSessionSelection\(\) === undefined\)\) \{\s+viewStore\.select\(view\.painted\)/)
+  assert.match(OPEN, /catch \(error\) \{\s+if \(!owns\(\)\) return\s+restorePainted\(\)\s+cancelSessionNavigation\(signal\)/)
 })

@@ -66,14 +66,14 @@ Swift 窗口（WKWebView，单 frame，载控制面 origin）→ dsh 官方前�
 
 > 背景：N-ctx 下"用户意图"比官方默认收敛**到得晚**：①切到远程 server 的会话时先闪出一个"新会话"；②在某来源上新建工作区后不立刻出现，必须手动点一下那个服务器。
 
-**打开意图（open intent）= 唯一事实源**：`App.openSession` 是所有**带 sessionId** 打开路径的唯一漏斗——侧栏点击、待办条、git 插件都经 `chamberBridge.requestOpenSession` 进 App 的 `onOpenSession` 订阅，通知点击走通知 runner（App.tsx 里恰好这两处调用点）。**深链不在其中**：深链载荷没有 sessionId（16 §2），`settlePendingDeepLinkActivation` 只 `selectView` 激活该来源视图、不打开会话，故它既不 arm 意图也不受本节闸门约束。意图在切视图**之前** arm、在本次 open settle 后凭本次打开的所有权释放。重开同一会话时更换所有者，保持投影的会话值稳定。旧请求和旧来源世代的 `finally` 只结算自己的尝试。**同源热开放行**：目标就是当前 painted 壳**且该壳已 settle**（`isSettledShellState`；view store 初值 painted 就是 initial，冷 boot 期只判 painted 会跳过下面三道门——启动期经通知 drain 的 open 正走这条路）时跳过 arm/release——三道闸门只约束「即将揭示的视图」，热壳上 arm 只换来两次 App render 与两次全 fleet 派生，而 `projectableCurrent` 在 current 已匹配时本就返回原值；热开的已读边沿由 `App.openSession` 在 open 成功后**显式** `stepCompletionArmFor`（热开不产生 intent 边沿，`openIntents` effect 不会运行），不依赖本次 arm。**被否方案**：让热开也 arm（每次点击两次全 fleet 派生，实测无收益）；把闸门改成只看 `runtimeFacts.current`（冷 boot 期无当前会话，拿不到「用户要什么」）。意图槽位是**跨 ctx 单例**（`packages/dsh-chamber-client-core/src/open-intent.ts`，与 `pending-click.ts` 同款：目标实例自己的 ctx 内也要读它），App 经 `useSyncExternalStore` 绑定；它同时驱动三道闸门：
+带会话 ID 的打开请求由 [页面导航入口](../../../packages/renderer/src/app-hooks/use-session-navigation.ts) 分发。侧栏、待办条和 Git 插件通过 `chamberBridge.requestOpenSession` 进入，系统通知通过通知队列进入。只激活来源的深链使用 [来源选择](../../../packages/renderer/src/app-hooks/use-view-selection.ts)。页面导航使用可中止的请求身份，来源退役或换代时作废对应请求。冷启动的 [打开意图](../../../packages/dsh-chamber-client-core/src/open-intent.ts) 在选择来源前登记，在官方工作区接收打开请求后按所有权释放。已 settle 的屏上壳及正文已就绪的暖壳跳过意图发布。省掉发布的打开路径在分发后显式步进已读修正。
 
 1. **投影门**：意图在途**且该来源的 current 不是请求的那个会话**时，该来源不投影 `runtimeFacts.current`(`projectableCurrent`)——否则冷 boot 期官方初始导航选中的 blank 会话会被投影成高亮"新会话"（本文件 §2.1 的 `(!blank || current)` 规则）再消失，即①的可见形态。**幂等重开不受影响**：`current` 已是要打开的会话时投影本就正确，摘掉再装回是纯闪烁（`pending !== current` 才抑制）。
 2. **揭示门**：壳体**显示的会话不是请求的那个**时，目标视图的 boot 遮罩在干净 settle 后继续保留（`shouldHoldViewVeil`，App 判定后把布尔值交给 `InstanceView`，与会话面信号一起合成：`(!settled || (holdVeil === true && !surfaceRelease)) && !failureOverlayVisible`，见下面的会话面信号段）；两个输入只有 App 有——壳状态镜像（settled/failed）与**原始** runtime current（投影门要隐藏的正是它，不能从投影结果反推）。三条边界：壳失败 ⇒ 永不持有（失败呈现归 App 覆盖层，也避免排在永不 settle 的 boot 后面的 open 把遮罩按 68s 队列预算钉住）；已显示请求会话 ⇒ 不遮（幂等重开；或 boot 期早开臂已抢先——此时 settle 即揭幕，比等 App 分发更快）；遮罩生命周期由 open 请求自身界定（dispatch 8s 预算 + App 的 `finally` 释放），无挂死加载层。持有判据（`shouldHoldViewVeil`）：①有在途 open ∧ 未失败 ∧ **屏上显示的会话 ≠ 请求的会话**；②**屏上没有正当内容**（该视图 current 未定或为 blank——未知按 blank 处理，冷 boot 因此照旧被遮）；已渲染正确内容的温壳不被盖，温壳正显示用户在读的真实会话时切换请求不再用不透明加载层盖它 8s（判据缺第②条时会把温暖壳连现有会话一起遮）。
 3. **boot 期早开臂**：目标 ctx 内的侧栏插件读**活**意图，在 sessions 列表可寻址的瞬间调用官方视图所有者的 `uiWorkspace.openSession(intent)`（`packages/dsh-chamber-client-ui-sidebar/src/client/early-open.ts`：预算 8s、50ms 节奏、按 id 探针（不物化 id 集合）、一次成功即退位、绝不自行上报终态——终态报告归 App 分发）。presentation 归 ui-workspace：`openSession` 用 `retain(target,{source:'mainView'})` 持有目标并释放被替换的 reference，同时把 `mainReference` 立起来——官方 `UiWorkspaceService.watchNavigation()` 的初始导航策略只要看到 `mainReference !== undefined` 就跳过自己的 restore/新建（该策略需 workspace + session **两条**基线 ready 才会"复用或新建（宿主侧 `session.create`！）blank 会话并打开"），因此本臂胜出时宿主上**不再留 blank**，不再只是抢在两条基线之前的竞速。**诚实边界**：策略若已先进入 `restoreSelection` 的异步 `connectWorkspace`（宿主侧 `session.create` 已在飞），本臂无法取消它，blank 仍可能出现；此时挡住可见性的是上面两道闸门而非本臂。
-4. **被取代的请求不得再开**（`packages/renderer/src/shell.ts` 的 `lastRequestedSession`）。同一来源的 open 以最近一次请求为准。同一会话连续打开时共享在途分发，A→B→A 时两次 A 仍是不同请求。冷启动 flush、运行时轮询和最终打开均检查请求身份，被覆盖的请求静默结算，行内错误由当前请求负责。记录随来源退役清除。
+4. **取消**。页面导航换代会作废旧请求的绘制任务、冷启动队列、列表轮询和待揭示正文。冷壳的早开臂只能读取仍有效的意图。分发和呈现各自结算，行内结果由仍持有页面导航和来源世代的请求发布。壳分发器按来源标记同一在途请求的身份。 [壳分发器](../../../packages/renderer/src/shell.ts)
 
-Swift 从侧栏跨源打开会话时保存目标会话 ID，包括尚未挂载的来源。暖壳先给侧栏点中行一次绘制机会。目标遮罩退出后，有正文的目标会话或带可编辑输入框的空白目标会话立即揭示。已绑定目标会话的编辑器可在 200 ms 后先行揭示，目标会话的历史继续加载。其余在途会话保留旧主栏和侧栏，1 秒后在旧视图显示等待提示，最长沿用共享呈现期限。单独切来源及需要连接或重试的延迟启动沿用 1 秒窗口。打开失败只结束对应的未揭示选择，由原侧栏行显示错误。较新的选择和来源换代作废旧揭示，内存允许时保留目标布局。 [主栏揭示](../../../packages/renderer/src/app-hooks/use-view-reveal.ts) · [共享呈现期限](../../../packages/dsh-stream-state/src/tables.ts)
+Swift 从侧栏打开会话时，先发布来源 ID、来源指纹和会话 ID，侧栏以此更新选中态。前台给侧栏一次绘制机会，再分发来源切换与打开。目标已在屏上且可以呈现时直接分发。会话正文可读、空会话的输入框可编辑，或目标已绑定的编辑器可用时，主栏按 [揭示判据](../../../packages/renderer/src/app-hooks/use-view-reveal.ts) 接手。跨来源已绑定编辑器可在 200 ms 后揭示，历史继续加载。主栏呈现和侧栏的正式 current 投影都命中后，撤销临时选中态。
 
 冷来源的工作区「+」可在发送创建请求后并行读取一次客户端插件图。应用最多保留一个预读，按来源身份校验，超时上限为 2 秒。创建成功并请求打开后，目标壳一次性接用有效结果，失败或过期时由正常启动路径重新读取。会话分发等待官方列表时订阅目标 id 的出现，列表或导航服务尚未注册时沿用有界轮询。 [壳启动与会话分发](../../../packages/renderer/src/shell.ts)
 
@@ -81,9 +81,9 @@ Swift 从侧栏跨源打开会话时保存目标会话 ID，包括尚未挂载�
 
 Swift 最多短留上一个屏上壳的布局 3 秒，以降低快速折返的布局重建。仅在窗口可见、当前会话空闲且内存采样允许时启用。窗口隐藏或遮挡、会话开始运行以及内存压力均结束这次保留。隐藏壳继续使用隐藏容器原有的绘制及交互限制。
 
-点选侧栏会话或从通知、深链请求打开时，持有上一来源画面期间正文与输入控件暂时禁用。正文节点如在等待期内替换，新节点继续禁用。侧栏仍能接受新的选择并取代当前请求。目标上屏后，右下角仅呈现会话健康采样确认的加载停滞或失败。[会话打开呈现](../../../packages/renderer/src/components/InstanceView.tsx)
+等待目标期间，旧主栏的正文和输入控件暂时禁用，侧栏可以继续导航。同源切换也只向匹配会话的编辑器交还交互。等待达到 160 ms 时显示状态。目标来源需要连接或重试时，当前主栏提供该操作。目标壳启动失败、分发被拒或呈现超过 [共享期限](../../../packages/dsh-stream-state/src/tables.ts) 时，撤回尚未揭示的选择，并在请求行显示错误。待揭示来源被移除时保留仍可用的屏上来源。已揭示会话的历史错误由主栏的会话恢复面呈现。 [会话呈现与交接](../../../packages/renderer/src/app-hooks/use-session-selection-presentation.ts)
 
-**Rejected alternatives（跨来源切换）**。仅依据壳启动、会话镜像或 1 秒到期揭示目标，会让全屏遮罩抢占画面或显示仍未绑定的会话。常规切换叠加提示会打断阅读，等待提示仅在会话仍不可用时出现。保留旧画面继续接收输入可能把操作送给上一个会话，整壳设为 inert 又会禁用侧栏。等待整页历史到齐才开放输入会把链路延迟传到草稿操作。
+**Rejected alternatives（会话切换）**。把临时选择写进 runtime current 会把一次点击当成会话已显示，并触发来源列表重算。随点击同步分发会让侧栏反馈等待主栏挂载。切换时锁住整壳会让后续点击无法取代当前请求。保留旧编辑器的操作能力会把输入发给上一个会话。用历史全量加载作为就绪条件会拖延已经绑定目标的编辑器。
 
 **Rejected alternatives（Swift 暖壳切换与布局短留）**：① 对所有跨源切换都先 arm 打开意图再揭示（暖壳上多两次全 fleet 派生与 App render，无收益）；② 不用 `afterNextPaint` 直接同步揭示（侧栏行的点击反馈被同一提交吞掉）；③ 用 View Transition 承载 Swift 切换（WKWebView 整文档快照 + 强制 React 提交成本高于原生一帧替换）；④ 常留全部隐藏壳布局（内存与耗电不可控；3s 有界保留 + 结束后恢复隐藏容器限制是折中）；⑤ 切换时重建外壳替代布局保留（快速折返重新 layout，正是要消除的成本）；⑥ 只按壳 booted 或 runtime current 揭示——两者都可能领先正文，单独作为揭示依据会先画一帧无正文的目标视图。
 

@@ -21,6 +21,7 @@
   let writeBytes = 0;
   let ghostSeenAt = null;
   let ghostGoneAt = null;
+  const paintedView = '.instance-view:not(.instance-hidden,.instance-pending)';
 
   Document.prototype.querySelectorAll = function (selector, ...rest) {
     if (armAt === null) return qsa.call(this, selector, ...rest);
@@ -50,12 +51,17 @@
     const suffix = '/session/' + id;
     if (!id || !key?.endsWith(suffix)) return;
     const at = performance.now();
-    const rowTiming = { clickMs: at - armAt, queueMs: Math.max(0, at - event.timeStamp), targetViewMs: null, transcriptMs: null };
+    if (pending !== null) pending.rowTiming.superseded = true;
+    const rowTiming = {
+      clickMs: at - armAt, queueMs: Math.max(0, at - event.timeStamp),
+      sidebarSelectedMs: null, targetViewMs: null, transcriptMs: null, composerReadyMs: null,
+    };
     clicks.push(rowTiming);
     const source = key.slice(0, -suffix.length);
     pending = {
       at, rowTiming,
-      view: '.instance-view:not(.instance-hidden,.instance-pending)[data-instance="' + CSS.escape(source) + '"]',
+      source,
+      row: '[data-chamber-row="' + CSS.escape(key) + '"][aria-selected="true"]',
       transcript: '[data-conversation-session="' + CSS.escape(id) + '"]',
     };
   };
@@ -70,14 +76,21 @@
       if (!present && ghostSeenAt !== null && ghostGoneAt === null) ghostGoneAt = time;
     }
     if (pending !== null) {
-      const view = document.querySelector(pending.view);
-      if (view !== null) {
-        const elapsed = performance.now() - pending.at;
-        pending.rowTiming.targetViewMs ??= elapsed;
-        const transcript = view.querySelector(pending.transcript);
-        if (transcript?.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)')) {
-          pending.rowTiming.transcriptMs = elapsed;
-          pending = null;
+      const view = document.querySelector(paintedView);
+      const elapsed = performance.now() - pending.at;
+      const timing = pending.rowTiming;
+      if (timing.sidebarSelectedMs === null && view?.querySelector(pending.row)) timing.sidebarSelectedMs = elapsed;
+      if (view?.dataset.instance === pending.source) {
+        timing.targetViewMs ??= elapsed;
+        const surface = view.querySelector(pending.transcript);
+        if (surface && view.querySelector('.instance-loading') === null) {
+          if (timing.transcriptMs === null && surface.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)')) {
+            timing.transcriptMs = elapsed;
+          }
+          const editor = surface.querySelector('[data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)');
+          if (timing.composerReadyMs === null && editor && !editor.closest('[inert]')) timing.composerReadyMs = elapsed;
+          if (timing.sidebarSelectedMs !== null && timing.composerReadyMs !== null
+            && (timing.transcriptMs !== null || surface.dataset.contentPhase === 'hero')) pending = null;
         }
       }
     }

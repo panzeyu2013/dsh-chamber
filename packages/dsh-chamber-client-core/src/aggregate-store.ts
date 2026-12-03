@@ -8,7 +8,7 @@ import type { ArchivedSessionMetaRow, ChamberServerWorkspace } from './aggregate
 import type { GoalFact, SubagentActivity } from './session-row-state.ts'
 import type { SessionAuthoritySnapshot } from './session-fact-reconcile.ts'
 import { assertSingletonModule } from './singleton.ts'
-import { cancelSessionNavigation } from './open-intent.ts'
+import { cancelPreparedSessionNavigation, cancelSessionNavigation } from './open-intent.ts'
 import {
   publishSessionCreationInstrument, sessionCreationLedger, type SessionCreationOrigin,
 } from './session-create-ledger.ts'
@@ -688,7 +688,7 @@ export const chamberBridge = {
 
   /** Ask the App layer to switch to the source shell and open the session. */
   requestOpenSession(sourceId: string, sessionId: string): void {
-    cancelSessionNavigation()
+    cancelPreparedSessionNavigation()
     openChannel.emit({ sourceId, sessionId })
   },
 

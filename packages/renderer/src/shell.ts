@@ -672,7 +672,7 @@ const pendingOpens = new PendingOpenQueue(QUEUED_OPEN_TIMEOUT_MS)
  * A repeat shares the current request until it settles. Comparing request identity
  * also cancels the original A in A→B→A. Retirement clears the source's record.
  */
-const lastRequestedSession = new Map<string, { sessionId: string, task?: Promise<void> }>()
+const lastRequestedSession = new Map<string, { sessionId: string, signal: AbortSignal | undefined, task?: Promise<void> }>()
 
 /** Test-only seam: read one source's supersede record — its retirement is not observable
  *  through the public surface, so this is the only way to pin the map's stated invariant. */
@@ -1242,16 +1242,17 @@ export function tailWaitRemainingMs(deadlineAt: number | undefined, now: number)
  * the official view owner may still be activating after settle; dispatch polls up to 8s,
  * and a pre-boot request keeps its original 68s total deadline across the flush).
  */
-export function openInstanceSession(instanceId: string, sessionId: string): Promise<void> {
+export function openInstanceSession(instanceId: string, sessionId: string, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
   const previous = lastRequestedSession.get(instanceId)
-  if (previous?.sessionId === sessionId && previous.task !== undefined) return previous.task
-  const request: { sessionId: string, task?: Promise<void> } = { sessionId }
+  if (previous?.sessionId === sessionId && previous.signal === signal && previous.task !== undefined) return previous.task
+  const request: { sessionId: string, signal: AbortSignal | undefined, task?: Promise<void> } = { sessionId, signal }
   lastRequestedSession.set(instanceId, request)
-  const isCurrent = () => lastRequestedSession.get(instanceId) === request
+  const isCurrent = () => !signal?.aborted && lastRequestedSession.get(instanceId) === request
   const holder = entries.get(instanceId)
   const task = holder === undefined
-    ? pendingOpens.enqueue(instanceId, sessionId, isCurrent)
-    : dispatchOpen(instanceId, holder, sessionId, undefined, isCurrent)
+    ? pendingOpens.enqueue(instanceId, sessionId, isCurrent, signal)
+    : dispatchOpen(instanceId, holder, sessionId, undefined, isCurrent, signal)
   request.task = task
   const clearTask = () => { delete request.task }
   void task.then(clearTask, clearTask)
@@ -1299,7 +1300,8 @@ export function rebuildInstanceSessionStream(instanceId: string, sessionId: stri
 function flushPendingOpens(instanceId: string): void {
   const holder = entries.get(instanceId)
   if (holder === undefined) return
-  pendingOpens.flush(instanceId, (sessionId, deadline, isCurrent) => dispatchOpen(instanceId, holder, sessionId, deadline, isCurrent))
+  pendingOpens.flush(instanceId, (sessionId, deadline, isCurrent, signal) =>
+    dispatchOpen(instanceId, holder, sessionId, deadline, isCurrent, signal))
 }
 
 /** Boot failed: the queued opens can never dispatch — drop them loud. */
@@ -1354,7 +1356,9 @@ function dispatchOpen(
   sessionId: string,
   queuedDeadline?: number,
   isCurrent?: () => boolean,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
   return new Promise((resolve, reject) => {
     const deadline = Math.min(queuedDeadline ?? Number.POSITIVE_INFINITY, Date.now() + OPEN_WAIT_MS)
     let settled = false
@@ -1369,6 +1373,7 @@ function dispatchOpen(
       }
       unsubscribeList?.()
       unsubscribeList = undefined
+      signal?.removeEventListener('abort', succeed)
       holder.activeDispatchCancels.delete(cancel)
     }
 
@@ -1388,6 +1393,7 @@ function dispatchOpen(
 
     const cancel: DispatchCancel = error => fail(error)
     holder.activeDispatchCancels.add(cancel)
+    signal?.addEventListener('abort', succeed, { once: true })
 
     // Whether each runtime face was EVER observed, to pick the terminal report.
     let serviceSeen = false

@@ -233,11 +233,15 @@ test('P4/W3：可见性由 paintedView 驱动，选择与绘制分离', () => {
   assert.ok(reveal.includes('if (viewStore.getSnapshot().painted === target) return'))
   assert.ok(reveal.includes('queueMicrotask('), 'the transition cannot flush inside a layout commit')
   assert.ok(reveal.includes('setTimeout(() => setRevealTick(tick => tick + 1), verdict.wakeAfterMs)'),
-    'the timer uses the gate decision for both reveal and delayed progress feedback')
+    'the reveal timer uses the gate decision')
   assert.ok(reveal.includes('revealHoldStartedAt(holdStartedAt.current, {'),
     'anchor the hold once, including while a user changes targets')
-  assert.match(reveal, /isSessionPresentationReady\(surface, revealSession\)/u,
+  assert.match(reveal, /if \(preserveSidebar && \(!targetMountable \|\| targetBootDeferred \|\| targetState\?\.error != null\)\) return/u,
+    'a sidebar session open must keep the outgoing source while a cold mount commits or fails')
+  assert.match(reveal, /surface === null \|\| !sessionReady\(surface, revealSession\)/u,
     'a settled shell must still wait for its requested main conversation')
+  assert.match(reveal, /isSessionPresentationReady\(root, sessionId\)/u,
+    'session readiness must observe the requested main conversation surface')
 })
 
 test('P4/W3：回收 / 侧栏高亮 / 退役都跟随 paintedView', () => {

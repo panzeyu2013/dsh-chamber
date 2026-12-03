@@ -13,7 +13,6 @@ import {
   type RendererDeliveryCoordinates,
 } from '../deep-link-activation.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
-import { errorMessage } from '../status.ts'
 import { sourceIdForRawInstance } from '../transport-source.ts'
 import {
   applyObservationBatch,
@@ -348,16 +347,11 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       owners.owns(owner) && readyAggregateSourcesRef.current.has(sourceId))
   }), [])
 
-  /** 会话打开终态经 outcome 回报，供侧栏呈现行内错误。 */
+  // The request owner reports the outcome while it can still check navigation ownership.
   useEffect(() => chamberBridge.onOpenSession(({ sourceId, sessionId }) => {
-    void openSession(sourceId, sessionId, true).then(
-      () => { chamberBridge.reportOpenSessionOutcome({ sourceId, sessionId }) },
-      (err) => {
-        const message = errorMessage(err)
-        console.error(`[renderer] openSession failed (${sourceId}/${sessionId}):`, err)
-        chamberBridge.reportOpenSessionOutcome({ sourceId, sessionId, message })
-      },
-    )
+    void openSession(sourceId, sessionId, true).catch(error => {
+      console.error(`[renderer] openSession failed (${sourceId}/${sessionId}):`, error)
+    })
   }), [openSession])
   useEffect(() => attachSessionTodoMenu(sshBridgeReady, () => sourceLifecyclesRef.current),
     [sshBridgeReady, sourceLifecyclesRef])

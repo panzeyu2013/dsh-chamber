@@ -66,8 +66,7 @@ export function useProjectionPublish(inputs: ProjectionPublishInputs) {
   // 两个缓存（按来源投影 + 签名片段）在本 hook 内建，随 App 生命周期常驻。
   const projectionCaches = useServerProjectionCaches()
   const servers = useMemo(
-    // current 投影（侧栏高亮）跟随 **paintedView**（屏上是谁），不是选择——持有窗内用户点向 B 时
-    // 屏上仍是 A，摘掉再装回 A 的高亮是纯闪烁；揭示完成那一拍 painted 变化自然交棒给 B。
+    // 正式 current 跟随屏上来源。点击后的临时选中由可见侧栏的行直接订阅。
     () => deriveServers(health, connections, remoteInstances, remoteStatus, aggregates, hostFacts, runtimeFacts, correctionArms, paintedView, pluginDiagnostics, shellStates, managedRuntime, echoes.workspace, echoes.session, echoes.archive, openIntents, locale, sessionFacts, projectionCaches.servers, echoes.placement, archivedFilters, echoes.removal, gitFlagsVersion),
     [health, connections, remoteInstances, remoteStatus, aggregates, hostFacts, runtimeFacts, correctionArms, paintedView, pluginDiagnostics, shellStates, managedRuntime, echoes, openIntents, locale, sessionFacts, projectionCaches, archivedFilters, gitFlagsVersion],
   )

@@ -35,6 +35,10 @@ export const SESSION_PHASE_ATTRIBUTE = 'data-phase'
  */
 export const SESSION_SCROLL_ANCHOR = '[data-conversation-scroll]'
 
+export const SESSION_PRESENTATION_ATTRIBUTES = [
+  'data-conversation-session', 'data-content-phase', 'data-chamber-history-loading', 'hidden', 'contenteditable',
+] as const
+
 /**
  * 相位采样（MutationObserver → 相位落 state）的最小间隔：每次 DOM 变更排一帧的采样在各源壳
  * 同时装载时等于每帧一次 React 状态更新；合并到 100ms 并保证尾部采样后语义不变
@@ -75,6 +79,10 @@ interface SessionPresentationRoot {
 }
 
 const EDITABLE_COMPOSER = '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)'
+
+export function isSessionSurfaceBound(root: SessionPresentationRoot, sessionId: string): boolean {
+  return root.querySelector('[data-conversation-content]')?.getAttribute('data-conversation-session') === sessionId
+}
 
 /** The requested body can present an uncovered transcript or an editable blank session. */
 export function isSessionPresentationReady(root: SessionPresentationRoot, sessionId: string): boolean {

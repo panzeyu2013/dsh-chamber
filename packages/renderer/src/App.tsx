@@ -19,7 +19,6 @@ import {
 } from '@dsh-chamber/dsh-stream-state'
 import { type ConnectionSummary, type HealthResponse } from './api.ts'
 import {
-  armOpenIntent,
   chamberBridge,
   clearOpenIntents,
 
@@ -35,7 +34,6 @@ import {
   linkEpochOf,
   linkReady,
   releaseInstanceClient,
-  releaseOpenIntent,
   shouldHoldViewVeil,
   subscribeOpenIntent,
   sweepPendingArchives,
@@ -49,6 +47,7 @@ import {
   type PluginGraphDiagnostic,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { setPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import { cancelSessionNavigation, getSessionSelection } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 // Desktop-observed stall evidence：桌面帧/输入探针的打击计数进页内注册表，供恢复阶梯同源消费。
 import { publishRendererStallObservation } from './renderer-stall-evidence.ts'
 // native 投递 journal（唯一 native 调用层的 durable 队列；run 身份 key + 稳定 eventKey）。
@@ -68,6 +67,7 @@ import { useAppRegistry } from './app-hooks/use-app-registry.ts'
 import { useRemoteRefresh } from './app-hooks/use-remote-refresh.ts'
 import { useRosterCommit } from './app-hooks/use-roster-commit.ts'
 import { useViewSelection } from './app-hooks/use-view-selection.ts'
+import { useSessionNavigation } from './app-hooks/use-session-navigation.ts'
 import { useDeepLinkDelivery, type PendingDeepLinkDelivery } from './app-hooks/use-deep-link-delivery.ts'
 import { useNotificationOpenReplay, type NotificationOpenDelivery as ReplayNotificationOpenDelivery } from './app-hooks/use-notification-open-replay.ts'
 import { useMountedViewClocks } from './app-hooks/use-mounted-view-clocks.ts'
@@ -83,7 +83,7 @@ import { useProjectionPublish } from './app-hooks/use-projection-publish.ts'
 import { useDeliveryAcks } from './app-hooks/use-delivery-acks.ts'
 import { useSourceLifecycle } from './app-hooks/use-source-lifecycle.ts'
 import { useNotificationBoot } from './app-hooks/use-notification-boot.ts'
-import { openInstanceSession, reconnectInstanceConnection, disposeAllShells, disposeInstanceShell, isSettledShellState, type ShellState } from './shell.ts'
+import { reconnectInstanceConnection, disposeAllShells, disposeInstanceShell, type ShellState } from './shell.ts'
 // 官方 Button atom，按 DEEP SOURCE PATH 导入：package BARREL 还会把 primitives 的
 // markdown / CodeBlock 家族带进 main graph（它在 App mount 前求值），deep path 只把
 // 它们留在 chamber entry。
@@ -100,7 +100,7 @@ import { createEchoStore } from './host/echo-store.ts'
 import { createCompletedStore } from './host/completed-store.ts'
 import { createFactsStore } from './host/facts-store.ts'
 import { createMountedSourcesStore } from './host/mounted-sources-store.ts'
-import { createViewStore, type ViewSnapshot } from './host/view-store.ts'
+import { createViewStore } from './host/view-store.ts'
 import { createSessionOpenPacer } from './session-open-pacer.ts'
 import { useManagedRuntime } from './host/use-managed-runtime.ts'
 // Settled-boot gap → render decision: the pure module owns the copy key, the retry verdict
@@ -108,8 +108,7 @@ import { useManagedRuntime } from './host/use-managed-runtime.ts'
 import { bootGapNotice } from './boot-gap.ts'
 import { setPageActiveSource } from './page-language.ts'
 // 揭示门（纯叶子）：持有窗/立即揭示的全部规则在那里，本文件只做接线。
-import { findInstanceView, useViewReveal } from './app-hooks/use-view-reveal.ts'
-import { isSessionPresentationReady } from './session-surface.ts'
+import { useViewReveal } from './app-hooks/use-view-reveal.ts'
 import { getSidebarScrollAnchor, observeSidebarScrollAnchor, restoreSidebarScroll } from './sidebar-scroll-sync.ts'
 import {
   AggregateRefreshQueue,
@@ -119,7 +118,6 @@ import {
   withoutRemovedSourceIds,
   withoutRemovedSourceKeys,
 } from './aggregate-refresh.ts'
-import { errorMessage } from './status.ts'
 import {
   instanceBasePath,
   isServiceableLocalStatus,
@@ -144,7 +142,6 @@ import { useViewScheduler, type ViewReclaimReason } from './app-hooks/use-view-s
 import { useResidentGuard } from './app-hooks/use-resident-guard.ts'
 import { useRecentPaintedLayout } from './app-hooks/use-recent-painted-layout.ts'
 import { PERF_MARKS, perfMark } from './perf-marks.ts'
-import { afterNextPaint } from './frame-coalescer.ts'
 
 /** 会话事实权威升级 ladder 的引擎实例；tick 与 reconnect/notice 执行端在
  *  app-hooks/use-aggregate-refresh.ts，两者都要求 stuck 证据。 */
@@ -178,6 +175,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
     console.error('[renderer] component error:', error, info)
     // 崩溃屏替换 children = 所有视图卸载，但 AppWebEntry ctx 不随之消失：必须在此 dispose 全部
     // shell（entries 清空），重试后的重 boot 才不会覆盖未销毁的旧 ctx（无僵尸不变量）。
+    cancelSessionNavigation()
     disposeAllShells()
   }
 
@@ -398,9 +396,7 @@ export default function App() {
   const sweepSessionArchive = useCallback((): void => {
     updateSessionArchive(sweepPendingArchives(echoStore.getSnapshot().archive, Date.now()))
   }, [updateSessionArchive, echoStore])
-  // 会话打开意图：App 是唯一写者（openSession 的 arm/release），槽位是 sidebar 包的跨 ctx 单例
-  // （boot 期早开臂要在**目标实例自己的 ctx 内**读它）。经 useSyncExternalStore 绑定：快照在无变化
-  // 时保持同一引用，一次 arm / 一次 release 各触发一次重渲染，投影门与揭示门同时生效。
+  // 目标 ctx 的冷启动早开意图。点击时发布的侧栏选中态由行组件直接订阅。
   const openIntents = useSyncExternalStore(subscribeOpenIntent, getOpenIntentsSnapshot)
   // 每实例运行时事实 + 每来源 facts 快照合并为一个 store（host/facts-store.ts）：
   // 渲染快照与事件回调的同步读是同一份，没有 ref 渲染期镜像。
@@ -629,6 +625,8 @@ export default function App() {
     const retired = new Set([...sourceIds].filter(sourceId => sourceId !== LOCAL_INSTANCE_ID))
     if (retired.size === 0) return
     sourceLifecyclesRef.current!.retire(retired, { evict: true })
+    const selection = getSessionSelection()
+    if (selection !== undefined && retired.has(selection.sourceId)) cancelSessionNavigation(selection.signal)
     // A retired source's generation leaves the registry with it, so a same-id re-add starts from a clean epoch.
     const liveSourceIds = new Set(
       Object.keys(sourceLedgerStoreRef.current).filter((sourceId) => !retired.has(sourceId)),
@@ -1205,7 +1203,7 @@ export default function App() {
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
   })
 
-  const waitingForSession = useViewReveal(viewStore, view, shellStates, mountedViews,
+  useViewReveal(viewStore, view, shellStates, mountedViews,
     liveServerIdsRef, deferredBootIds.has(activeView))
 
   // 挂载视图的 boot 计时 + 条件 watchdog（仅存在未 settle 挂载或待处理收割时建 20s tick；
@@ -1234,53 +1232,9 @@ export default function App() {
     prewarmEligible, prewarmQueueRef, intentPriorityRef,
   })
 
-  // 一次打开的身份沿选择、会话加载和界面提示传递，迟到结算只能释放自己的意图。
-  const openAttemptRef = useRef(0)
-  const openSession = useCallback(async (instanceId: string, sessionId: string, fromSidebar = false) => {
-    // 与 selectView 同款注册表守卫：来源已删除时拒绝入队——否则 open 会挂进 pendingOpens 永不分发，留死键。
-    if (instanceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(instanceId)) {
-      // The open-failure texts cross the frame→plugin boundary (the sidebar renders whatever text the
-      // rejected promise carries), so the FRAME-OWNED part is dictionary copy in the document locale,
-      // read at throw time through the module's out-of-render reader.
-      throw new Error(frameText(readDocumentLocale(), 'open.failed.sourceGone', { source: instanceId }))
-    }
-    const attempt = ++openAttemptRef.current
-    // Already visible, settled shells can open in place. A cold shell still needs the
-    // intent gates even if it is the view store's initial painted source.
-    const targetShell = shellStates[instanceId]
-    const hotOpen = viewStore.getSnapshot().painted === instanceId
-      && targetShell !== undefined && isSettledShellState(targetShell)
-    const nativeSidebar = fromSidebar && window.dshChamber?.browser !== undefined
-    if (nativeSidebar && !hotOpen && isSettledShellState(targetShell)
-      && document.visibilityState === 'visible') {
-      const selectionRevision = viewStore.getSelectionRevision()
-      const owner = sourceLifecyclesRef.current!.capture(instanceId)
-      await new Promise<void>(resolve => { afterNextPaint(resolve) })
-      if (attempt !== openAttemptRef.current || viewStore.getSelectionRevision() !== selectionRevision
-        || !sourceLifecyclesRef.current!.owns(owner)) return
-    }
-    const revealSession = nativeSidebar && !hotOpen ? sessionId : undefined
-    const readySurface = revealSession !== undefined && targetShell?.booted === true
-      && getOpenIntentsSnapshot()[instanceId] === undefined
-      && factsStore.getSnapshot().runtime[instanceId]?.current === sessionId ? findInstanceView(instanceId) : null
-    const paintReady = readySurface !== null && isSessionPresentationReady(readySurface, sessionId)
-    const intentOwner = hotOpen || paintReady ? undefined : armOpenIntent(instanceId, sessionId)
-    let openingView: ViewSnapshot | undefined
-    try {
-      selectView(instanceId, undefined, paintReady, revealSession)
-      openingView = viewStore.getSnapshot()
-      await openInstanceSession(instanceId, sessionId)
-      if (intentOwner === undefined) stepCompletionArmFor(instanceId)
-    } catch (err) {
-      if (openingView?.active === instanceId && openingView.revealSession === sessionId
-        && attempt === openAttemptRef.current && viewStore.getSnapshot() === openingView) {
-        viewStore.select(openingView.painted)
-      }
-      throw new Error(frameText(readDocumentLocale(), 'open.failed.detail', { detail: errorMessage(err) }))
-    } finally {
-      if (intentOwner !== undefined) releaseOpenIntent(instanceId, intentOwner)
-    }
-  }, [selectView, viewStore, factsStore, shellStates, stepCompletionArmFor])
+  const openSession = useSessionNavigation({
+    selectView, retryView, viewStore, factsStore, shellStates, sourceLifecyclesRef, stepCompletionArmFor,
+  })
 
   type NotificationOpen = NotificationOpenDelivery & {
     phase: 'live' | 'held'
@@ -1398,7 +1352,13 @@ export default function App() {
   // 活动视图的 shell 失败报告：boot 失败 settle 后由 InstanceView 上报终态；只有失败态（error 非空）
   // 触发覆盖层——booting/成功态由骨架屏/真实 UI 呈现。
   const activeShellState = shellStates[activeView]
-  const activeShellError = activeShellState?.error ?? null
+  const retainedSidebar = view.revealSignal !== undefined && shellStates[paintedView]?.booted === true
+  const activeShellError = retainedSidebar ? null : activeShellState?.error ?? null
+  const deferredSession = retainedSidebar ? deferredBootReasons.get(activeView) : undefined
+  const sessionSwitchAction = deferredSession === undefined || view.revealSignal === undefined ? undefined : {
+    signal: view.revealSignal, reason: deferredSession,
+    run: () => deferredSession === 'manual-disconnect' ? connectSourceFromVeil(activeView) : retryView(activeView),
+  }
   // A blocking failure owns the screen while its selection is still current.
   useEffect(() => {
     if (activeShellError === null && !controlUnreachable) return
@@ -1431,11 +1391,6 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="app">
-        {waitingForSession && !controlUnreachable && activeShellError === null && (
-          <div className="instance-session-open-recovery" data-chamber-session-reveal-waiting="" role="status">
-            {t('sessionOpen.switching')}
-          </div>
-        )}
         {/* 运行位活性守卫的 L3：L1 对账与 L2 有界 reconnect 都没能收敛时，只给用户两个选择——轻恢复
             （重新连接，不丢页面状态）与重恢复（重新加载应用页面）。绝不自动重载：观测者只呈现，动作由用户决定。 */}
         {visibleStalls.length > 0 && !controlUnreachable && activeShellError === null && (
@@ -1499,7 +1454,8 @@ export default function App() {
               sourceFingerprint={sourceFingerprint}
               transport={transport}
               active={paintedView === viewId}
-              holdOutgoingConversation={paintedView === viewId && activeView !== viewId && awaitingSession}
+              holdOutgoingConversation={paintedView === viewId && activeView !== viewId && awaitingSession && view.revealSignal === undefined}
+              sessionSwitchAction={paintedView === viewId ? sessionSwitchAction : undefined}
               keepHiddenLayout={view.revealSession === undefined ? recentLayoutSource === viewId : memoryAllowsLayout && activeView === viewId}
               label={serverLabels[viewId] ?? (viewId === LOCAL_INSTANCE_ID ? t('source.local') : viewId)}
               locale={locale}

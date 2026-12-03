@@ -3,9 +3,8 @@
  * three-part retry, the delayed-reveal selector, the veil switch (abandon intent)
  * and the veil connect.
  *
- * Extracted verbatim from App.tsx; every dependency is an explicit input (the two
- * stores, the ledger views, the pending slot and the four helpers), so the callback
- * identities and their dependency arrays are unchanged.
+ * Session requests carry their navigation signal into the reveal. A source-only
+ * selection supersedes any pending session request.
  */
 import { useCallback, useRef } from 'react'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
@@ -100,15 +99,16 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
    * 也就不存在"旧视图输入栏 × 新遮罩"的混色窗口（cut 判据只在揭示节上）。prefers-reduced-motion
    * 仍由 view-transition.ts 直通模式接管（揭示即时落地，持有窗不变——持有是内容决策，不是动效）。
    * 注册表守卫：来源已被删除时不挂载/不切换（点击时与提交时各查一次）。local 常驻。 */
-  const selectView = useCallback((viewId: string, onApply?: (applied: boolean) => void, paintReady = false, revealSession?: string): boolean => {
-    cancelSessionNavigation()
+  const selectView = useCallback((viewId: string, onApply?: (applied: boolean) => void, paintReady = false, revealSession?: string, navigation?: AbortSignal): boolean => {
+    if (navigation?.aborted) return false
+    if (navigation === undefined) cancelSessionNavigation()
     // 用户又选中这个视图 = 撤回"放弃"意图（否则它下一次离开会被遮罩切换的放弃臂立即释放）；切换来源的动作写在**另一个** id 上，不会被误删。
     abandonedViewsRef.current.delete(viewId)
     // 用户点击 = 意图使用该来源：ready 但会话/远端已死的来源立即探测一次（heartbeat 即时加速）。
     probeRemoteReady(viewId)
     // 用户点击 = 意图使用该来源：error/degraded 隧道立即再试（idle 手动断开不触碰，见 ensureRemoteConnected）。
     ensureRemoteConnected(viewId)
-    if (viewId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(viewId)) return false
+    if (navigation?.aborted || (viewId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(viewId))) return false
     // 此刻它仍在自动预热集合里 ⇒ 这次用户选中就是一次**命中**（删除之前判定）。
     if (autoPrewarmedRef.current.has(viewId)) recordPrewarm('hit', viewId)
     autoPrewarmedRef.current.delete(viewId)
@@ -125,7 +125,9 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     if (pendingViewRef.current === null && viewId === view.active && (!paintReady || view.painted === viewId)) {
       // Search can supersede a still-open request for the same source.
       if (getSearchReveal(viewId) !== undefined) restoreSidebarScroll(viewId, null)
-      if (revealSession !== view.revealSession) viewStore.select(viewId, paintReady, revealSession)
+      if (revealSession !== view.revealSession || (revealSession !== undefined && navigation !== view.revealSignal)) {
+        viewStore.select(viewId, paintReady, revealSession, navigation)
+      }
       return true
     }
     // Carry the painted sidebar's last layout observation across the switch.
@@ -140,7 +142,7 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     // 同步提交（不包 VT——头注）。提交与登记同拍（无异步间隙）：pendingViewRef
     // 只是本次同步提交的意图槽，rapid click 由下一次 selectView 覆盖。
     pendingViewRef.current = null
-    viewStore.select(viewId, paintReady, revealSession)
+    viewStore.select(viewId, paintReady, revealSession, navigation)
     if (paintReady) perfMark(PERF_MARKS.appViewReveal, viewId)
     // 释放路径（显式/策略）会把视图从 mountedViews 摘除；live 来源在此重新挂载——冷 boot +
     // entry 重放（shell.ts 同 id 串行 barrier 保证与释放的异步 teardown 不交错）。

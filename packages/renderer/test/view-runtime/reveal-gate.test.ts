@@ -62,7 +62,6 @@ test('a cold session request retains the outgoing view through shell settle and 
     reveal: false,
     reason: 'painted',
     wakeAfterMs: PRESENTATION_THRESHOLDS.surfaceMaxHoldMs - REVEAL_HOLD_MAX_MS,
-    showWaiting: true,
   }
   assert.deepEqual(shouldReveal(facts(pending)), waiting)
   assert.deepEqual(shouldReveal(facts({ ...pending, targetSettled: true })), waiting)
@@ -72,9 +71,9 @@ test('a cold session request retains the outgoing view through shell settle and 
   )
 })
 
-test('a pending session wakes for feedback before the presentation deadline', () => {
+test('a pending session wakes at the presentation deadline', () => {
   assert.deepEqual(shouldReveal(facts({ targetSessionPending: true, holdStartedAtMs: NOW - 150 })),
-    { reveal: false, reason: 'painted', wakeAfterMs: 850, showWaiting: false })
+    { reveal: false, reason: 'painted', wakeAfterMs: PRESENTATION_THRESHOLDS.surfaceMaxHoldMs - 150 })
   assert.deepEqual(shouldReveal(facts({
     targetSessionPending: true,
     holdStartedAtMs: NOW - PRESENTATION_THRESHOLDS.surfaceMaxHoldMs,
@@ -92,11 +91,11 @@ test('a deferred boot still exposes its connect or retry surface at the source h
 test('only a settled loading surface gets the shorter reveal window', () => {
   const opening = { targetSettled: true, targetSessionPending: true, targetSessionLoading: true }
   assert.deepEqual(shouldReveal(facts({ ...opening, holdStartedAtMs: NOW - 199 })),
-    { reveal: false, reason: 'painted', wakeAfterMs: 1, showWaiting: false })
+    { reveal: false, reason: 'painted', wakeAfterMs: 1 })
   assert.deepEqual(shouldReveal(facts({ ...opening, holdStartedAtMs: NOW - 200 })),
     { reveal: true, reason: 'loading' })
   assert.deepEqual(shouldReveal(facts({ ...opening, targetSettled: false, holdStartedAtMs: NOW - 200 })),
-    { reveal: false, reason: 'painted', wakeAfterMs: 800, showWaiting: false })
+    { reveal: false, reason: 'painted', wakeAfterMs: PRESENTATION_THRESHOLDS.surfaceMaxHoldMs - 200 })
   assert.deepEqual(shouldReveal(facts({ ...opening, targetSessionPending: false, holdStartedAtMs: NOW })),
     { reveal: true, reason: 'settled' })
 })
@@ -104,7 +103,7 @@ test('only a settled loading surface gets the shorter reveal window', () => {
 test('未 settle：持有窗内保持旧视图', () => {
   assert.deepEqual(
     shouldReveal(facts({ holdStartedAtMs: NOW - 400 })),
-    { reveal: false, reason: 'painted', wakeAfterMs: 600, showWaiting: false },
+    { reveal: false, reason: 'painted', wakeAfterMs: 600 },
   )
 })
 
@@ -118,14 +117,14 @@ test('到期：经过 REVEAL_HOLD_MAX_MS 即揭示（边界恰好到期算到期
 test('未锚定（holdStartedAtMs === null）不提前揭示：由调用方在同一拍锚定', () => {
   assert.deepEqual(
     shouldReveal(facts({ holdStartedAtMs: null })),
-    { reveal: false, reason: 'painted', wakeAfterMs: REVEAL_HOLD_MAX_MS, showWaiting: false },
+    { reveal: false, reason: 'painted', wakeAfterMs: REVEAL_HOLD_MAX_MS },
   )
 })
 
 test('时钟回拨：nowMs < holdStartedAtMs 按未到期处理（宁可多持有，绝不提前揭示）', () => {
   assert.deepEqual(
     shouldReveal(facts({ holdStartedAtMs: NOW + 60_000, nowMs: NOW })),
-    { reveal: false, reason: 'painted', wakeAfterMs: REVEAL_HOLD_MAX_MS, showWaiting: false },
+    { reveal: false, reason: 'painted', wakeAfterMs: REVEAL_HOLD_MAX_MS },
   )
 })
 

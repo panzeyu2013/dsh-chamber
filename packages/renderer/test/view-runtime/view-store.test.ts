@@ -79,6 +79,20 @@ test('a replaced reveal parks loaded history and cannot publish for a later requ
   assert.equal(subscriptions(), 0)
 })
 
+test('aborting the reveal stops the old warm transcript before a new selection commits', () => {
+  const { store, open, tasks } = trackWarmHistory()
+  const request = new AbortController()
+  store.select('remote', false, 'first', request.signal)
+  const opening = open('first')
+  assert.ok(opening)
+  const stop = opening.start()
+  request.abort()
+  tasks[0].run()
+  assert.equal(opening.getSnapshot(), false)
+  assert.equal(open('first'), undefined)
+  stop()
+})
+
 test('direct paint, a retired boot and unmount each close the pending watch', () => {
   const { store, open, tasks, subscriptions, invalidateShell } = trackWarmHistory()
   store.select('remote', false, 'first')
@@ -188,10 +202,6 @@ test('select and paint move one field each, publishing once per real change', ()
   store.paint('a')
   assert.deepEqual(store.getSnapshot(), { active: 'a', painted: 'a' })
   assert.equal(notifications, 2)
-  assert.equal(store.getSelectionRevision(), 1, 'painting and reselecting preserve a pending click')
-  store.select('local')
-  store.select('a')
-  assert.equal(store.getSelectionRevision(), 3, 'leaving and returning supersede a pending click')
 })
 
 test('retire falls back BOTH fields in one synchronous snapshot', () => {
@@ -204,6 +214,16 @@ test('retire falls back BOTH fields in one synchronous snapshot', () => {
   assert.deepEqual(store.getSnapshot(), { active: 'local', painted: 'local' },
     'event callbacks read the fallback immediately, before React commits')
   assert.equal(seen.length, 1, 'active and painted fall back together — no intermediate pair')
+})
+
+test('retiring a pending session source leaves the outgoing source selected', () => {
+  const store = createViewStore('local')
+  store.select('outgoing', true)
+  const request = new AbortController()
+  store.select('incoming', false, 'chat', request.signal)
+  request.abort()
+  store.retire(new Set(['incoming']), 'local')
+  assert.deepEqual(store.getSnapshot(), { active: 'outgoing', painted: 'outgoing' })
 })
 
 test('a ready presentation publishes selection and paint in one snapshot', () => {

@@ -18,12 +18,14 @@ import {
 import type { MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { relativeTimeBucket } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { getSessionSelection, subscribeSessionSelection } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { clearPendingClick, consumePendingSessionRowClick, noteSessionRowClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { acknowledgeSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
 import { RowHoverCard } from './RowHoverCard.tsx'
 import { readingReadyOf } from './reading-seat.ts'
+import { usePaintedExternalStore } from './sidebar-painted.ts'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
 import { sessionHoverStatuses } from './session-hover-status.ts'
 import { ROW_CARD_OPEN_DELAY_MS, dragOverState, findProjectedRow, rowHalf } from './server-section-model.ts'
@@ -120,6 +122,12 @@ const SessionRow = memo(function SessionRow({
     chamberInstanceId,
     onMarkSessionRead,
   } = useSidebarSection()
+  const selected = usePaintedExternalStore(subscribeSessionSelection, () => {
+    const target = getSessionSelection()
+    if (target === undefined) return current
+    return !ghost && server.id === target.sourceId && server.sourceFingerprint === target.sourceFingerprint
+      && session.id === target.sessionId
+  })
   const rowRef = useRef<HTMLDivElement | null>(null)
   const menuOpener = useId()
   const menuOpenRow = rowMenuOpener === menuOpener
@@ -235,14 +243,14 @@ const SessionRow = memo(function SessionRow({
       className={clsx(
         cc.sessionRow,
         ghost && cc.sessionGhost,
-        current && cc.sessionActive,
+        selected && cc.sessionActive,
         menuOpenRow && cc.sessionMenuOpen,
         session.archived === true && cc.sessionArchived,
         marker === 'before' && cc.dropBefore,
         marker === 'after' && cc.dropAfter,
       )}
       role="treeitem"
-      aria-selected={current}
+      aria-selected={selected}
       {...getTriggerProps(rowMenu, {
         tabIndex: ghost ? -1 : 0,
         onContextMenu(event) {

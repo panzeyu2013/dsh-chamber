@@ -13,6 +13,16 @@ test('a queued open stays pending until dispatch succeeds', async () => {
   assert.equal(settled, true)
 })
 
+test('a replaced navigation leaves no cold open or timeout behind', async () => {
+  const queue = new PendingOpenQueue(68_000)
+  const obsolete = new AbortController()
+  const opening = queue.enqueue('slow', 'old', undefined, obsolete.signal)
+  obsolete.abort()
+  await opening
+  assert.equal(queue.flush('slow', async () => assert.fail('cancelled open reached dispatch')), 0)
+  assert.equal(queue.rejectAll(new Error('disposed')), 0)
+})
+
 test('dispatch, explicit teardown and timeout failures reject the original promise', async () => {
   const queue = new PendingOpenQueue(10)
   const dispatchFailure = queue.enqueue('a', 's1')

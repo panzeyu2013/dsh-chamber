@@ -1,46 +1,71 @@
 /**
- * Open-session intent — the page-wide slot recording "the user asked to open
- * session X on source S". Switching to a session of a REMOTE server must not
- * flash a brand-new "新会话" first, then switch to the requested one.
+ * Session navigation is shared across the App and the source shells. The latest
+ * request owns the sidebar selection, queued work, and reveal. The sidebar
+ * uses a temporary selection until the requested conversation is presented.
  *
- * This must be page-wide, not App-local state, because three layers agree on
- * "an open is in flight": the App's projection gate ({@link
- * projectableCurrent}) keeps the runtime's self-selected blank row out of the
- * sidebar; the view's reveal gate ({@link shouldHoldViewVeil}) holds the boot
- * veil until the queued open is dispatched; and the target instance's own
- * boot-ctx early-open arm reads the live intent to preempt the runtime's initial
- * selection. The last one lives in another React tree, so the slot is a module
- * singleton on the same vite shared chunk as chamberBridge / pending-click —
- * every shell and the App share ONE slot.
- *
- * Lifecycle: armed by `App.openSession` (the only writer) for CROSS-SOURCE and cold
- * opens; a same-source HOT open (target is the painted shell) skips the arm/release —
- * the two gates only guard a view that is about to be revealed, and the hot path's
- * arm/release otherwise costs two App renders plus two whole-fleet derives. Released
- * on settle (success or terminal failure) by the owner of that particular open.
- * Reopening the same session replaces the owner without publishing a new
- * projection. Retirement clears the source's slot.
+ * Cold and cross-source opens can also arm a source-local boot intent. It gates
+ * the App's current projection and boot veil while the target shell's early
+ * open reads it to preempt its default navigation. A ready surface can skip
+ * arming this intent. Dispatch releases its own intent and source retirement
+ * clears the affected slot.
  */
 import { assertSingletonModule } from './singleton.ts'
+import { createListenerSet } from './listener-set.ts'
 
 assertSingletonModule('open-intent')
 
-// Pre-dispatch intent for a sidebar action that must wait for the host before opening.
+interface SessionTarget {
+  readonly sourceId: string
+  readonly sourceFingerprint: string
+  readonly sessionId: string
+}
+
+export interface SessionSelection extends SessionTarget {
+  readonly signal: AbortSignal
+}
+
 let sessionNavigation: AbortController | undefined
+let selection: SessionSelection | undefined
+const selectionListeners = createListenerSet()
+
+export function getSessionSelection(): SessionSelection | undefined {
+  return selection
+}
+
+export const subscribeSessionSelection = selectionListeners.subscribe
+
+function publishSelection(next: SessionSelection | undefined): void {
+  if (next === selection) return
+  selection = next
+  selectionListeners.notify()
+}
 
 /** A newer navigation supersedes the previous one across all source shells. */
-export function beginSessionNavigation(): AbortSignal {
+export function beginSessionNavigation(target?: SessionTarget): AbortSignal {
   const previous = sessionNavigation
   const current = new AbortController()
   sessionNavigation = current
+  publishSelection(target === undefined ? undefined : { ...target, signal: current.signal })
   previous?.abort()
   return current.signal
 }
 
-export function cancelSessionNavigation(): void {
+export function cancelSessionNavigation(expected?: AbortSignal): void {
   const previous = sessionNavigation
+  if (expected !== undefined && previous?.signal !== expected) return
   sessionNavigation = undefined
+  publishSelection(undefined)
   previous?.abort()
+}
+
+/** Drop the visual override once the visible conversation and sidebar projection agree. */
+export function finishSessionSelection(signal: AbortSignal): void {
+  if (selection?.signal === signal) publishSelection(undefined)
+}
+
+/** Creating or forking a session shares the navigation slot before its target exists. */
+export function cancelPreparedSessionNavigation(): void {
+  if (selection === undefined) cancelSessionNavigation()
 }
 
 type OpenIntentListener = () => void
@@ -48,6 +73,7 @@ type OpenIntentListener = () => void
 interface OpenIntent {
   sessionId: string
   owner: symbol
+  signal: AbortSignal | undefined
 }
 
 const intents = new Map<string, OpenIntent>()
@@ -72,10 +98,10 @@ function notify(): void {
 }
 
 /** Claim the source's pending slot and return the owner that can release it. */
-export function armOpenIntent(sourceId: string, sessionId: string): symbol {
+export function armOpenIntent(sourceId: string, sessionId: string, signal?: AbortSignal): symbol {
   const previous = intents.get(sourceId)
   const owner = Symbol()
-  intents.set(sourceId, { sessionId, owner })
+  intents.set(sourceId, { sessionId, owner, signal })
   if (previous?.sessionId !== sessionId) notify()
   return owner
 }
@@ -94,7 +120,8 @@ export function releaseOpenIntent(sourceId: string, owner: symbol): boolean {
 
 /** The live intent for one source (read by the boot-ctx early-open arm). */
 export function getOpenIntent(sourceId: string): string | undefined {
-  return intents.get(sourceId)?.sessionId
+  const intent = intents.get(sourceId)
+  return intent?.signal?.aborted ? undefined : intent?.sessionId
 }
 
 /** Subscribe to intent changes; returns the unsubscribe. */
@@ -186,6 +213,8 @@ export function __resetOpenIntentsForTests(): void {
   intents.clear()
   listeners.clear()
   snapshot = {}
+  selectionListeners.clear()
+  cancelSessionNavigation()
 }
 
 /**
