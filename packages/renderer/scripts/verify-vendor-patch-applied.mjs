@@ -176,9 +176,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
-    what: 'the streaming reasoning summary is gated to one whole-text scan per 120ms',
-    // Patched: the module-scope marker assignment is the only place this property name exists.
-    present: /__dshChamberReasoningSummaryGateMs\s*=\s*120/,
+    what: 'the streaming reasoning summary resumes its scan after the previous text',
+    present: /\.startsWith\([\w$]+\.text\)[\s\S]{0,260}?\.indexOf\((?:"\\n"|'\\n'|`\n`),\s*[^;]{0,40}?\.text\.length/u,
   },
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',

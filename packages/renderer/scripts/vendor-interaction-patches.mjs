@@ -1179,7 +1179,7 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx", "packages/client/ui-chat/src/client/chat/ReasoningRow.tsx"]),
     vendorFile: "dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx",
-    reason: "SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Keep the 120ms preview gate. For a verified append, scan only new complete lines; rewrites rescan from the beginning. Settled rows use the exact upstream first line.",
+    reason: "SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Reuse the scan on a verified append while publishing its summary on that render. Rewrites rescan from the beginning, and settled rows use the upstream first line.",
     noRetireForm: "Retire once upstream bounds streaming summary work while preserving append, rewrite and settle semantics.",
     edits: Object.freeze([
       Object.freeze({
@@ -1191,12 +1191,19 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
         replace: "interface ReasoningSummary {\n  text: string\n  start: number\n  first: boolean\n  value: string\n}\n\n/** Continue scanning complete lines when the transcript grows by append. */\nfunction scanReasoningSummary(text: string, previous?: ReasoningSummary): ReasoningSummary {\n  const prior = previous !== undefined && text.startsWith(previous.text) ? previous : undefined\n  let start = prior?.start ?? 0\n  let first = prior?.first ?? true\n  let value = prior?.value ?? ''\n  for (let newline = text.indexOf('\\n', prior?.text.length ?? 0);\n    newline !== -1; newline = text.indexOf('\\n', start)) {\n    const line = text.slice(start, newline)\n    if (first) {\n      const candidate = line.trim()\n      if (candidate !== '') value = candidate\n    }\n    // The upstream separator needs two line breaks; a blank first line alone is not a separator.\n    first = start > 0 && /^[\\t ]*\\r?$/.test(line)\n    start = newline + 1\n  }\n  return { text, start, first, value }\n}\n\n",
       }),
       Object.freeze({
-        expect: "/**\n * Render one assistant reasoning block collapsed until the reader opens it.",
-        replace: ";(globalThis as { __dshChamberReasoningSummaryGateMs?: number }).__dshChamberReasoningSummaryGateMs = 120\n\n/**\n * Render one assistant reasoning block collapsed until the reader opens it.",
-      }),
-      Object.freeze({
         expect: "  const summaryText = running ? latestCompletedParagraphFirstLine(text) : firstLine(text)",
-        replace: "  const summaryGate = useRef<{ scanned: ReasoningSummary; at: number } | null>(null)\n  const summaryText = (() => {\n    if (!running) {\n      summaryGate.current = null\n      return firstLine(text)\n    }\n    const previous = summaryGate.current\n    if (previous?.scanned.text === text) return previous.scanned.value\n    const now = Date.now()\n    if (previous !== null && now - previous.at < 120) return previous.scanned.value\n    const scanned = scanReasoningSummary(text, previous?.scanned)\n    summaryGate.current = { scanned, at: now }\n    return scanned.value\n  })()",
+        replace: `  const summaryScan = useRef<ReasoningSummary | undefined>(undefined)
+  const summaryText = (() => {
+    if (!running) {
+      summaryScan.current = undefined
+      return firstLine(text)
+    }
+    const previous = summaryScan.current
+    if (previous?.text === text) return previous.value
+    const scanned = scanReasoningSummary(text, previous)
+    summaryScan.current = scanned
+    return scanned.value
+  })()`,
       }),
     ]),
   }),

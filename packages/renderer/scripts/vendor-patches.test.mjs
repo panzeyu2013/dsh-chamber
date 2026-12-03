@@ -3558,7 +3558,7 @@ test('incremental reasoning summaries match the upstream result at every append 
   assert.ok(patched)
   const scan = evaluateSlice(patched.code, {
     from: 'interface ReasoningSummary {',
-    to: ';(globalThis as { __dshChamberReasoningSummaryGateMs',
+    to: '/**\n * Render one assistant',
     loader: 'tsx',
     params: {},
     binding: 'scanReasoningSummary',
@@ -3580,8 +3580,19 @@ test('incremental reasoning summaries match the upstream result at every append 
     const rewritten = 'Replace\n\nNew summary\n'
     assert.equal(scan(rewritten, prior).value, stock(rewritten))
   }
-  assert.match(patched.code, /now - previous.at < 120/u)
-  assert.match(patched.code, /return firstLine\(text\)/u)
+  const cache = { current: undefined }
+  const render = (text, running = true) => evaluateSlice(patched.code, {
+    from: '  const summaryScan',
+    to: '  const summary = useMemo',
+    loader: 'tsx',
+    params: { useRef: () => cache, scanReasoningSummary: scan, text, running, firstLine: value => value.split('\n')[0] },
+    binding: 'summaryText',
+  })
+  assert.equal(render('First\n'), 'First')
+  assert.equal(render('First\n\nSecond\n'), 'Second', 'the final append publishes without another render or timer')
+  assert.equal(render(''), '', 'a reset clears the previous preview immediately')
+  assert.equal(render('First\n\nSecond\n', false), 'First')
+  assert.equal(cache.current, undefined, 'a settled row releases its scan')
 })
 
 test('the modal-cache invalidation ignores non-modal mutations but catches role=menu removal (executed patched predicate)', () => {
