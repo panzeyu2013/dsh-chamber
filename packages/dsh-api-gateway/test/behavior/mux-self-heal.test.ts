@@ -23,7 +23,7 @@ import {
 } from '../../src/client/remote-retry-policy.ts'
 // The opening deadline and the teardown floor are table values now (the old fork
 // copies are gone; the tables are the single source).
-import { OPENING_TIMEOUT_MS, SILENT_TEARDOWN_MIN_MS } from '@dsh-chamber/dsh-stream-state'
+import { CARRIER_ENV, OPENING_TIMEOUT_MS, SILENT_TEARDOWN_MIN_MS } from '@dsh-chamber/dsh-stream-state'
 
 class FakeSocket {
   static readonly CONNECTING = 0
@@ -470,7 +470,7 @@ test('a denied LANE rebuild is not rescheduled (no 60s carrier metronome)', asyn
   await client.close()
 })
 
-test('a denied EVIDENCE-backed rebuild is still retried at the 60s carrier window edge', async (t) => {
+test('a denied opening expiry rebuild is retried at the carrier window edge', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   t.after(() => t.mock.timers.reset())
@@ -481,6 +481,9 @@ test('a denied EVIDENCE-backed rebuild is still retried at the 60s carrier windo
     forensics: (kind, cause) => { facts.push(kind); causes.push(kind + '|' + String(cause)) },
     waitForReconnect: true,
   })
+  // Keep the deadline inside the rebuild window in this fixture so it exercises
+  // the evidence refusal. Both intervals normally end together.
+  Reflect.set(client, 'carrierEnv', { ...CARRIER_ENV, rebuildWindowMs: OPENING_TIMEOUT_MS + 30_000 })
   client.start()
   await flushMicrotasks()
   FakeSocket.instances[0].openNow()
@@ -500,7 +503,7 @@ test('a denied EVIDENCE-backed rebuild is still retried at the 60s carrier windo
   assert.equal(count(facts, 'carrier-throttled'), 1, 'the lane refusal is observable')
 
   // One stream whose opening item never arrives on a socket that delivers no frame:
-  // the 30s opening deadline is real evidence, and the window refuses it.
+  // the opening deadline is real evidence, and the extended window refuses it.
   const controller = new AbortController()
   const iterator = client.open('hang', { args: {} }, controller.signal)[Symbol.asyncIterator]()
   void iterator.next().catch(() => {})
@@ -510,7 +513,7 @@ test('a denied EVIDENCE-backed rebuild is still retried at the 60s carrier windo
   assert.equal(FakeSocket.instances.length, 2, 'an evidence refusal never replaces immediately')
   assert.equal(count(facts, 'carrier-throttled'), 2, 'the evidence-backed request is refused')
 
-  // EDGE, not "eventually": nothing at 59.999s, the replacement at 60.000s.
+  // Check the exact boundary of the extended window.
   t.mock.timers.tick(29_999)
   await flushMicrotasks()
   assert.equal(FakeSocket.instances.length, 2, 'no replacement before the window edge')
@@ -531,6 +534,7 @@ test('a denied EVIDENCE-backed rebuild is still retried at the 60s carrier windo
 test('a denied teardownNoFrame rebuild is still retried at the 60s carrier window edge', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.mock.method(performance, 'now', () => Date.now())
   t.after(() => t.mock.timers.reset())
   const facts: string[] = []
   const client = new RemoteStreamMuxClient({
@@ -688,7 +692,7 @@ test('a silent socket is REPLACED when an opening item times out on it', async (
   const pending = iterator.next()
   await flushMicrotasks()
   assert.equal(FakeSocket.instances.length, 1, 'no replacement happens before the deadline')
-  t.mock.timers.tick(30_000)
+  t.mock.timers.tick(OPENING_TIMEOUT_MS)
   await assert.rejects(
     pending,
     (error: unknown) => error instanceof Error && error.name === 'RemoteStreamCarrierError',
@@ -709,9 +713,8 @@ test('a silent socket is REPLACED when an opening item times out on it', async (
 
 test('a logical stream torn down on a socket that never delivered a frame replaces it', async (t) => {
   installFakeSocket()
-  // Date is mocked as well: the teardown escalation is bounded by a minimum life, so
-  // the 20 s tick below must move the clock that guard reads.
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.mock.method(performance, 'now', () => Date.now())
   const facts: Array<{ kind: string; cause: string }> = []
   const client = new RemoteStreamMuxClient({ basePath: '', forensics: (kind, cause) => { facts.push({ kind, cause }) }, waitForReconnect: true })
   client.start()
@@ -724,7 +727,7 @@ test('a logical stream torn down on a socket that never delivered a frame replac
   const pending = iterator.next()
   await flushMicrotasks()
   assert.equal(FakeSocket.instances.length, 1, 'nothing is replaced while the stream is live')
-  // The journal watchdog aborts its sibling follow at 20 s — BEFORE the 30 s opening
+  // The journal watchdog aborts its sibling follow at 20 s — BEFORE the opening
   // deadline can fire — so that abort is the only teardown signal this attempt gets.
   // A socket that delivered nothing for the whole life of the stream is dead even
   // though no opening deadline ever expired; the teardown must escalate it exactly
@@ -743,125 +746,89 @@ test('a logical stream torn down on a socket that never delivered a frame replac
   await client.close()
   t.mock.timers.reset()
 })
-test('a socket that delivered a frame keeps the request retry instead of being replaced', async (t) => {
+test('a slow opening on a live socket has a bounded monotonic deadline', async (t) => {
   installFakeSocket()
+  const client = new RemoteStreamMuxClient({ waitForReconnect: true })
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const client = new RemoteStreamMuxClient({ waitForReconnect: true })
+  let elapsed = 0
+  let wallClock = 0
+  t.mock.method(performance, 'now', () => elapsed)
+  t.mock.method(Date, 'now', () => wallClock)
+  t.after(() => client.close())
   client.start()
   await flushMicrotasks()
-  FakeSocket.instances[0].openNow()
+  const socket = FakeSocket.instances[0]
+  socket.openNow()
   await flushMicrotasks()
-  const iterator = client.open('session/follow', { args: {} }, new AbortController().signal)
-  const pending = iterator.next()
-  await flushMicrotasks()
-  assert.ok(
-    FakeSocket.instances[0].sent.some(frame => frame.includes('"type":"open"')),
-    'the open frame must reach the socket before its liveness is judged',
-  )
-  // The socket proves it is alive mid-window (any frame, addressed to any stream).
-  FakeSocket.instances[0].deliverNow()
-  t.mock.timers.tick(30_000)
-  await assert.rejects(
-    pending,
-    (error: unknown) => error instanceof Error && error.name === 'RemoteStreamCarrierError',
-  )
-  assert.equal(
-    FakeSocket.instances.length,
-    1,
-    'a live socket is retried (and keeps its streak) — a slow Host is never interrupted',
-  )
-  await client.close()
-  t.mock.timers.reset()
-})
 
-const isCarrierError = (error: unknown): boolean =>
-  error instanceof Error && error.name === 'RemoteStreamCarrierError'
-
-test('an opening that is never answered rebuilds the physical carrier and recovers', async (t) => {
-  installFakeSocket()
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
-  const facts: Array<{ kind: string; cause: string }> = []
-  const client = new RemoteStreamMuxClient({ basePath: '', forensics: (kind, cause) => { facts.push({ kind, cause }) }, waitForReconnect: true })
-  client.start()
+  const first = client.open('session/follow', { args: {} }, new AbortController().signal)
+  const opening = observe(first.next())
   await flushMicrotasks()
+  socket.deliverNow()
+  wallClock += 120_000
+  elapsed = OPENING_TIMEOUT_MS - 1
+  t.mock.timers.tick(elapsed)
+  await flushMicrotasks()
+  assert.equal(opening.read(), PENDING)
+  assert.deepEqual(socket.sent.map(frame => JSON.parse(frame).type), ['open'])
+  elapsed += 1
+  t.mock.timers.tick(1)
+  await flushMicrotasks()
+  const timeout = asError(opening.read())
+  assert.equal(timeout.name, 'RemoteStreamOpeningTimeoutError')
+  assert.match(timeout.message, /within 60000ms/u)
+  assert.deepEqual(socket.sent.map(frame => JSON.parse(frame).type), ['open', 'cancel'])
   assert.equal(FakeSocket.instances.length, 1)
-  const socket = FakeSocket.instances[0]
-  socket.openNow()
-  await flushMicrotasks()
-  const signal = new AbortController().signal
-  const payload = { args: { request: { address: { kind: 'session', sessionId: 'session-stalled' } } } }
-  const first = client.open('session/follow', payload, signal).next()
-  await flushMicrotasks()
-  assert.ok(socket.lastOpenStreamId().length > 0, 'the open frame must have reached the socket')
-  // The socket itself stays alive (a frame for another stream lands inside the
-  // window), so the zero-frame rule cannot judge it — only the streak rule can.
-  t.mock.timers.tick(15_000)
-  socket.deliverNow()
-  t.mock.timers.tick(15_000)
-  await assert.rejects(first, isCarrierError)
-  assert.equal(FakeSocket.instances.length, 1, 'a live socket is not replaced by the FIRST unanswered opening')
-  const second = client.open('session/follow', payload, signal).next()
-  await flushMicrotasks()
-  // Deadline #2 (30 s again - the budget is a single tier) with the socket still
-  // delivering: the retry lane can only re-issue the same request on the same physical
-  // generation, so the streak threshold is what ends this loop with an error edge.
-  t.mock.timers.tick(15_000)
-  socket.deliverNow()
-  t.mock.timers.tick(15_000)
-  await assert.rejects(second, isCarrierError)
-  assert.equal(FakeSocket.instances.length, 2, 'the second consecutive timeout must rebuild the physical carrier')
-  assert.equal(
-    facts.filter(fact => fact.kind === 'opening-stall-escalation').length,
-    1,
-    'the rebuild must be named by exactly one forensics fact',
-  )
-  assert.ok(!facts.some(fact => fact.kind === 'socket-silent'), 'this is the stall rule, not the dead-socket rule')
-  // The rebuilt carrier serves the retried request normally.
-  const replacement = FakeSocket.instances[1]
-  replacement.openNow()
-  await flushMicrotasks()
-  const pending = client.open('session/follow', payload, signal).next()
-  await flushMicrotasks()
-  replacement.messageNow(JSON.stringify({ type: 'item', streamId: replacement.lastOpenStreamId(), value: { ok: true } }))
-  const item = await pending
-  assert.equal(item.done, false, 'the reopened stream must be answered on the fresh carrier')
-  await client.close()
-  t.mock.timers.reset()
 })
 
-test('a slow-but-answering Host keeps its carrier', async (t) => {
+test('a live-carrier opening timeout retries only that logical stream', async (t) => {
   installFakeSocket()
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const client = new RemoteStreamMuxClient({ waitForReconnect: true })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => client.close())
   client.start()
   await flushMicrotasks()
   const socket = FakeSocket.instances[0]
   socket.openNow()
   await flushMicrotasks()
-  const signal = new AbortController().signal
-  const payload = { args: { request: { address: { kind: 'session', sessionId: 'session-slow' } } } }
-  const first = client.open('session/follow', payload, signal).next()
-  await flushMicrotasks()
-  t.mock.timers.tick(15_000)
-  socket.deliverNow()
-  t.mock.timers.tick(15_000)
-  await assert.rejects(first, isCarrierError)
-  const pending = client.open('session/follow', payload, signal).next()
-  await flushMicrotasks()
-  // The Host answers the reopened request inside its second deadline: delivery clears
-  // the streak and the physical carrier is never rebuilt.
-  socket.messageNow(JSON.stringify({
-    type: 'item',
-    streamId: socket.lastOpenStreamId(),
-    value: { ok: true },
-  }))
-  const item = await pending
-  assert.equal(item.done, false)
-  assert.equal(FakeSocket.instances.length, 1, 'an answered opening must never rebuild the carrier')
-  await client.close()
-  t.mock.timers.reset()
-})
 
+  const lifetime = new AbortController()
+  const sibling = client.open('$events', { args: {} }, lifetime.signal)
+  const siblingOpening = sibling.next()
+  const failureReports: Error[] = []
+  const stream = new RemoteStream({
+    generation: { getSnapshot: () => undefined, subscribe: () => () => {} },
+  }, {
+    name: 'fixture journal',
+    open: signal => client.open('session/follow', { args: {} }, signal),
+    ended: () => new Error('unexpected end'),
+    carrierFailed: error => { failureReports.push(error) },
+  })
+  t.after(async () => { lifetime.abort(); await stream.dispose() })
+  const journal = stream[Symbol.asyncIterator]()
+  const opening = journal.next()
+  void opening.catch(() => {})
+  await flushMicrotasks()
+  const siblingId = socket.openStreamId(0)
+  socket.answerNow(siblingId)
+  await siblingOpening
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const received = sibling.next()
+    socket.messageNow(JSON.stringify({ type: 'item', streamId: siblingId, value: attempt }))
+    assert.deepEqual(await received, { done: false, value: attempt })
+    t.mock.timers.tick(OPENING_TIMEOUT_MS)
+    await flushMicrotasks()
+    t.mock.timers.tick(250)
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 1)
+    assert.equal(socket.sent.filter(frame => JSON.parse(frame).type === 'open').length, 3 + attempt)
+  }
+  socket.answerNow(socket.lastOpenStreamId())
+  assert.equal((await opening).value?.generation, 3)
+  assert.deepEqual(failureReports, [])
+  await sibling.return(undefined)
+})
 
 /** Sentinel for an iterator step that has not settled yet. */
 const PENDING = Symbol('pending')
@@ -897,7 +864,7 @@ function deadlineError(ms: number): (error: unknown) => boolean {
 
 // ---------------------------------------------------------------------------
 // The teardown escalation's TWO bounds (design 14 §D4). The positive case
-// — the journal watchdog's sibling probe aborting at 20 s, before the 30 s opening
+// — the journal watchdog's sibling probe aborting at 20 s, before the opening
 // deadline — is the test above; these pin the guards that keep the same evidence from
 // churning a healthy carrier: a minimum life, and zero frames on the socket.
 // ---------------------------------------------------------------------------
@@ -905,6 +872,7 @@ function deadlineError(ms: number): (error: unknown) => boolean {
 test('a stream aborted inside the evidence window never judges the socket', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.mock.method(performance, 'now', () => Date.now())
   const facts: Array<{ kind: string; cause: string }> = []
   const client = new RemoteStreamMuxClient({ basePath: '', forensics: (kind, cause) => { facts.push({ kind, cause }) }, waitForReconnect: true })
   client.start()
@@ -930,6 +898,7 @@ test('a stream aborted inside the evidence window never judges the socket', asyn
 test('a teardown on a socket that delivered a frame in the meantime leaves it alone', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.mock.method(performance, 'now', () => Date.now())
   const facts: Array<{ kind: string; cause: string }> = []
   const client = new RemoteStreamMuxClient({ basePath: '', forensics: (kind, cause) => { facts.push({ kind, cause }) }, waitForReconnect: true })
   client.start()
@@ -953,113 +922,6 @@ test('a teardown on a socket that delivered a frame in the meantime leaves it al
   t.mock.timers.reset()
 })
 
-test('a stream answered by its opening item clears the request miss streak', async (t) => {
-  // Delivery IS the opening's success (R2): the delivered opening clears the request
-  // key's consecutive-miss count, so the NEXT timeout of the same request is a FIRST
-  // miss again - below the escalation threshold - instead of inheriting a count the
-  // answered sibling does not deserve.
-  installFakeSocket()
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
-  const client = new RemoteStreamMuxClient({ waitForReconnect: true })
-  client.start()
-  await flushMicrotasks()
-  const socket = FakeSocket.instances[0]
-  socket.openNow()
-  await flushMicrotasks()
-
-  // 1) The first episode misses once while the socket stays alive: a frame lands inside
-  //    the window, so the request is reopened and no replacement fires.
-  const first = client.open('session/follow', { args: { same: true } }, new AbortController().signal)
-  const firstSeen = observe(first.next())
-  await flushMicrotasks()
-  t.mock.timers.tick(10_000)
-  socket.deliverNow()
-  t.mock.timers.tick(20_000)
-  await flushMicrotasks()
-  assert.ok(
-    deadlineError(OPENING_TIMEOUT_MS)(firstSeen.read()),
-    'the first episode must time out on the single-tier deadline',
-  )
-  assert.equal(FakeSocket.instances.length, 1, 'one miss on a live socket is not a replacement')
-
-  // 2) The SAME request re-issued and answered. The answered stream stays LIVE: a
-  //    teardown would release the key too, so only a live sibling can prove that the
-  //    DELIVERED FRAME is what cleared the count.
-  const answered = client.open('session/follow', { args: { same: true } }, new AbortController().signal)
-  const answeredSeen = observe(answered.next())
-  await flushMicrotasks()
-  socket.answerNow(socket.openStreamId(1))
-  await flushMicrotasks()
-  assert.deepEqual(
-    answeredSeen.read(),
-    { done: false, value: { type: 'opened' } },
-    "the opening item is the stream's first yield",
-  )
-
-  // 3) A further stream for that request starts a FRESH count while the answered sibling
-  //    is STILL live: its single miss stays below the escalation threshold, so the
-  //    physical carrier is never rebuilt.
-  const next = client.open('session/follow', { args: { same: true } }, new AbortController().signal)
-  const nextSeen = observe(next.next())
-  await flushMicrotasks()
-  t.mock.timers.tick(10_000)
-  socket.deliverNow()
-  t.mock.timers.tick(20_000)
-  await flushMicrotasks()
-  assert.ok(
-    deadlineError(OPENING_TIMEOUT_MS)(nextSeen.read()),
-    'a stream opened beside the answered one times out on the same single-tier deadline',
-  )
-  assert.equal(FakeSocket.instances.length, 1, 'the delivered opening cleared the miss streak')
-  await answered.return(undefined)
-  await next.return(undefined)
-  await client.close()
-  t.mock.timers.reset()
-})
-
-test('the retry chain inherits the miss streak its timed-out predecessor earned', async (t) => {
-  installFakeSocket()
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
-  const client = new RemoteStreamMuxClient({ waitForReconnect: true })
-  client.start()
-  await flushMicrotasks()
-  const socket = FakeSocket.instances[0]
-  socket.openNow()
-  await flushMicrotasks()
-  const payload = { args: { request: { address: { kind: 'session', sessionId: 'retry-chain' } } } }
-  const first = client.open('session/follow', payload, new AbortController().signal)
-  const firstSeen = observe(first.next())
-  await flushMicrotasks()
-  t.mock.timers.tick(10_000)
-  socket.deliverNow()
-  t.mock.timers.tick(20_000)
-  await flushMicrotasks()
-  assert.ok(
-    deadlineError(OPENING_TIMEOUT_MS)(firstSeen.read()),
-    'the predecessor times out on the single-tier deadline',
-  )
-  assert.equal(FakeSocket.instances.length, 1, 'the first miss is below the escalation threshold')
-  // The predecessor has left `streams` by now (its finally ran), so its ledger entry
-  // hands the streak to the retry-lane successor (B2): the SAME request re-issued
-  // immediately inherits count 1, and its own miss is the SECOND consecutive one - the
-  // reducer escalates and the physical carrier is replaced. The deadline itself never
-  // widens, so its failure still names the same single-tier budget.
-  const second = client.open('session/follow', payload, new AbortController().signal)
-  const secondSeen = observe(second.next())
-  await flushMicrotasks()
-  t.mock.timers.tick(10_000)
-  socket.deliverNow()
-  t.mock.timers.tick(20_000)
-  await flushMicrotasks()
-  assert.ok(
-    deadlineError(OPENING_TIMEOUT_MS)(secondSeen.read()),
-    'the successor times out on the same single-tier deadline',
-  )
-  assert.equal(FakeSocket.instances.length, 2, 'the second consecutive miss escalates and replaces the carrier')
-  await client.close()
-  t.mock.timers.reset()
-})
-
 test('replacing a silent socket fails EVERY logical stream, not only the timed-out one', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
@@ -1071,13 +933,13 @@ test('replacing a silent socket fails EVERY logical stream, not only the timed-o
   const first = client.open('session/follow', { args: { a: 1 } }, new AbortController().signal)
   const firstSeen = observe(first.next())
   await flushMicrotasks()
-  // The sibling opens 25 s later, so its OWN 30 s deadline cannot fire in the same
+  // The sibling opens 25 s later, so its own deadline cannot fire in the same
   // tick: any failure it observes here can only come from the replacement.
   t.mock.timers.tick(25_000)
   const second = client.open('$events', { args: { b: 2 } }, new AbortController().signal)
   const secondSeen = observe(second.next())
   await flushMicrotasks()
-  t.mock.timers.tick(5_000)
+  t.mock.timers.tick(OPENING_TIMEOUT_MS - 25_000)
   await flushMicrotasks()
   assert.ok(
     deadlineError(OPENING_TIMEOUT_MS)(firstSeen.read()),

@@ -99,7 +99,7 @@
 
 - G19 部分修复（open）：CI中启动签名/公证的打包 .app仍不可达（凭据 + GUI会话）；现仅静态校验（`.github/workflows/release.yml:635-667,1125-1189`），双击 → sidecar spawn → dist/web装载仍属release/实机验收项。
 
-- G43 accepted：`packages/dsh-api-gateway` 是第二实现型 fork——4 个上游 client 文件约 4,600 行 + 4 个 chamber 文件 + `@dsh-chamber/dsh-stream-state` 依赖；registry 已按 fork 登记（authority: chamber、deviations: [G43]、gates = test/typecheck:api-gateway + typecheck:connection + verify:upstream-lifecycle-contract + 3 条 patch-lock），升级按 fork 重放。退役 = 上游提供等价可靠面；F1 开帧相位机已整体退役，保留补丁面 = 载波重试、30s 首帧期限、journal 看门狗、mux 自查。
+- G43 accepted：`packages/dsh-api-gateway` 是第二实现型 fork——4 个上游 client 文件约 4,600 行 + 4 个 chamber 文件 + `@dsh-chamber/dsh-stream-state` 依赖；registry 已按 fork 登记（authority: chamber、deviations: [G43]、gates = test/typecheck:api-gateway + typecheck:connection + verify:upstream-lifecycle-contract + 3 条 patch-lock），升级按 fork 重放。退役 = 上游提供等价可靠面；F1 开帧相位机已整体退役，保留补丁面 = 载波重试、首帧期限、journal 看门狗、mux 自查。
 
 **文档漂移（D）**
 

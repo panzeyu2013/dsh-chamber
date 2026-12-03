@@ -50,6 +50,10 @@ const GROUPS = {
       nodeArgs: ['--experimental-transform-types', '--import', './test/support/register-vendor-stubs.mjs'],
     },
     {
+      file: 'test/behavior/upstream-parity.test.mjs',
+      nodeArgs: ['--experimental-transform-types', '--import', './test/support/register-vendor-stubs.mjs'],
+    },
+    {
       file: 'test/behavior/mux-self-heal.test.ts',
       nodeArgs: ['--experimental-transform-types', '--import', './test/support/register-vendor-stubs.mjs'],
     },

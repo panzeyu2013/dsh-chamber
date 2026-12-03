@@ -36,7 +36,6 @@ export type StreamForensicsKind =
   /** The single-tier opening deadline expired: ALWAYS non-terminal — the episode is
    *  failed and the retry lane re-issues (no verdict names exist any more). */
   | 'opening-timeout'
-  | 'opening-stall-escalation'
   | 'generation-ready'
   | 'generation-lost'
   /** The reducer authorized a physical replacement. */

@@ -24,7 +24,7 @@ export const IN_FLIGHT_GRACE_MS = 1_000
  * expiry fails the episode into the retry lane). Consecutive unanswered deadlines
  * raise the episode's streak, which gates the stall escalation - the streak never
  * widens this budget. Sole owner for TS and the fork. */
-export const OPENING_TIMEOUT_MS = 30_000
+export const OPENING_TIMEOUT_MS = 60_000
 
 /** A logical stream must have lived at least this long before its teardown may judge
  * the socket silent. */

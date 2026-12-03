@@ -41,7 +41,7 @@ test('the opening ladder is the shared table, and this module no longer re-deriv
   // ...and it owns no ledger of its own any more.
   assert.doesNotMatch(client, /openingTimeouts|streamOpeningKeys/u)
   assert.doesNotMatch(source('src/client/remote-retry-policy.ts'), /REMOTE_STREAM_OPENING_TIMEOUT|remoteStreamOpeningTimeoutMs/u)
-  assert.match(client, /Date\.now\(\) - sentAt >= SILENT_TEARDOWN_MIN_MS/u)
+  assert.match(client, /performance\.now\(\) - sentAt >= SILENT_TEARDOWN_MIN_MS/u)
 })
 
 test('the first carrier failure of an episode reopens immediately', () => {
@@ -217,7 +217,7 @@ test('degenerate attempt counts fail safe to the immediate branch', () => {
 test('the opening deadline is the single table tier, and this module no longer re-derives it (B4/P3 tie)', () => {
   // P3/R2: the budget function is retired - the reducer arms the package table's ONE
   // tier and the host executes it, so the streak can never widen the wait.
-  assert.equal(OPENING_TIMEOUT_MS, 30_000)
+  assert.equal(OPENING_TIMEOUT_MS, 60_000)
   // Measured healthy Host answers: session snapshot 57 ms, subagent snapshot 73 ms. The
   // single tier must clear those while remaining a bound a user would still call
   // "stuck for a moment".

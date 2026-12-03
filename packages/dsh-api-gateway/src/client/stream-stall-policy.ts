@@ -6,8 +6,8 @@
  * producing freezes the transcript with no visible error, and every heal arm keyed
  * on 'error' is blind to it. Legal silence is real (TTFT tens of seconds; a tool
  * call can run minutes), so the watchdog PROBES instead of timing out blind: the
- * journal opens a sibling follow, and only an actually-advanced Host cursor
- * justifies replacing the generation (no advance = genuine silence, nothing churns).
+ * journal opens a sibling follow, and requires an advanced Host cursor or domain
+ * progress before replacing the generation.
  * Timing decision only: pure, zero imports.
  */
 
@@ -85,7 +85,7 @@ export function streamStallProbeDelayMs(clock: StreamStallClock, timing: StreamS
 
 /** Decide whether the watchdog should probe the Host. `'probe'` means "start exactly
  *  one sibling follow", never "restart": the restart decision belongs to the caller
- *  and requires the probe to prove an advanced cursor. */
+ *  and requires the probe to prove progress. */
 export function decideStreamStallAction(clock: StreamStallClock, timing: StreamStallTiming): StreamStallAction {
   return streamStallProbeDelayMs(clock, timing) === 0 ? 'probe' : 'wait'
 }

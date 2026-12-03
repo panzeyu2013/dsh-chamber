@@ -162,7 +162,7 @@ test('earliestRebuildAt is the scheduling twin of decideRebuild', () => {
 
 test('the opening deadline is the recorded single tier', () => {
   // R2: the widening ladder is retired - every streak gets the same deadline.
-  assert.equal(OPENING_TIMEOUT_MS, 30_000)
+  assert.equal(OPENING_TIMEOUT_MS, 60_000)
 })
 
 test('the silent-teardown floor is the recorded value', () => {

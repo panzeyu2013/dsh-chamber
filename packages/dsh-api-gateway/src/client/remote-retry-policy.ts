@@ -5,7 +5,7 @@
  * times per generation, so this lane paces and reopens instead of escaping (delay
  * math only, pure). Ceiling = the connection lane's own `backoffMaxMs` default
  * (10_000); base 250 is half its `backoffBaseMs` (500), since a stream reopen is
- * cheaper than a transport restart. The single-tier opening deadline and the
+ * cheaper than a transport restart. The base opening deadline and the
  * silent-teardown floor live in the shared stream-state tables, read by the mux client.
  */
 

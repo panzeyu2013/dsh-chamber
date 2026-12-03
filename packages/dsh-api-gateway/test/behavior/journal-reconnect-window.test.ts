@@ -15,7 +15,12 @@ const older = { maxMessages: 500, before: 20 }
 const page = (...cursors: number[]): Page => cursors.map(seq => ({ seq }))
 const opening = (...cursors: number[]): Frame => ({ type: 'opened', cursor: cursors.at(-1) ?? -1, page: page(...cursors) })
 
-function fixture(t: TestContext, generations: Generation[], history: Page[] = []) {
+function fixture(
+  t: TestContext,
+  generations: Generation[],
+  history: Page[] = [],
+  reconnectPage?: (before: number, signal: AbortSignal) => Promise<Page>,
+) {
   const followRequests: Request[] = []
   const pageRequests: Request[] = []
   const changes: RemoteJournalChange<Page, Entry>[] = []
@@ -48,6 +53,10 @@ function fixture(t: TestContext, generations: Generation[], history: Page[] = []
       const result = history.shift()
       assert.ok(result, 'unexpected history request')
       return result
+    }
+
+    protected override readReconnectPage(_request: Request, before: number, _retainFrom: number, signal: AbortSignal): Promise<Page> | undefined {
+      return reconnectPage?.(before, signal)
     }
 
     protected override repairRequest(request: Request): Request { return { maxMessages: request.maxMessages } }
@@ -141,4 +150,72 @@ test('a first-page-only request keeps the normal reconnect budget', { timeout: 2
   journal.restart()
   assert.equal((await resumed).type, 'replace')
   assert.deepEqual(followRequests, [compact, normal])
+})
+
+test('multiple prefix pages preserve the previous start and the new opening tail', { timeout: 2000 }, async t => {
+  const reads: number[] = []
+  const pages = [page(4, 5), page(1, 2, 3)]
+  const { journal, changes, observeNext } = fixture(t,
+    [[opening(2, 3, 4, 5)], [opening(6, 7)]], [], async before => {
+      reads.push(before)
+      const next = pages.shift()
+      assert.ok(next)
+      return next
+    })
+  await journal.open(normal)
+  const resumed = observeNext()
+  journal.restart()
+  assert.deepEqual(await resumed, {
+    type: 'replace', page: page(6, 7), entries: page(2, 3, 4, 5, 6, 7), hasMore: true,
+  })
+  assert.deepEqual(reads, [6, 4])
+  assert.equal(changes.length, 2, 'only the completed contiguous window replaces the visible one')
+})
+
+test('a superseded history read cannot block or overwrite a later opening', { timeout: 2000 }, async t => {
+  const pending = Promise.withResolvers<Page>()
+  const requested = Promise.withResolvers<AbortSignal>()
+  const { journal, changes, observeNext } = fixture(t,
+    [[opening(2, 3)], [opening(4, 5)], [opening(2, 3, 4, 5, 6)]], [], async (_before, signal) => {
+      requested.resolve(signal)
+      return pending.promise
+    })
+  t.after(() => pending.resolve(page(2, 3)))
+  await journal.open(normal)
+  journal.restart()
+  const signal = await requested.promise
+  assert.equal(changes.length, 1)
+  const replacement = observeNext()
+  journal.restart()
+  assert.equal(signal.aborted, true)
+  const reopened = await replacement
+  assert.equal(reopened.type, 'replace')
+  assert.equal(reopened.entries[0]?.seq, 2)
+  pending.resolve(page(2, 3))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(changes.map(value => value.type === 'replace' ? value.entries.at(-1)?.seq : undefined), [3, 6])
+})
+
+test('a prepend completed during reconnect also stays in the published window', { timeout: 2000 }, async t => {
+  const requested = Promise.withResolvers<void>()
+  const near = Promise.withResolvers<Page>()
+  const reads: number[] = []
+  const { journal, observeNext } = fixture(t,
+    [[opening(4, 5)], [opening(6, 7)]], [page(2, 3)], async before => {
+      reads.push(before)
+      if (before === 4) return page(2, 3)
+      requested.resolve()
+      return near.promise
+    })
+  t.after(() => near.resolve(page(4, 5)))
+  await journal.open(normal)
+  journal.restart()
+  await requested.promise
+  await journal.prepend({ ...older, before: 4 })
+  const resumed = observeNext()
+  near.resolve(page(4, 5))
+  assert.deepEqual(await resumed, {
+    type: 'replace', page: page(6, 7), entries: page(2, 3, 4, 5, 6, 7), hasMore: true,
+  })
+  assert.deepEqual(reads, [6, 4])
 })

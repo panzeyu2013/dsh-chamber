@@ -26,8 +26,8 @@ function bodyOf(sourceText: string, start: string, end: string): string {
   return sourceText.slice(from, to)
 }
 
-const checkStall = bodyOf(journal, 'private async checkStall(): Promise<void> {', '  /** Open one sibling follow')
-const probe = bodyOf(journal, 'private async probeHostAdvance(): Promise<boolean> {', '  private async consume(')
+const checkStall = bodyOf(journal, 'private async checkStall(): Promise<void> {', '  /** Open a sibling follow')
+const probe = bodyOf(journal, 'private async probeHostAdvance(appliedSignal: AbortSignal): Promise<boolean> {', '  private async consume(')
 const open = bodyOf(journal, '  async open(request: PageRequest,', '  async prepend(request: PageRequest): Promise<void> {')
 const dispose = bodyOf(journal, '  dispose(): Promise<void> {', '  private publish(')
 
@@ -58,28 +58,17 @@ test('the restart requires a probe-proven advance — no blind idle restart exis
   assert.match(checkStall, /const action = decideStreamStallAction\(/u)
   assert.match(checkStall, /if \(action !== 'probe'\) return/u)
   const restartAt = checkStall.indexOf('this.stream.restart()')
-  const probeAt = checkStall.indexOf('await this.probeHostAdvance()')
+  const probeAt = checkStall.indexOf('await this.probeHostAdvance(appliedSignal)')
   assert.ok(probeAt >= 0 && restartAt > probeAt, 'the restart must sit behind the probe result')
-  assert.match(checkStall, /let advanced = false\s*\n\s*try \{\s*\n\s*advanced = await this\.probeHostAdvance\(\)/u, 'the probe result must be captured before any action')
+  assert.match(checkStall, /let advanced = false\s*\n\s*try \{\s*\n\s*advanced = await this\.probeHostAdvance\(appliedSignal\)/u, 'the probe result must be captured before any action')
   const advancedAt = checkStall.lastIndexOf('if (advanced)', restartAt)
   assert.ok(advancedAt >= 0 && advancedAt < restartAt, 'the restart must sit behind the advanced branch')
   assert.doesNotMatch(checkStall.slice(advancedAt, restartAt), /\}/u, 'nothing may close the advanced branch before the restart')
   assert.match(checkStall, /this\.quietProbes \+= 1/u, 'no advance (or a failed probe) must widen the cadence')
   assert.doesNotMatch(checkStall, /if \(await this\.probeHostAdvance/u, 'the probe must not be read straight into the condition')
-  // The assistant stream advances under its own host revision while the durable
-  // cursor can stand still; dropping that signal leaves a stalled text stream
-  // un-rebuilt (the fork patch must keep BOTH advance proofs).
   assert.match(probe, /const compared = this\.options\.compare\(next\.value\.cursor, applied\)/u)
-  assert.match(probe, /revision > this\.lastAssistantRevision/u)
-  assert.match(journal, /assistantStream\?: \{ revision\?: unknown \}/u)
-  // Removing the READ (keeping the type) left the suite green: pin the expression.
-  assert.match(journal, /assistantStream\?\.revision \?\? record\?\.revision/u)
-  // EVERY published value must advance the applied revision: a live stream delivers
-  // replace/notification without a new opening, and a stale applied revision made
-  // each probe claim an advance (periodic rebuild of a healthy long stream).
-  assert.match(journal, /this\.noteAssistantRevision\(change\.page, this\.generation\)/u)
-  assert.match(journal, /this\.noteAssistantRevision\(notification, this\.generation\)/u)
-  assert.match(journal, /this\.noteAssistantRevision\(page, this\.generation\)/u)
+  assert.match(probe, /if \(compared < 0\) return false\s*\n\s*return this\.options\.isProbeAhead\?\.\(next\.value\.page\) \?\? false/u)
+  assert.match(checkStall, /appliedSignal !== this\.appliedSignal\s*\n\s*\|\| publication !== this\.publicationRevision\) return/u)
   assert.doesNotMatch(checkStall.slice(0, probeAt), /this\.stream\.restart\(\)/u, 'nothing before the probe may restart the stream')
 })
 
@@ -125,20 +114,16 @@ test('a dormancy backoff keeps a quiet stream from probing forever', () => {
   assert.match(journal, /quietProbes: this\.quietProbes/u)
   assert.match(checkStall, /this\.quietProbes \+= 1/u, 'a probe without advance must widen the cadence')
   assert.match(checkStall, /this\.quietProbes = 0/u, 'an advanced probe resets the cadence')
-  assert.match(journal, /this\.lastProgressAt = elapsedClock\(\)\s*\n\s*this\.quietProbes = 0\s*\n\s*this\.options\.publish\(change\)/u)
   assert.match(policy, /export function streamStallProbeIntervalMs\(quietProbes: number, timing: StreamStallTiming\): number/u)
   assert.match(policy, /export const MAX_STREAM_STALL_PROBE_INTERVAL_MS = 90_000/u)
 })
 
 test('EVERY publication advances the silence window (notification/prepend included)', () => {
   // Every published value is progress (not only replace/append, so a notification-only
-  // assistant stream is not probed as silent while its Host is producing). Prepend (a
-  // delivered page) and
-  // cursorless notifications arrive over the LIVE generation, so they are delivery
-  // evidence too; the fork patch's lock pins the unconditional mark.
+  // assistant stream is not probed as silent while its Host is producing).
   assert.match(
     journal,
-    /private publish\(change: RemoteJournalChange<Page, Entry, Notification>\): void \{\s*\n\s*if \(this\.disposed\) return\s*\n\s*const wasQuiet = this\.quietProbes > 0\s*\n\s*this\.lastProgressAt = elapsedClock\(\)\s*\n\s*this\.quietProbes = 0\s*\n\s*this\.options\.publish\(change\)/u,
+    /private publish\(change: RemoteJournalChange<Page, Entry, Notification>\): void \{\s*\n\s*if \(this\.disposed\) return\s*\n\s*const wasQuiet = this\.quietProbes > 0\s*\n\s*this\.lastProgressAt = elapsedClock\(\)\s*\n\s*this\.quietProbes = 0\s*\n\s*this\.publicationRevision\+\+\s*\n\s*this\.options\.publish\(change\)/u,
   )
   assert.doesNotMatch(
     journal,

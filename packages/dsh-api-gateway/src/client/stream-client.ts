@@ -104,6 +104,14 @@ export class RemoteStreamCarrierError extends Error implements RemoteStreamCarri
   }
 }
 
+/** A single request missed its opening deadline on a carrier still delivering frames. */
+export class RemoteStreamOpeningTimeoutError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RemoteStreamOpeningTimeoutError'
+  }
+}
+
 /**
  * Whether a failure is a retryable carrier loss, judged by its `code` rather than its class. {@link RemoteStream} uses
  * this test, and domains that classify their own failures, such as a disconnected view, reuse it.
@@ -520,10 +528,6 @@ export class RemoteStreamMuxClient {
     let terminal = false
     // Set by the opening-item deadline, read by the finally block.
     let timedOut = false
-    // Consecutive unanswered deadlines for this request-episode key: the escalation
-    // threshold and the diagnostic wording read it; it never widens the next budget.
-    let attemptStreak = 0
-    let budgetMs = 0
     // Frames on the socket when THIS stream's open frame was sent; the finally block
     // and the opening deadline share this baseline.
     let framesAtSend = 0
@@ -581,22 +585,17 @@ export class RemoteStreamMuxClient {
       this.send(socket, { type: 'open', streamId, endpoint, payload })
       opened = true
       if (uplink !== undefined) stream.pump = this.pumpUplink(socket, streamId, uplink, signal, inbox)
-      // chamber patch: the Host MUST answer an open with its opening item, and nothing
-      // below has a deadline, so a lost opening frame is indistinguishable from a silent
-      // stream. Fail the INBOX (never the generation signal, which would settle the retry
-      // lane terminally) so the paced reopen re-issues; that deadline fails the inbox.
+      // Give quiet connections the same bounded wait as connections with peer traffic.
       this.observeCarrier({ kind: 'streamOpened', at: Date.now(), streamId })
       const armed = this.observeCarrier({ kind: 'openingSent', at: Date.now(), streamId, requestKey })
       const deadline = armed.find((effect) => effect.e === 'armOpeningDeadline')
       if (deadline === undefined || deadline.e !== 'armOpeningDeadline') {
         throw new RemoteStreamCarrierError('api gateway: carrier reducer refused the opening deadline')
       }
-      budgetMs = deadline.budgetMs
-      attemptStreak = deadline.streak
       // Liveness baseline for the escalation below: `socketFrames` counts frames on the
       // CURRENT socket, so the subtraction answers "did anything arrive while pending".
       framesAtSend = this.socketFrames
-      sentAt = Date.now()
+      sentAt = performance.now()
       const deadlineCycle = this.nextDecisionCycle()
       // The deadline verdict. It runs from send time and reaches a stream whose opening
       // item never arrived; the escalating teardown is the reducer's decision, one per
@@ -607,26 +606,28 @@ export class RemoteStreamMuxClient {
         // A carrier teardown (socket replacement or loss) already failed this inbox: the
         // episode is on the retry lane, not unanswered, so an opening verdict here would
         // contradict the carrier error it carries (review finding 2).
-        if (inbox.carrierInitiated) return
+        if (inbox.carrierInitiated || signal.aborted) return
+        const current = socket === this.socket && socket.readyState === 1
+        const hasTraffic = current && this.socketFrames > framesAtSend
+        const waitedMs = Math.round(performance.now() - sentAt)
         timedOut = true
-        const waitedMs = Date.now() - sentAt
-        const openingFailure = new RemoteStreamCarrierError(
-          `api gateway: Remote stream ${JSON.stringify(endpoint)} delivered no opening item within ${String(budgetMs)}ms`,
-        )
         // ONE non-terminal diagnostic per expiry: the episode is failed and the retry lane
         // re-issues; the retired F1 verdict names (orphan / budget exhausted / accepted)
         // have no successor.
         reportOpening(
           'opening-timeout',
           waitedMs,
-          `${endpoint} streamId=${streamId} waitedMs=${String(waitedMs)} streak=${String(attemptStreak)}`,
+          `${endpoint} streamId=${streamId} waitedMs=${String(waitedMs)} streak=${String(deadline.streak)}`,
         )
-        // TWO evidence paths, ONE teardown: zero frames on this socket across the whole
-        // deadline window means the carrier itself is dead (re-issuing can never succeed),
-        // while frames arriving for other streams but not this request means the retry lane
-        // can only re-issue on the same generation. Both escalate through replaceSocket()
-        // on the socket this attempt sent on (one verdict per decision cycle).
-        if (socket === this.socket && socket.readyState === 1 && this.decisionCycle !== deadlineCycle) {
+        const message = `api gateway: Remote stream ${JSON.stringify(endpoint)} delivered no opening item within ${String(deadline.budgetMs)}ms`
+        if (hasTraffic) {
+          // Peer traffic proves the physical path works. Retry this logical request
+          // without counting it as a carrier loss or interrupting its siblings.
+          inbox.fail(new RemoteStreamOpeningTimeoutError(message))
+          return
+        }
+        const openingFailure = new RemoteStreamCarrierError(message)
+        if (current && this.decisionCycle !== deadlineCycle) {
           this.decisionCycle = deadlineCycle
           // ONE event: the reducer advances the streak, derives the silent verdict and
           // gates the rebuild; the host only executes the effects.
@@ -648,12 +649,8 @@ export class RemoteStreamMuxClient {
             this.replaceSocket(replacementFailure, 'opening stall')
           }
           this.applyRecoveryEffects(effects, replacementFailure)
-          // A denied rebuild must not leave this lane pinned to a silent carrier: this
-          // is evidence (an expired opening on a frame-less socket), so it arms the ONE
-          // delayed replacement at the window edge. Lane refusals do NOT arm (design 27
-          // §3.6) — the reducer classifies which reasons are evidence, and the arm takes
-          // the reducer's VERDICT (`socketNoFrame` when the socket delivered nothing,
-          // `openingStall` only once the streak proves the stall), never a literal.
+          // An expired opening with zero frames can arm one delayed replacement
+          // when the carrier rebuild is throttled. Use the reducer's verdict.
           const throttled = effects.find((effect) => effect.e === 'throttled')
           if (!rebuiltNow && throttled !== undefined && throttled.e === 'throttled') {
             this.armThrottleRetry(
@@ -661,20 +658,12 @@ export class RemoteStreamMuxClient {
               'opening stall',
               throttled.reason,
               streamId,
-              attemptStreak,
+              deadline.streak,
               this.socketFrames - framesAtSend,
             )
           }
-          const rebuilt = effects.find((effect) => effect.e === 'rebuildCarrier')
-          if (rebuilt !== undefined && rebuilt.e === 'rebuildCarrier') {
-            if (rebuilt.reason === 'socketNoFrame') {
-              this.forensics?.('socket-silent', `${endpoint} timed out with no frame delivered on the current socket`)
-            } else {
-              this.forensics?.(
-                'opening-stall-escalation',
-                `${endpoint} unanswered ${String(attemptStreak + 1)}x; rebuilding the physical carrier`,
-              )
-            }
+          if (rebuiltNow) {
+            this.forensics?.('socket-silent', `${endpoint} timed out with no frame delivered on the current socket`)
           }
           return
         }
@@ -683,14 +672,12 @@ export class RemoteStreamMuxClient {
       }
       // Arm the deadline at send time; the first DELIVERED item clears it (the episode
       // ending clears it too), so a stream that never sees its opening item cannot park.
-      deadlineTimer = DEADLINE_SCHEDULER.setTimeout(onOpeningExpire, budgetMs)
-      let openingSeen = false
+      deadlineTimer = DEADLINE_SCHEDULER.setTimeout(onOpeningExpire, deadline.budgetMs)
       while (true) {
         const frame = await inbox.next()
         signal.throwIfAborted()
         if (frame.type === 'item') {
-          if (!openingSeen) {
-            openingSeen = true
+          if (this.pendingOpens.delete(streamId)) {
             // DELIVERY is the opening's success: disarm the deadline BEFORE the consumer
             // sees the item, and tell the reducer to clear the request's miss streak.
             clearOpeningDeadline()
@@ -714,12 +701,13 @@ export class RemoteStreamMuxClient {
       // be proved — the journal watchdog aborts its probe before the opening deadline can
       // fire. A stream torn down without ever seeing a frame on its socket during a life
       // of at least SILENT_TEARDOWN_MIN_MS is the same evidence, so it escalates here; the
-      // lifetime bound keeps a healthy but not-yet-answered socket safe, and `!timedOut`
-      // keeps one verdict per stream.
+      // lifetime bound keeps brief cancellations from judging the carrier. Pending
+      // sibling openings keep their own budget. `!timedOut` leaves one verdict per stream.
       if (opened && !terminal && !timedOut
-        && Date.now() - sentAt >= SILENT_TEARDOWN_MIN_MS
+        && performance.now() - sentAt >= SILENT_TEARDOWN_MIN_MS
         && this.running && !this.disposed
-        && carrier !== undefined && carrier === this.socket && carrier.readyState === 1) {
+        && carrier !== undefined && carrier === this.socket && carrier.readyState === 1
+        && ![...this.pendingOpens.keys()].some(id => this.streams.has(id))) {
         // The frame delta is the observation; the reducer owns the verdict (a socket
         // that delivered can never be proven silent). A teardown is its own decision
         // cycle, so a lane reconnect in the same turn cannot double-replace one socket.

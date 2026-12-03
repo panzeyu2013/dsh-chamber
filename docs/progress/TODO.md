@@ -50,7 +50,7 @@
 - 驱动面：`chat.deepDiving` 由 `api-session/status`（emit 型）驱动；emit 无重传、开场帧不重放，唯一收敛
   `handleConnected → refreshList` 只挂连接代际 ⇒ 丢帧/静默半死时 running 永久 true。chamber 用 tier-1.5 本地判定 + tier-3 写回把症状确定性收敛，但源端仍丢帧。
 - 上游改法：①事实自愈（周期性 summary 或 running 真但 `$events` 静默 ≥N 秒则 `session.list` 对账）；②应用级
-  keepalive item（现只有 WS ping/pong，浏览器观测不到）；③`session/follow` 首帧/空闲期限，期限到期写 `openState='error'`（chamber 单档 30s 只补客户端）；④`refresh()` 显式返回 `{ok,error}`；⑤把 `listState/listError` 投影进 store 快照；⑥把 `handleSessionStatus` 写进 `ISessions` 契约；⑦把 `openState` + 在途标志写进 `SessionSnapshot`。
+  keepalive item（现只有 WS ping/pong，浏览器观测不到）；③`session/follow` 首帧/空闲期限，期限到期写 `openState='error'`（当前期限由客户端管理，见 design 14 §D4）；④`refresh()` 显式返回 `{ok,error}`；⑤把 `listState/listError` 投影进 store 快照；⑥把 `handleSessionStatus` 写进 `ISessions` 契约；⑦把 `openState` + 在途标志写进 `SessionSnapshot`。
 - chamber 现状：tier-1.5 + tier-3（只写 false、写后自校验、无 TTL）；第 1/5/6 落地后可删写回与探针；第 2/3 是正交
   可见面/期限。seed 包再断言 `api-session/status`（只覆盖可 seed 实例、需重启），暂缓。
 - 开放：keepalive 的旧客户端兼容（未知 item 会被 `failAll` 关 socket）、隐私/体积、`session.list` 对账成本。
@@ -87,7 +87,7 @@
 - 事实：`$stream({open})` 只给 `AbortSignal`，本地唯一身份 = `streamOpeningKey`（endpoint+payload FNV）；同键异流
   共享超时计数，调用面无法区分重试/新请求。
 - 诉求：`open(signal, { episodeId })` 或宿主分配跨重发 token；或宿主承担首帧期限（A§4 第③条）。
-- 退出：上游落地后评估退役客户端单档 30s。
+- 退出：宿主提供等效开流期限后，评估退役客户端期限。
 
 ### 9. 桌面专属家族门应按宿主能力
 

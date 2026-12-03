@@ -14,7 +14,7 @@ import {
   REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS,
 } from './remote-retry-policy.ts'
 import {
-  isRemoteStreamCarrierFailure, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamGenerationRestart,
+  isRemoteStreamCarrierFailure, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamGenerationRestart, RemoteStreamOpeningTimeoutError,
   type RemoteStreamCarrierFailure,
 } from './stream-client.ts'
 import { withDeadline } from '@dsh-chamber/dsh-stream-state'
@@ -169,11 +169,16 @@ export class RemoteStream<Item> implements AsyncIterable<RemoteStreamItem<Item>>
           if (error instanceof RemoteStreamAuthError) {
             throw new RemoteError('gateway/auth', error.message, { closeCode: error.closeCode }, { cause: error })
           }
-          if (!isRemoteStreamCarrierFailure(error)) throw terminalStreamFailure(error)
-          this.options.carrierFailed?.(error)
+          const carrierFailed = isRemoteStreamCarrierFailure(error)
+          if (carrierFailed) this.options.carrierFailed?.(error)
+          else if (!(error instanceof RemoteStreamOpeningTimeoutError)) throw terminalStreamFailure(error)
           if (revision !== this.revision) continue
           attempt++
           try {
+            if (!carrierFailed) {
+              await delayRemoteStreamRetry(remoteStreamRetryDelayMs(attempt), signal)
+              continue
+            }
             // The mux spreads the FIRST reopen of a failure fan-out so the retry
             // lanes do not stampede one replacement socket; later attempts use the
             // jittered exponential backoff.

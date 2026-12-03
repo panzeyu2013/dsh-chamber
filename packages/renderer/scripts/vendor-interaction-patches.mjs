@@ -1047,9 +1047,40 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/transport.ts", "packages/api/session-controller/src/client/transport.ts"]),
     vendorFile: "dsh-api-session-controller/src/client/transport.ts",
-    reason: 'ADMITTED (2026-12-01 maintainer ruling: passive one-message probe). The Chamber journal watchdog reads only the opening cursor and assistant revision. Reusing the normal history window made two quiet sessions receive six full opening snapshots (2,578,938 UTF-16 code units) while the Swift window was hidden for 328 seconds. In a paired Swift WKWebView test, one-message probes kept cursor 435 and assistant revision 0 while reducing a snapshot from 429,815 to 24,485 code units. Use a passive one-message follow so a progress check cannot promote a prepared agent. Full follow, pagination and recovery retain their own requests. A large final message or assistant stream still contributes to the probe.',
-    noRetireForm: 'Retire this override with the journal probe hook when the upstream peer exposes equivalent cursor and assistant revision evidence through a bounded read.',
+    reason: 'ADMITTED (2026-12-01 maintainer ruling: passive one-message probe). The Chamber journal watchdog compares the opening cursor with the applied window and uses the assistant revision and attempt identity when the cursor is unchanged. Reusing the normal history window made two quiet sessions receive six full opening snapshots (2,578,938 UTF-16 code units) while the Swift window was hidden for 328 seconds. In a paired Swift WKWebView test, one-message probes kept cursor 435 and assistant revision 0 while reducing a snapshot from 429,815 to 24,485 code units. Use a passive one-message follow so a progress check cannot promote a prepared agent. Full follow, pagination and recovery retain their own requests. A large final message or assistant stream still contributes to the probe.',
+    noRetireForm: 'Retire the continuity read and probe overrides independently when upstream keeps the published history across reconnects and exposes bounded cursor and assistant-attempt evidence.',
     edits: Object.freeze([
+      Object.freeze({
+        expect: "    const buffered: BufferedRecords = { records: [], hostHasMore: false }\n    super(remote, {",
+        replace: `    const buffered: BufferedRecords = { records: [], hostHasMore: false }
+    let appliedAssistant: { revision: number; activeAttemptId: SessionAssistantStreamFrame['attemptId'] | undefined } | undefined
+    super(remote, {`,
+      }),
+      Object.freeze({
+        expect: "      publish: (change) => {\n        if (change.type === 'replace') buffered.records = []\n        options.publish(toSessionJournalChange(change))\n      },",
+        replace: `      publish: (change) => {
+        if (change.type === 'replace') buffered.records = []
+        options.publish(toSessionJournalChange(change))
+        if (change.type === 'replace') {
+          const baseline = change.page.assistantStream
+          appliedAssistant = baseline === undefined ? undefined : {
+            revision: baseline.revision,
+            activeAttemptId: baseline.activeAttempt?.attemptId,
+          }
+        } else if (change.type === 'notification') {
+          const { revision, type, attemptId } = change.notification
+          appliedAssistant = { revision, activeAttemptId: type === 'end' ? undefined : attemptId }
+        }
+      },
+      isProbeAhead: ({ assistantStream }) => {
+        if (assistantStream === undefined || !Number.isSafeInteger(assistantStream.revision) || assistantStream.revision < 0) return false
+        // Reattaching an Agent can reset its revision while the durable cursor stays put.
+        // A replacement may already have ended by the time the probe arrives.
+        const activeAttemptId = assistantStream.activeAttempt?.attemptId
+        if (activeAttemptId !== appliedAssistant?.activeAttemptId) return true
+        return appliedAssistant !== undefined && assistantStream.revision > appliedAssistant.revision
+      },`,
+      }),
       Object.freeze({
         expect: "  protected override async * follow(\n    request: ClientSessionPageRequest,\n    signal: AbortSignal,",
         replace: "  protected override async * follow(\n    request: ClientSessionPageRequest,\n    signal: AbortSignal,\n    passive = false,",
@@ -1060,7 +1091,24 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       }),
       Object.freeze({
         expect: "  /** @inheritdoc */\n  protected override repairRequest(",
-        replace: "  /** chamber patch: an idle probe needs the cursor and assistant revision. */\n  protected override stallProbeRequest(): ClientSessionPageRequest {\n    return { maxMessages: 1 }\n  }\n\n  /** @inheritdoc */\n  protected override repairRequest(",
+        replace: `  /** Read an exact predecessor cut from the Host, without consuming the client paging buffer. */
+  protected override readReconnectPage(
+    request: ClientSessionPageRequest,
+    before: number,
+    retainFrom: number,
+    signal: AbortSignal,
+  ): Promise<SessionJournalPage> {
+    const span = before - retainFrom
+    return this.readPage({ maxMessages: Math.min(request.maxMessages ?? span, span) }, before - 1, signal)
+  }
+
+  /** chamber patch: an idle probe needs the cursor and assistant revision. */
+  protected override stallProbeRequest(): ClientSessionPageRequest {
+    return { maxMessages: 1 }
+  }
+
+  /** @inheritdoc */
+  protected override repairRequest(`,
       }),
     ]),
   }),

@@ -2,7 +2,7 @@
 /**
  * Upstream lifecycle-contract gate (P6, design 14 §D4).
  *
- * WHY. The fork's single-tier 30 s opening deadline exists only because the pinned
+ * WHY. The fork's bounded opening deadline exists only because the pinned
  * host `session/follow` has no first-frame bound and the client `doOpen` awaits it
  * without one: a lost opening frame parks `openState='loading'` forever. This gate
  * pins both **code** halves of that contract against the pinned vendor tree, so the
