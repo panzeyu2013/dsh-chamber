@@ -1048,6 +1048,26 @@ test('collectExtraRows: keeps non-covered rows and preloads each once (real cove
   ])
 })
 
+test('collectExtraRows: preserves isolated descriptors for the module system without executing them on the page', async (t) => {
+  stubFetch(t, 200, envelope([
+    row('@scope/cold-script', { isolation: 'script' }),
+    row('@scope/cold-style', { isolation: 'style' }),
+    row('@scope/cold-both', { isolation: 'scriptandstyle' }),
+    row('@scope/cold-plain'),
+  ]))
+  const loaded: string[] = []
+  const rows = await collectExtraRows('isolation-source', '/api/i/isolation-source', {
+    loadModuleBundle: async url => { loaded.push(url) },
+  })
+  assert.deepEqual(loaded, ['/api/i/isolation-source/plugins/??@scope/cold-plain&rev=abc123'])
+  assert.deepEqual(rows.map(({ id, isolation }) => [id, isolation]), [
+    ['@scope/cold-script', { script: true, style: false }],
+    ['@scope/cold-style', { script: false, style: true }],
+    ['@scope/cold-both', { script: true, style: true }],
+    ['@scope/cold-plain', { script: false, style: false }],
+  ])
+})
+
 test('collectExtraRows: a bundle load failing BOTH attempts rejects loud (never degrades)', async (t) => {
   stubFetch(t, 200, envelope([row('@scope/bad-plugin')]))
   const loaded: string[] = []
@@ -1310,9 +1330,9 @@ test('collectExtraRows: a conflicting row waits for the owner execution and neve
   const id = '@scope/await-owner'
   let releaseOwner!: () => void
   const ownerGate = new Promise<void>(resolve => { releaseOwner = resolve })
-  const owner = loadClientPluginRows('await-owner-src', [
+  const owner = loadClientPluginRows('await-owner-src', toExtraRows([
     row(id, { rev: 'owner-rev', url: `/plugins/??${id}&rev=owner-rev` }),
-  ], { loadBundle: () => ownerGate }, { ordinary: 'throw', timeout: 'throw' })
+  ], '/api/i/one'), { loadBundle: () => ownerGate }, { ordinary: 'throw', timeout: 'throw' })
   stubFetch(t, 200, envelope([row(id, { rev: 'candidate-rev', url: `/plugins/??${id}&rev=candidate-rev` })]))
   const loaded: string[] = []
   let settled = false

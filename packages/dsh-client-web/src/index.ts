@@ -6,8 +6,8 @@
  * projection stay internal.
  */
 
-export { AppWebEntry, ensureWebModuleSystem, type AppWebEntryOptions, type BootSeams } from './boot.ts'
+export { AppWebEntry, ensureWebModuleSystem, ISOLATED_REALM_PROVIDER_ROWS, type AppWebEntryOptions, type BootSeams } from './boot.ts'
 export { getStaticModules } from './seed.ts'
 export { PLATFORM_MODULES, PRELOADED_CLIENT_EXTERNALS, type PlatformModule } from './platform.ts'
 export { STATE_LABELS, FIBER_STATE, type LoaderEntryState } from './loader-status.ts'
-export { registerExtraChunkOwners, removeExtraChunkOwners } from './extra-chunk-owners.ts'
+export { preloadIsolatedModule, registerExtraChunkOwners, removeExtraChunkOwners } from './extra-chunk-owners.ts'

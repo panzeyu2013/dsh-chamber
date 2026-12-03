@@ -14,8 +14,8 @@
 
 
 import {
-  AppWebEntry, ensureWebModuleSystem, FIBER_STATE,
-  registerExtraChunkOwners, removeExtraChunkOwners,
+  AppWebEntry, ensureWebModuleSystem, FIBER_STATE, ISOLATED_REALM_PROVIDER_ROWS,
+  preloadIsolatedModule, registerExtraChunkOwners, removeExtraChunkOwners, type ExtraBootRow,
 } from '@deepseek-ai/dsh-client-web'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -34,7 +34,10 @@ import {
 import type { GraphGapKind } from './source-readiness.ts'
 import type { WaitForSessionOpen } from './session-open-pacer.ts'
 import { instanceBasePath, isChamberSourceId, rawInstanceIdFromSourceId } from './transport-source.ts'
-import { collectExtraRows, failedIdsFromThrown, fetchHostGraph, type CollectExtraRowsDeps, type ExtraModuleRow } from './host-graph.ts'
+import {
+  collectExtraRows, failedIdsFromThrown, fetchHostGraph, restartRequiredMessage, usesModuleIsolation,
+  type CollectExtraRowsDeps, type ExtraModuleRow,
+} from './host-graph.ts'
 import { installSyncedConfigSupply, type SyncedConfigValues } from './synced-config.ts'
 import {
   readLiveSyncEnabled, startLiveGraphSync,
@@ -48,9 +51,12 @@ import { PROFILE_PLUGIN_ADAPTERS } from './profile-plugin-registry.ts'
 import {
   executePatchedBundle, fetchPluginBundleText, loadPatchedBundle, type LoadableBundlePatch,
 } from './patched-bundle-load.ts'
-import { BundleLoadTimeoutError, forgetInstanceGraphRelease } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
+import { wirePageModuleRealms } from './module-realms.ts'
+import {
+  BundleLoadTimeoutError, forgetInstanceGraphRelease, instanceGraphRelease, loadClientPluginRows,
+} from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
 import { chamberBridge, describeThrown, type PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
-import { evictHttpBudgetSource } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+import { evictHttpBudgetSource, HttpBudgetUnscheduledError } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 // 插件刷新收敛（design 09 §3.7 / design 15 §3）：重订阅式的 client 图重同步 +
 // 有界 restart 事实窗口；预算与流恢复的 document-reload 域独立。壳只做接线，
 // reload 闸门与 per-boot 栅栏在 plugin-refresh-control.ts（可单测）。
@@ -223,17 +229,25 @@ function loadScriptElementBundle(url: string): Promise<void> {
  * non-single-id combo keeps the untouched script path, and every unmatched URL keeps the
  * script-element path byte for byte.
  */
+interface BundleCarrier {
+  loadScript(url: string): Promise<void>
+  compile: (text: string) => Function
+}
+
 function loadModuleBundle(url: string): Promise<void> {
+  return loadModuleBundleIn(url, { loadScript: loadScriptElementBundle, compile: Function })
+}
+
+function loadModuleBundleIn(url: string, carrier: BundleCarrier): Promise<void> {
   const match = classifyClientPluginBundle(url)
   if (match.kind === 'refuse') return Promise.reject(new Error(match.message))
-  if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch)
+  if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch, carrier)
   const profile = classifyProfilePluginBundle(url, PROFILE_PLUGIN_ADAPTERS)
-  if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch)
+  if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch, carrier)
   if (profile.kind === 'unpatched') {
     console.error('[chamber] ' + profile.message)
-    return loadScriptElementBundle(url)
   }
-  return loadScriptElementBundle(url)
+  return carrier.loadScript(url)
 }
 
 /**
@@ -244,16 +258,17 @@ function loadModuleBundle(url: string): Promise<void> {
  * executor, real timers, and the kernel's BundleLoadTimeoutError type.
  * @param url - the served bundle URL.
  * @param patch - the registered patch for that bundle (official table or optional profile registry).
+ * @param carrier - execution transport in the page or the package's frame.
  * @returns resolves when the patched bundle executed (or an optional-profile fallback settled).
  */
-function loadPatchedModuleBundle(url: string, patch: LoadableBundlePatch): Promise<void> {
+function loadPatchedModuleBundle(url: string, patch: LoadableBundlePatch, carrier: BundleCarrier): Promise<void> {
   return loadPatchedBundle(url, patch, {
     readText: (target) => fetchPluginBundleText(target, {
       budget: 'caller-held',
       timeoutMs: PATCHED_BUNDLE_READ_TIMEOUT_MS,
     }),
-    execute: executePatchedBundle,
-    loadUnpatched: loadScriptElementBundle,
+    execute: (text, target) => executePatchedBundle(text, target, carrier.compile),
+    loadUnpatched: carrier.loadScript,
     onAnchorMiss: info => {
       console.error('[chamber] runtime patch for ' + info.packageId + ' matched no unique anchor (anchors: '
         + info.anchors + ') in ' + info.url
@@ -268,7 +283,7 @@ function loadPatchedModuleBundle(url: string, patch: LoadableBundlePatch): Promi
     // compile must degrade, not reject; the loader names a SyntaxError 'compile-failed' and
     // an unavailable eval executor (CSP refusal) 'eval-unavailable'. Official rows never
     // reach this.
-    compile: (text) => { new Function(text) },
+    compile: carrier.compile,
     createTimeoutError: (message, bundleOutcome) => new BundleLoadTimeoutError(message, bundleOutcome),
     setTimeout: (callback, ms) => setTimeout(callback, ms),
     clearTimeout: (handle) => { clearTimeout(handle as ReturnType<typeof setTimeout>) },
@@ -285,6 +300,18 @@ const BUNDLE_LOAD_TIMEOUT_MS = 30_000
  * as the observed bundle outcome instead of racing the loader).
  */
 const PATCHED_BUNDLE_READ_TIMEOUT_MS = BUNDLE_LOAD_TIMEOUT_MS + 5_000
+
+/** Keep the page claim until a late upstream load and its cleanup actually settle. */
+async function loadIsolatedBundle(modules: object, row: ExtraBootRow): Promise<void> {
+  const attempt = preloadIsolatedModule(modules, row)
+  await withDeadline(attempt, {
+    ms: BUNDLE_LOAD_TIMEOUT_MS,
+    scheduler: WAIT_SCHEDULER,
+    onExpire: () => {
+      throw new BundleLoadTimeoutError(`dsh-chamber: isolated bundle ${row.id} timed out`, attempt.then(() => true, () => false))
+    },
+  })
+}
 
 /** Per-instance shell lifecycle. */
 export interface ShellState {
@@ -768,6 +795,14 @@ export function bootInstanceShell(
       loadBundle: loadModuleBundle,
       resolveAsset: resolveChamberPackageAsset,
     })
+    wirePageModuleRealms(modulesSystem, (realm, script) => loadModuleBundleIn(script.url, {
+      loadScript: url => realm.execute({ url }),
+      compile: text => {
+        const compile = realm.window?.Function
+        if (compile === undefined) throw new Error('dsh-chamber: the script Realm does not expose its compiler')
+        return compile(text)
+      },
+    }))
   } catch (reason) {
     moduleSystemError = describeThrown(reason)
   }
@@ -885,8 +920,8 @@ export function bootInstanceShell(
 
       // Host boot-graph merge: the composite covers the whole official shell; client
       // plugins in the instance's profile arrive as rows the composite does not cover and
-      // their bundles must preload BEFORE loader.create materializes entries. Re-check for
-      // a remove/retry that began while this request was in flight.
+      // isolated bundles wait for the entry's Realm providers. Re-check for a
+      // remove/retry that began while graph fetch and ordinary preloading were in flight.
       const stoppedAfterPreload = await retireSameIdPredecessors()
       if (stoppedAfterPreload !== undefined) return stoppedAfterPreload
 
@@ -924,6 +959,30 @@ export function bootInstanceShell(
         loadBundle: loadModuleBundle,
         resolveAsset: resolveChamberPackageAsset,
         extraRows,
+        prepareIsolatedRows: async rows => {
+          const omitted = new Set<string>()
+          const releaseVersion = instanceGraphRelease(instanceId)
+          await Promise.all(rows.map(async row => {
+            try {
+              if (installedModulesSystem === null) throw new Error('dsh-chamber: no page module system')
+              const [outcome] = await loadClientPluginRows(instanceId, [row], {
+                loadBundle: () => loadIsolatedBundle(installedModulesSystem, row),
+              }, { ordinary: 'throw', timeout: 'throw', reuseForeignBuilds: true, ...(releaseVersion === undefined ? {} : { releaseVersion }) })
+              if (outcome?.state === 'rev-conflict') {
+                omitted.add(row.id)
+                if (mayPublish()) reportPluginDiagnostic(instanceId, {
+                  state: 'restart-required', pluginId: row.id, message: restartRequiredMessage(row.id), updatedAt: Date.now(),
+                })
+              } else registerExtraChunkOwners(installedModulesSystem, [row])
+            } catch (error) {
+              omitted.add(row.id)
+              if (mayPublish() && !(error instanceof HttpBudgetUnscheduledError)) reportPluginDiagnostic(instanceId, {
+                state: 'bundle-load-failed', pluginId: row.id, message: describeThrown(error), updatedAt: Date.now(),
+              })
+            }
+          }))
+          return omitted
+        },
         nativeDragRegions: typeof window !== 'undefined' && window.dshChamber?.browser !== undefined,
         configureContext: configureContextWithSyncedConfig,
       })
@@ -1029,7 +1088,8 @@ export function bootInstanceShell(
             loader: liveLoader,
             registerChunkOwners: rows => { registerExtraChunkOwners(modules, rows) },
             removeChunkOwners: ids => { removeExtraChunkOwners(modules, ids) },
-            loadBundle: loadModuleBundle,
+            loadBundle: (url, row) => usesModuleIsolation(row) ? loadIsolatedBundle(modules, row) : loadModuleBundle(url),
+            realmProviderIds: ISOLATED_REALM_PROVIDER_ROWS,
             // A row the live graph adds later must be known to the per-instance supply
             // BEFORE its entry materializes, or the internal/config listener (which only
             // activates boot-known extra ids) lets a config-consuming plugin mount without

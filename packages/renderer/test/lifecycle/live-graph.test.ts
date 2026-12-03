@@ -234,6 +234,30 @@ test('a removed id drops its entry + chunk owner and keeps the factory (same-rev
   assert.equal(h.loader.entries.length, 1)
 })
 
+test('a live frame activates Realm providers before a newly isolated package and fences same-rev placement changes', async t => {
+  const provider = '@scope/realm-provider'
+  const plugin = '@scope/live-isolated'
+  const loads: [string, ExtraModuleRow['isolation']][] = []
+  const h = harness(t, {
+    realmProviderIds: [provider],
+    loadBundle: async (_url, item) => { loads.push([item.id, item.isolation]) },
+  })
+  h.channel.emit(graphFrame([row(plugin, { isolation: 'scriptandstyle' }), row(provider)]))
+  await tick()
+  assert.deepEqual(loads, [
+    [provider, { script: false, style: false }],
+    [plugin, { script: true, style: true }],
+  ])
+  assert.deepEqual(h.loader.entries.map(entry => entry.options?.name), [provider, plugin])
+
+  h.channel.emit(graphFrame([row(plugin), row(provider)]))
+  await tick()
+  assert.equal(h.sink.record?.state, 'restart-required')
+  assert.equal(h.sink.record?.pluginId, plugin)
+  assert.equal(loads.length, 2)
+  assert.equal(h.loader.removed.length, 0)
+})
+
 test('a rev change for a mounted id reports restart-required without touching the entry', async (t) => {
   const h = harness(t)
   h.channel.emit(graphFrame([row('@scope/a')]))

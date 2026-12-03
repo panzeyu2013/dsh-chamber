@@ -9,6 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { wirePageModuleRealms, type BrowserModuleRealm } from '../../src/module-realms.ts'
 import {
   CHAT_IMPORT_CALL_ANCHOR,
   CHAT_IMPORT_PACKAGE_ID,
@@ -235,21 +236,59 @@ test('sourceURL sanitization strips every ECMAScript line terminator', () => {
   assert.equal(sanitizeSourceUrl('/api/i/local/plugins/x.js'), '/api/i/local/plugins/x.js')
 })
 
+test('the shared module system keeps using the remaining Realm provider after a source detaches', async () => {
+  const script = { url: '/api/i/remote/plugins/package/client.js' }
+  const options = { id: 'isolated-package', signal: new AbortController().signal }
+  const events: string[] = []
+  type Registry = { create(name: string, options: { id: string; signal: AbortSignal }): Promise<BrowserModuleRealm> }
+  const modules = {
+    registry: undefined as Registry | undefined,
+    installRealmRegistry(registry: Registry) {
+      modules.registry = registry
+      return () => { if (modules.registry === registry) modules.registry = undefined }
+    },
+  }
+  wirePageModuleRealms(modules, (realm, request) => realm.execute({ url: request.url + '?patched=1' }))
+  const provider = (source: string): Registry => ({
+    async create(name, createOptions) {
+      assert.equal(name, 'iframe')
+      assert.equal(createOptions, options)
+      return {
+        id: source,
+        expose: async () => {},
+        execute: async request => { events.push(`${source}:${request.url}`) },
+        dispose: async () => {},
+      }
+    },
+  })
+  const stopFirst = modules.installRealmRegistry(provider('local'))
+  const stopSecond = modules.installRealmRegistry(provider('remote'))
+  assert.ok(modules.registry)
+  await (await modules.registry.create('iframe', options)).execute(script)
+  stopSecond()
+  await (await modules.registry.create('iframe', options)).execute(script)
+  assert.deepEqual(events, [`remote:${script.url}?patched=1`, `local:${script.url}?patched=1`])
+  stopFirst()
+  await assert.rejects(modules.registry.create('iframe', options), /no active script Realm provider/)
+})
+
 test('the shell dispatches by classification and keeps the script fallback', () => {
   const shell = readFileSync(new URL('../../src/shell.ts', import.meta.url), 'utf8')
   // Dispatch first, script-element path second: none/refuse/patch are the only branches.
   assert.match(shell, /const match = classifyClientPluginBundle\(url\)/)
   assert.match(shell, /if \(match\.kind === 'refuse'\) return Promise\.reject\(new Error\(match\.message\)\)/)
-  assert.match(shell, /if \(match\.kind === 'patch'\) return loadPatchedModuleBundle\(url, match\.patch\)/)
+  assert.match(shell, /if \(match\.kind === 'patch'\) return loadPatchedModuleBundle\(url, match\.patch, carrier\)/)
   assert.match(shell, /const el = document\.createElement\('script'\)/)
   assert.match(shell, /el\.type = 'module'/)
   // The wrapper is the real-dependency wiring for the testable loader module.
   assert.match(shell, /return loadPatchedBundle\(url, patch, \{/)
   assert.match(shell, /budget: 'caller-held'/)
   assert.match(shell, /createTimeoutError: \(message, bundleOutcome\) => new BundleLoadTimeoutError\(message, bundleOutcome\)/)
-  // One shared script-element loader: the untouched path AND the degrade fallback.
+  // The original path and pre-execution fallback use the same carrier for each realm.
   assert.match(shell, /function loadScriptElementBundle\(url: string\): Promise<void> \{/)
-  assert.match(shell, /loadUnpatched: loadScriptElementBundle/)
+  assert.match(shell, /loadModuleBundleIn\(url, \{ loadScript: loadScriptElementBundle, compile: Function \}\)/)
+  assert.match(shell, /return carrier\.loadScript\(url\)/)
+  assert.match(shell, /loadUnpatched: carrier\.loadScript/)
   assert.match(shell, /onAnchorMiss: info => \{/)
   // The degrade verdict word itself is load-bearing: gui-acceptance step 6 identifies the
   // fallback by this exact diagnostic tail (the dispatch lock above only pins the callback).

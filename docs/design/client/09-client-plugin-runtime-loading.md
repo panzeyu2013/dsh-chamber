@@ -49,8 +49,8 @@ dsh 官方 web 的客户端插件链路：宿主 Loader 的插件行 → 包声�
 
 - **平台词 ≠ seed 表**：`platform.ts` 逐词镜像上游 11 词（含 ui-slots / ui-primitives / ui-dockkit 三个 `immediately` 客户端包），`seed.ts` 只注册 8 个 staticLinked 词（`satisfies Partial<Record<PlatformModule, …>>`）。三个 `immediately` 包的 client 面由复合入口的 covered factory 应答（工厂 id = 包名，模块表的 `stripClientSuffix` 让 `<pkg>/client` 请求命中同一 id）；宿主图下发的同名行由 `CHAMBER_COVERED_IDS` 去重。旧的「ui-primitives / ui-dockkit 不 seed」C3 偏差已被上游吸收并退役。
 - **`/client` 子路径**：上游把三个包的客户端导出整体迁入 `src/client/`，包根只剩空 `apply` 宿主壳；chamber 的值导入、类型导入、深路径（`src/client/**`）与 ambient 声明必须同批使用 `/client` 形态，否则根程序按 loose 声明类型通过而运行期拿到空壳（构建期 fail-loud，typecheck 不拦）。
-- **isolation 透传**：宿主图行的本代 wire 字段 `isolation`（`'script' | 'style' | 'scriptandstyle'`）在 `parseGraphRows` 阶段校验（未知值拒绝、`null` 视为缺席，与上游解码一致），在 `toExtraRows` 边界用上游 `parseClientIsolation` 解码为 flags 随行交给模块表；`ExtraModuleRow.isolation` 必填——模块系统在 factory 短路**之前**读 `row.isolation.script`，缺字段会让该行 TypeError 并被 boot 当作 tolerated 失败。
-- **被否方案（本代 pin 的换形取舍）**：① `isolation` 恒传双 false —— 隐藏宿主的隔离请求，且 script 隔离行会在缺 realm 时静默降级，故选择透传 + 未知模式拒绝；② ui-responsive 只做模块表 factory 不 `register()` —— 宿主行被去重后服务缺失，所有注入家族永久 PENDING；③ 把 11 词整体 seed —— 三个 `immediately` 包同时是宿主图行，seed 先解析即 boot-fatal。
+- **isolation 的装载时序**。宿主图经上游 `parseClientIsolation` 解码为脚本和样式 flags。启动及热装都先登记隔离描述符，再调用上游模块系统 `prefetch`。脚本隔离行等待 Realm provider 激活再加载，包内 chunk 也由同一 Realm 执行。页面只共享隔离模式相同的工厂。宿主更改模式时，连接诊断提示重载页面。
+- **被否方案**。先在主页面执行 bundle 再登记隔离描述符，会让既有工厂保留原来的执行环境和样式标记。ui-responsive 只登记模块工厂，会让依赖它的插件一直等待服务。把 11 个平台词全部 seed，会让三个 `immediately` 包在启动时重复解析。
 - **`ui-responsive` 是服务提供者**：它提供 `uiResponsive`（root standard props `useMediaQuery`/`useMobile`）并被 `ui-conversation` / `ui-model-selection` / `ui-agent-preset` / `ui-settings-account` 等家族硬 inject。chamber 把它同时登记为 covered id、covered factory 与 `apply()` 里的 `register(default Service class)`——只做 factory 不挂载会在宿主行被去重后让这些家族永久 PENDING；`KNOWN_SERVICE_PROVIDERS.uiResponsive` 让探针在有诊断价值时点名 provider。
 
 ### 3.3 N-ctx 与去重

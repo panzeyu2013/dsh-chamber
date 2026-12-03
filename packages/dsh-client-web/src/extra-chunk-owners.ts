@@ -31,6 +31,27 @@ export function registerExtraChunkOwners(
   return added
 }
 
+/** Register placement before the upstream loader executes the entry or any of its chunks. */
+export async function preloadIsolatedModule(modules: ClientModuleSystem, row: BootModuleRow): Promise<void> {
+  // invalidate() intentionally keeps a Realm for a same-placement rebuild. A failed
+  // first load has no live entry and must also release its placement before a retry.
+  const realms = (modules as unknown as { packageRealms?: { evict(id: string): void } }).packageRealms
+  if (typeof realms?.evict !== 'function') {
+    throw new Error('dsh-client-web: upstream module system no longer exposes package Realm cleanup')
+  }
+  const added = registerExtraChunkOwners(modules, [row])
+  try {
+    await modules.prefetch(row.id)
+  } catch (error) {
+    if (added.length > 0) {
+      removeExtraChunkOwners(modules, added)
+      modules.invalidate(row.id)
+      realms.evict(row.id)
+    }
+    throw error
+  }
+}
+
 /**
  * The symmetric UNDO of {@link registerExtraChunkOwners}: a live-synced row that
  * leaves the instance's graph must stop owning chunks, or a row that later

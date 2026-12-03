@@ -44,7 +44,7 @@
 import { describeThrown, type PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
 import {
   canReuseForeignFactory, clientPluginRowOwner, clientPluginRowRelease, dedupeCoveredRows,
-  instanceGraphRelease, isReleasePublishedPluginId, loadClientPluginRows, type ClientRowOutcome,
+  instanceGraphRelease, isReleasePublishedPluginId, loadClientPluginRows, sameClientPluginIsolation, type ClientRowOutcome,
 } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
 import { CHAMBER_COVERED_IDS } from './chamber-covered.ts'
 import {
@@ -140,7 +140,7 @@ export function diffLiveRows(
       add.push(row)
       continue
     }
-    if (entry.row.rev !== row.rev) {
+    if (entry.row.rev !== row.rev || !sameClientPluginIsolation(entry.row, row)) {
       revChanged.push({ mounted: entry, incoming: row })
       continue
     }
@@ -221,7 +221,8 @@ export interface LiveGraphSyncDeps {
    *  add rollback, so a remove→re-add rebuilds the refs from the row's current values
    *  (the supply has no live writer; a kept activation would freeze the first values). */
   forgetSyncedConfigRow?(id: string): void
-  loadBundle(url: string): Promise<void>
+  loadBundle(url: string, row: ExtraModuleRow): Promise<void>
+  realmProviderIds?: readonly string[]
   diagnostics: LiveDiagnosticSink
   /** Holder identity + generation fence: re-checked after EVERY await. */
   isCurrent(): boolean
@@ -583,6 +584,10 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
     }
     for (const item of diff.revChanged) {
       handled.add(item.mounted.row.id)
+      if (!sameClientPluginIsolation(item.mounted.row, item.incoming)) {
+        facts.push({ kind: 'restart-required', id: item.incoming.id, message: restartRequiredMessage(item.incoming.id) })
+        continue
+      }
       const owner = clientPluginRowOwner(item.incoming.id)
       if (owner !== undefined && owner !== deps.sourceId) {
         // Another instance claimed this id first. Same host release ⇒ the owner factory
@@ -625,8 +630,15 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
         facts.push({ kind: 'pending', id: item.id, message: pendingMessage(item.id) })
       }
     }
+    const providers = diff.add.some(row => row.isolation.script) ? deps.realmProviderIds ?? [] : []
+    for (const id of providers) {
+      if (!deps.isCurrent()) return
+      const row = diff.add.find(candidate => candidate.id === id)
+      if (row !== undefined) await addRow(row, facts)
+    }
     for (const row of diff.add) {
       if (!deps.isCurrent()) return
+      if (providers.includes(row.id)) continue
       await addRow(row, facts)
     }
     if (!deps.isCurrent()) return

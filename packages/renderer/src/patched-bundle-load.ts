@@ -282,13 +282,13 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
 }
 
 /**
- * Execute one patched classic bundle in the page. The bundle self-registers through
+ * Execute one patched classic bundle in its assigned Realm. The bundle self-registers through
  * `window.__ModuleLoader__.load` exactly like the script-element path; the appended
  * `sourceURL` keeps stack traces attributable and is stripped of every LineTerminator
  * (U+2028/U+2029 included) so the URL cannot escape the comment.
  * @param text - the patched bundle text.
  * @param url - the bundle URL (stack attribution only; never executed).
  */
-export function executePatchedBundle(text: string, url: string): void {
-  new Function(text + '\n//# sourceURL=' + sanitizeSourceUrl(url))()
+export function executePatchedBundle(text: string, url: string, compile: (source: string) => Function = Function): void {
+  compile(text + '\n//# sourceURL=' + sanitizeSourceUrl(url))()
 }

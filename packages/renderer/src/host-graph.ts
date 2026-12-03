@@ -4,8 +4,8 @@
  * plugins (`dsh.client` packages) in the instance profile — their rows are
  * missing and their bundles load at runtime. The host composes the same graph it
  * would inject as `window.__DSH_BOOT__`; the chamber frontend fetches it via the
- * reverse proxy, drops the covered rows, and preloads the rest BEFORE the
- * AppWebEntry is constructed, so each factory is registered by loader.create.
+ * reverse proxy, drops the covered rows, and preloads ordinary bundles before
+ * the AppWebEntry is constructed. Isolated rows join during the entry's boot.
  * Trust boundary (declared): remote client bundles execute in the local renderer
  * (the official model); a plugin missing its built `./client` bundle fails loud,
  * never silently dropped. Wire shapes: upstream manifest.ts helpers plus the
@@ -79,18 +79,14 @@ export interface HostGraphRow {
    *  factory, not kernel-adopted) is an unsatisfiable edge this merge must name,
    *  not drop. */
   external?: string[]
-  /** Stage-one prefetch mark (the chamber merge preloads everything it keeps). */
+  /** Stage-one prefetch mark from the host graph. */
   immediately?: boolean
   /** Browser-synced values of the row's top-level volatile Config fields, secrets removed
    *  (alpha.1 wire field; omitted when the Host ships none). Carried for BOTH the covered and
    *  the kept rows: covered rows are filtered out of the merge but their values are the only
    *  source for the composite's synced-config supply (`synced-config.ts`). */
   config?: SyncedConfigValues
-  /** Script/style isolation requested for this row (alpha.3 wire field `isolation`,
-   *  optional). Parsed to flags at projection time because the module system reads
-   *  `isolation.script` BEFORE the factory short-circuit (`arriveScript`): a row handed
-   *  over without the field crashes the loader entry, which the boot then tolerates as a
-   *  dropped host plugin. */
+  /** Requested script/style isolation, decoded by the upstream manifest parser. */
   isolation?: ClientIsolation
 }
 
@@ -254,6 +250,11 @@ export function toExtraRows(rows: readonly HostGraphRow[], basePath: string): Ex
     })
   }
   return out
+}
+
+/** These rows enter through the upstream module system after their descriptor is registered. */
+export function usesModuleIsolation(row: Pick<ExtraModuleRow, 'isolation'>): boolean {
+  return row.isolation.script || row.isolation.style
 }
 
 /**
@@ -447,9 +448,9 @@ export function versionConflictMessage(
   return `实例间 ${id} 的 bundle rev 不同（rev 由 bundle 文件的 mtime/ctime/size 派生，不是内容哈希；独立安装/拷贝通常不同，仅当两侧指向同一底层文件时才相同）：页面 factory 属于实例 ${ownerSourceId}（dsh ${owner}），本实例是 dsh ${candidate}，${action}；${closure}。`
 }
 
-/** The same-source rebuilt-bundle fact text (shared by the boot projection and live sync). */
+/** A page-held factory needs a reload to adopt another build or isolation mode. */
 export function restartRequiredMessage(id: string): string {
-  return `页面已加载 ${id} 的另一份构建（bundle rev 不同），重载页面（或重启应用）后才能切换`
+  return `页面中的 ${id} 构建或隔离配置与本次请求不同，重载页面（或重启应用）后才能切换`
 }
 
 /**
@@ -602,10 +603,10 @@ const MAX_SERVING_WAITS = 1
 const SERVING_HEAL_BUDGET_MS = 70_000
 
 /**
- * Fetch the host boot graph, drop the covered rows, and preload the rest BEFORE
+ * Fetch the host boot graph, drop the covered rows, and preload ordinary bundles before
  * the AppWebEntry is constructed: a bundle registers its factory through the
  * shared module table at script execution, and entry creation consumes that
- * factory — so it must exist before loader.create runs.
+ * factory. Isolated rows are handed to the entry with their placement intact.
  * A channel failure degrades to [] but is not silent: unless the channel
  * answered 404 (legitimate for non-local gateway/mobile; the LOCAL instance's
  * 404 is a chamber-side installation/seed fact with its own kind), it reports
@@ -983,7 +984,7 @@ export async function collectExtraRows(
   // that sync pass; one cheap re-scan keeps the connections-page fact honest AND drops a
   // late same-instance rebuild BEFORE the load (a kept row would execute it again).
   for (const found of scanClientPluginRowConflicts(instanceId, rows, bootRelease)) {
-    if (sharedRevisions.get(found.row.id) === found.row.rev) continue
+    if (found.conflict === 'version' && sharedRevisions.get(found.row.id) === found.row.rev) continue
     recordConflict(found, conflictReasonFor(found.row.id))
   }
   dropRestartRows()
@@ -996,7 +997,9 @@ export async function collectExtraRows(
     // emits a warning (the scans above), never the kernel verdict.
     reuseForeignBuilds: true,
   }
-  for (const outcome of await loadClientPluginRows(instanceId, rows, rowLoadDeps, {
+  // Direct script execution registers a factory before the upstream module system
+  // knows its placement. Isolated rows join after the Realm providers activate.
+  for (const outcome of await loadClientPluginRows(instanceId, rows.filter(row => !usesModuleIsolation(row)), rowLoadDeps, {
     ordinary: 'defer',
     timeout: 'throw',
     ...identityOptions,
@@ -1053,6 +1056,10 @@ export async function collectExtraRows(
         // this one row so the drift still reaches the diagnostic while the kernel shares.
         const [lateConflict] = scanClientPluginRowConflicts(instanceId, [fresh], bootRelease)
         if (lateConflict !== undefined) recordConflict(lateConflict, conflictReasonFor(fresh.id))
+        if (usesModuleIsolation(fresh)) {
+          recoveredRows.push(fresh)
+          continue
+        }
         let outcomes: ClientRowOutcome<ExtraModuleRow>[]
         try {
           // No further recovery to defer to — throw so the kept-failure set is exact.
@@ -1158,7 +1165,7 @@ export async function collectExtraRows(
   // pre-scan cannot see it. One final scan keeps the "always reported" promise and drops
   // a late same-instance rebuild before the rows are returned.
   for (const found of scanClientPluginRowConflicts(instanceId, rows, bootRelease)) {
-    if (sharedRevisions.get(found.row.id) === found.row.rev) continue
+    if (found.conflict === 'version' && sharedRevisions.get(found.row.id) === found.row.rev) continue
     recordConflict(found, conflictReasonFor(found.row.id))
   }
   // Recovery can record one more same-instance verdict: drop its row before the rows are

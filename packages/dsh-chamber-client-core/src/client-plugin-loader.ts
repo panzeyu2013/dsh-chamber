@@ -34,6 +34,7 @@ export interface ClientPluginRow {
   url: string
   /** Opaque bundle revision (cache-busting consistency anchor, not a content hash). */
   rev: string
+  isolation?: { readonly script: boolean; readonly style: boolean }
   /**
    * Package-level dependency edges (the graph row's `inject`), carried through
    * verbatim; the boot kernel treats this as pass-through data.
@@ -63,7 +64,7 @@ export class BundleLoadTimeoutError extends Error {
  * load-bearing, not an optimization.
  * @returns the kept rows, input order preserved.
  */
-export function dedupeCoveredRows<T extends ClientPluginRow>(
+export function dedupeCoveredRows<T extends Pick<ClientPluginRow, 'id'>>(
   rows: readonly T[],
   covered: readonly string[],
 ): T[] {
@@ -81,6 +82,7 @@ interface PreloadedCombo {
 /** The combo record whose script registered one id's factory. */
 interface PreloadedIdRecord {
   rev: string
+  isolation?: ClientPluginRow['isolation']
   /** Bundle endpoint this claim loaded from (foreign consumers verify content by it). */
   url: string
   combo: PreloadedCombo
@@ -113,8 +115,8 @@ export type ClientRowOutcome<T extends ClientPluginRow = ClientPluginRow> =
   | { state: 'failed'; row: T; error: unknown; timeout: boolean }
 
 /** Per-call seams (the owner of a shared combo binds its own transport). */
-export interface ClientRowLoadDeps {
-  loadBundle(url: string): Promise<void>
+export interface ClientRowLoadDeps<T extends ClientPluginRow> {
+  loadBundle(url: string, row: T): Promise<void>
   /** Optional diagnostic sink (boot passes the page-level store). */
   reportDiagnostic?(sourceId: string, diagnostic: PluginGraphDiagnostic): void
 }
@@ -186,6 +188,14 @@ export function canReuseForeignFactory(
     && ownerRelease === candidateRelease
 }
 
+export function sameClientPluginIsolation(
+  left: Pick<ClientPluginRow, 'isolation'>,
+  right: Pick<ClientPluginRow, 'isolation'>,
+): boolean {
+  return (left.isolation?.script ?? false) === (right.isolation?.script ?? false)
+    && (left.isolation?.style ?? false) === (right.isolation?.style ?? false)
+}
+
 /**
  * Load the given rows' bundles into the page module table, returning one verdict per
  * row:
@@ -208,13 +218,19 @@ export function canReuseForeignFactory(
 export async function loadClientPluginRows<T extends ClientPluginRow>(
   sourceId: string,
   rows: readonly T[],
-  deps: ClientRowLoadDeps,
+  deps: ClientRowLoadDeps<T>,
   options: ClientRowLoadOptions,
 ): Promise<ClientRowOutcome<T>[]> {
   const outcomes: ClientRowOutcome<T>[] = []
   await Promise.all(rows.map(async (row): Promise<void> => {
     const owned = preloadedIds.get(row.id)
     if (owned !== undefined) {
+      // A factory captures its Realm and style flags at registration. Even identical
+      // bytes cannot satisfy a row configured for a different placement.
+      if (!sameClientPluginIsolation(owned, row)) {
+        outcomes.push({ state: 'rev-conflict', row, conflict: 'restart', ownerSourceId: owned.ownerSourceId })
+        return
+      }
       if (owned.rev !== row.rev) {
         const foreign = owned.ownerSourceId !== sourceId
         if (foreign && (canReuseForeignFactory(row.id, owned.releaseVersion, options.releaseVersion)
@@ -308,7 +324,7 @@ export async function loadClientPluginRows<T extends ClientPluginRow>(
             throw new HttpBudgetUnscheduledError(acquired.reason, acquired.queuedMs)
           }
           try {
-            const loaded = await deps.loadBundle(row.url)
+            const loaded = await deps.loadBundle(row.url, row)
             acquired.slot.release()
             return loaded
           } catch (error) {
@@ -332,6 +348,7 @@ export async function loadClientPluginRows<T extends ClientPluginRow>(
     combo.ids.add(row.id)
     preloadedIds.set(row.id, {
       rev: row.rev,
+      ...(row.isolation === undefined ? {} : { isolation: { ...row.isolation } }),
       url: row.url,
       combo,
       ownerSourceId: sourceId,
@@ -412,7 +429,12 @@ export function scanClientPluginRowConflicts<T extends ClientPluginRow>(
     if (seen.has(row.id)) continue
     seen.add(row.id)
     const owned = preloadedIds.get(row.id)
-    if (owned === undefined || owned.rev === row.rev) continue
+    if (owned === undefined) continue
+    if (!sameClientPluginIsolation(owned, row)) {
+      conflicts.push({ row, conflict: 'restart', ownerSourceId: owned.ownerSourceId })
+      continue
+    }
+    if (owned.rev === row.rev) continue
     const foreign = owned.ownerSourceId !== sourceId
     if (foreign && canReuseForeignFactory(row.id, owned.releaseVersion, releaseVersion)) continue
     conflicts.push({

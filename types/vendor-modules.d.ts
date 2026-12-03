@@ -57,6 +57,15 @@ declare module '@deepseek-ai/cordis' {
 
 // dsh web shell (chamber fork) + the client-modules loader contract.
 declare module '@deepseek-ai/dsh-client-web' {
+  export interface ExtraBootRow {
+    id: string
+    url: string
+    initialUrl: string
+    rev: string
+    isolation: { script: boolean; style: boolean }
+    inject: readonly string[]
+    external: readonly string[]
+  }
   /** Module transport hooks (boot.ts BootSeams). */
   export interface BootSeams {
     loadBundle?: (url: string) => Promise<void>
@@ -70,7 +79,8 @@ declare module '@deepseek-ai/dsh-client-web' {
    */
   export interface AppWebEntryOptions extends BootSeams {
     nativeDragRegions?: boolean
-    extraRows?: { id: string; url: string; initialUrl: string; rev: string; isolation: { script: boolean; style: boolean }; inject: string[]; external: string[] }[]
+    extraRows?: ExtraBootRow[]
+    prepareIsolatedRows?: (rows: readonly ExtraBootRow[]) => Promise<ReadonlySet<string>>
     configureContext?: (ctx: Context) => void
   }
   /**
@@ -85,6 +95,7 @@ declare module '@deepseek-ai/dsh-client-web' {
   }
   /** Fiber-state value mirror of packages/dsh-client-web/src/loader-status.ts. */
   export const FIBER_STATE: { PENDING: 0; LOADING: 1; ACTIVE: 2; FAILED: 3; DISPOSED: 4; UNLOADING: 5 }
+  export const ISOLATED_REALM_PROVIDER_ROWS: readonly string[]
   /**
    * chamber patch (design 09 §3.7): per-instance host rows own their later
    * package-local chunks; the live reconciler registers its adds and removes its
@@ -96,6 +107,7 @@ declare module '@deepseek-ai/dsh-client-web' {
     rows: readonly { id: string; url: string; initialUrl?: string }[] | undefined,
   ): readonly string[]
   export function removeExtraChunkOwners(modules: unknown, ids: Iterable<string>): readonly string[]
+  export function preloadIsolatedModule(modules: unknown, row: ExtraBootRow): Promise<void>
   /** The web shell kernel consumed by the renderer (boot.ts). */
   export class AppWebEntry {
     constructor(el: HTMLElement, options?: AppWebEntryOptions)

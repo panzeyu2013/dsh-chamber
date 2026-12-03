@@ -18,6 +18,7 @@ import type {
   BootManifest, BootModuleRow, ClientBundleRegistration, ClientModuleCreateOptions,
   ClientModuleLoaderTarget, ClientModuleSystem, DshWindow,
 } from '@deepseek-ai/dsh-client-modules/client'
+import { ISOLATED_REALM_PROVIDER_ROWS } from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/isolated-realms.ts'
 // Value-imported by the kernel (bootstrap identity): the ui-renderer client half is
 // shell-static, adopted as a module-table factory and mounted as a kernel entry;
 // the import also pulls its Context augmentation (`ctx.uiRenderer`) in.
@@ -32,6 +33,8 @@ import { getStaticModules } from './seed.ts'
 import { STATE_LABELS } from './loader-status.ts'
 import { installWindowDragRecall } from './window-drag/recall.ts'
 import './base.css'
+
+export { ISOLATED_REALM_PROVIDER_ROWS }
 
 /** Module transport hook replaced by jsdom tests. */
 export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle' | 'resolveAsset'>
@@ -73,12 +76,12 @@ function describeBootError(reason: unknown): string {
 /** Construction options: module-transport seams plus the per-instance extra boot rows. */
 export interface AppWebEntryOptions extends BootSeams {
   /**
-   * Extra client-plugin rows from THIS instance's host boot graph. The shell
-   * pre-loads these bundles, so their factories are already on the shared module
-   * table; this seam only merges their ids into the boot rows — it never fetches
-   * or prefetches them.
+   * This instance's host rows. The shell preloads the ordinary bundles. Isolated
+   * bundles need their descriptor and Realm provider before they can execute.
    */
   extraRows?: BootModuleRow[]
+  /** Load isolated bundles once the Realm providers are active. Returns ids to omit. */
+  prepareIsolatedRows?: (rows: readonly BootModuleRow[]) => Promise<ReadonlySet<string>>
   /** The native shell handles hit-testing against data-window-drag itself. */
   nativeDragRegions?: boolean
   /**
@@ -132,7 +135,8 @@ export class AppWebEntry {
       // preloading any bundle, so run() adopts the parked instance (which also skips
       // the duplicate bootstrap registration).
       this.modules = ensureWebModuleSystem(this.seams)
-      registerExtraChunkOwners(this.modules, this.extraRows)
+      const isolatedRows = this.extraRows?.filter(row => row.isolation.script || row.isolation.style) ?? []
+      registerExtraChunkOwners(this.modules, this.extraRows?.filter(row => !row.isolation.script && !row.isolation.style))
       this.manifest = this.modules.manifest
       perfMark('dsh:boot:run-start')
 
@@ -142,7 +146,7 @@ export class AppWebEntry {
       // Per-entry facts are installed before the first await/materialization, so an
       // earlier boot that settles late keeps its own immutable closure values.
       this.configureContext?.(ctx)
-      await this.runPluginBoot(ctx, prefetching)
+      await this.runPluginBoot(ctx, prefetching, isolatedRows)
       // Install before the first mount, so the surface the renderer draws is the
       // one the first frame measures (the rc.2 shell seam, design-aligned with the
       // window-drag contract in src/window-drag/).
@@ -209,12 +213,12 @@ export class AppWebEntry {
       .filter(row => row.immediately)
       .map(row => this.modules.prefetch(row.id).catch((_prefetchError: unknown) => {
         // Prefetch only starts transport early; the Loader import retries and reports
-        // the failure. Extra rows are not prefetched (the shell pre-loads them).
+        // the failure. Per-instance rows have a separate loading phase.
       })))
   }
 
   /** Mount the Loader, create all graph entries, await quiescence, and audit activation. */
-  private async runPluginBoot(ctx: Context, prefetching: Promise<void>): Promise<void> {
+  private async runPluginBoot(ctx: Context, prefetching: Promise<void>, isolatedRows: readonly BootModuleRow[]): Promise<void> {
     await ctx.plugin(Loader)
     const loader = ctx.loader
     // Inject the module system BEFORE any entry exists: tree.import falls back to a
@@ -231,9 +235,7 @@ export class AppWebEntry {
 
     // Row order: the kernel-adopted modules and ui-renderer entries first (both
     // pre-materialized/shell-static), then the manifest rows, then the per-instance
-    // extra rows. Extra bundles were already executed by the shell, so loader.create
-    // resolves them through internal.import's factories branch without a graph row;
-    // nothing here is prefetched.
+    // extra rows. The ordinary extra factories are already registered.
     const rows = composeBootRows(
       this.manifest.plugins.map(row => row.id),
       this.extraRows?.map(row => row.id) ?? [],
@@ -245,13 +247,12 @@ export class AppWebEntry {
     await prefetching
     perfMark('dsh:boot:prefetch')
 
-    // Entry creation order carries no semantics; creating concurrently lets
-    // non-prefetched loads parallelize. Version tolerance: EXTRA rows degrade instead
+    // Concurrent creation lets non-prefetched loads parallelize. Version tolerance: EXTRA rows degrade instead
     // of failing the boot (a newer/older backend can ship rows this shell cannot run —
     // seed-word ids, unknown slots, already-provided services), because that is version
     // skew, not corruption; fail-loud stays for MANIFEST rows and kernel-adopted entries.
     const toleratedIds = new Set(this.extraRows?.map(row => row.id) ?? [])
-    await Promise.all(rows.map(async (name) => {
+    const createEntry = async (name: string): Promise<void> => {
       this.page.setState(name, 'loading')
       try {
         const id = await loader.create({ name })
@@ -264,7 +265,31 @@ export class AppWebEntry {
         console.error(`[web-shell] extra row "${name}" could not materialize; its features are unavailable on this shell version`, error)
         this.page.setState(name, 'failed')
       }
-    }))
+    }
+
+    // The upstream loader starts these entries before importing script-isolated
+    // rows. Each Chamber context keeps its own Loader, so stage them here too.
+    const realmProviders = isolatedRows.some(row => row.isolation.script)
+      ? rows.filter(name => ISOLATED_REALM_PROVIDER_ROWS.includes(name)) : []
+    const omitted = new Set<string>()
+    const prepare = async (batch: readonly BootModuleRow[]): Promise<void> => {
+      if (batch.length === 0) return
+      if (this.seams?.prepareIsolatedRows === undefined) registerExtraChunkOwners(this.modules, batch)
+      else for (const id of await this.seams.prepareIsolatedRows(batch)) {
+        omitted.add(id)
+        this.page.setState(id, 'failed')
+      }
+    }
+    if (isolatedRows.length > 0) {
+      if (realmProviders.length > 0) {
+        await prepare(isolatedRows.filter(row => !row.isolation.script && realmProviders.includes(row.id)))
+        await Promise.all(realmProviders.filter(name => !omitted.has(name)).map(createEntry))
+        await loader.await()
+      }
+      await prepare(isolatedRows.filter(row => row.isolation.script || !realmProviders.includes(row.id)))
+    }
+
+    await Promise.all(rows.filter(name => !realmProviders.includes(name) && !omitted.has(name)).map(createEntry))
 
     perfMark('dsh:boot:rows-created')
     await loader.await()

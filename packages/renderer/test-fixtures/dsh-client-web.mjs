@@ -128,6 +128,11 @@ export const FIBER_STATE = {
   UNLOADING: 5,
 }
 
+export const ISOLATED_REALM_PROVIDER_ROWS = [
+  '@deepseek-ai/dsh-client-script-realm',
+  '@deepseek-ai/dsh-client-script-realm-iframe',
+]
+
 export class AppWebEntry {
   constructor(el, options) {
     this.el = el
@@ -280,6 +285,11 @@ export function removeExtraChunkOwners(modules, ids) {
   const removed = []
   for (const id of ids) { if (registry.delete(id)) removed.push(id) }
   return removed
+}
+
+export async function preloadIsolatedModule(modules, row) {
+  registerExtraChunkOwners(modules, [row])
+  await modules.prefetch(row.id)
 }
 
 /** Test knobs (same module instance as shell.ts sees — the loader maps to this URL). */

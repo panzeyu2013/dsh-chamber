@@ -95,6 +95,18 @@
       "retiresWhen": "Upstream exposes a distinct unary RPC entry alongside the connection fork."
     },
     {
+      "consumer": "packages/dsh-client-web/src/boot.ts",
+      "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/isolated-realms.ts",
+      "symbols": [
+        "ISOLATED_REALM_PROVIDER_ROWS"
+      ],
+      "exportKinds": {
+        "ISOLATED_REALM_PROVIDER_ROWS": "const"
+      },
+      "reason": "The Web fork stages the same script Realm providers before loading isolated plugins into the shared page module table.",
+      "retiresWhen": "The upstream module loader exposes provider staging independently of its single-context entries.start."
+    },
+    {
       "consumer": "packages/renderer/src/host-graph.ts",
       "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts",
       "symbols": [
@@ -281,7 +293,7 @@
           "scripts/test.mjs": "chamber 测试清单委托共享 runner（scripts/lib/test-manifest.mjs）：3 文件表 + configure-context 的 vendor register 参数",
           "src/boot-rows.ts": "chamber 每实例 boot-rows（design 09 module D）",
           "src/boot-tolerance.ts": "chamber boot 容忍/恢复（design 09）",
-          "src/extra-chunk-owners.ts": "chamber extra rows 的包内动态 chunk owner 登记/撤销（design 09）"
+          "src/extra-chunk-owners.ts": "登记与撤销 extra row 的包内 chunk 描述符。隔离行在 prefetch 前登记，首次装载失败时撤销描述符并清理 Realm（design 09）"
         },
         "ownPrefix": [
           "test/"

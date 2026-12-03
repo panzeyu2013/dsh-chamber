@@ -9,7 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { AppWebEntry } from '../src/boot.ts'
+import { AppWebEntry, ISOLATED_REALM_PROVIDER_ROWS } from '../src/boot.ts'
 import { MODULES_ID } from '../src/boot-rows.ts'
 import {
   bootRuntimeEvents,
@@ -142,6 +142,38 @@ test('configureContext: real boot calls it exactly once before first plugin mate
   }
 })
 
+test('the real boot settles the Realm providers before preparing isolated entries', async () => {
+  const { restore } = installBootHarness()
+  resetBootRuntimeEvents()
+  const row = (id: string, script = false) => ({
+    id, url: `${id}/client.js`, initialUrl: `${id}/client.js`, rev: 'r1', inject: [], external: [],
+    isolation: { script, style: script },
+  })
+  const isolated = row('@example/isolated', true)
+  const omitted = row('@example/omitted', true)
+  const entry = new AppWebEntry(new ElementStub() as unknown as HTMLElement, {
+    extraRows: [isolated, omitted, ...ISOLATED_REALM_PROVIDER_ROWS.map(id => row(id))],
+    async prepareIsolatedRows(rows) {
+      assert.deepEqual(rows, [isolated, omitted])
+      const events = bootRuntimeEvents()
+      const settled = events.indexOf('loader-await')
+      assert.ok(settled >= 0)
+      for (const provider of ISOLATED_REALM_PROVIDER_ROWS) assert.ok(events.slice(0, settled).includes(`materialize:${provider}`))
+      assert.equal(events.includes(`materialize:${isolated.id}`), false)
+      return new Set([omitted.id])
+    },
+  })
+  try {
+    await entry.run()
+    assert.equal(entry.bootError, undefined)
+    assert.ok(bootRuntimeEvents().includes(`materialize:${isolated.id}`))
+    assert.equal(bootRuntimeEvents().includes(`materialize:${omitted.id}`), false)
+  } finally {
+    await entry.dispose()
+    restore()
+  }
+})
+
 test('configureContext: a throw is logged and exposed through real AppWebEntry.bootError', async () => {
   const { logged, restore } = installBootHarness({}, true)
   resetBootRuntimeEvents()
@@ -219,7 +251,7 @@ test('sweep: an inactive per-instance extra row degrades — one warning, bootEr
   resetBootRuntimeEvents()
   setBootScenario([{ name: '@example/extra-row', state: 3, activationError: 'extra exploded' }])
   const entry = new AppWebEntry(new ElementStub() as unknown as HTMLElement, {
-    extraRows: [{ id: '@example/extra-row', url: '', initialUrl: '', rev: '', inject: [], external: [] }],
+    extraRows: [{ id: '@example/extra-row', url: '', initialUrl: '', rev: '', isolation: { script: false, style: false }, inject: [], external: [] }],
   })
   try {
     await entry.run()

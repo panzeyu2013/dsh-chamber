@@ -652,11 +652,11 @@ test('shell dispatch keeps the official table first and wires the optional fallb
   // fall through to the untouched script path, bypassing the official fail-closed refusal.
   const officialClassifyAt = shell.indexOf('const match = classifyClientPluginBundle(url)')
   const refuseAt = shell.indexOf("if (match.kind === 'refuse') return Promise.reject(new Error(match.message))")
-  const officialPatchAt = shell.indexOf("if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch)")
+  const officialPatchAt = shell.indexOf("if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch, carrier)")
   const profileClassifyAt = shell.indexOf('classifyProfilePluginBundle(url, PROFILE_PLUGIN_ADAPTERS)')
-  const profilePatchAt = shell.indexOf("if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch)")
+  const profilePatchAt = shell.indexOf("if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch, carrier)")
   const profileUnpatchedAt = shell.indexOf("if (profile.kind === 'unpatched')")
-  const scriptFallbackAt = shell.lastIndexOf('return loadScriptElementBundle(url)')
+  const scriptFallbackAt = shell.indexOf('return carrier.loadScript(url)')
   for (const [label, at] of [
     ['official classification', officialClassifyAt],
     ['official refuse branch', refuseAt],
@@ -675,23 +675,12 @@ test('shell dispatch keeps the official table first and wires the optional fallb
   assert.ok(profileClassifyAt < profilePatchAt && profilePatchAt < profileUnpatchedAt,
     'the profile patch branch must run before the unpatched fallback branch')
   assert.ok(profileUnpatchedAt < scriptFallbackAt,
-    'unmatched URLs keep the script-element path as the final fallback')
-  // The final fallback is a separate statement (the unpatched branch above returns the same
-  // text): pin the whole tail so deleting the last `return loadScriptElementBundle(url)` —
-  // which `lastIndexOf` would silently re-anchor to the branch above — still fails here.
-  const dispatchTail = [
-    "  if (profile.kind === 'unpatched') {",
-    "    console.error('[chamber] ' + profile.message)",
-    '    return loadScriptElementBundle(url)',
-    '  }',
-    '  return loadScriptElementBundle(url)',
-    '}',
-  ].join('\n')
-  assert.equal(shell.includes(dispatchTail), true, 'unmatched URLs keep the script-element path as the final fallback')
+    'unmatched URLs keep their own carrier as the final fallback')
   for (const needle of [
     "profile.kind === 'unpatched'",
     'onFallback: info =>',
-    'compile: (text) => { new Function(text) }',
+    'compile: carrier.compile',
+    'loadUnpatched: carrier.loadScript',
     '[chamber] optional profile adapter for',
   ]) {
     assert.equal(shell.includes(needle), true, 'shell wiring missing: ' + needle)
