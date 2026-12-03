@@ -1,10 +1,12 @@
 /** A session delivery's own file transfer control. The source RPC resolves the
  * original before any bytes are handed to the native window. */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, IconDownloadOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Translate } from '../shared/coordinator.ts'
 import { registerOfficePreview, type Notify, type OfficePreviewBridge, type ReadOriginal } from './office-preview.tsx'
+import css from './ArtifactExport.module.css'
 
 interface ArtifactBridge extends Partial<OfficePreviewBridge> {
   save(request: { url: string; name: string; mode: 'saveAs' }): Promise<{ status: 'saved' | 'cancelled' }>
@@ -22,6 +24,7 @@ type Preparation = {
 }
 
 interface ArtifactExportProps {
+  sourceId: string | undefined
   sessionId: string
   artifactPath?: string
   bridge: ArtifactBridge
@@ -30,7 +33,7 @@ interface ArtifactExportProps {
   t: Translate
 }
 
-function ArtifactExport({ sessionId, artifactPath: path, bridge, read, notify, t }: ArtifactExportProps) {
+function ArtifactExport({ sourceId, sessionId, artifactPath: path, bridge, read, notify, t }: ArtifactExportProps) {
   const mounted = useRef(false)
   const transfer = useRef<Preparation | null>(null)
   const saveRead = useRef<AbortController | null>(null)
@@ -38,6 +41,10 @@ function ArtifactExport({ sessionId, artifactPath: path, bridge, read, notify, t
   const hover = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [phase, setPhase] = useState<'idle' | 'pending' | 'ready'>('idle')
   const [saving, setSaving] = useState(false)
+  const tooltipEnabled = useSyncExternalStore(subscribePaintedSource, () => {
+    const painted = getPaintedSource()
+    return sourceId === undefined || painted === undefined || painted === sourceId
+  })
   const name = path?.split(/[\\/]/u).pop() || 'download'
 
   const release = (): void => {
@@ -122,10 +129,11 @@ function ArtifactExport({ sessionId, artifactPath: path, bridge, read, notify, t
 
   if (path === undefined) return null
   const label = phase === 'pending' ? t('artifact.preparing') : t('artifact.export')
-  return <Tooltip label={label} side="bottom">
-    <Button type="button" variant="toolbar" size="sm" disabled={saving} draggable
+  // Portal past the card's overflow clip and hide with the painted source.
+  return <Tooltip label={label} side="bottom" delayMs={500} portal disabled={!tooltipEnabled}>
+    <Button type="button" variant="outline" size="sm" className={css.button} disabled={saving} draggable
       aria-label={label} data-chamber-artifact-export="" data-drag-phase={phase}
-      icon={<IconDownloadOutlineRegular size={16} />}
+      icon={<IconDownloadOutlineRegular size={13} />}
       onPointerEnter={() => { hover.current = setTimeout(prepare, 160) }}
       onPointerLeave={event => { if (event.buttons !== 1) release() }}
       onPointerDown={event => {
@@ -164,6 +172,7 @@ export function registerArtifactExport(ctx: Context, t: Translate): void {
   const desktop = window as Window & { dshChamber?: { artifactTransfer?: ArtifactBridge } }
   const bridge = desktop.dshChamber?.artifactTransfer
   if (bridge === undefined) return
+  const sourceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId
   ctx.inject(['contextMenus', 'remote', 'remote.workspaceFiles'], (child: Context) => {
     const read: ReadOriginal = async (sessionId, path, signal) => {
       const result = await child.remote.workspaceFiles.readBytes(sessionId, path, {}, signal)
@@ -176,7 +185,7 @@ export function registerArtifactExport(ctx: Context, t: Translate): void {
       name: DELIVERY_FILE_SLOT,
       id: 'chamber-artifact-export',
       label: () => t('artifact.export'),
-      inject: () => ({ bridge, read, notify, t }),
+      inject: () => ({ sourceId, bridge, read, notify, t }),
     }, ArtifactExport))
   })
 }

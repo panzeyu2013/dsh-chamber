@@ -1,0 +1,12 @@
+/* Match the compact file action next to export on a delivery card. */
+.button[data-chamber-artifact-export] {
+  --dsh-button-outline-color: var(--dsw-alias-border-l4);
+  --dsh-hairline-width: 0.5px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.button:focus-visible:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
