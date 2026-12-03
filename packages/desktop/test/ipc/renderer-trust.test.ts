@@ -276,16 +276,15 @@ test('main.ts wires the v2 child-frame / download / did-fail-load gates', () => 
   assert.match(main, /will-download', \(event, item\) => \{\s*if \(!isAllowedBrowserDownloadUrl\(item\.getURL\(\), rendererOrigin\)\) event\.preventDefault\(\);/)
 })
 
-test('v3 CSP narrowing: only the FROZEN Electron entry keeps frameSources; the shipped sidecar stays on the default short claim', async () => {
+test('the Swift sidecar enables the fixed HTML preview without enabling archived Browser frame sources', async () => {
   const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
   const sidecar = readFileSync(new URL('../../sidecar-entry.ts', import.meta.url), 'utf8')
   // The frozen Electron archive retains the retired v2 widening in its own file
   // (frozen Electron archive); it never ships. Do not "sync" the shipped entry to it.
   assert.match(main, /frameSources: \[\.\.\.forwardFrameSources\(\), 'http:', 'https:'\]/)
-  // design 28 §5 CSP v3 / ADR-0004: the native guest carrier is a top-level
-  // WKWebView document, so the shell must keep the control-plane default
-  // `frame-src blob:` (document previews only) — no startup injection.
+  // The top-level Browser guest is outside the shell's frame-src (design 28 §5).
   assert.doesNotMatch(sidecar, /frameSources\s*:/u, 'sidecar-entry.ts must not pass frameSources (v3 CSP narrowing)')
+  assert.match(sidecar, /htmlDocumentPreview:\s*true/u)
   // gateway / cli / standalone must keep the v1 short claim (no opt-in).
   const roots = ['../../../gateway/src', '../../../cli/src']
   for (const root of roots) {
@@ -293,7 +292,7 @@ test('v3 CSP narrowing: only the FROZEN Electron entry keeps frameSources; the s
     for (const entry of readdirSync(dir)) {
       const file = new URL(entry, dir)
       if (!entry.endsWith('.ts')) continue
-      assert.equal(readFileSync(file, 'utf8').includes('frameSources'), false, root + '/' + entry + ' must not pass frameSources')
+      assert.doesNotMatch(readFileSync(file, 'utf8'), /\b(?:frameSources|htmlDocumentPreview)\b/u, root + '/' + entry)
     }
   }
 })

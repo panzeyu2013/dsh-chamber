@@ -1,6 +1,6 @@
 /**
  * Page-level runtime plugin patch table (design 09 §4 runtime base backfill): the pure
- * declaration half — anchors, the two-anchor rewriter, combo-URL classification
+ * declaration half — anchors, the bundle rewrites, combo-URL classification
  * (patch / none / refuse) and the sourceURL sanitizer. The loader contract and the
  * browser text/eval behavior live in `patched-bundle-load.test.ts`; this file also
  * pins that the pure module has ZERO imports (the upgrade-time verifier imports it
@@ -16,11 +16,15 @@ import {
   CHAT_IMPORT_UPLOAD_ANCHOR,
   CLIENT_PLUGIN_PATCHES,
   DOCUMENT_PREVIEW_BODY_ANCHOR,
+  DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR,
+  DOCUMENT_PREVIEW_HTML_FRAME_BINDING,
+  DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
   DOCUMENT_PREVIEW_PACKAGE_ID,
   DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
   PATCHED_PATH_IMAGES_BASE_EXPRESSION,
   PATCHED_UPLOAD_BASE_EXPRESSION,
   applyChatImportUploadBasePatch,
+  applyDocumentPreviewHtmlFramePatch,
   applyDocumentPreviewPathImagesBasePatch,
   bundlePackageIdOf,
   classifyClientPluginBundle,
@@ -75,6 +79,18 @@ const DOCUMENT_PREVIEW_FIXTURE = [
   'exports.apply=ctx=>{};return module.exports}});',
 ].join('')
 
+const HTML_PREVIEW_FIXTURE = [
+  'const react_jsx_runtime={jsx:(type,props,key)=>({type,props,key})};',
+  'const HtmlBody_module_css_default={frame:`frame`,status:`status`};',
+  'function LoadingIndicator(){}function BasicHtmlFrame(){}',
+  'function createHtmlDocument(bundle){return bundle.html}',
+  'function mount(data,bundle){const readRelated=()=>{};const t=value=>value;const frameName=`doc-preview`;',
+  'let url;let frame;const setFrame=value=>{frame=value};',
+  'const html=createHtmlDocument(bundle);url=URL.createObjectURL(new Blob([html],{type:`text/html`}));setFrame({data,readRelated,url});',
+  'if(frame.url===void 0)return(0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});',
+  'return react_jsx_runtime.jsx(`iframe`,{src:frame.url});}',
+].join('')
+
 const UPLOAD_ANCHOR = CHAT_IMPORT_UPLOAD_ANCHOR
 const CALL_ANCHOR = CHAT_IMPORT_CALL_ANCHOR
 
@@ -82,7 +98,7 @@ test('the pure patch module has zero imports (the upgrade verifier imports it di
   const source = readFileSync(new URL('../../src/client-plugin-patches.ts', import.meta.url), 'utf8')
   const importLines = source.split('\n').filter(line => /^\s*import\b/.test(line))
   assert.deepEqual(importLines, [], 'the pure module must stay import-free: ' + String(importLines))
-  // The exported table is the single source: both registered packages, two anchors each.
+  // The exported table is the single source for both registered packages.
   assert.equal(CLIENT_PLUGIN_PATCHES.length, 2)
   const chatImport = findClientPluginPatch('/api/i/local/plugins/??' + CHAT_IMPORT_PACKAGE_ID + '/client.js&rev=abc')
   assert.equal(chatImport?.packageId, CHAT_IMPORT_PACKAGE_ID)
@@ -92,10 +108,13 @@ test('the pure patch module has zero imports (the upgrade verifier imports it di
   assert.deepEqual(chatImport?.anchorTexts, [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR])
   const documentPreview = findClientPluginPatch('/api/i/local/plugins/??' + DOCUMENT_PREVIEW_PACKAGE_ID + '/client.js&rev=abc')
   assert.equal(documentPreview?.packageId, DOCUMENT_PREVIEW_PACKAGE_ID)
-  assert.equal(documentPreview?.anchors, 2)
+  assert.equal(documentPreview?.anchors, 4)
   assert.equal(documentPreview?.anchorMiss, 'degrade-unpatched')
-  assert.deepEqual(documentPreview?.probe, { token: 'chamberFileApiBase', count: 3 })
-  assert.deepEqual(documentPreview?.anchorTexts, [DOCUMENT_PREVIEW_BODY_ANCHOR, DOCUMENT_PREVIEW_RESOLVE_ANCHOR])
+  assert.deepEqual(documentPreview?.probe, { token: DOCUMENT_PREVIEW_HTML_FRAME_BINDING, count: 2 })
+  assert.deepEqual(documentPreview?.anchorTexts, [
+    DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR, DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
+    DOCUMENT_PREVIEW_BODY_ANCHOR, DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
+  ])
 })
 
 test('a single-id combo names its package for both rev spellings; batches/chunks/assets name none', () => {
@@ -221,6 +240,32 @@ test('a duplicated, missing or drifted document-preview anchor refuses the patch
   assert.equal(applyDocumentPreviewPathImagesBasePatch(''), null)
 })
 
+test('the HTML adapter keeps the packed document and passes through the static fallback', () => {
+  const patched = applyDocumentPreviewHtmlFramePatch(HTML_PREVIEW_FIXTURE)
+  assert.ok(patched)
+  const carrier = () => null
+  const build = new Function(DOCUMENT_PREVIEW_HTML_FRAME_BINDING, patched + ';return mount')
+  const data = new Uint8Array([60, 112, 62])
+  const bundle = { html: '<!doctype html><p>Preview</p>' }
+  const view = build(carrier)(data, bundle)
+  assert.equal(view.type, carrier)
+  assert.equal(view.props.html, bundle.html)
+  assert.equal(view.props.name, 'doc-preview')
+  assert.equal(view.props.fallback.type.name, 'BasicHtmlFrame')
+  assert.equal(view.props.fallback.props.data, data)
+  assert.equal(view.props.failed.props.role, 'alert')
+  assert.notEqual(build(carrier)(data, bundle).key, view.key)
+
+  const stock = build(undefined)(data, bundle)
+  assert.equal(stock.type, 'iframe')
+  assert.match(stock.props.src, /^blob:/)
+  URL.revokeObjectURL(stock.props.src)
+
+  assert.equal(applyDocumentPreviewHtmlFramePatch(HTML_PREVIEW_FIXTURE + HTML_PREVIEW_FIXTURE), null)
+  assert.equal(applyDocumentPreviewHtmlFramePatch(HTML_PREVIEW_FIXTURE.replace(DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR, '')), null)
+  assert.ok(applyDocumentPreviewPathImagesBasePatch(DOCUMENT_PREVIEW_FIXTURE))
+})
+
 test('the path-images base expression falls back to the document base and keeps the per-entry prefix', () => {
   const resolve = new Function(
     'chamberFileApiBase', 'document', `return (${PATCHED_PATH_IMAGES_BASE_EXPRESSION})`,
@@ -281,7 +326,7 @@ test('the shell dispatches by classification and keeps the script fallback', () 
   assert.match(shell, /const el = document\.createElement\('script'\)/)
   assert.match(shell, /el\.type = 'module'/)
   // The wrapper is the real-dependency wiring for the testable loader module.
-  assert.match(shell, /return loadPatchedBundle\(url, patch, \{/)
+  assert.match(shell, /return loadPatchedBundle\(url, activePatch, \{/)
   assert.match(shell, /budget: 'caller-held'/)
   assert.match(shell, /createTimeoutError: \(message, bundleOutcome\) => new BundleLoadTimeoutError\(message, bundleOutcome\)/)
   // The original path and pre-execution fallback use the same carrier for each realm.

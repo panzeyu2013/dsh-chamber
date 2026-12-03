@@ -9,8 +9,8 @@
  * that contract cannot be fixed in the shell's own packages without patching the
  * published bundle text. This module is the PURE declaration half of that mechanism
  * (zero imports, so the upgrade-time verifier imports this file directly): the patch
- * table (two entries today — the chat-import upload base and the document-preview
- * Markdown image base), the URL classification, each entry's anchor rewriter and probe
+ * table (the chat-import upload base and the document-preview image and HTML adapters),
+ * the URL classification, each entry's anchor rewriter and probe
  * declaration, the sourceURL sanitizer, and the per-entry anchor-miss policy decision
  * (`refuse` or `degrade-unpatched`). The loading half (page-budget text read, 30s loader
  * contract, patched-text execution, the degrade script-path fallback) lives in
@@ -50,10 +50,9 @@
  * `profile-plugin-registry.ts` (design 09 §4), which wraps the factory per apply and
  * degrades to the untouched script path on any pre-execution failure.
  *
- * DELETE CONDITION. Remove an entry once upstream exposes a host-route base seam on the
- * page transport (or the plugin reads the chamber context key / the per-entry standard
- * prop itself); the current pin does not need the patch (design 09 §4, runtime base
- * backfill).
+ * DELETE CONDITION. Remove a base rewrite when upstream consumes a per-entry base.
+ * Remove the HTML rewrite when the upstream renderer supports a supplied preview
+ * carrier (design 09 §4).
  */
 
 /** One registered served-bundle patch. */
@@ -190,6 +189,32 @@ export function applyDocumentPreviewPathImagesBasePatch(text: string): string | 
   return patched
 }
 
+// Keep the upstream packer, resource subscriptions, static mode and messages.
+// Only creation and mounting of the interactive document are adapted.
+export const DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR = 'const html=createHtmlDocument(bundle);url=URL.createObjectURL(new Blob([html],{type:`text/html`}));setFrame({data,readRelated,url})'
+export const DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR = 'if(frame.url===void 0)return(0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});'
+export const DOCUMENT_PREVIEW_HTML_FRAME_BINDING = 'ChamberHtmlPreviewFrame'
+
+export function applyDocumentPreviewHtmlFramePatch(text: string): string | null {
+  const anchors = [DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR, DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR]
+  if (anchors.some(anchor => anchorCount(text, anchor) !== 1)) return null
+  const render = DOCUMENT_PREVIEW_HTML_FRAME_BINDING
+  const patched = text
+    .replace(DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR,
+      'const html=createHtmlDocument(bundle);if(typeof ' + render + '===`function`){'
+      + 'setFrame({data,readRelated,html,previewId:crypto.randomUUID()})'
+      + '}else{const documentBlob=new Blob([html],{type:`text/html`});url=URL.createObjectURL(documentBlob);setFrame({data,readRelated,url})}')
+    .replace(DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
+      'const failed=()=> (0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});'
+      + 'if(frame.html!==void 0)return(0,react_jsx_runtime.jsx)(' + render
+      + ',{html:frame.html,name:frameName,title:t(`frame`),className:HtmlBody_module_css_default.frame,'
+      + 'loading:(0,react_jsx_runtime.jsx)(LoadingIndicator,{label:t(`loading`)}),'
+      + 'failed:failed(),fallback:(0,react_jsx_runtime.jsx)(BasicHtmlFrame,{data,frameName,t})},frame.previewId);'
+      + 'if(frame.url===void 0)return failed();')
+  if (anchors.some(anchor => patched.includes(anchor)) || anchorCount(patched, render) !== 2) return null
+  return patched
+}
+
 /** The registered served-bundle patches, in bundle-url matching order. */
 export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze([
   {
@@ -203,12 +228,18 @@ export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze
   },
   {
     packageId: DOCUMENT_PREVIEW_PACKAGE_ID,
-    anchors: 2,
-    reason: 'ui-sidebar-documentpreview resolves Markdown image destinations against document.baseURI, which is the control-plane origin on the single N-ctx page; the per-entry API base reaches the resolver as the slot root standard prop chamberFileApiBase. CORE official row: an anchor miss loads the served bundle through the untouched script path (degrade-unpatched) instead of failing the instance boot. Delete when upstream reads a per-entry host base / the standard prop itself, or the package enters the composite coverage set.',
-    anchorTexts: Object.freeze([DOCUMENT_PREVIEW_BODY_ANCHOR, DOCUMENT_PREVIEW_RESOLVE_ANCHOR]) as readonly string[],
+    anchors: 4,
+    reason: 'ui-sidebar-documentpreview needs the per-entry Markdown image base and a sandboxed HTML document carrier under the Swift shell CSP. Retire each rewrite when upstream exposes its corresponding seam.',
+    anchorTexts: Object.freeze([
+      DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR, DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
+      DOCUMENT_PREVIEW_BODY_ANCHOR, DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
+    ]),
     anchorMiss: 'degrade-unpatched',
-    probe: Object.freeze({ token: 'chamberFileApiBase', count: 3 }),
-    apply: applyDocumentPreviewPathImagesBasePatch,
+    probe: Object.freeze({ token: DOCUMENT_PREVIEW_HTML_FRAME_BINDING, count: 2 }),
+    apply(text) {
+      const imagePatched = applyDocumentPreviewPathImagesBasePatch(text)
+      return imagePatched === null ? null : applyDocumentPreviewHtmlFramePatch(imagePatched)
+    },
   },
 ])
 

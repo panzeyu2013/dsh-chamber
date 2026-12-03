@@ -283,7 +283,7 @@
     },
     {
       "path": "packages/control-plane/src/index.ts",
-      "lines": 1561,
+      "lines": 1544,
       "target": 1537,
       "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only."
     },

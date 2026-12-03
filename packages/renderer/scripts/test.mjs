@@ -70,6 +70,7 @@ export const GROUPS = {
     'test/lifecycle/hmr-events.test.ts',
     // 页面级运行期插件补丁（design 09 §4 base backfill）：URL 断言 / 正反锚点 / probe-policy / degrade 与 refuse 分派 / 壳分派与 fail-closed 锁。
     'test/lifecycle/client-plugin-patches.test.ts',
+    'test/lifecycle/html-document-preview.test.ts',
     // 装载半行为测试（loader 契约/超时 outcome/fetch 文本守卫/new Function 注入面）。
     'test/lifecycle/patched-bundle-load.test.ts',
     // N-ctx 包资产解析（design 09 §4）：上游 require.asset 的 document-relative 引用按认领来源补 /api/i/<id>。

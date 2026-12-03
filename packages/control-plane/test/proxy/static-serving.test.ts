@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { connect } from 'node:net'
+import { HTML_PREVIEW_META, HTML_PREVIEW_PATH, HTML_PREVIEW_READY } from '@dsh-chamber/dsh-chamber-wire/html-preview'
 import { createControlPlane } from '../../src/index.ts'
 import { createStaticServing } from '../../src/static-serving.ts'
 import type { ApiRequest, ApiResponse } from '../../src/api.ts'
@@ -73,7 +74,10 @@ interface StaticHolder {
 }
 
 /** Start the plane over the fixture dist on an ephemeral port. */
-async function makeStaticPlane(extra: { readonly frameSources?: readonly string[] } = {}): Promise<StaticHolder> {
+async function makeStaticPlane(extra: {
+  readonly frameSources?: readonly string[]
+  readonly htmlDocumentPreview?: boolean
+} = {}): Promise<StaticHolder> {
   const fixture = fixtureDist()
   const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-static-state-'))
   const wire = fakeWire()
@@ -83,7 +87,7 @@ async function makeStaticPlane(extra: { readonly frameSources?: readonly string[
     webDistDir: fixture.dir,
     logger: silentLogger,
     localConnectionDeps: { spawnDsh: wire.spawnDsh, probeHostIdentity: wire.probeHostIdentity },
-    ...(extra.frameSources === undefined ? {} : { frameSources: extra.frameSources }),
+    ...extra,
   })
   try {
     await plane.start()
@@ -206,6 +210,8 @@ test('static: /assets/* immutable cache policy; index.html no-cache; manifest.js
     // frame-src 时 default-src 'self' 会一并拒掉（两 flavor 同因）。范围收窄：
     // 只放行 blob:，非 blob 子 frame 继续被 default-src 兜住。
     assert.match(html.headers['content-security-policy'] ?? '', /frame-src blob:/)
+    assert.equal(html.body.includes(HTML_PREVIEW_META), false)
+    assert.equal((await rawRequest(holder.plane.port!, 'GET', HTML_PREVIEW_PATH)).status, 404)
     assert.doesNotMatch(html.headers['content-security-policy'] ?? '', /frame-src [^;]*'self'/)
     assert.doesNotMatch(html.headers['content-security-policy'] ?? '', /script-src[^;]*'unsafe-inline'/)
     // 'unsafe-eval' is required by the official dsh module loader (boot-manifest
@@ -284,7 +290,7 @@ test('static: /assets/* immutable cache policy; index.html no-cache; manifest.js
     assert.equal(html.headers['cross-origin-opener-policy'], 'same-origin')
     // same-origin (not no-referrer): no-referrer makes modern browsers send
     // Origin: null on same-origin form POSTs, which the origin fences reject
-    // fail-closed (see CONTROL_PLANE_SECURITY_HEADERS).
+    // fail-closed (see browser-response-headers.ts).
     assert.equal(html.headers['referrer-policy'], 'same-origin')
     assert.equal(html.headers['x-content-type-options'], 'nosniff')
     assert.equal(html.headers['x-frame-options'], 'DENY')
@@ -796,6 +802,45 @@ test('createControlPlane 安全模式 env 缺省读点：DSH_CHAMBER_SAFE_MODE=1
   } finally {
     if (previous === undefined) delete process.env.DSH_CHAMBER_SAFE_MODE
     else process.env.DSH_CHAMBER_SAFE_MODE = previous
+  }
+})
+
+test('the Swift shell permits only the fixed sandboxed HTML preview endpoint', async () => {
+  const holder = await makeStaticPlane({ htmlDocumentPreview: true })
+  const port = holder.plane.port!
+  try {
+    const shell = await rawRequest(port, 'GET', '/')
+    const directives = shell.headers['content-security-policy']!.split('; ')
+    assert.ok(directives.includes(`frame-src blob: ${holder.base}${HTML_PREVIEW_PATH}`))
+    assert.ok(directives.includes("frame-ancestors 'none'"))
+    assert.doesNotMatch(directives.find(value => value.startsWith('script-src '))!, /unsafe-inline/)
+    assert.equal(shell.headers['x-frame-options'], 'DENY')
+    assert.ok(shell.body.includes(`<meta name="${HTML_PREVIEW_META}" content="${HTML_PREVIEW_PATH}">`))
+
+    const preview = await rawRequest(port, 'GET', HTML_PREVIEW_PATH)
+    assert.equal(preview.status, 200)
+    assert.equal(preview.headers['content-type'], 'text/html; charset=utf-8')
+    assert.equal(preview.headers['cache-control'], 'no-store')
+    assert.equal(preview.headers['referrer-policy'], 'no-referrer')
+    assert.equal(preview.headers['x-frame-options'], 'SAMEORIGIN')
+    const previewDirectives = preview.headers['content-security-policy']!.split('; ')
+    assert.ok(previewDirectives.includes("default-src 'none'"))
+    assert.ok(previewDirectives.includes("frame-ancestors 'self'"))
+    assert.ok(previewDirectives.includes('sandbox allow-scripts'))
+    assert.ok(previewDirectives.includes("script-src 'unsafe-inline' blob: https:"))
+    assert.ok(previewDirectives.includes('connect-src https:'))
+    assert.ok(preview.body.includes(HTML_PREVIEW_READY))
+
+    const head = await rawRequest(port, 'HEAD', HTML_PREVIEW_PATH)
+    assert.equal(head.status, 200)
+    assert.equal(head.body.length, 0)
+    assert.equal(head.headers['content-security-policy'], preview.headers['content-security-policy'])
+    const write = await rawRequest(port, 'POST', HTML_PREVIEW_PATH)
+    assert.equal(write.status, 405)
+    assert.equal(write.headers.allow, 'GET, HEAD')
+    assert.equal((await rawRequest(port, 'GET', HTML_PREVIEW_PATH + '?content=example')).status, 404)
+  } finally {
+    await cleanup(holder)
   }
 })
 

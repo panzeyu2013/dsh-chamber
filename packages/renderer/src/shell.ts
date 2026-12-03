@@ -44,7 +44,11 @@ import {
   type LiveGraphSync, type LiveLoaderFace,
 } from './live-graph.ts'
 import { readSafeModeFlag, SAFE_MODE_GLOBAL } from './safe-mode.ts'
-import { classifyClientPluginBundle } from './client-plugin-patches.ts'
+import {
+  applyDocumentPreviewHtmlFramePatch, applyDocumentPreviewPathImagesBasePatch,
+  classifyClientPluginBundle, DOCUMENT_PREVIEW_HTML_FRAME_BINDING, DOCUMENT_PREVIEW_PACKAGE_ID,
+} from './client-plugin-patches.ts'
+import { hasHtmlDocumentPreview, HtmlDocumentPreview } from './html-document-preview.ts'
 import { resolveChamberPackageAsset } from './package-assets.ts'
 import { classifyProfilePluginBundle } from './profile-plugin-adapters.ts'
 import { PROFILE_PLUGIN_ADAPTERS } from './profile-plugin-registry.ts'
@@ -231,7 +235,7 @@ function loadScriptElementBundle(url: string): Promise<void> {
  */
 interface BundleCarrier {
   loadScript(url: string): Promise<void>
-  compile: (text: string) => Function
+  compile: (...source: string[]) => Function
 }
 
 function loadModuleBundle(url: string): Promise<void> {
@@ -262,12 +266,31 @@ function loadModuleBundleIn(url: string, carrier: BundleCarrier): Promise<void> 
  * @returns resolves when the patched bundle executed (or an optional-profile fallback settled).
  */
 function loadPatchedModuleBundle(url: string, patch: LoadableBundlePatch, carrier: BundleCarrier): Promise<void> {
-  return loadPatchedBundle(url, patch, {
+  const documentPreview = patch.packageId === DOCUMENT_PREVIEW_PACKAGE_ID
+  const isolatedPreview = documentPreview && hasHtmlDocumentPreview()
+  const activePatch = documentPreview ? {
+    ...patch,
+    apply(text: string) {
+      // An older host may match just one rewrite. Keep each compatible change;
+      // the pin gate still requires both sets of anchors in the shipped bundle.
+      const images = applyDocumentPreviewPathImagesBasePatch(text)
+      if (!isolatedPreview) return images
+      const html = applyDocumentPreviewHtmlFramePatch(images ?? text)
+      if ((images === null) !== (html === null)) {
+        console.warn(`[chamber] document preview: ${images === null ? 'Markdown images' : 'HTML frame'} adapter did not match ${url}`)
+      }
+      return html ?? images
+    },
+  } : patch
+  const compile = isolatedPreview
+    ? (source: string) => carrier.compile(DOCUMENT_PREVIEW_HTML_FRAME_BINDING, source).bind(undefined, HtmlDocumentPreview)
+    : carrier.compile
+  return loadPatchedBundle(url, activePatch, {
     readText: (target) => fetchPluginBundleText(target, {
       budget: 'caller-held',
       timeoutMs: PATCHED_BUNDLE_READ_TIMEOUT_MS,
     }),
-    execute: (text, target) => executePatchedBundle(text, target, carrier.compile),
+    execute: (text, target) => executePatchedBundle(text, target, compile),
     loadUnpatched: carrier.loadScript,
     onAnchorMiss: info => {
       console.error('[chamber] runtime patch for ' + info.packageId + ' matched no unique anchor (anchors: '
@@ -802,10 +825,10 @@ export function bootInstanceShell(
     })
     wirePageModuleRealms(modulesSystem, (realm, script) => loadModuleBundleIn(script.url, {
       loadScript: url => realm.execute({ url }),
-      compile: text => {
+      compile: (...source) => {
         const compile = realm.window?.Function
         if (compile === undefined) throw new Error('dsh-chamber: the script Realm does not expose its compiler')
-        return compile(text)
+        return compile(...source)
       },
     }))
   } catch (reason) {

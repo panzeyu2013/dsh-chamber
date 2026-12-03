@@ -16,7 +16,6 @@
 
 import type { Server } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { randomBytes } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { existsSync, statSync } from 'node:fs'
@@ -34,8 +33,11 @@ import {
 } from './instance-proxy.ts'
 import { createPageChannel } from './page-channel.ts'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
+import { HTML_PREVIEW_PATH } from '@dsh-chamber/dsh-chamber-wire/html-preview'
+import { serveHtmlDocumentPreview } from './html-preview.ts'
 import { ensureInstanceId } from './instance-id.ts'
-import { frameSrcDirective, resolveBrowserFrameSources } from './browser-frame-sources.ts'
+import { resolveBrowserFrameSources } from './browser-frame-sources.ts'
+import { applyBrowserResponseHeaders } from './browser-response-headers.ts'
 import { ensurePrivateDirectoryNoFollow } from './private-file.ts'
 import {
   acquireStateRootLease,
@@ -62,20 +64,6 @@ import type { Logger } from './types.ts'
 import { applyHttpServerLimits, createLimitedServer, HTTP_SERVER_LIMITS, installConnectionSoftCap, installHeaderDeadline, isSoftCapRefusedSocket, type HttpServerLimits } from './http-limits.ts'
 import { MAX_REQUEST_BODY_BYTES } from './proxy-forward.ts'
 import type { ApiCorsEvaluator, ApiRequest, ApiResponse, ApiSurface } from './api.ts'
-
-/** Browser hardening shared by static, API, proxy and error responses.
- *
- * `referrer-policy` is `same-origin`, deliberately NOT `no-referrer`: under
- * no-referrer a document serializes the Origin of same-origin form submissions as
- * `null`, which the chamber origin fences reject fail-closed (self-inflicted 403
- * on gateway login / runtime actions). `same-origin` keeps the privacy intent
- * without nulling form-POST Origins; JSON/fetch traffic is unaffected. */
-const CONTROL_PLANE_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
-  'cross-origin-opener-policy': 'same-origin',
-  'referrer-policy': 'same-origin',
-  'x-content-type-options': 'nosniff',
-  'x-frame-options': 'DENY',
-})
 
 // DEFAULT_STATE_DIR + the state-root resolution live in state-root-lease.ts (the single source re-exported below).
 
@@ -151,6 +139,8 @@ export interface ControlPlaneOptions {
   /** First port attempted for the managed dsh host (absent = BASE_DHSPORT 17510). */
   dshPortBase?: number
   webDistDir?: string
+  /** Enable the fixed sandboxed HTML preview page for the Swift shell. */
+  htmlDocumentPreview?: boolean
   /**
    * v2 embedded-browser frame sources (design 28 §16.3), RETIRED under v3
    * (design 28 §5「CSP」, ADR-0004). Absent/null = the default `frame-src blob:`
@@ -866,10 +856,12 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
   // Static frontend service: dist/ + __DSH_BOOT__, assembled in static-serving.ts;
   // anonymous like every other surface, disabled when webDistDir is unset.
-
+  const htmlDocumentPreview = options.htmlDocumentPreview === true && webDistDir !== undefined
+    && (host === '127.0.0.1' || host === '::1')
+  const loopbackAuthority = host === '::1' ? '[::1]' : host
   const staticServing = webDistDir === undefined
     ? null
-    : createStaticServing({ webDistDir, logger, safeMode })
+    : createStaticServing({ webDistDir, logger, safeMode, htmlDocumentPreview })
 
   /** Close one candidate/active server without letting long-lived proxy streams strand stop(). */
   async function closeHttpServer(srv: Server, closeProxyStreams: boolean): Promise<void> {
@@ -943,6 +935,10 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
           const middlewareCtx: PlaneMiddlewareContext = { api, instanceProxy }
           function dispatchRest(req: ApiRequest, res: ApiResponse, url: URL): void {
+            if (htmlDocumentPreview && url.pathname === HTML_PREVIEW_PATH) {
+              serveHtmlDocumentPreview(req, res)
+              return
+            }
             const surface = url.pathname.split('/').filter(Boolean)[0] ?? ''
             if (surface === 'api' || surface === 'health') {
               void api.handle(req, res).catch(error => {
@@ -975,23 +971,10 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
           const httpLimits: HttpServerLimits = { ...HTTP_SERVER_LIMITS, expectContinueMaxBytes: MAX_REQUEST_BODY_BYTES, ...options.httpLimits }
           candidate = createLimitedServer((req, res) => {
-            for (const [name, value] of Object.entries(CONTROL_PLANE_SECURITY_HEADERS)) {
-              res.setHeader(name, value)
-            }
-            const cspNonce = randomBytes(18).toString('base64')
-            ;(res as ApiResponse)._cspNonce = cspNonce
-            res.setHeader(
-              'content-security-policy',
-              // frame-src blob: — document previews inject HTML/PDF/image content into
-              // blob: iframes; without an explicit frame-src, default-src 'self' rejects
-              // them (both flavors). v2 (design 28 §16.3) extends this list from
-              // ControlPlaneOptions.frameSources with blob:+local loopback+alias hosts;
-              // the default list is exactly ['blob:'] (v1 byte-for-byte).
-              // style-src 'unsafe-inline' is a runtime precondition for the macOS shell's
-              // overscroll policy: the injected <style> has no nonce, so removing it,
-              // adding a nonce/hash, or adding style-src-elem all re-break the policy silently.
-              `default-src 'self'; base-uri 'none'; object-src 'none'; ${frameSrcDirective(browserFrameSources)}; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'unsafe-eval' 'nonce-${cspNonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:`,
-            )
+            const previewSource = htmlDocumentPreview && serverPort !== null
+              ? `http://${loopbackAuthority}:${serverPort}${HTML_PREVIEW_PATH}`
+              : undefined
+            applyBrowserResponseHeaders(res, browserFrameSources, previewSource)
             let url: URL
             try {
               const rawTarget = req.url ?? '/'

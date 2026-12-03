@@ -37,12 +37,15 @@ function positiveFixture() {
 }
 
 /**
- * Independently written pinned-shape fixture for the document-preview entry: the two anchor
+ * Independently written pinned-shape fixture for the document-preview entry: the anchor
  * texts are literal here (not imported), so a production anchor typo cannot self-validate.
  */
 function documentPreviewFixture() {
   return [
     'window.__ModuleLoader__.load({id:`@deepseek-ai/dsh-client-ui-sidebar-documentpreview`,factory:require=>{',
+    'function HtmlFrame({data,readRelated,t}){let url;const bundle={};',
+    'const html=createHtmlDocument(bundle);url=URL.createObjectURL(new Blob([html],{type:`text/html`}));setFrame({data,readRelated,url});',
+    'if(frame.url===void 0)return(0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});}',
     'function markdownImageUrl(base,documentPath,destination){return new URL(`api/file?path=${encodeURIComponent(destination)}`,base).href}',
     'function MarkdownBody({content,resourceAddress,useResource,t}){',
     'const absolutePath=useResource(resourceAddress).value?.absolutePath;',
@@ -97,6 +100,7 @@ test('the document-preview entry passes raw+served with its own probe token/coun
     const outcome = verifyPatchText(documentPreviewPatch, text, 'documentpreview [' + label + ']')
     assert.deepEqual(outcome.problems, [])
     assert.equal(countOccurrences(outcome.patched, 'chamberFileApiBase'), 3)
+    assert.equal(countOccurrences(outcome.patched, 'ChamberHtmlPreviewFrame'), 2)
     for (const anchor of documentPreviewPatch.anchorTexts) assert.equal(outcome.patched.includes(anchor), false)
   }
   // A wrong probe count is a drift failure: the gate no longer hard-codes one package's token.
@@ -210,7 +214,7 @@ test('CLI: a drifted document-preview payload is red (pin drift stays fail-close
     writeFileSync(payload, drifted)
     const result = runGateCli(['--vendor-root', root])
     assert.equal(result.status, 1, result.stdout + result.stderr)
-    assert.match(result.stdout, /anchor 1\/2 matched 0 times/u)
+    assert.match(result.stdout, /anchor 3\/4 matched 0 times/u)
     assert.match(result.stdout, /apply refused the text/u)
   } finally {
     rmSync(root, { recursive: true, force: true })

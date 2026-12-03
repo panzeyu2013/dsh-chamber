@@ -582,12 +582,9 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
     // 租约记录的诊断 flavor：冲突方读到 sidecar 而不是笼统的 control-plane。
     stateWriter: 'sidecar',
     webDistDir,
-    // v3 CSP narrowing (design 28 §5「CSP」, ADR-0004): the embedded browser is the
-    // Swift native guest carrier (a top-level WKWebView document), so the shell keeps
-    // the control-plane default short claim (`frame-src blob:`, document previews
-    // only) — do NOT pass frameSources here again. The frozen Electron entry keeps
-    // the retired v2 widening in its own archived file;
-    // gateway/cli/standalone never pass it either.
+    // Interactive files use a sandboxed preview page. Browser tabs use a
+    // top-level WKWebView guest (design 28) outside the shell's frame-src.
+    htmlDocumentPreview: true,
 
     ...(args.hostGraphDir !== null ? { hostGraphPackageSourceDir: args.hostGraphDir } : {}),
     ...(args.hostGitDir !== null ? { hostGitWorktreePackageSourceDir: args.hostGitDir } : {}),

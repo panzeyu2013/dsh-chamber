@@ -13,6 +13,10 @@
       "types": "./src/forward.ts",
       "default": "./src/forward.ts"
     },
+    "./html-preview": {
+      "types": "./src/html-preview.ts",
+      "default": "./src/html-preview.ts"
+    },
     "./page-channel": {
       "types": "./src/page-channel.ts",
       "default": "./src/page-channel.ts"
