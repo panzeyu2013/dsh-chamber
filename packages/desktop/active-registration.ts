@@ -1,19 +1,9 @@
 /**
  * ActiveRegistration —— sidecar 侧活动代理注册的唯一提交入口（C 切片）。
  *
- * 一次提交 = 两阶段：先按 manager 的 live 事实做校验（ready / transportGen /
- * 墓碑），并对 gateway 目标做认证 fail-closed 判定；再调
- * plane.registerInstanceTransport（未抛 = 代理已接受——其全部校验都在首个变更
- * 之前，见 instance-proxy），最后**一次**发布记录。记录是代理拨号五元组
- * （url / socketPath / authority / spkiPin / headers）的唯一真相：续签、复验、
- * 手动同步都只读它，不再各自现读 live 事实（消除跨代混拼与镜像漂移）。
- *
- * 不变量：同 targetKey = health-only（零次重注册——重注册会撤销全部在途
- * HTTP/WS）；撤销幂等并留墓碑，拒绝同/更旧 transportGen 的迟到 register；记录
- * 持有认证头但只经 commit（写面）与 snapshotForSync（读面）暴露。
- *
- * 纯 Node 叶：无 electron、无 control-plane 实现 import（PlaneHandle 只作类型），
- * 管理器/凭据/会话/日志全部注入。
+ * 顺序是校验当前传输 → 代理接受 → 发布拨号和认证记录。常规重注册撤销旧流量，
+ * 健康更新与同目标 Cookie 续签沿用现有连接生命周期。撤销以传输代和化身留墓碑。
+ * 凭据只经 commit 写入，由 snapshotForSync 供同步读取。
  */
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import { describeError } from './describe-error.ts'
@@ -21,7 +11,7 @@ import {
   gatewayRegistrationAuthHeaders, gatewaySessionScopeForConnection,
   type GatewayRegistrationAuthProof, type GatewaySessionManager,
 } from './gateway-session.ts'
-import { gatewaySessionOriginForUrl, gatewayTunnelAuthority } from './gateway-session-refresh.ts'
+import { gatewaySessionOriginForUrl, gatewayTunnelAuthority, type GatewaySessionRefreshTarget } from './gateway-session-refresh.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { connectionIdForRawInstance } from './transport-identity.ts'
 import {
@@ -55,7 +45,7 @@ export interface ActiveRegistration {
   readonly id: string
   readonly connectionId: string
   readonly state: RegistrationState
-  /** Registry-monotonic publication number: +1 only on a REAL (re)registration;
+  /** Registry-monotonic publication number: advances on a new target key, including Cookie renewal;
    *  a health-only update keeps it, so an in-flight manual sync may continue. */
   readonly recordGen: number
   readonly targetKey: string
@@ -137,10 +127,10 @@ export function createRegistrationLiveFacts(
 
 export type RevokeReason = 'leave-ready' | 'auth-failed' | 'removed'
 
-/** THE commit entry's requests: register (also degrades to health-only), the pure
- *  health path, and an idempotent revoke. */
+/** All writes to the current proxy registration. */
 export type CommitRequest =
   | { readonly kind: 'register'; readonly id: string; readonly transportGen: number }
+  | { readonly kind: 'renew'; readonly id: string; readonly transportGen: number; readonly recordGen: number; readonly cookie: string }
   | { readonly kind: 'health'; readonly id: string; readonly transportGen: number }
   | { readonly kind: 'revoke'; readonly id: string; readonly reason: RevokeReason }
 
@@ -162,6 +152,8 @@ export interface ActiveRegistrationRegistry {
   commit(request: CommitRequest): CommitOutcome
   /** Non-secret snapshot of the committed record (headers dropped). */
   snapshot(id: string): ActiveRegistrationView | undefined
+  /** Dial facts from the committed password-session registration. */
+  renewalTarget(id: string): GatewaySessionRefreshTarget | null
   /** Credential-bearing read for the manual sync at the caller's recorded
    *  generation: undefined when the registration was replaced/revoked. */
   snapshotForSync(id: string, recordGen: number): ActiveRegistration | undefined
@@ -229,10 +221,7 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
 
   const warn = (message: string): void => deps.warn?.(message)
 
-  /** The gateway auth admission (fail-closed): a password target may register only
-   *  with the exact scoped cookie proven by verifyUp; a configured bearer is an
-   *  independent OR-principal. Mirrors the ready-edge decision verbatim. */
-  function authorizationFor(live: LiveRegistrationState, ready: ReadyFacts): AuthorizedFacts {
+  function authorizationFor(live: LiveRegistrationState, ready: ReadyFacts, renewalCookie?: string): AuthorizedFacts {
     if (live.spec.kind !== 'gateway') return { ok: true }
     const token = deps.tokenFor(live.spec.id)
     const password = deps.passwordFor(live.spec.id)
@@ -244,8 +233,8 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
     let proof: GatewayRegistrationAuthProof | null = null
     if (password !== null) {
       const origin = gatewaySessionOriginForUrl(ready.url, undefined, tunnelAuthority, scope)
-      cookie = origin === null ? null : deps.sessions.cachedCookie(origin) ?? null
-      proof = origin === null ? null : deps.sessions.registrationAuthProof(origin) ?? null
+      cookie = renewalCookie ?? (origin === null ? null : deps.sessions.cachedCookie(origin))
+      proof = renewalCookie !== undefined ? 'cookie' : origin === null ? null : deps.sessions.registrationAuthProof(origin)
     }
     const decision = gatewayRegistrationAuthHeaders(token, password !== null, cookie, proof)
     if (!decision.ok) return { ok: false, scope }
@@ -307,51 +296,46 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
   }
 
   function registerOrHealth(
-    request: Extract<CommitRequest, { kind: 'register' | 'health' }>,
+    request: Exclude<CommitRequest, { kind: 'revoke' }>,
     live: LiveRegistrationState,
     ready: ReadyFacts,
   ): CommitOutcome {
     const planeHandle = deps.plane()
     if (planeHandle === null) return { ok: false, reason: 'not-ready' }
     const previous = records.get(request.id)
+    const sameTransport = previous !== undefined && previous.transportGen === live.transportGen
+      && recordIncarnations.get(request.id) === live.incarnation
     if (request.kind === 'health') {
-      if (previous === undefined || previous.transportGen !== live.transportGen) {
-        return { ok: false, reason: 'stale-generation' }
-      }
+      if (!sameTransport) return { ok: false, reason: 'stale-generation' }
       planeHandle.setInstanceTransportHealth(previous.connectionId, ready.health)
       const next: ActiveRegistration = { ...previous, health: ready.health }
       records.set(request.id, next)
       return { ok: true, action: 'health-only', registration: viewOf(next) }
     }
-    const authorized = authorizationFor(live, ready)
+    const renewing = request.kind === 'renew'
+    const authorized = authorizationFor(live, ready, renewing ? request.cookie : undefined)
+    if (renewing && (!sameTransport || previous.recordGen !== request.recordGen || !authorized.ok || authorized.scope !== previous.scope
+      || authorized.headers?.cookie !== request.cookie)) return { ok: false, reason: 'stale-generation' }
     if (!authorized.ok) {
-      // Fail-closed: an unproven password session must never leave the old
-      // registration standing (I6). Revoke + tombstone in the same commit.
       return revokedOutcome(request.id, 'auth-failed', { url: ready.url, scope: authorized.scope })
     }
     const facts = factsFor(live, ready, authorized)
     const targetKey = registrationKey(facts)
     const connectionId = connectionIdForRawInstance(live.spec.id, live.spec.kind)
-    // A different tunnel incarnation must re-register even when the target key matches.
-    const previousKey = previous !== undefined && previous.transportGen === live.transportGen
-      ? previous.targetKey
-      : undefined
-    // ── phase 1: proxy accept (every register validation throws BEFORE any change) ──
     let proxyError: unknown = null
-    const action = applyTransportRegistration(previousKey, targetKey, {
+    const action = applyTransportRegistration(sameTransport ? previous.targetKey : undefined, targetKey, {
       setHealth: () => planeHandle.setInstanceTransportHealth(connectionId, ready.health),
       register: () => {
         try {
           planeHandle.registerInstanceTransport(connectionId, facts.url, facts.headers, {
             transport: facts.transport,
             health: ready.health,
+            ...(renewing ? { renewGatewaySession: true } : {}),
             ...(facts.spkiPin === undefined ? {} : { tls: { spkiPin: facts.spkiPin } }),
             ...(facts.authority === undefined ? {} : { authority: facts.authority }),
             ...(facts.socketPath === undefined ? {} : { socketPath: facts.socketPath }),
           })
         } catch (error) {
-          // The proxy rejected the replacement BEFORE revoking the old traffic: keep the
-          // previous record published (it still describes the live proxy record).
           proxyError = error
         }
       },
@@ -364,7 +348,6 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
       records.set(request.id, next)
       return { ok: true, action: 'health-only', registration: viewOf(next) }
     }
-    // ── phase 2: ONE publication (the only point the record becomes visible) ──
     const record: ActiveRegistration = {
       id: live.spec.id,
       connectionId,
@@ -408,6 +391,13 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
     snapshot(id) {
       const record = records.get(id)
       return record === undefined ? undefined : viewOf(record)
+    },
+    renewalTarget(id) {
+      const record = records.get(id)
+      if (record?.facts.headers?.cookie === undefined) return null
+      const { url, spkiPin, authority, socketPath } = record.facts
+      const origin = gatewaySessionOriginForUrl(url, spkiPin, authority, record.scope, socketPath)
+      return origin === null ? null : { origin, recordGen: record.recordGen, transportGen: record.transportGen }
     },
     snapshotForSync(id, recordGen) {
       const record = records.get(id)

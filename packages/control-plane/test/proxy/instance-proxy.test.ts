@@ -480,6 +480,49 @@ test('a late close from the old response keeps the replacement response revocabl
   assert.equal(proxy.getDiagnostics().activeHttpRequests, 0)
 })
 
+test('gateway session renewal changes future requests while keeping existing streams', async () => {
+  const upstream = fakeHttpRequest(url => url.pathname === '/api/remote.mux'
+    ? { upgrade: { status: 101, headers: { upgrade: 'websocket', connection: 'Upgrade' } } }
+    : { response: { status: 200, headers: { 'content-type': 'text/event-stream' }, body: null } })
+  const proxy = proxyFor(upstream.fn)
+  const id = 'gateway:renew'
+  const url = 'https://gateway.example.com'
+  const request = () => fakeRequest('/api/i/gateway-renew/api/session/list')
+  const first = fakeResponse()
+  const second = fakeResponse()
+  const socket = fakeSocket()
+  const revocations: string[] = []
+  proxy.onTransportRevoked(connectionId => { revocations.push(connectionId) })
+  const authorization = `Bearer ${'a'.repeat(32)}`
+  proxy.registerTransport(id, url, { authorization, cookie: 'dsh_gateway_session=first' }, { transport: 'http' })
+  await proxy.handleHttp(request(), first)
+  await proxy.handleUpgrade(fakeRequest('/api/i/gateway-renew/api/remote.mux'), socket, Buffer.alloc(0))
+  assert.equal(proxy.getDiagnostics().activeStreams, 1)
+  proxy.registerTransport(id, url, { authorization, cookie: 'dsh_gateway_session=second' }, {
+    transport: 'http', renewGatewaySession: true,
+  })
+  await proxy.handleHttp(request(), second)
+  assert.equal(first.destroyed, false)
+  assert.equal(socket.closed, false)
+  assert.deepEqual(revocations, [])
+  assert.deepEqual(upstream.calls.map(call => (call.options.headers as Record<string, string>).cookie), [
+    'dsh_gateway_session=first', 'dsh_gateway_session=first', 'dsh_gateway_session=second',
+  ])
+  assert.equal((upstream.calls[2].options.headers as Record<string, string>).authorization, authorization)
+  assert.throws(() => proxy.registerTransport(id, 'https://replacement.example.com', {
+    authorization, cookie: 'dsh_gateway_session=third',
+  }, { transport: 'http', renewGatewaySession: true }), /session renewal/)
+  assert.throws(() => proxy.registerTransport(id, url, {
+    authorization: `Bearer ${'b'.repeat(32)}`, cookie: 'dsh_gateway_session=third',
+  }, { transport: 'http', renewGatewaySession: true }), /session renewal/)
+  assert.equal(second.destroyed, false)
+  proxy.unregisterTransport(id)
+  assert.equal(first.destroyed, true)
+  assert.equal(second.destroyed, true)
+  assert.equal(socket.closed, true)
+  assert.deepEqual(revocations, [id])
+})
+
 test('transport health: suspect forwards, down fails new requests without revoking in-flight traffic', async () => {
   const upstream = fakeHttpRequest(() => ({
     response: { status: 200, headers: { 'content-type': 'text/event-stream' }, body: null },

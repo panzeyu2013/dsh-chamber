@@ -41,14 +41,14 @@
     },
     {
       "path": "packages/desktop/gateway-provider.ts",
-      "lines": 1043,
+      "lines": 1027,
       "target": 1400,
       "note": "gateway transport provider: probe/verify budgets, failureKind classification and signal pass-through. Target 1400.",
       "kind": "ceiling"
     },
     {
       "path": "packages/desktop/ssh-provider.ts",
-      "lines": 1416,
+      "lines": 1414,
       "target": 1450,
       "note": "ssh transport provider: probe/verify budgets by kind, bounded stdin lifecycle, host-key argv/classification, POSIX UDS argv and the cat multi-path whitelist. Target 1450 (actual 1416, 44-line headroom; stdin/askpass extraction is the next candidate).",
       "kind": "ceiling"
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/desktop/host-assembly.ts",
-      "lines": 1009,
+      "lines": 954,
       "target": 991,
       "note": "Composition root: exit leg, committed registry transition and the status/verified factory (host-transport-subscriptions.ts) are separate; the six shared closure states stay owned here. Target 991; no further extraction planned."
     },
@@ -235,7 +235,7 @@
     },
     {
       "path": "packages/desktop/transport-provider.ts",
-      "lines": 477,
+      "lines": 475,
       "target": 392,
       "note": "Transport provider contract + spec validation leaf (host-key projection/known_hosts args, stderr classification, bounded stdin seam, UDS contract). Target 392 = move host-key types to their own contract leaf."
     },
@@ -397,7 +397,7 @@
     },
     {
       "path": "packages/desktop/active-registration.ts",
-      "lines": 432,
+      "lines": 422,
       "target": 438,
       "note": "代理注册的唯一提交入口（单一代际提交 + 撤销墓碑）；新叶子初始棘轮=当前行数，收口目标待后续重构评审；墓碑按被撤销记录的化身登记（recordIncarnations），低代 register 不误拒。"
     },

@@ -1286,6 +1286,32 @@ test('a reachable 5xx/429 probe is suspect but never counts toward link down', a
   await waitFor(() => manager.status('s1')!.link?.state === 'healthy', 3000, 'success clears suspect')
 })
 
+test('a superseded ready probe keeps link health and continues the heartbeat', async t => {
+  type SupersededProbe = TransportVerifyResult & { superseded: true }
+  let finishOldProbe!: (result: SupersededProbe) => void
+  const oldProbe = new Promise<SupersededProbe>(resolve => { finishOldProbe = resolve })
+  let probes = 0
+  const { manager, setProbe } = makeManager(t, {
+    options: { readyVerifyIntervalMs: 20, linkPolicy: { reachableProbeIntervalMs: 20 } },
+    verifyProbe: async () => ++probes === 2 ? oldProbe : { ok: true },
+  })
+  const states: string[] = []
+  let verified = 0
+  manager.onStatusChanged((_id, status) => {
+    if (status.link !== undefined) states.push(status.link.state)
+  })
+  manager.onVerified(() => { verified += 1 })
+  setProbe(true)
+  manager.connect('s1')
+  await waitFor(() => probes === 2, 1_000, 'old ready probe started')
+
+  finishOldProbe({ ok: false, failureKind: 'server', superseded: true })
+
+  await waitFor(() => verified > 0, 1_000, 'next heartbeat still verifies')
+  assert.ok(states.includes('healthy'))
+  assert.ok(!states.includes('suspect'), 'the old observation never degrades the link')
+})
+
 test('an on-demand suspect probe replaces the old healthy timer with the fast cadence', async t => {
   let calls = 0
   let outcome: TransportVerifyResult = { ok: true }

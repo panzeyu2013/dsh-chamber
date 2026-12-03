@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { buildGatewaySessionOrigin, createGatewaySessionManager, GATEWAY_LOGIN_RATE_LIMIT_BACKOFF_MS, GATEWAY_SESSION_EXPIRY_SKEW_MS, GATEWAY_SESSION_TTL_MS, type GatewayHttpRequest, type GatewaySessionOrigin, type GatewaySessionResult } from '../../gateway-session.ts'
-import { createGatewaySessionRefresh, GATEWAY_SESSION_REFRESH_LEAD_MS, type GatewaySessionRefreshDeps } from '../../gateway-session-refresh.ts'
+import { createGatewaySessionRefresh, gatewaySessionOriginForUrl, GATEWAY_SESSION_REFRESH_LEAD_MS, type GatewaySessionRefreshDeps } from '../../gateway-session-refresh.ts'
 import { COOKIE, PASSWORD, loginHandler, startGateway, stubRequestFactory, assertFailure, type LoginRecord } from '../support/gateway-session-fixtures.ts'
 
 test('ensureSession: 302 + set-cookie succeeds, caches the bare cookie value, attributes stripped (design 17 §7.1/§7.3)', async () => {
@@ -464,7 +464,7 @@ function refreshHarness(overrides: Partial<GatewaySessionRefreshDeps> = {}) {
     TTL: GATEWAY_SESSION_TTL_MS - GATEWAY_SESSION_EXPIRY_SKEW_MS,
     expiries: new Map<string, number>(),
     logins: [] as Array<{ origin: GatewaySessionOrigin; password: string }>,
-    registered: [] as Array<{ id: string; url: string; headers: Record<string, string> | undefined; tls: unknown; authority: string | undefined }>,
+    registered: [] as Array<{ id: string; cookie: string }>,
     warned: [] as string[],
     failNextLogin: null as Extract<GatewaySessionResult, { ok: false }> | null,
     holdLogins: false,
@@ -478,24 +478,23 @@ function refreshHarness(overrides: Partial<GatewaySessionRefreshDeps> = {}) {
     pins: new Map<string, string>(),
     authorities: new Map<string, string>(),
     scopes: new Map<string, string>(),
+    socketPaths: new Map<string, string>(),
+    recordGens: new Map<string, number>(),
   }
   const keyFor = (origin: Pick<GatewaySessionOrigin, 'insecureHttp' | 'baseUrl'>) => (origin.insecureHttp ? 'http' : 'https') + '|' + origin.baseUrl
   const deps: GatewaySessionRefreshDeps = {
     sessionManager: {
-      ensureSession: (origin, password) => {
+      renewSession: async (origin, password, accept) => {
         state.logins.push({ origin, password })
-        let result: GatewaySessionResult
-        if (state.failNextLogin !== null) {
-          result = state.failNextLogin
-          state.failNextLogin = null
-        } else {
-          state.expiries.set(keyFor(origin), state.nowMs + state.TTL)
-          result = { ok: true, cookie: COOKIE }
-        }
+        const result: GatewaySessionResult = state.failNextLogin ?? { ok: true, cookie: COOKIE }
+        state.failNextLogin = null
         if (state.holdLogins) {
-          return new Promise(resolve => { state.releaseLogin = () => resolve(result) })
+          await new Promise<void>(resolve => { state.releaseLogin = resolve })
         }
-        return Promise.resolve(result)
+        if (!result.ok) return result
+        if (!accept(result.cookie)) return { ok: false, code: 'other', error: 'renewal refused' }
+        state.expiries.set(keyFor(origin), state.nowMs + state.TTL)
+        return result
       },
       expiresAt: origin => {
         const expiry = state.expiries.get(keyFor(origin))
@@ -505,12 +504,14 @@ function refreshHarness(overrides: Partial<GatewaySessionRefreshDeps> = {}) {
     },
     passwordFor: id => state.passwords.get(id) ?? null,
     tokenFor: id => state.tokens.get(id) ?? null,
-    readyUrlFor: id => state.readyUrls.get(id) ?? null,
-    socketPathFor: () => null,
-    tlsPinFor: id => state.pins.get(id) ?? null,
-    authorityFor: id => state.authorities.get(id),
-    scopeFor: id => state.scopes.get(id) ?? 'test:' + id,
-    register: (id, url, headers, tls, authority) => state.registered.push({ id, url, headers, tls, authority }),
+    targetFor: id => {
+      const url = state.readyUrls.get(id)
+      if (url === undefined) return null
+      const origin = gatewaySessionOriginForUrl(url, state.pins.get(id), state.authorities.get(id),
+        state.scopes.get(id) ?? 'test:' + id, state.socketPaths.get(id))
+      return origin === null ? null : { origin, recordGen: state.recordGens.get(id) ?? 1, transportGen: 1 }
+    },
+    register: (id, _target, cookie) => { state.registered.push({ id, cookie }); return true },
     reconnect: id => state.reconnects.push(id),
     warn: message => state.warned.push(message),
     now: () => state.nowMs,
@@ -531,7 +532,7 @@ function refreshHarness(overrides: Partial<GatewaySessionRefreshDeps> = {}) {
   return { deps, refresh, state, keyFor, fireNext }
 }
 
-test('session refresh: the SPKI pin rides the re-registration AND the refresh login origin (S23/P1-2)', async () => {
+test('session refresh: the SPKI pin rides the refresh login origin', async () => {
   const PIN = 'a'.repeat(64)
   const h = refreshHarness()
   h.state.readyUrls.set('gw-1', 'https://gw.example.com:8443')
@@ -540,7 +541,7 @@ test('session refresh: the SPKI pin rides the re-registration AND the refresh lo
   h.state.expiries.set(h.keyFor({ baseUrl: 'https://gw.example.com:8443', insecureHttp: false }), h.state.nowMs + h.state.TTL)
   h.refresh.arm('gw-1')
   await h.fireNext()
-  assert.deepEqual(h.state.registered[0].tls, { tls: { spkiPin: PIN } })
+  assert.deepEqual(h.state.registered[0], { id: 'gw-1', cookie: COOKIE })
   assert.equal(h.state.logins.length, 1)
   assert.equal(h.state.logins[0].origin.spkiPin, PIN, 'the refresh login origin carries the configured SPKI pin')
 })
@@ -604,13 +605,14 @@ test('session refresh: delete/recreate at the same direct URL makes an old held 
   assert.equal(h.state.scheduled.length, 1)
 })
 
-test('session refresh: in-flight result is bound to password, token, SPKI pin, tunnel authority, and exact target scope facts', async () => {
-  const cases: Array<{ name: string; seed(h: ReturnType<typeof refreshHarness>): void; mutate(h: ReturnType<typeof refreshHarness>): void }> = [
+test('session refresh: in-flight result is bound to the current credentials and committed dial target', async () => {
+  const cases: Array<{ name: string; republished?: true; seed(h: ReturnType<typeof refreshHarness>): void; mutate(h: ReturnType<typeof refreshHarness>): void }> = [
     { name: 'password', seed: () => {}, mutate: h => { h.state.passwords.set('gw-facts', 'replacement password value') } },
     { name: 'token', seed: h => { h.state.tokens.set('gw-facts', 'x'.repeat(32)) }, mutate: h => { h.state.tokens.set('gw-facts', 'y'.repeat(32)) } },
-    { name: 'SPKI pin', seed: h => { h.state.pins.set('gw-facts', 'a'.repeat(64)) }, mutate: h => { h.state.pins.set('gw-facts', 'b'.repeat(64)) } },
-    { name: 'authority', seed: h => { h.state.authorities.set('gw-facts', '127.0.0.1:30801') }, mutate: h => { h.state.authorities.set('gw-facts', '127.0.0.1:30802') } },
-    { name: 'target scope', seed: h => { h.state.scopes.set('gw-facts', 'v1:gw-facts:' + 'a'.repeat(64)) }, mutate: h => { h.state.scopes.set('gw-facts', 'v1:gw-facts:' + 'b'.repeat(64)) } },
+    { name: 'SPKI pin', republished: true, seed: h => { h.state.pins.set('gw-facts', 'a'.repeat(64)) }, mutate: h => { h.state.pins.set('gw-facts', 'b'.repeat(64)) } },
+    { name: 'authority', republished: true, seed: h => { h.state.authorities.set('gw-facts', '127.0.0.1:30801') }, mutate: h => { h.state.authorities.set('gw-facts', '127.0.0.1:30802') } },
+    { name: 'target scope', republished: true, seed: () => {}, mutate: h => { h.state.scopes.set('gw-facts', 'v1:gw-facts:' + 'b'.repeat(64)) } },
+    { name: 'socket path', republished: true, seed: () => {}, mutate: h => { h.state.socketPaths.set('gw-facts', '/tmp/gw.sock') } },
   ]
   for (const entry of cases) {
     const h = refreshHarness()
@@ -626,6 +628,7 @@ test('session refresh: in-flight result is bound to password, token, SPKI pin, t
     h.state.nowMs += fire.delayMs
     fire.fn()
     entry.mutate(h)
+    if (entry.republished === true) h.state.recordGens.set('gw-facts', 2)
     h.state.releaseLogin?.()
     await new Promise(resolve => setTimeout(resolve, 0))
     assert.equal(h.state.registered.length, 0, entry.name + ': stale fact-bound login cannot register')
@@ -656,9 +659,7 @@ test('session refresh: arm fires one lead before expiry, re-registers the fresh 
   assert.equal(h.state.logins.length, 1, 'the refresh performs exactly one login')
   assert.equal(h.state.logins[0].password, PASSWORD, 'the STORED password is re-exchanged')
   assert.equal(h.state.logins[0].origin.baseUrl, origin.baseUrl)
-  assert.deepEqual(h.state.registered[0], {
-    id: 'gw-1', url: origin.baseUrl, headers: { authorization: 'Bearer ' + 'x'.repeat(32), cookie: COOKIE }, tls: undefined, authority: undefined,
-  }, 'the transport is re-registered with the fresh Cookie and preserves the independent Bearer')
+  assert.deepEqual(h.state.registered[0], { id: 'gw-1', cookie: COOKIE })
   assert.equal(h.state.scheduled.length, 1, 'a fresh session re-arms the next refresh')
   assert.equal(h.state.scheduled[0].delayMs, h.state.TTL - GATEWAY_SESSION_REFRESH_LEAD_MS)
   assert.equal(h.state.reconnects.length, 0, 'a successful refresh never triggers the recovery reconnect')

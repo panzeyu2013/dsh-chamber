@@ -470,24 +470,44 @@ test('expiresAt reports the cached session\'s expiry instant and null when absen
   }
 })
 
-test('a transient probe failure restores the registration proof (the ready push stays health-only)', async () => {
+test('a registration proof belongs to the exact verified gateway session', async t => {
+  let login = 0
+  const gateway = await startGateway((_req, res) => {
+    res.writeHead(302, { 'set-cookie': [`dsh_gateway_session=login-${++login}`] })
+    res.end()
+  })
+  t.after(gateway.close)
+  const sessions = createGatewaySessionManager()
+  t.after(() => sessions.dispose())
+  assert.equal((await sessions.ensureSession(gateway.origin, PASSWORD)).ok, true)
+  sessions.setRegistrationAuthProof(gateway.origin, 'cookie')
+  assert.equal(sessions.registrationAuthProof(gateway.origin), 'cookie')
+
+  assert.equal((await sessions.ensureSession(gateway.origin, PASSWORD)).ok, true)
+  assert.equal(sessions.cachedCookie(gateway.origin), 'dsh_gateway_session=login-2')
+  assert.equal(sessions.registrationAuthProof(gateway.origin), null, 'an unverified login cannot inherit another session proof')
+})
+
+test('a transient probe preserves the registration proof while pending and after failure', async () => {
   const origin = { baseUrl: 'http://gateway.example.com:30809', insecureHttp: true, scope: 'test:proof-restore' }
   let proof: 'cookie' | 'bearer' | null = 'cookie'
   configureGatewaySessionProvider({
     ensureSession: async () => ({ ok: true, cookie: 'sid=2' }),
     generation: () => 1,
-    registrationAuthProof: () => proof,
     setRegistrationAuthProof: (_origin, next) => { proof = next },
     cachedCookie: () => 'sid=1',
     invalidate: () => { proof = null },
   })
   try {
     // Network failure on the cookie probe: not a credential verdict.
-    const transient = await verifyGatewayPasswordSession(origin, PASSWORD, async () => ({
-      ok: false, failureKind: 'network', detail: 'blackhole',
-    }) as never)
-    assert.equal(transient.ok, false)
-    assert.equal(proof, 'cookie', 'the proof comes back so the fail-closed gate does not revoke the registration')
+    type NetworkFailure = { ok: false; failureKind: 'network'; detail: string }
+    let replyToProbe!: (result: NetworkFailure) => void
+    const probe = new Promise<NetworkFailure>(resolve => { replyToProbe = resolve })
+    const transient = verifyGatewayPasswordSession(origin, PASSWORD, () => probe)
+    assert.equal(proof, 'cookie', 'a probe in progress preserves the proven registration')
+    replyToProbe({ ok: false, failureKind: 'network', detail: 'blackhole' })
+    assert.equal((await transient).ok, false)
+    assert.equal(proof, 'cookie')
     // A reachable 5xx is the same kind of evidence (the destination answered, credential untested).
     const busy = await verifyGatewayPasswordSession(origin, PASSWORD, async () => ({
       ok: false, failureKind: 'server', detail: 'busy', statusCode: 503,

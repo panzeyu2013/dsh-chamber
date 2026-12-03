@@ -157,14 +157,12 @@ export interface GatewaySessionManager {
    *  the session cookie on a 3xx + `dsh_gateway_session` set-cookie (cached 12h
    *  − 5min), or a classified failure; throws TypeError for a structurally
    *  invalid origin (programmer error, mirroring instance-proxy's baseUrl gate). */
-  ensureSession(origin: GatewaySessionOrigin, password: string): Promise<GatewaySessionResult>
-  /** Monotonic invalidation generation for the exact session key. Callers that
-   *  span awaits use it to stop an old credential flow before any probe, bearer
-   *  fallback, or re-login after delete/retarget/clear. */
+  ensureSession(origin: GatewaySessionOrigin, password: string, signal?: AbortSignal): Promise<GatewaySessionResult>
+  /** Publish a successful renewal only if the current route accepts its Cookie synchronously. */
+  renewSession(origin: GatewaySessionOrigin, password: string, accept: (cookie: string) => boolean): Promise<GatewaySessionResult>
+  /** Exact-session generation. Invalidation and successful renewal supersede old credential flows. */
   generation(origin: GatewaySessionOrigin): number
-  /** Exact-key, current-generation non-secret authentication proof produced by
-   *  verifyUp: distinguishes a proven bearer fallback from a cookie proof whose
-   *  cache entry vanished before registration. */
+  /** Current-generation proof from verification or an accepted renewal. */
   registrationAuthProof(origin: GatewaySessionOrigin): GatewayRegistrationAuthProof | null
   setRegistrationAuthProof(origin: GatewaySessionOrigin, proof: GatewayRegistrationAuthProof | null): void
   /** Cached header-ready cookie for the origin, or null when absent or past
@@ -228,6 +226,10 @@ interface CachedSession {
   expiresAt: number
 }
 
+type RegistrationProof =
+  | { generation: number; proof: 'bearer' }
+  | { generation: number; proof: 'cookie'; session: CachedSession }
+
 /** Create the per-manager session cache (pure main-process memory). */
 export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): GatewaySessionManager {
   const now = deps.now ?? (() => Date.now())
@@ -238,7 +240,7 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
    *  deleted connection can never become current again when an old async
    *  verifier resumes after its cache entry was cleared. */
   const generations = new Map<string, number>()
-  const registrationProofs = new Map<string, { generation: number; proof: GatewayRegistrationAuthProof }>()
+  const registrationProofs = new Map<string, RegistrationProof>()
   /** Login attempts whose late result could otherwise repopulate an invalidated
    *  generation: invalidation marks matching attempts stale, and they may still
    *  settle for their caller but cannot mutate shared cookie/backoff state. */
@@ -248,10 +250,26 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
 
   const generationForKey = (key: string): number => generations.get(key) ?? 0
 
+  function readSession(key: string): CachedSession | undefined {
+    const entry = cache.get(key)
+    if (entry !== undefined && now() >= entry.expiresAt) {
+      cache.delete(key)
+      if (registrationProofs.get(key)?.proof === 'cookie') registrationProofs.delete(key)
+      return undefined
+    }
+    return entry
+  }
+
+  function storeSession(key: string, cookie: string): CachedSession {
+    const session = { cookie, expiresAt: now() + GATEWAY_SESSION_TTL_MS - GATEWAY_SESSION_EXPIRY_SKEW_MS }
+    cache.set(key, session)
+    return session
+  }
+
   const staleResult = (): Extract<GatewaySessionResult, { ok: false }> => ({
     ok: false,
     code: 'stale',
-    error: 'the gateway session operation was superseded by connection invalidation',
+    error: 'the gateway session operation was superseded',
   })
 
   const invalidateKey = (key: string): void => {
@@ -413,9 +431,9 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
     return { ok: false, code: 'network', error: 'the gateway login request failed (' + code + ')' }
   }
 
-  function ensureSession(origin: GatewaySessionOrigin, password: string): Promise<GatewaySessionResult> {
+  function login(origin: GatewaySessionOrigin, password: string, cacheCookie: boolean, signal?: AbortSignal): Promise<GatewaySessionResult> {
     const { key, url } = resolveOrigin(origin)
-    if (disposed) return Promise.resolve(staleResult())
+    if (disposed || signal?.aborted === true) return Promise.resolve(staleResult())
     // 429 courtesy backoff: while throttled the manager answers the cached
     // rate_limited failure WITHOUT touching the network (a loop must not hammer).
     const until = throttledUntil.get(key)
@@ -435,15 +453,16 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
       let req: ClientRequest | null = null
       /** Server-provided 429 hint for THIS attempt (never shared across generations). */
       let retryAfterMs: number | null = null
+      const onAbort = (): void => done(staleResult())
       const done = (result: GatewaySessionResult): void => {
         if (settled) return
         settled = true
+        signal?.removeEventListener('abort', onAbort)
         if (timer !== null) { clearTimeout(timer); timer = null }
-        const mayMutateSharedState = !disposed && !attempt.invalidated
+        const mayMutateSharedState = !disposed && signal?.aborted !== true && !attempt.invalidated
           && generationForKey(key) === attempt.generation
         if (result.ok && mayMutateSharedState) {
-          // Cache with the 12h TTL minus a 5-minute skew.
-          cache.set(key, { cookie: result.cookie, expiresAt: now() + GATEWAY_SESSION_TTL_MS - GATEWAY_SESSION_EXPIRY_SKEW_MS })
+          if (cacheCookie) storeSession(key, result.cookie)
           throttledUntil.delete(key)
         } else if (!result.ok && mayMutateSharedState && result.code === 'rate_limited') {
           throttledUntil.set(key, now() + (retryAfterMs ?? GATEWAY_LOGIN_RATE_LIMIT_BACKOFF_MS))
@@ -497,14 +516,6 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
         // POSIX ssh tunnel: the login is reachable only through the UDS listener.
         ...(origin.socketPath === undefined ? {} : { socketPath: origin.socketPath }),
       }, onResponse)
-      const dispatch = (): void => { req!.end(body) }
-      // The body and its password are not written until the fresh TLS peer key
-      // matches the pin; a mismatch destroys the undispatched request ('other').
-      if (!origin.insecureHttp && origin.spkiPin !== undefined) {
-        attachSpkiPinVerifier(req, origin.spkiPin, dispatch)
-      }
-      timer = setTimeout(() => done({ ok: false, code: 'network', error: `the gateway did not answer the login request within ${GATEWAY_LOGIN_TIMEOUT_MS}ms` }), GATEWAY_LOGIN_TIMEOUT_MS)
-      timer.unref()
       req.on('error', (error: NodeJS.ErrnoException) => {
         if (error.code === SPKI_PIN_MISMATCH_CODE) {
           // A mismatched pin is DETERMINISTIC: classified 'other', which the
@@ -514,7 +525,15 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
         }
         done(loginTransportFailure(error, origin.authority !== undefined))
       })
-      if (origin.insecureHttp || origin.spkiPin === undefined) dispatch()
+      if (settled) { req.destroy(); return }
+      if (signal?.aborted === true) { onAbort(); return }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      timer = setTimeout(() => done({ ok: false, code: 'network', error: `the gateway did not answer the login request within ${GATEWAY_LOGIN_TIMEOUT_MS}ms` }), GATEWAY_LOGIN_TIMEOUT_MS)
+      timer.unref()
+      const dispatch = (): void => { if (!settled) req!.end(body) }
+      // A pinned connection can write the password only after proving the peer key.
+      if (!origin.insecureHttp && origin.spkiPin !== undefined) attachSpkiPinVerifier(req, origin.spkiPin, dispatch)
+      else dispatch()
     })
     return result.finally(() => {
       attempts.delete(attempt)
@@ -523,7 +542,28 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
   }
 
   return {
-    ensureSession,
+    ensureSession: (origin, password, signal) => login(origin, password, true, signal),
+    async renewSession(origin, password, accept) {
+      const { key } = resolveOrigin(origin)
+      const previousGeneration = generationForKey(key)
+      const result = await login(origin, password, false)
+      const isCurrent = () => !disposed && generationForKey(key) === previousGeneration
+      if (!isCurrent()) return staleResult()
+      if (!result.ok) return result
+      let accepted = false
+      try { accepted = accept(result.cookie) } catch { /* the existing route can still serve */ }
+      if (!isCurrent()) return staleResult()
+      if (!accepted) {
+        return { ok: false, code: 'other', error: 'the renewed gateway session could not be registered' }
+      }
+      // The route and cache publish in one turn. Probes of the previous cookie
+      // are stale, including an already-queued 401 or login completion.
+      const generation = previousGeneration + 1
+      generations.set(key, generation)
+      const session = storeSession(key, result.cookie)
+      registrationProofs.set(key, { generation, proof: 'cookie', session })
+      return result
+    },
     generation(origin: GatewaySessionOrigin): number {
       const { key } = resolveOrigin(origin)
       // Materialize the observed key even at generation zero: a verifier may
@@ -535,37 +575,27 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
     registrationAuthProof(origin: GatewaySessionOrigin): GatewayRegistrationAuthProof | null {
       const { key } = resolveOrigin(origin)
       const entry = registrationProofs.get(key)
-      return entry !== undefined && entry.generation === generationForKey(key) ? entry.proof : null
+      if (entry === undefined || entry.generation !== generationForKey(key)) return null
+      return entry.proof === 'cookie' && entry.session !== readSession(key) ? null : entry.proof
     },
     setRegistrationAuthProof(origin: GatewaySessionOrigin, proof: GatewayRegistrationAuthProof | null): void {
       const { key } = resolveOrigin(origin)
-      if (proof === null) {
-        registrationProofs.delete(key)
-        return
+      const generation = generationForKey(key)
+      if (proof === 'bearer') {
+        registrationProofs.set(key, { generation, proof })
+      } else {
+        const session = proof === 'cookie' ? readSession(key) : undefined
+        if (session === undefined) registrationProofs.delete(key)
+        else registrationProofs.set(key, { generation, proof: 'cookie', session })
       }
-      registrationProofs.set(key, { generation: generationForKey(key), proof })
     },
     cachedCookie(origin: GatewaySessionOrigin): string | null {
       const { key } = resolveOrigin(origin)
-      const entry = cache.get(key)
-      if (entry === undefined) return null
-      if (now() >= entry.expiresAt) {
-        cache.delete(key)
-        if (registrationProofs.get(key)?.proof === 'cookie') registrationProofs.delete(key)
-        return null
-      }
-      return entry.cookie
+      return readSession(key)?.cookie ?? null
     },
     expiresAt(origin: GatewaySessionOrigin): number | null {
       const { key } = resolveOrigin(origin)
-      const entry = cache.get(key)
-      if (entry === undefined) return null
-      if (now() >= entry.expiresAt) {
-        cache.delete(key)
-        if (registrationProofs.get(key)?.proof === 'cookie') registrationProofs.delete(key)
-        return null
-      }
-      return entry.expiresAt
+      return readSession(key)?.expiresAt ?? null
     },
     invalidate(origin: GatewaySessionOrigin): void {
       const { key } = resolveOrigin(origin)

@@ -193,9 +193,7 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       return
     }
     const epoch = state.tunnelEpoch
-    // The deadline covers the WHOLE provider flow (a gateway password verify is
-    // login → probe → 401 → re-login → re-probe; capping it at the single-exchange
-    // budget booked a slow-but-reachable link as a network failure).
+    // The deadline covers the full provider flow, including a Gateway login and re-probe.
     const probeBudgetMs = probeBudgetFor(spec, providerForSpec)
     state.verifyInFlight = true
     // The probe is cancellable: the deadline aborts it (instead of leaving an orphan
@@ -222,14 +220,16 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     }
     // The machine may have moved while in flight — drop the stale result.
     if (isDisposed() || !isCurrentState(id, state) || state.phase !== 'ready' || epoch !== state.tunnelEpoch) return
+    if (verification.superseded === true) {
+      if (state.readyProbeTimer === null) armReadyVerify(id, state)
+      return
+    }
     const completedAt = Date.now()
     state.lastVerifyAt = completedAt
     if (verification.ok) {
       applyLinkHealth(id, state, { kind: 'probe-ok', at: completedAt })
       clearDownGrace(state)
-      // Chain-continuation invariant: after ANY successful verification while
-      // current/ready the periodic chain must continue — a user reverify that ate
-      // the tick via single-flight must restore it, or the heartbeat silently dies.
+      // An on-demand verification can consume the periodic tick via single-flight.
       if (state.readyProbeTimer === null) armReadyVerify(id, state)
       // A successful probe is the only moment a session may have rotated inside
       // verifyUp (401 → re-login): surface it so the proxy can re-register.

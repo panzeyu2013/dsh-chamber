@@ -174,7 +174,8 @@ export interface InstanceProxy {
   handleUpgrade(req: ProxyRequest, socket: ProxySocket, head: Buffer): Promise<void>
   /** `opts.transport` preserves the target/transport split: dsh+http may use a direct
    *  non-loopback origin, while dsh+ssh and the legacy spelling stay loopback-only.
-   *  `opts.tls.spkiPin` is the optional gateway+http+https certificate pin. */
+   *  `opts.tls.spkiPin` is the optional gateway+http+https certificate pin.
+   *  `opts.renewGatewaySession` updates the Cookie on the current traffic lifetime. */
   registerTransport(connectionId: string, baseUrl: string, extraHeaders?: Record<string, string>, opts?: InstanceTransportRegistrationOptions): void
   /** Update the ready-state link health without replacing the transport or revoking
    *  in-flight traffic. `down` makes NEW requests fail fast with the existing
@@ -231,6 +232,8 @@ export interface InstanceTransportRegistrationOptions {
   socketPath?: string
   /** Initial ready-state health; omitted = healthy (old registrations). */
   health?: InstanceTransportHealth
+  /** Same-target pre-expiry Gateway Cookie renewal. Keeps the current traffic lifetime. */
+  renewGatewaySession?: true
 }
 
 /** Whether an id is a valid /api/i/<id> segment ('local', 'dsh-<id>' or 'gateway-<id>';
@@ -356,6 +359,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
    *  https SPKI pin applied by proxy-forward. */
   interface TransportRecord {
     baseUrl: string
+    transport?: 'ssh' | 'http'
     headers?: Record<string, string>
     tls?: { spkiPin?: string }
     authority?: string
@@ -1096,8 +1100,18 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
           throw new TypeError('registerInstanceTransport: a Unix socket transport must use a plain http baseUrl')
         }
       }
-      // Clone the sanctioned headers so caller mutation cannot alter a live transport after validation.
-      if (transports.has(connectionId)) {
+      const previous = transports.get(connectionId)
+      if (opts?.renewGatewaySession === true) {
+        if (!isGateway || previous?.headers?.cookie === undefined || extraHeaders?.cookie === undefined
+          || previous.baseUrl !== baseUrl || previous.transport !== transport || previous.socketPath !== socketPath
+          || previous.authority !== authority || previous.tls?.spkiPin !== tlsSpkiPin
+          || previous.headers.authorization !== extraHeaders.authorization) {
+          throw new TypeError('registerInstanceTransport: session renewal requires the existing gateway target and bearer')
+        }
+        transports.set(connectionId, { ...previous, headers: { ...extraHeaders }, health: opts.health ?? previous.health })
+        return
+      }
+      if (previous !== undefined) {
         revokeTransportTraffic(connectionId)
         // The replaced incarnation's pooled upstream sockets belong to traffic that
         // was just revoked; their loopback origin can never be reused.
@@ -1109,6 +1123,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       transportGenerations.set(connectionId, ++incarnationSeq)
       transports.set(connectionId, {
         baseUrl,
+        ...(transport === undefined ? {} : { transport }),
         health: opts?.health ?? 'healthy',
         ...(extraHeaders !== undefined ? { headers: { ...extraHeaders } } : {}),
         ...(tlsSpkiPin === undefined ? {} : { tls: { spkiPin: tlsSpkiPin } }),

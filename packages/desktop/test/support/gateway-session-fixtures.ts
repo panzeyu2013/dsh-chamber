@@ -102,9 +102,8 @@ export function assertFailure(result: GatewaySessionResult, code: FailureCode): 
  * hand back the reset that must run in the test's finally block. */
 export function bindSessionManager(mgr: GatewaySessionManager): () => void {
   configureGatewaySessionProvider({
-    ensureSession: (target, password) => mgr.ensureSession(target, password),
+    ensureSession: (target, password, signal) => mgr.ensureSession(target, password, signal),
     generation: target => mgr.generation(target),
-    registrationAuthProof: target => mgr.registrationAuthProof(target),
     setRegistrationAuthProof: (target, proof) => mgr.setRegistrationAuthProof(target, proof),
     cachedCookie: target => mgr.cachedCookie(target),
     invalidate: target => mgr.invalidate(target),

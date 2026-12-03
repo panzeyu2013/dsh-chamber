@@ -565,11 +565,10 @@ function persistGatewaySecrets(
  *  password-session integration and any active configuration must provide the full set. */
 export interface GatewaySessionProviderHooks {
   /** POST /auth/login with the stored password; resolves the header-ready cookie or a classified failure. */
-  ensureSession?(origin: GatewaySessionOrigin, password: string): Promise<GatewaySessionResult>
+  ensureSession?(origin: GatewaySessionOrigin, password: string, signal?: AbortSignal): Promise<GatewaySessionResult>
   /** Exact-key invalidation generation: when supplied, the verifier fences every
    *  post-await network step so a cleared generation cannot use its captured credential. */
   generation?(origin: GatewaySessionOrigin): number
-  registrationAuthProof?(origin: GatewaySessionOrigin): GatewayRegistrationAuthProof | null
   setRegistrationAuthProof?(origin: GatewaySessionOrigin, proof: GatewayRegistrationAuthProof | null): void
   /** The cached header-ready cookie for the origin, or null (synchronous fast path). */
   cachedCookie?(origin: GatewaySessionOrigin): string | null
@@ -586,7 +585,6 @@ export function configureGatewaySessionProvider(hooks: GatewaySessionProviderHoo
   const methods: Array<keyof GatewaySessionProviderHooks> = [
     'ensureSession',
     'generation',
-    'registrationAuthProof',
     'setRegistrationAuthProof',
     'cachedCookie',
     'invalidate',
@@ -834,8 +832,8 @@ function gatewaySessionFailureToVerify(result: Extract<GatewaySessionResult, { o
 }
 
 function gatewaySessionSuperseded(): TransportVerifyResult {
-  // The destination answered; this is a generation race, not link loss.
-  return { ok: false, detail: 'gateway session verification superseded by connection invalidation', failureKind: 'server' }
+  // A newer session generation owns the next health observation.
+  return { ok: false, detail: 'gateway session verification was superseded', failureKind: 'server', superseded: true }
 }
 
 /**
@@ -852,40 +850,25 @@ export async function verifyGatewayPasswordSession(
   password: string,
   probe: (cookie: string | null) => Promise<TransportVerifyResult & { statusCode?: number }>,
   fallbackProbe?: () => Promise<TransportVerifyResult & { statusCode?: number }>,
+  signal?: AbortSignal,
 ): Promise<TransportVerifyResult> {
-  // The proof is cleared for the DURATION of the verify (a concurrent registration
-  // must not consume a session that is being re-checked). A TRANSIENT failure
-  // (network/5xx) is not a credential verdict: the prior proof is restored before
-  // returning, or the next ready push's fail-closed gate would read "no proof" and
-  // revoke/rebuild a registration whose cookie was never challenged.
-  const priorProof = sessionHooks.registrationAuthProof?.(origin) ?? null
-  sessionHooks.setRegistrationAuthProof?.(origin, null)
-  let invalidated = false
+  // A new probe keeps the prior session's proof until the cookie is rejected or
+  // superseded. The session manager binds the proof to the exact cached entry.
   let generation = sessionHooks.generation?.(origin)
-  const generationIsCurrent = (): boolean => generation === undefined
-    || sessionHooks.generation?.(origin) === generation
-  const verifiedCookieIsCurrent = (cookie: string): boolean => generation === undefined
-    || (generationIsCurrent() && sessionHooks.cachedCookie?.(origin) === cookie)
-  const adoptCurrentGeneration = (): void => {
-    generation = sessionHooks.generation?.(origin)
+  const generationIsCurrent = (): boolean => signal?.aborted !== true
+    && (generation === undefined || sessionHooks.generation?.(origin) === generation)
+  const cookieReplyIsCurrent = (cookie: string, ok: boolean): boolean => {
+    if (!generationIsCurrent()) return false
+    const cached = sessionHooks.cachedCookie?.(origin)
+    return generation === undefined || cached === cookie || (!ok && cached === null)
   }
-  const invalidateSession = (): void => {
-    invalidated = true
-    sessionHooks.invalidate?.(origin)
-  }
-  /** Transient failures keep the credential status quo; credential decisions never do. */
-  const restoreProof = (result: TransportVerifyResult): TransportVerifyResult => {
-    if (!result.ok && !invalidated && priorProof !== null && generationIsCurrent()) {
-      sessionHooks.setRegistrationAuthProof?.(origin, priorProof)
-    }
-    return result
-  }
+  if (!generationIsCurrent()) return gatewaySessionSuperseded()
   const cached = sessionHooks.cachedCookie !== undefined ? sessionHooks.cachedCookie(origin) : null
   let cookie: string
   if (cached !== null) {
     cookie = cached
   } else {
-    const login = await sessionHooks.ensureSession!(origin, password)
+    const login = await sessionHooks.ensureSession!(origin, password, signal)
     if (!generationIsCurrent() || (!login.ok && login.code === 'stale')) {
       return gatewaySessionSuperseded()
     }
@@ -895,7 +878,6 @@ export async function verifyGatewayPasswordSession(
       // fallback carries ONLY the bearer; a failed bearer does not replace the password
       // flow's more actionable classification.
       if (fallbackProbe !== undefined) {
-        if (!generationIsCurrent()) return gatewaySessionSuperseded()
         const fallback = await fallbackProbe()
         if (!generationIsCurrent()) return gatewaySessionSuperseded()
         if (fallback.ok) {
@@ -905,38 +887,39 @@ export async function verifyGatewayPasswordSession(
         // A failed bearer fallback does NOT replace the password flow's more
         // actionable classification: fall through to the login failure below.
       }
-      return restoreProof(gatewaySessionFailureToVerify(login))
+      return gatewaySessionFailureToVerify(login)
     }
     cookie = login.cookie
   }
   if (!generationIsCurrent()) return gatewaySessionSuperseded()
   const first = await probe(cookie)
-  if (!generationIsCurrent()) return gatewaySessionSuperseded()
-  if (first.ok && !verifiedCookieIsCurrent(cookie)) return gatewaySessionSuperseded()
-  if (first.ok) sessionHooks.setRegistrationAuthProof?.(origin, 'cookie')
-  if (first.ok) return first
-  if (first.statusCode !== 401) return restoreProof(first)
+  if (!cookieReplyIsCurrent(cookie, first.ok)) return gatewaySessionSuperseded()
+  if (first.ok) {
+    sessionHooks.setRegistrationAuthProof?.(origin, 'cookie')
+    return first
+  }
+  if (first.statusCode !== 401) return first
   // 401 with the session cookie: invalidate, then ONE automatic re-login with the stored
   // password (design 17 §9.3); a refused re-login classifies as terminal or transient.
-  invalidateSession()
+  sessionHooks.invalidate?.(origin)
   // This invalidation is owned by the current verifier, so its one allowed re-login adopts
   // the new generation; a later external invalidation trips the same post-await fences.
-  adoptCurrentGeneration()
+  generation = sessionHooks.generation?.(origin)
   if (!generationIsCurrent()) return gatewaySessionSuperseded()
-  const relogin = await sessionHooks.ensureSession!(origin, password)
+  const relogin = await sessionHooks.ensureSession!(origin, password, signal)
   if (!generationIsCurrent() || (!relogin.ok && relogin.code === 'stale')) {
     return gatewaySessionSuperseded()
   }
-  if (!relogin.ok) return restoreProof(gatewaySessionFailureToVerify(relogin))
-  if (!generationIsCurrent()) return gatewaySessionSuperseded()
+  if (!relogin.ok) return gatewaySessionFailureToVerify(relogin)
   const reprobe = await probe(relogin.cookie)
-  if (!generationIsCurrent()) return gatewaySessionSuperseded()
-  if (reprobe.ok && !verifiedCookieIsCurrent(relogin.cookie)) return gatewaySessionSuperseded()
-  if (reprobe.ok) sessionHooks.setRegistrationAuthProof?.(origin, 'cookie')
-  if (reprobe.ok) return reprobe
-  if (reprobe.statusCode !== 401) return restoreProof(reprobe)
+  if (!cookieReplyIsCurrent(relogin.cookie, reprobe.ok)) return gatewaySessionSuperseded()
+  if (reprobe.ok) {
+    sessionHooks.setRegistrationAuthProof?.(origin, 'cookie')
+    return reprobe
+  }
+  if (reprobe.statusCode !== 401) return reprobe
   // Even the freshly minted session is refused — the stored password cannot authenticate this deployment.
-  invalidateSession()
+  sessionHooks.invalidate?.(origin)
   return { ok: false, detail: 'the gateway rejected the password authentication (401) — re-enter the password', terminal: true }
 }
 
@@ -1030,6 +1013,7 @@ export const gatewayProvider: TransportProvider = {
           }
           return verifyGatewayEndpoint(spec.host, spec.remotePort, token, spec.insecureHttp, GATEWAY_VERIFY_TIMEOUT_MS, GATEWAY_VERIFY_MAX_BODY_BYTES, null, spec.spkiPin ?? null, signal)
         },
+        signal,
       )
     }
     // 无会话钩子（无密码 / 未接线）：同样在使用点实时读 token。

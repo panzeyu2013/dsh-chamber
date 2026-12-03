@@ -3,12 +3,13 @@
  *  Pins: ready → commit (five-tuple lockstep), health-only zero re-registration,
  *  leave-ready revoke, W5 fail-closed revoke WITH the committed status push, the
  *  tombstone refusing a late register, refresh → commit → snapshotForSync giving
- *  the SAME renewed cookie to the manual sync, the non-throwing refresh leg, the
- *  refresh leg's fail-closed revoke arming the bounded recovery, and the production
+ *  the SAME renewed cookie to the manual sync, renewal during an old-cookie probe,
+ *  a rejected renewal preserving the prior registration, and the production
  *  reconnect sequence (no-record connecting push never fences the ready generation). */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import type { ServerResponse } from 'node:http'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { AuditEvent } from '../../audit-log.ts'
 import {
@@ -18,12 +19,13 @@ import {
   type RegistrationHealth,
 } from '../../active-registration.ts'
 import {
-  GATEWAY_SESSION_EXPIRY_SKEW_MS, GATEWAY_SESSION_TTL_MS, gatewaySessionScopeForConnection,
-  type GatewayRegistrationAuthProof, type GatewaySessionOrigin,
+  createGatewaySessionManager, gatewaySessionScopeForConnection,
+  type GatewayRegistrationAuthProof, type GatewaySessionManager, type GatewaySessionOrigin,
 } from '../../gateway-session.ts'
 import {
-  createGatewaySessionRefresh, GATEWAY_SESSION_REFRESH_LEAD_MS, gatewayTunnelAuthority,
+  createGatewaySessionRefresh, gatewayTunnelAuthority,
 } from '../../gateway-session-refresh.ts'
+import { configureGatewaySecretStore, gatewayProvider, setGatewayPassword, verifyGatewayPasswordSession } from '../../gateway-provider.ts'
 import { createTransportSubscriptions } from '../../host-transport-subscriptions.ts'
 import { createRefreshRegisterLeg } from '../../host-assembly.ts'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
@@ -31,6 +33,7 @@ import { registerGatewayPluginHandlers } from '../../shell-ipc-plugins-gateway.t
 import type { ShellIpcCtx } from '../../shell-ipc-ctx.ts'
 import type { TransportManager } from '../../transport-manager.ts'
 import type { TransportInstanceSpec, TransportStatusProjection } from '../../transport-provider.ts'
+import { bindSessionManager, startGateway, stubRequestFactory } from '../support/gateway-session-fixtures.ts'
 
 const COOKIE = 'dsh_gateway_session=cookie-1'
 const COOKIE_2 = 'dsh_gateway_session=cookie-2'
@@ -187,7 +190,7 @@ function fakeSessions(sessions: SessionsState) {
   }
 }
 
-function wiringHarness(spec: TransportInstanceSpec = gatewaySpec()) {
+function wiringHarness(spec: TransportInstanceSpec = gatewaySpec(), realSessions?: GatewaySessionManager) {
   const manager = fakeManager()
   const plane = fakePlane()
   const sessions: SessionsState = { cookie: COOKIE, proof: 'cookie' }
@@ -201,7 +204,7 @@ function wiringHarness(spec: TransportInstanceSpec = gatewaySpec()) {
     live: createRegistrationLiveFacts(manager.sm, transport => (transport === 'ssh' ? 'ssh' : 'http')),
     tokenFor: id => (id === spec.id ? credentials.token : null),
     passwordFor: id => (id === spec.id ? credentials.password : null),
-    sessions: fakeSessions(sessions),
+    sessions: realSessions ?? fakeSessions(sessions),
   })
   const refreshCalls: Array<{ id: string; action: 'arm' | 'disarm' }> = []
   const sessionRefresh = {
@@ -379,6 +382,139 @@ test('a session refresh commits the renewed cookie into the same record the manu
   assert.equal(h.plane.calls.register.length, 2, 'no duplicate re-registration after the renewal')
 })
 
+test('scheduled renewal keeps a route when the in-flight probe is still checking the previous cookie', { timeout: 5_000 }, async t => {
+  let logins = 0
+  const gateway = await startGateway((_req, res) => {
+    const cookie = ++logins === 1 ? COOKIE : COOKIE_2
+    res.writeHead(302, { 'set-cookie': [cookie] })
+    res.end()
+  })
+  t.after(gateway.close)
+  const sessions = createGatewaySessionManager()
+  const resetHooks = bindSessionManager(sessions)
+  t.after(() => { resetHooks(); sessions.dispose() })
+  const spec = gatewaySpec({
+    transport: 'http', host: '127.0.0.1', remotePort: Number(new URL(gateway.origin.baseUrl).port),
+    user: null, sshPort: null,
+  })
+  const scope = gatewaySessionScopeForConnection(spec)
+  const origin = { ...gateway.origin, scope }
+  const h = wiringHarness(spec, sessions)
+  h.instance.url = origin.baseUrl
+  assert.equal((await verifyGatewayPasswordSession(origin, PASSWORD, async () => ({ ok: true }))).ok, true)
+  h.goReady()
+  assert.equal(h.currentRecord()?.facts.headers?.cookie, COOKIE)
+  type RejectedCookie = { ok: false; statusCode: number }
+  let replyToOldProbe!: (result: RejectedCookie) => void
+  const oldProbe = new Promise<RejectedCookie>(resolve => { replyToOldProbe = resolve })
+  const verifying = verifyGatewayPasswordSession(origin, PASSWORD, () => oldProbe)
+  const register = createRefreshRegisterLeg({
+    registrations: h.registry,
+    logTag: '[wiring-test]',
+  })
+  let notifyAttempt!: () => void
+  const attemptedRegistration = new Promise<void>(resolve => { notifyAttempt = resolve })
+  let scheduled: (() => void) | undefined
+  const refresh = createGatewaySessionRefresh({
+    sessionManager: sessions, passwordFor: () => PASSWORD, tokenFor: () => null,
+    targetFor: h.registry.renewalTarget,
+    register: (id, target, cookie) => {
+      const accepted = register(id, target, cookie)
+      notifyAttempt()
+      return accepted
+    },
+    reconnect: () => assert.fail('successful renewal should not reconnect'),
+    warn: () => {},
+    schedule: run => { scheduled = run; return 1 },
+    cancel: () => {},
+  })
+  t.after(() => refresh.dispose())
+  refresh.arm(spec.id)
+  present(scheduled, 'scheduled refresh')()
+  await attemptedRegistration
+
+  replyToOldProbe({ ok: false, statusCode: 401 })
+  assert.equal((await verifying).superseded, true, 'the old 401 is no longer a health observation')
+  h.manager.emitStatus(spec.id)
+  assert.deepEqual(h.plane.calls.unregister, [])
+  assert.ok(!h.recoveryCalls.includes('notify:' + spec.id))
+  assert.equal(h.currentRecord()?.facts.headers?.cookie, COOKIE_2)
+  assert.equal(sessions.cachedCookie(origin), COOKIE_2)
+  assert.equal(logins, 2, 'the late response for the old cookie cannot invalidate or re-login')
+  assert.equal(h.plane.calls.register.length, 2)
+  assert.equal(h.plane.calls.register[1].opts.renewGatewaySession, true)
+})
+
+test('renewal uses the committed dial target and rejects an obsolete record in the same transport generation', () => {
+  const h = wiringHarness()
+  h.instance.socketPath = '/tmp/gw-previous.sock'
+  h.goReady()
+  const previous = present(h.registry.renewalTarget(h.spec.id), 'committed renewal target')
+
+  h.instance.socketPath = '/tmp/gw-current.sock'
+  assert.equal(h.registry.renewalTarget(h.spec.id)?.origin.socketPath, '/tmp/gw-previous.sock')
+  h.manager.emitStatus(h.spec.id)
+  const replacement = present(h.registry.renewalTarget(h.spec.id), 'replacement renewal target')
+  assert.equal(replacement.origin.socketPath, '/tmp/gw-current.sock')
+  assert.equal(replacement.transportGen, previous.transportGen)
+  assert.notEqual(replacement.recordGen, previous.recordGen)
+
+  assert.deepEqual(h.registry.commit({ kind: 'renew', id: h.spec.id, recordGen: previous.recordGen,
+    transportGen: previous.transportGen, cookie: COOKIE_2 }), { ok: false, reason: 'stale-generation' })
+  assert.equal(h.plane.calls.register.length, 2)
+  assert.deepEqual(h.plane.calls.unregister, [])
+})
+
+test('a cancelled Gateway relogin cannot withdraw the registered session after reconnect', { timeout: 5_000 }, async t => {
+  let receiveOldLogin!: (res: ServerResponse) => void
+  const oldLogin = new Promise<ServerResponse>(resolve => { receiveOldLogin = resolve })
+  let logins = 0
+  let oldCookieRejected = false
+  const reply = (res: ServerResponse, cookie: string): void => { res.writeHead(302, { 'set-cookie': [cookie] }).end() }
+  const gateway = await startGateway((req, res) => {
+    if (req.url === '/auth/login') {
+      req.resume()
+      const sequence = ++logins
+      if (sequence === 2) receiveOldLogin(res)
+      else reply(res, sequence === 1 ? COOKIE : COOKIE_2)
+      return
+    }
+    if (oldCookieRejected && req.headers.cookie === COOKIE) {
+      res.writeHead(401).end()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'dsh-chamber-gateway-runtime' }))
+  })
+  const sessions = createGatewaySessionManager()
+  const resetHooks = bindSessionManager(sessions)
+  t.after(async () => { resetHooks(); configureGatewaySecretStore(null); sessions.dispose(); await gateway.close() })
+  const endpoint = { host: '127.0.0.1', port: Number(new URL(gateway.origin.baseUrl).port) }
+  const spec = gatewaySpec({ transport: 'http', host: endpoint.host, remotePort: endpoint.port, user: null, sshPort: null })
+  configureGatewaySecretStore(null, undefined, () => spec)
+  setGatewayPassword(spec.id, PASSWORD, spec)
+  const h = wiringHarness(spec, sessions)
+  h.instance.url = gateway.origin.baseUrl
+  assert.equal((await gatewayProvider.verifyUp!(spec, endpoint)).ok, true)
+  h.goReady()
+
+  oldCookieRejected = true
+  const cancelOldProbe = new AbortController()
+  const verifyingOld = gatewayProvider.verifyUp!(spec, endpoint, cancelOldProbe.signal)
+  const heldResponse = await oldLogin
+  cancelOldProbe.abort()
+  h.goIdle()
+  assert.equal((await gatewayProvider.verifyUp!(spec, endpoint)).ok, true)
+  h.goReady()
+  assert.equal(h.currentRecord()?.facts.headers?.cookie, COOKIE_2)
+
+  reply(heldResponse, 'dsh_gateway_session=late-login')
+  const oldOutcome = await verifyingOld
+  h.manager.emitStatus(spec.id)
+  assert.equal(h.currentRecord()?.facts.headers?.cookie, COOKIE_2)
+  assert.deepEqual(h.plane.calls.unregister, ['gateway:' + spec.id], 'only the deliberate disconnect withdrew a route')
+  assert.equal(oldOutcome.superseded, true)
+})
+
 function manualSyncHarness(
   leg: (id: string) => Promise<{ uploaded: boolean; skipped: boolean; failed?: boolean; error?: string } | null>,
   phase = 'ready',
@@ -439,8 +575,17 @@ test('the manual sync IPC passes ONLY the instance id and maps the leg result (r
   assert.equal(legCalls, 0, 'a not-ready manual sync never reaches the shared leg')
 })
 test('a proxy rejection during a session refresh is a refused commit, never an unhandled rejection', async () => {
-  const h = wiringHarness()
+  const candidate = [COOKIE]
+  const sessions = createGatewaySessionManager({ request: stubRequestFactory({ setCookie: candidate }) })
+  const h = wiringHarness(gatewaySpec(), sessions)
+  const origin = {
+    baseUrl: h.instance.url, insecureHttp: true, authority: gatewayTunnelAuthority(h.spec.remotePort),
+    scope: gatewaySessionScopeForConnection(h.spec),
+  }
+  assert.equal((await sessions.ensureSession(origin, PASSWORD)).ok, true)
+  sessions.setRegistrationAuthProof(origin, 'cookie')
   h.goReady()
+  candidate[0] = COOKIE_2
   h.plane.failure.next = new TypeError('proxy refused the replacement registration')
   const unhandled: unknown[] = []
   const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
@@ -448,19 +593,14 @@ test('a proxy rejection during a session refresh is a refused commit, never an u
   const nowMs = 1_000_000_000
   let scheduled: (() => void) | null = null
   const refresh = createGatewaySessionRefresh({
-    sessionManager: {
-      ensureSession: () => Promise.resolve({ ok: true, cookie: COOKIE_2 }),
-      expiresAt: () => nowMs + GATEWAY_SESSION_TTL_MS - GATEWAY_SESSION_EXPIRY_SKEW_MS,
-    },
+    sessionManager: sessions,
     passwordFor: () => PASSWORD,
     tokenFor: () => null,
-    readyUrlFor: () => h.instance.url,
-    socketPathFor: () => null,
-    tlsPinFor: () => null,
-    authorityFor: () => gatewayTunnelAuthority(h.spec.remotePort),
-    scopeFor: () => gatewaySessionScopeForConnection(h.spec),
-    // The host-assembly leg: the commit boundary is non-throwing.
-    register: id => { h.registry.commit({ kind: 'register', id, transportGen: h.instance.gen }) },
+    targetFor: h.registry.renewalTarget,
+    register: createRefreshRegisterLeg({
+      registrations: h.registry,
+      logTag: '[wiring-test]',
+    }),
     reconnect: () => {},
     warn: () => {},
     now: () => nowMs,
@@ -470,22 +610,18 @@ test('a proxy rejection during a session refresh is a refused commit, never an u
   try {
     refresh.arm('gw-1')
     assert.ok(scheduled !== null)
-    h.sessions.cookie = COOKIE_2
     const fire = present(scheduled as (() => void) | null, 'scheduled refresh')
     fire()
     await new Promise(resolve => setTimeout(resolve, 20))
     assert.deepEqual(unhandled, [], 'a refused refresh commit must never become an unhandled rejection')
     assert.equal(h.plane.calls.register.length, 1, 'the rejected replacement is not published')
     assert.equal(present(h.currentRecord(), 'previous record').facts.headers?.cookie, COOKIE)
-    // The commit's proxy-rejection branch is pinned by the module test as ok:false (never throw).
-    assert.equal(
-      h.registry.commit({ kind: 'register', id: 'gw-1', transportGen: h.instance.gen }).ok,
-      false,
-    )
-    assert.ok(GATEWAY_SESSION_REFRESH_LEAD_MS > 0)
+    assert.equal(sessions.cachedCookie(origin), COOKIE, 'the rejected candidate is not cached')
+    assert.equal(sessions.registrationAuthProof(origin), 'cookie')
   } finally {
     process.off('unhandledRejection', onUnhandled)
     refresh.dispose()
+    sessions.dispose()
   }
 })
 
@@ -529,39 +665,33 @@ test('the production reconnect sequence registers the new generation after a no-
   assert.equal(record.transportGen, h.instance.gen)
 })
 
-test('a refresh whose session dies between ensureSession and the commit fails closed and arms the bounded recovery', async () => {
-  const h = wiringHarness()
+test('an invalidated renewal cannot publish a cookie or restore a withdrawn route', async () => {
+  const candidate = [COOKIE]
+  const sessions = createGatewaySessionManager({ request: stubRequestFactory({ setCookie: candidate }) })
+  const h = wiringHarness(gatewaySpec(), sessions)
+  const origin = {
+    baseUrl: h.instance.url, insecureHttp: true, authority: gatewayTunnelAuthority(h.spec.remotePort),
+    scope: gatewaySessionScopeForConnection(h.spec),
+  }
+  assert.equal((await sessions.ensureSession(origin, PASSWORD)).ok, true)
+  sessions.setRegistrationAuthProof(origin, 'cookie')
   h.goReady()
   assert.equal(h.plane.calls.register.length, 1)
-  const nowMs = 1_000_000_000
+  candidate[0] = COOKIE_2
   let scheduled: (() => void) | null = null
+  let commits = 0
+  const register = createRefreshRegisterLeg({
+    registrations: h.registry,
+    logTag: '[wiring-test]',
+  })
   const refresh = createGatewaySessionRefresh({
-    sessionManager: {
-      // The re-login itself succeeds; the session is invalidated before the commit
-      // (credential save/delete invalidates it inside the same tick window).
-      ensureSession: () => {
-        h.sessions.cookie = null
-        return Promise.resolve({ ok: true, cookie: COOKIE_2 })
-      },
-      expiresAt: () => nowMs + GATEWAY_SESSION_TTL_MS - GATEWAY_SESSION_EXPIRY_SKEW_MS,
-    },
+    sessionManager: sessions,
     passwordFor: () => PASSWORD,
     tokenFor: () => null,
-    readyUrlFor: () => h.instance.url,
-    socketPathFor: () => null,
-    tlsPinFor: () => null,
-    authorityFor: () => gatewayTunnelAuthority(h.spec.remotePort),
-    scopeFor: () => gatewaySessionScopeForConnection(h.spec),
-    // THE production leg: host-assembly wires exactly this factory.
-    register: createRefreshRegisterLeg({
-      registrations: h.registry,
-      attemptFactsFor: id => h.manager.sm.getAttemptFacts(id),
-      effects: () => ({ sessionRefresh: h.sessionRefresh, authRecovery: h.authRecovery, authRecoveryContext: h.authRecoveryContext }),
-      logTag: '[wiring-test]',
-    }),
+    targetFor: h.registry.renewalTarget,
+    register: (id, target, cookie) => { commits += 1; return register(id, target, cookie) },
     reconnect: () => {},
     warn: () => {},
-    now: () => nowMs,
     schedule: (fn: () => void) => { scheduled = fn; return 1 },
     cancel: () => {},
   })
@@ -569,23 +699,18 @@ test('a refresh whose session dies between ensureSession and the commit fails cl
     refresh.arm('gw-1')
     const fire = present(scheduled as (() => void) | null, 'scheduled refresh')
     fire()
-    await new Promise(resolve => setTimeout(resolve, 20))
-    // Fail closed: the unproven session must never publish a replacement registration, and
-    // the old record is withdrawn (the proxy answers 503 until recovery re-registers).
+    sessions.invalidateScope(origin.scope)
+    h.goIdle()
+    refresh.disarm(h.spec.id)
+    await new Promise<void>(resolve => { setImmediate(resolve) })
+    assert.equal(commits, 0)
     assert.equal(h.plane.calls.register.length, 1, 'the refused refresh publishes no replacement')
     assert.deepEqual(h.plane.calls.unregister, ['gateway:gw-1'])
     assert.equal(h.registry.snapshot('gw-1'), undefined)
-    assert.equal(h.manager.sm.status('gw-1')?.phase, 'ready',
-      'the transport still reads ready while the proxy record is withdrawn (the stranded-ready hazard)')
-    // The fail-closed edge settles exactly like the ready/verify edges: stop the refresh,
-    // record the recovery context and arm the bounded driver (deferred, never dropped).
-    assert.ok(h.refreshCalls.some(call => call.action === 'disarm'), 'the pre-expiry refresh is disarmed')
-    assert.ok(h.recoveryCalls.includes('notify:gw-1'), 'the bounded recovery driver is armed')
-    assert.deepEqual(h.authRecoveryContext.get('gw-1'), {
-      url: READY_URL,
-      scope: gatewaySessionScopeForConnection(h.spec),
-    })
+    assert.equal(sessions.cachedCookie(origin), null)
+    assert.equal(sessions.registrationAuthProof(origin), null)
   } finally {
     refresh.dispose()
+    sessions.dispose()
   }
 })

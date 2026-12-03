@@ -454,9 +454,8 @@ test('P1-2: the password LOGIN is SPKI-pinned exactly like the probe — a misma
     // pin-mismatched login is TERMINAL — the connect verdict lands immediately
     // instead of cycling 'network' forever (which would never reach ready).
     configureGatewaySessionProvider({
-      ensureSession: (o, password) => mgr.ensureSession(o, password),
+      ensureSession: (o, password, signal) => mgr.ensureSession(o, password, signal),
       generation: o => mgr.generation(o),
-      registrationAuthProof: o => mgr.registrationAuthProof(o),
       setRegistrationAuthProof: (o, proof) => mgr.setRegistrationAuthProof(o, proof),
       cachedCookie: o => mgr.cachedCookie(o),
       invalidate: o => mgr.invalidate(o),

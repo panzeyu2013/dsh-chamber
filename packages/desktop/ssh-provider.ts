@@ -365,9 +365,7 @@ async function verifyGatewayWithPasswordViaTunnel(
   authority: string | undefined,
   signal?: AbortSignal,
 ): Promise<TransportVerifyResult> {
-  // The probe legs are cancellable; the LOGIN leg (ensureSession) is not — a login
-  // that already started is fenced by the session generation, so a cancelled probe
-  // can never install a stale credential.
+  // Login and identity checks share the transport probe's cancellation.
   return verifyGatewayPasswordSession(tunnelSessionOrigin(spec, endpoint, authority), password, cookie =>
     verifyGatewayEndpointViaTunnel(endpoint, getGatewayToken(spec.id), VERIFY_UP_TIMEOUT_MS, VERIFY_UP_MAX_BODY_BYTES, cookie, authority, signal),
   () => {
@@ -376,7 +374,7 @@ async function verifyGatewayWithPasswordViaTunnel(
       return Promise.resolve({ ok: false, detail: 'no gateway bearer token configured', terminal: false, failureKind: 'server' })
     }
     return verifyGatewayEndpointViaTunnel(endpoint, token, VERIFY_UP_TIMEOUT_MS, VERIFY_UP_MAX_BODY_BYTES, null, authority, signal)
-  })
+  }, signal)
 }
 
 /**

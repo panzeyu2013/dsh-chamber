@@ -1,8 +1,6 @@
 /**
- * Gateway session pre-expiry refresh: a gateway session lives 12h and the cached cookie already dies
- * 5min before the server-side TTL, yet the proxy rides the OLD cookie until the transport reconnects —
- * without a refresh, proxied requests answer 401 for the residual window. Re-login ~60s BEFORE expiry
- * for every password-authenticated gateway target (ssh tunnel and http direct alike) and RE-REGISTER.
+ * For password-authenticated gateways, re-login ~60s before the cached session expires. Once the
+ * current registration accepts the new Cookie, publish it for probes and future proxy requests.
  *
  * Armed on ready keyed per instance id (re-arm replaces the timer), disarmed when ready is left, and
  * the fired refresh re-checks live facts so a stale timer cannot clobber a newer registration. A
@@ -12,7 +10,7 @@
  */
 
 import { buildGatewaySessionOrigin } from './gateway-session.ts'
-import type { GatewaySessionManager, GatewaySessionOrigin } from './gateway-session.ts'
+import type { GatewaySessionManager, GatewaySessionOrigin, GatewaySessionResult } from './gateway-session.ts'
 
 /** Lead time before the cached session's expiry at which the refresh fires (~60s): the login has
  *  time to complete and the fresh cookie registers well before the server rejects the old one
@@ -68,34 +66,20 @@ export function gatewaySessionOriginForUrl(
   })
 }
 
-/** Dependency seams (main.ts wires the real surfaces; tests inject fakes). */
+/** Dial facts and identity captured from one committed proxy registration. */
+export interface GatewaySessionRefreshTarget {
+  readonly recordGen: number
+  readonly transportGen: number
+  readonly origin: GatewaySessionOrigin
+}
+
 export interface GatewaySessionRefreshDeps {
-  /** The wired session manager (gateway-session.ts). */
-  sessionManager: Pick<GatewaySessionManager, 'ensureSession' | 'expiresAt'>
-  /** The stored gateway login password for an instance, or null. */
+  sessionManager: Pick<GatewaySessionManager, 'renewSession' | 'expiresAt'>
+  targetFor(id: string): GatewaySessionRefreshTarget | null
   passwordFor(id: string): string | null
-  /** The stored gateway token, or null. Token and password are independent OR-principals: when both
-   *  exist the fresh registration carries Authorization AND Cookie, so refresh preserves the bearer. */
   tokenFor(id: string): string | null
-  /** The instance's current ready transport URL, or null when not ready. */
-  readyUrlFor(id: string): string | null
-  /** The instance's ready UDS tunnel socket (POSIX ssh), or null/none on TCP. The
-   *  refresh login must dial the same listener verifyUp used. */
-  socketPathFor(id: string): string | null
-  /** The configured SPKI certificate pin, or null — rides the re-registration AND the refresh login
-   *  origin exactly like the ready registration, so a pinned internal-CA gateway never fails the
-   *  refresh as an untrusted-chain network failure. */
-  tlsPinFor(id: string): string | null
-  /** The upstream Host override for an ssh-tunneled gateway target (the remote loopback authority,
-   *  e.g. `127.0.0.1:30801`), or undefined for direct endpoints — rides the refresh login origin AND
-   *  the re-registration so the session key and proxy Host stay consistent with the verifyUp session. */
-  authorityFor(id: string): string | undefined
-  /** Stable connection/target session scope; required for every shipped gateway target so local
-   *  tunnel-port reuse can never cross connections. */
-  scopeFor(id: string): string | undefined
-  /** Re-register the instance transport — REPLACES the previous baseUrl/headers (control-plane
-   *  registerInstanceTransport semantics), so the proxy's injected Cookie becomes the fresh session. */
-  register(id: string, url: string, headers: Record<string, string> | undefined, tls: { tls: { spkiPin: string } } | undefined, authority: string | undefined): void
+  /** Commit the Cookie against the captured registration. */
+  register(id: string, target: GatewaySessionRefreshTarget, cookie: string): boolean
   /**
    * Controlled reconnect of one instance's transport — the bounded recovery for a re-login that
    * failed AFTER the old cookie died, without which a healthy transport would ride the dead cookie
@@ -169,106 +153,50 @@ export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): Ga
     timers.set(id, { handle, epoch })
   }
 
-  interface RefreshFacts {
-    password: string
-    token: string | null
-    url: string
-    pin: string | null
-    authority: string | undefined
-    scope: string
-    socketPath: string | null
-    origin: GatewaySessionOrigin
-  }
-
-  function liveFacts(id: string): RefreshFacts | null {
-    const password = deps.passwordFor(id)
-    const url = deps.readyUrlFor(id)
-    if (password === null || url === null) return null
-    const pin = deps.tlsPinFor(id)
-    const authority = deps.authorityFor(id)
-    const scope = deps.scopeFor(id)
-    if (scope === undefined) return null
-    const socketPath = deps.socketPathFor(id)
-    const origin = gatewaySessionOriginForUrl(url, pin ?? undefined, authority, scope, socketPath ?? undefined)
-    if (origin === null) return null
-    return { password, token: deps.tokenFor(id), url, pin, authority, scope, socketPath, origin }
-  }
-
-  function factsAreCurrent(id: string, epoch: number, facts: RefreshFacts): boolean {
-    return epochIsCurrent(id, epoch)
-      && deps.passwordFor(id) === facts.password
-      && deps.tokenFor(id) === facts.token
-      && deps.readyUrlFor(id) === facts.url
-      && deps.tlsPinFor(id) === facts.pin
-      && deps.authorityFor(id) === facts.authority
-      && deps.scopeFor(id) === facts.scope
-      && deps.socketPathFor(id) === facts.socketPath
-  }
-
-  /** The refresh fire: re-check live facts, re-login, re-register with the fresh cookie, re-arm. */
+  /** Renew against the current registration, then re-arm for the accepted session. */
   async function refresh(id: string, epoch: number): Promise<void> {
     const scheduled = timers.get(id)
     if (scheduled?.epoch === epoch) timers.delete(id)
     if (!epochIsCurrent(id, epoch)) return
-    // In-flight guard: the transport may have left ready / the password may have been cleared
-    // since arming (disarm covers the status path; this is the race guard).
-    const facts = liveFacts(id)
-    if (facts === null) return
-    // The refresh login carries the SPKI pin and tunnel Host override exactly like verifyUp, so an
-    // internal-CA gateway re-authenticates pre-expiry and the session key matches the verifyUp one.
-    const login = await deps.sessionManager.ensureSession(facts.origin, facts.password)
-    // The await is the ownership boundary: a disarm/re-arm (including a delete→same-id/same-origin
-    // recreate) or any credential/TLS/authority change makes this result stale even if the ready URL
-    // compares equal.
-    if (!factsAreCurrent(id, epoch, facts)) return
-    if (!login.ok) {
-      // Pre-expiry re-login failed (network / rate-limited / auth-busy): the OLD cookie stays
-      // registered and valid until its expiry — retry AT that instant. If it is already past (or the
-      // cache entry is gone) the proxy rides a dead cookie: warn honestly and trigger ONE controlled
-      // reconnect so verifyUp re-authenticates with the stored password.
-      const expiresAt = deps.sessionManager.expiresAt(facts.origin)
-      if (expiresAt !== null && expiresAt > now()) {
-        if (factsAreCurrent(id, epoch, facts)) scheduleRefresh(id, epoch, expiresAt - now())
-        return
-      }
-      // The old cookie is dead (expired or evicted). Guarded recovery: only while STILL ready on the
-      // SAME origin — a mid-login reconnect already re-authenticated under the new origin (the ready
-      // handler owns it), and a transport that left ready has nothing to recover. Exactly once per
-      // fire: this path arms no new timer and a fresh ready re-arms instead.
-      if (!factsAreCurrent(id, epoch, facts)) return
-      deps.warn(
-        `gateway session refresh failed for ${id} (${login.error}) and the registered session has expired — the proxy was answering 401 on the dead cookie; triggering one controlled reconnect so verifyUp re-authenticates with the stored password`,
+    const target = deps.targetFor(id)
+    const password = deps.passwordFor(id)
+    if (target === null || password === null) return
+    const token = deps.tokenFor(id)
+    const isCurrent = () => epochIsCurrent(id, epoch)
+      && deps.targetFor(id)?.recordGen === target.recordGen
+      && deps.passwordFor(id) === password
+      && deps.tokenFor(id) === token
+    let login: GatewaySessionResult
+    try {
+      login = await deps.sessionManager.renewSession(target.origin, password, cookie =>
+        isCurrent() && deps.register(id, target, cookie),
       )
-      // A logger is an injected boundary too: re-check before the externally visible reconnect.
-      if (factsAreCurrent(id, epoch, facts)) deps.reconnect(id)
+    } catch {
+      login = { ok: false, code: 'other', error: 'gateway session renewal did not complete' }
+    }
+    if (login.ok) {
+      // The accepted Cookie may have advanced the registration's recordGen.
+      if (epochIsCurrent(id, epoch)) arm(id)
       return
     }
-    // The tunnel may have reconnected mid-login (new local port → new origin): the ready handler
-    // already re-registered under it — never clobber that with a stale URL.
-    if (!factsAreCurrent(id, epoch, facts)) return
-    deps.register(
-      id,
-      facts.url,
-      {
-        ...(facts.token === null ? {} : { authorization: `Bearer ${facts.token}` }),
-        cookie: login.cookie,
-      },
-      facts.pin === null ? undefined : { tls: { spkiPin: facts.pin } },
-      facts.authority,
-    )
-    // The fresh session has a new 12h window — re-arm for its expiry.
-    arm(id)
+    // The verifier or replacement owns recovery after a concurrent invalidation.
+    if (login.code === 'stale' || !isCurrent()) return
+    const expiresAt = deps.sessionManager.expiresAt(target.origin)
+    if (expiresAt !== null && expiresAt > now()) {
+      if (isCurrent()) scheduleRefresh(id, epoch, expiresAt - now())
+      return
+    }
+    if (!isCurrent()) return
+    deps.warn(`gateway session refresh failed for ${id} (${login.error}) and the cached session has expired — reconnecting once to re-authenticate`)
+    if (isCurrent()) deps.reconnect(id)
   }
 
   function arm(id: string): void {
     clearTimer(id)
     const epoch = bumpEpoch(id)
-    // Only targets with a password session have anything to refresh; a coexisting bearer is
-    // preserved in the replacement registration and never suppresses the independent session.
-    const facts = liveFacts(id)
-    if (facts === null) return
-    // The armed login (and cached-session key) rides the pin and tunnel Host override — same key as verifyUp.
-    const expiresAt = deps.sessionManager.expiresAt(facts.origin)
+    const target = deps.targetFor(id)
+    if (target === null || deps.passwordFor(id) === null) return
+    const expiresAt = deps.sessionManager.expiresAt(target.origin)
     if (expiresAt === null) return
     scheduleRefresh(id, epoch, Math.max(0, expiresAt - now() - GATEWAY_SESSION_REFRESH_LEAD_MS))
   }

@@ -288,14 +288,12 @@ export interface TransportVerifyResult {
    * Why a non-ok probe failed. The transport manager counts only `network` toward
    * the link-down streak; 5xx/408/425/429 (`server`) and a self-healed 401
    * (`auth`) prove the path is reachable and never count as link loss.
-   * `protocol` is terminal. NOTE: a provider that cannot self-heal a 401 (the
-   * shipped dsh/gateway probes, where the credential is unrecoverable) sets
-   * `terminal: true` with it, and the manager routes terminal verdicts to
-   * failTerminal BEFORE the link reducer — so an unrecoverable auth verdict still
-   * ends the transport, it just never masquerades as a dead link.
+   * `protocol` and unrecoverable auth (`terminal: true`) bypass the link reducer.
    * Absent = classify by `terminal` (protocol) or network, for older providers.
    */
   failureKind?: 'network' | 'server' | 'auth' | 'protocol'
+  /** The provider's input changed during the probe. Ignore its ready-state health result. */
+  superseded?: true
 }
 
 /** One complete stderr line, classified by the provider. */

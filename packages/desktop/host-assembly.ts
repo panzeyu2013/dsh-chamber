@@ -13,7 +13,7 @@ import {
   createActiveRegistrationRegistry, createRegistrationLiveFacts,
   type ActiveRegistrationRegistry,
 } from './active-registration.ts'
-import { authRecoveryStillApplies, createAuthRecoveryController, type AuthRecoveryController } from './auth-recovery.ts'
+import { authRecoveryStillApplies, createAuthRecoveryController } from './auth-recovery.ts'
 import { linkBusyAdapter, linkFailureAdapter } from './transport-identity.ts'
 import path from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
@@ -36,7 +36,7 @@ import { configureSshSocketNamespace } from './ssh-socket.ts'
 import { configureGatewaySecretStore, configureGatewaySessionProvider, gatewayProvider, getGatewayPassword, getGatewayToken, type SecretCryptoAdapter } from './gateway-provider.ts'
 import { createGatewaySyncLeg } from './gateway-plugin-sync.ts'
 import { createGatewaySessionManager, gatewaySessionScopeForConnection } from './gateway-session.ts'
-import { createGatewaySessionRefresh, gatewayTunnelAuthority, type GatewaySessionRefresh } from './gateway-session-refresh.ts'
+import { createGatewaySessionRefresh, type GatewaySessionRefreshDeps } from './gateway-session-refresh.ts'
 import { createDesktopAuditLog } from './audit-log.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { describeError } from './describe-error.ts'
@@ -149,44 +149,18 @@ export interface HostAssembly {
   reverifyAllTransports(): void
 }
 
-/**
- * The session-refresh register leg: commits the renewed session through the ONE entry and
- * settles like the status/verify edges — success ends pending auth recovery, a fail-closed
- * revoke stops the refresh and arms the bounded recovery (the proxy record is already
- * withdrawn, so an un-recovered ready instance would be stranded). Extracted as a factory
- * so the wiring suite drives the PRODUCTION leg; effects are late-bound (the composition
- * root declares them after this leg is constructed).
- */
+/** Commit a pre-expiry renewal against the current registered transport. */
 export function createRefreshRegisterLeg(deps: {
-  registrations: ActiveRegistrationRegistry
-  attemptFactsFor(id: string): { tunnelEpoch: number } | null
-  effects(): {
-    sessionRefresh: Pick<GatewaySessionRefresh, 'disarm'>
-    authRecovery: Pick<AuthRecoveryController, 'notifyFailure' | 'cancel'>
-    authRecoveryContext: Map<string, { url: string; scope: string | undefined }>
-  }
+  registrations: Pick<ActiveRegistrationRegistry, 'commit'>
   logTag: string
-}): (id: string) => void {
-  return (id) => {
-    const attempt = deps.attemptFactsFor(id)
-    if (attempt === null) return
-    const outcome = deps.registrations.commit({ kind: 'register', id, transportGen: attempt.tunnelEpoch })
+}): GatewaySessionRefreshDeps['register'] {
+  return (id, { recordGen, transportGen }, cookie) => {
+    const outcome = deps.registrations.commit({ kind: 'renew', id, recordGen, transportGen, cookie })
     if (!outcome.ok) {
       console.warn(`${deps.logTag} gateway session refresh commit refused for ${id}: ${outcome.reason}`)
-      return
+      return false
     }
-    const effects = deps.effects()
-    if (outcome.action === 'revoked') {
-      effects.sessionRefresh.disarm(id)
-      if (outcome.recovery !== null) effects.authRecoveryContext.set(id, outcome.recovery)
-      effects.authRecovery.notifyFailure(id)
-      return
-    }
-    if (outcome.action !== 'registered') return
-    // A successful (re-)registration ends any pending auth recovery: a deferred
-    // disconnect/connect must never tear down an already-registered transport.
-    effects.authRecovery.cancel(id)
-    effects.authRecoveryContext.delete(id)
+    return outcome.action !== 'revoked'
   }
 }
 
@@ -325,7 +299,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   if (gatewaySecretNotice !== null) console.error(`${logTag} gateway secrets store: ${gatewaySecretNotice}`)
 
   // Gateway password-session manager（纯主进程内存；注册体的 invalidation 直接面）：
-  // configureGatewaySessionProvider 六钩子全量接线（ssh 隧道与 http 直连双形态共用）。
+  // SSH 隧道与 HTTP 直连共用同一 Gateway 会话管理器。
   // P0-3 host-key policy: the APP-OWNED known_hosts (first-use copy of ~/.ssh/known_hosts) gates
   // every tunnel before spawn, and the failure-triggered ssh self-proof feeds the fingerprint
   // projection. ONE guard instance serves both the transport manager and the host-key IPC
@@ -337,9 +311,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   })
   const gatewaySessions = createGatewaySessionManager()
   configureGatewaySessionProvider({
-    ensureSession: (origin, password) => gatewaySessions.ensureSession(origin, password),
+    ensureSession: (origin, password, signal) => gatewaySessions.ensureSession(origin, password, signal),
     generation: origin => gatewaySessions.generation(origin),
-    registrationAuthProof: origin => gatewaySessions.registrationAuthProof(origin),
     setRegistrationAuthProof: (origin, proof) => gatewaySessions.setRegistrationAuthProof(origin, proof),
     cachedCookie: origin => gatewaySessions.cachedCookie(origin),
     invalidate: origin => gatewaySessions.invalidate(origin),
@@ -420,41 +393,13 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // Live-proxy 会话自愈控制器（gateway-session-refresh.ts 零 electron——时钟/计时器注入
   // 为纯 Node 缺省）；ready 注册 arm / 离开 ready disarm / onVerified 重注册接线在下方，
   // register 腿 = 唯一提交入口 activeRegistration.commit（隧道 Host authority + 认证头锁步）。
-  const sessionRefresh: GatewaySessionRefresh = createGatewaySessionRefresh({
+  const sessionRefresh = createGatewaySessionRefresh({
     sessionManager: gatewaySessions,
-    passwordFor: id => getGatewayPassword(id),
-    tokenFor: id => getGatewayToken(id),
-    readyUrlFor: id => sm.readyUrl(id),
-    // POSIX ssh tunnels are reachable only through their UDS listener: the refresh
-    // login must dial it exactly like verifyUp, or a password gateway silently stops
-    // re-authenticating after the transport switches shape.
-    socketPathFor: id => sm.readySocketPath(id),
-    tlsPinFor: id => sm.listInstances().find(instance => instance.id === id)?.spkiPin ?? null,
-    // Tunnel Host override：ssh 隧道 gateway 目标以远端 LOOPBACK 权威重注册——Host 头/
-    // 稳定 connection-target scope/网络 origin 与 verifyUp-minted session key 同构。
-    authorityFor: id => {
-      const instance = sm.listInstances().find(candidate => candidate.id === id)
-      return instance !== undefined && instance.kind === 'gateway' && instance.transport === 'ssh'
-        ? gatewayTunnelAuthority(instance.remotePort)
-        : undefined
-    },
-    scopeFor: id => {
-      const instance = sm.listInstances().find(candidate => candidate.id === id)
-      return instance !== undefined && instance.kind === 'gateway'
-        ? gatewaySessionScopeForConnection(instance)
-        : undefined
-    },
-    // 续签只把"新会话已就绪"交给唯一提交入口：facts 由 commit 从同一 live 事实与凭据缓存
-    // 重新派生（不信任入参）；落定与 ready/verify 边缘同语义（success 结束在途认证恢复；
-    // fail-closed 撤销则 disarm + 记录 recovery + notifyFailure）。effects 惰性解析：refresh/
-    // auth-recovery 闭包在本函数后段声明，leg 只在装配完成后执行；commit 非抛，一次续签
-    // 失败绝不会逃成 sidecar fatal 的 unhandledRejection。
-    register: createRefreshRegisterLeg({
-      registrations: activeRegistration,
-      attemptFactsFor: id => sm.getAttemptFacts(id),
-      effects: () => ({ sessionRefresh, authRecovery, authRecoveryContext }),
-      logTag,
-    }),
+    targetFor: activeRegistration.renewalTarget,
+    passwordFor: getGatewayPassword,
+    tokenFor: getGatewayToken,
+    // 代理先接受续签 Cookie，会话管理器才发布缓存与认证证明。
+    register: createRefreshRegisterLeg({ registrations: activeRegistration, logTag }),
     // Bounded dead-cookie recovery：disconnect（idle → 控制面注销 + disarm）→ connect
     //（verifyUp 用存储密码重认证）；每次 refresh 至多一次、仅 transport 仍 ready 且同
     // origin；抛错绝不击穿 refresh 控制器。
