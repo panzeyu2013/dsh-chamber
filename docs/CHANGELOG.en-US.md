@@ -10,6 +10,52 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.9] - 2026-12-03
+
+### Added
+
+- **Export session artifacts.** On macOS, save the original file from a session or drag it from the artifact card to Finder or another app.
+- **Open files from SSH sources in VS Code.** Open a file from its menu or document preview in local VS Code or VS Code Insiders via Remote-SSH.
+- **See session to-dos in the menu bar.** The menu bar icon lists recent to-dos from every source with its source name, with waiting interactions ahead of completed unread items; choosing one restores the main window and opens that session. While the window is visible, the session you are reading stays out of the list.
+- **Quick Look Office documents.** The File menu, document toolbar and file context menu offer Quick Look previews of `.docx`, `.xlsx` and `.pptx` files from local, SSH and gateway sources. Reads use the owning instance's authorization and one window keeps a single preview.
+- **Review GitHub pull requests in the sidebar.** After enabling the official Forge bundle in the instance's plugin manager and restarting, the source header shows the review entry and count and conversation rows show the linked pull request and worktree state; lists, diffs, comments and review submissions still come from that instance's `gh`.
+- **Panel entries in “More”, with pinning.** When a source registers panel entries, the sidebar header and icon rail offer “More”: open that source's plugin manager, prepare a creation draft, or unpin an entry into “More” and pin it again from there.
+- **Microphone input for voice.** Pages that record can request the microphone; leaving a source ends the recording activity instead of keeping the input open.
+- **Pick local files in the right-side browser.** After confirming a user gesture, an upload control opens the file panel and hands the page private copies scoped to that tab's document; if copying fails, the window asks you to check the files and disk space and treats the choice as cancelled.
+
+### Changed
+
+- **Start faster.** The first screen no longer loads syntax highlighting dependencies, the page subscribes to updates as soon as the bridge is available, a managed host that announces its address wakes the probe immediately, and directory listings load when the picker opens.
+- **Sidebar rows match upstream.** Workspace session-count badges and resting session timestamps are gone in favor of the upstream row menus, rename dialog and hover status; menus refresh from the owning source and a rename is bound to that source's current instance.
+- **Start typing sooner in new workspace sessions.** The workspace plus button shows the composer as soon as it is ready, including when creating a session on another server or in another workspace.
+- **Load recent messages first in long remote sessions.** When reopening an SSH or HTTP session without a saved reading position, recent messages appear first and older history loads in the background.
+- **Find and drag sidebar sessions more easily.** Search results expand collapsed groups and reveal the matching row. Dragging near the edge scrolls the list automatically.
+- **Reduce conversation reflow when toggling the right panel.** The conversation column adjusts its width once while the panel continues its animation.
+- **Reserve request capacity for interactions on slow links.** Background requests are limited per source. Waiting requests can retry as soon as the SSH tunnel recovers.
+- **Update the bundled dsh to `0.2.3-alpha.3`.** The bundled runtime includes its built-in skill docs. Default local sessions can run `git add` and `git commit` in linked worktrees.
+
+### Fixed
+
+- **Reduce flicker when switching servers.** The current conversation and sidebar stay visible while the selected session opens. A longer wait shows a status message while the sidebar remains usable.
+- **Preserve conversation and sidebar scroll positions.** Reopening a long conversation restores its saved reading position when the relevant messages load. Once scrolling begins, background history loading leaves the reading position in place. Repeated switches reuse unchanged sidebar rows and retain each source's scroll position.
+- **Improve file picking and drag and drop on macOS.** The window stays responsive while reading attachment details from slow drives or network volumes. Each attachment action is handled separately, including when switching sources.
+- **Fix right-side browser sizing and keyboard focus.** The browser panel recovers its display area when the window grows again. Closing a browser tab that has keyboard focus returns focus to the main view.
+- **Reduce wakeups and unexpected reloads when the window is hidden.** Caret updates pause while hidden and the composer keeps its focus and selection on restore. Leaving the foreground cancels reloads queued because the interface appeared unresponsive.
+- **Fix unread indicators for sessions that finish in the background.** Session completion can update sidebar unread indicators and the Dock badge. Tasks that wait for a subagent and later finish produce fewer duplicate completion notifications.
+- **Fix icons and preview images across servers.** Plugin icons and document preview images load from the corresponding server.
+- **Protect worktree drafts and nested directories.** The worktree row's plus button can recover an unsent session draft. Removal checks for active nested worktrees and registered workspaces.
+- **Keep artifact saving on its window.** If the window loses focus while the file is read, the save panel stays attached to the window that started the action.
+- **Bound history loading after a reconnect.** A reopened SSH or HTTP session keeps the compact history budget; when that would drop history, the full budget fills it in before publishing, and paging and gap repair keep the same budget.
+- **Restore plugin references and update progress.** Each source's settings page provides the upstream reference provider again, update steps go to that source's controller, and bundle details refresh when the host changes.
+- **Show the latest reasoning summary.** Each completed summary is published with its source's render, so the final append no longer leaves an earlier result on screen.
+- **Isolate extra plugins the upstream way.** Isolation descriptors are registered before extra bundles load, and package-local chunks stay with their owning carrier.
+- **Recover sessions more completely on slow links.** Following the live journal restores missing history, a lost carrier resumes on the next generation, and a fixed opening deadline decides stalls; passive probes no longer advance assistant state.
+- **Open browsers for several sources on the same port.** Each forwarding source keeps its own loopback listener and reports ready only once its SSH child serves the private socket; a forced exit closes the listener and reclaims the process group.
+- **Stop holding upstream requests after a connection ends.** Withdrawn registrations and early downstream closes cancel reads and upstream requests, and late cleanup only touches its own registration.
+- **Keep gateway login and renewal from overwriting each other.** Refreshed cookies are published only after the committed registration accepts them, a same-target renewal keeps its streams, superseded probe results are dropped, and cancelled logins no longer change shared credentials.
+- **Recover plugin synchronization for a single source.** Each source's plugin graph, failures and retries are visible in the embedded plugin manager; an opening timeout is reported before the retry, and host plugin changes and manual retries share one graph pipeline.
+- **Keep tail follow during input echo and turn status.** When WebKit clamps the offset during echo or status replacement the view keeps following, ordinary appends sample whether the reader has scrolled, and moving focus into older content preserves the reading position.
+- **Close pages and record shortcuts.** The default ⌘W goes to the current page's command registry, closing a popup or right-side tab first and the window only when nothing else can close; right-side web content routes keys to its tab's placeholder, recording sends keys straight to the page, and a sidecar restart settles pending recordings once the bridge recovers.
 ## [0.4.6-beta.8] - 2026-12-02
 
 ### Added
