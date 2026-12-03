@@ -63,6 +63,7 @@ export interface HmrEventsContext {
       open(signal: AbortSignal): AsyncIterable<Item>
       ended?(): unknown
       carrierFailed?(error: unknown): void
+      openingTimedOut?(error: Error): void
     }): {
       [Symbol.asyncIterator](): AsyncIterator<Item>
       restart(): void
@@ -108,6 +109,20 @@ const loadGeneratedContribution = async (): Promise<PluginEventsContribution> =>
   return (module as { default?: PluginEventsContribution }).default ?? module
 }
 
+// A retry can arrive while the previous grant is still mounting or releasing
+// the same contribution. Wait on that ctx's registration before reusing it.
+const contributionChanges = new WeakMap<HmrEventsContext, Promise<void>>()
+function queueContributionChange(ctx: HmrEventsContext, change: () => Promise<void>): Promise<void> {
+  const previous = contributionChanges.get(ctx)
+  const current = previous === undefined ? change() : previous.then(change)
+  const settled = current.catch(() => {})
+  contributionChanges.set(ctx, settled)
+  void settled.then(() => {
+    if (contributionChanges.get(ctx) === settled) contributionChanges.delete(ctx)
+  })
+  return current
+}
+
 /**
  * Translate one upstream frame into the retired page-channel topic's JSON text, so the
  * live reconciler keeps ONE frame parser and one diff/remount path.
@@ -149,19 +164,19 @@ export function subscribeHmrPluginEvents(
   seams: HmrEventsSeams = {},
 ): LivePluginGraphSubscription {
   let closed = false
-  let stopping = false
   /** Bumped on every access revocation; an in-flight arm from an older grant must not mount. */
   let accessEpoch = 0
   let control: SnapshotStreamFace | undefined
   let unmount: (() => Promise<void> | void) | undefined
   let releaseAccess: (() => void) | undefined
   const disposeArm = (): void => {
-    try { releaseAccess?.() } catch { /* best effort */ }
-    releaseAccess = undefined
-    try { control?.dispose() } catch { /* best effort */ }
+    void control?.dispose().catch(() => {})
     control = undefined
-    try { void unmount?.() } catch { /* best effort */ }
+    const release = unmount
     unmount = undefined
+    if (ctx !== undefined && release !== undefined) {
+      void queueContributionChange(ctx, async () => { await release() })
+    }
   }
 
   const forward = (frame: PluginEventsFrame): void => {
@@ -174,13 +189,19 @@ export function subscribeHmrPluginEvents(
   const arm = async (): Promise<void> => {
     const remote = ctx?.remote
     const remoteAccess = ctx?.remoteAccess
-    if (closed || stopping || remote === undefined || remoteAccess === undefined) return
+    if (closed || ctx === undefined || remote === undefined || remoteAccess === undefined) return
     const epoch = accessEpoch
+    const active = (): boolean => !closed && epoch === accessEpoch
     const contribution = await (seams.loadContribution ?? loadGeneratedContribution)()
-    if (closed || stopping || epoch !== accessEpoch) return
-    unmount = await remote.$mount(contribution)
-    if (closed || stopping || epoch !== accessEpoch) { disposeArm(); return }
-    const namespace = ctx?.get?.('remote.pluginEvents') as PluginEventsNamespaceFace | undefined
+    if (!active()) return
+    await queueContributionChange(ctx, async () => {
+      if (!active()) return
+      const release = await remote.$mount(contribution)
+      if (active()) unmount = release
+      else await release()
+    })
+    if (!active()) return
+    const namespace = ctx.get?.('remote.pluginEvents') as PluginEventsNamespaceFace | undefined
     if (namespace === undefined || typeof namespace.follow !== 'function') {
       handlers.onError?.('namespace-missing', 'the mounted pluginEvents namespace is not registered')
       disposeArm()
@@ -191,13 +212,15 @@ export function subscribeHmrPluginEvents(
       open: signal => reconnectWhileReloading(() => namespace.follow(signal)),
       // A Host-side end (the service restarting) reconnects rather than ending the stream.
       ended: () => Object.assign(new Error('Plugin events stream ended'), { code: 'gateway/carrier-lost' }),
+      carrierFailed: error => { if (active()) handlers.onError?.('carrier-failed', String(error)) },
+      openingTimedOut: error => { if (active()) handlers.onError?.('opening-timeout', error.message) },
     })
     const options: SnapshotStreamOptions = {
       name: 'Plugin events',
       isSnapshot: frame => (frame as { type?: unknown })?.type === 'baseline',
-      replace: frame => { forward(frame as PluginEventsFrame) },
-      update: frame => { forward(frame as PluginEventsFrame) },
-      failed: error => { handlers.onError?.('stream-failed', String(error)) },
+      replace: frame => { if (active()) forward(frame as PluginEventsFrame) },
+      update: frame => { if (active()) forward(frame as PluginEventsFrame) },
+      failed: error => { if (active()) handlers.onError?.('stream-failed', String(error)) },
     }
     let consumer: SnapshotStreamFace
     if (seams.createSnapshotStream !== undefined) {
@@ -209,13 +232,13 @@ export function subscribeHmrPluginEvents(
     // A close (or a revoked grant) during the consumer factory's await -- in production the
     // dynamic import -- must dispose the local consumer: disposeArm() already ran with
     // `control` unset, so assigning afterwards would leak an arm the page believes closed.
-    if (closed || stopping || epoch !== accessEpoch) {
-      try { consumer.dispose() } catch { /* best effort */ }
+    if (!active()) {
+      void consumer.dispose().catch(() => {})
       return
     }
     control = consumer
-    consumer.start()
     handlers.onOpen?.()
+    consumer.start()
   }
 
   const remote = ctx?.remote
@@ -224,7 +247,10 @@ export function subscribeHmrPluginEvents(
     try {
       // Upstream's own gate: effects live exactly while this Peer may follow the stream.
       releaseAccess = remoteAccess.whenAccess('pluginEvents/follow', () => {
+        const epoch = accessEpoch
         void arm().catch((error: unknown) => {
+          if (closed || epoch !== accessEpoch) return
+          disposeArm()
           handlers.onError?.('arm-failed', String(error))
         })
         return () => {
@@ -233,6 +259,7 @@ export function subscribeHmrPluginEvents(
           // arm from the revoked grant cannot mount, and tear down the current one.
           accessEpoch += 1
           disposeArm()
+          if (!closed) handlers.onPause?.()
         }
       })
       if (typeof releaseAccess !== 'function') releaseAccess = undefined
@@ -245,7 +272,8 @@ export function subscribeHmrPluginEvents(
     close(): void {
       if (closed) return
       closed = true
-      stopping = true
+      try { releaseAccess?.() } catch { /* best effort */ }
+      releaseAccess = undefined
       disposeArm()
     },
   }

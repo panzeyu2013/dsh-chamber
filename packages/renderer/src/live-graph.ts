@@ -19,13 +19,11 @@
  * `rebuilt()` recomposes and fires the graph listeners, so a fresh graph frame
  * always follows.
  *
- * OPPORTUNISTIC BY CONTRACT: a missing/failing channel is NOT a degrade — every
- * path below no-ops, and boot stays the FALLBACK authority for the row set whenever the
- * channel is unavailable (an answered channel's graph frames take over add/remove, §3.7).
+ * Boot stays the fallback for the row set whenever the live channel is unavailable.
+ * Channel errors belong to the plugin page's sync notice. The source can still boot.
  * RECOVERY IS THE TRANSPORT'S: the `pluginEvents` Remote stream owns its reconnect ladder
  * (the api-gateway fork's carrier retry), so this reconciler schedules no ladder of its
- * own — a subscription-level onError only logs once per outage and leaves recovery to the
- * stream. A subscription that never recovers just leaves boot as the row-set authority.
+ * own. It logs once per outage and updates the sync notice so a manual retry is available.
  * Arm/disarm is owned by shell.ts: disarm happens synchronously at the next
  * same-id boot entry and inside disposeHolder (it closes the subscription), and the
  * in-flight pass joins the id-local teardown barrier (the page-level loader kernel and module table are
@@ -41,7 +39,7 @@
  * either a duplicate-factory throw or permanently missing styles.
  */
 
-import { describeThrown, type PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
+import { createListenerSet, describeThrown, type PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
 import {
   canReuseForeignFactory, clientPluginRowOwner, clientPluginRowRelease, dedupeCoveredRows,
   instanceGraphRelease, isReleasePublishedPluginId, loadClientPluginRows, sameClientPluginIsolation, type ClientRowOutcome,
@@ -93,6 +91,7 @@ export interface LiveLoaderFace {
 export interface LivePluginGraphHandlers {
   onItem(data: string): void
   onOpen?(): void
+  onPause?(): void
   onError?(code: string, message: string): void
 }
 
@@ -201,6 +200,27 @@ export interface LiveDiagnosticSink {
   write(record: PluginGraphDiagnostic): void
 }
 
+interface ClientPluginSyncSnapshot {
+  readonly syncing: boolean
+  readonly failures: readonly { readonly id: string; readonly message: string }[]
+}
+
+/** One boot's observable for the embedded manager's upstream ClientSyncNotice. */
+export function createClientPluginSyncStore() {
+  let snapshot: ClientPluginSyncSnapshot = { syncing: false, failures: [] }
+  const listeners = createListenerSet()
+  return {
+    state: { getSnapshot: () => snapshot, subscribe: listeners.subscribe },
+    publish(next: ClientPluginSyncSnapshot): void {
+      if (next.syncing === snapshot.syncing && next.failures.length === snapshot.failures.length
+        && next.failures.every((failure, index) =>
+          failure.id === snapshot.failures[index]?.id && failure.message === snapshot.failures[index]?.message)) return
+      snapshot = next
+      listeners.notify()
+    },
+  }
+}
+
 export interface LiveGraphSyncDeps {
   /** Diagnostic-store key (`local` | `<kind>-<id>`). */
   sourceId: string
@@ -224,6 +244,7 @@ export interface LiveGraphSyncDeps {
   loadBundle(url: string, row: ExtraModuleRow): Promise<void>
   realmProviderIds?: readonly string[]
   diagnostics: LiveDiagnosticSink
+  publishClientSync?(snapshot: ClientPluginSyncSnapshot): void
   /** Holder identity + generation fence: re-checked after EVERY await. */
   isCurrent(): boolean
   fiberIsActive(fiber: LiveLoaderEntryFace['fiber']): boolean
@@ -308,6 +329,17 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
   let pendingFrame: Extract<PluginEventFrame, { kind: 'graph' }> | null = null
   let running = false
   let current: Promise<void> = Promise.resolve()
+  let subscriptionEpoch = 0
+  let waitingForGraph = false
+  let streamFailure: ClientPluginSyncSnapshot['failures'][number] | undefined
+  let rowFailures: ClientPluginSyncSnapshot['failures'] = []
+  const publishClientSync = (): void => {
+    if (disposed || !deps.isCurrent()) return
+    deps.publishClientSync?.({
+      syncing: running || waitingForGraph,
+      failures: streamFailure === undefined ? rowFailures : [streamFailure, ...rowFailures],
+    })
+  }
 
   /** Snapshot the mounted set from the settled loader (boot rows only). */
   const entriesByName = new Map<string, LiveLoaderEntryFace>()
@@ -642,6 +674,8 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       await addRow(row, facts)
     }
     if (!deps.isCurrent()) return
+    rowFailures = facts.flatMap(fact => fact.kind === 'load-failed' || fact.kind === 'pending'
+      ? [{ id: fact.id, message: fact.message }] : [])
     publish(facts)
   }
 
@@ -653,67 +687,79 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
         malformedLogged = true
         warn('[live-graph] ignored a malformed pluginEvents frame; further malformed frames stay silent')
       }
+      waitingForGraph = false
+      streamFailure = { id: 'pluginEvents/follow', message: 'Invalid client plugin graph' }
+      publishClientSync()
       return
     }
     // rebuilt/ignored frames need no action: upstream's rebuilt() recomposes the graph
     // and fires the graph listeners, so a graph frame carrying the new rev follows.
     if (frame.kind !== 'graph') return
+    waitingForGraph = false
+    streamFailure = undefined
     pendingFrame = frame
     pump()
-  }
-
-  const handleFrame = async (frame: Extract<PluginEventFrame, { kind: 'graph' }>): Promise<void> => {
-    await handleGraph(frame.rows)
   }
 
   const pump = (): void => {
     if (disposed || running || pendingFrame === null) return
     running = true
+    publishClientSync()
     current = (async () => {
       while (!disposed && pendingFrame !== null) {
         const frame = pendingFrame
         pendingFrame = null
         try {
-          await handleFrame(frame)
+          await handleGraph(frame.rows)
         } catch (error) {
           warn('[live-graph] live pass failed', error)
+          rowFailures = [{ id: 'client graph', message: describeThrown(error) }]
         }
       }
       running = false
+      publishClientSync()
     })()
   }
 
   let subscription: LivePluginGraphSubscription | undefined
 
   const subscribe = deps.subscribePluginGraph
-  // The page channel owns the socket, its reconnect ladder and resubscribe-on-reconnect
-  // (design 26 §D4); this reconciler never schedules a reconnect of its own. One warning
-  // per outage, ended by a delivered item or a fresh onOpen.
-  const handlers: LivePluginGraphHandlers = {
-    onItem(data) {
-      if (disposed) return
-      // A delivered frame is proof the subscription works: the next outage logs again.
-      errorLogged = false
-      acceptFrame(data)
-    },
-    onOpen() {
-      if (disposed) return
-      errorLogged = false
-    },
-    onError(code, message) {
-      if (disposed || errorLogged) return
-      errorLogged = true
-      warn(`[live-graph] plugin-events subscription for ${deps.sourceId} failed (${code}: ${message}); the stream retries on its own`)
-    },
-  }
   const openSubscription = (): void => {
     if (subscribe === undefined || disposed) return
+    const epoch = subscriptionEpoch
+    const isOpen = (): boolean => !disposed && epoch === subscriptionEpoch
+    const reportError = (code: string, message: string): void => {
+      if (!isOpen()) return
+      waitingForGraph = false
+      streamFailure = { id: 'pluginEvents/follow', message }
+      publishClientSync()
+      if (errorLogged) return
+      errorLogged = true
+      warn(`[live-graph] plugin-events subscription failed for ${deps.sourceId} (${code}: ${message})`)
+    }
     try {
-      subscription = subscribe(handlers)
+      subscription = subscribe({
+        onItem(data) {
+          if (!isOpen()) return
+          errorLogged = false
+          acceptFrame(data)
+        },
+        onOpen() {
+          if (!isOpen()) return
+          errorLogged = false
+          waitingForGraph = true
+          publishClientSync()
+        },
+        onPause() {
+          if (!isOpen()) return
+          waitingForGraph = false
+          streamFailure = undefined
+          publishClientSync()
+        },
+        onError: reportError,
+      })
     } catch (error) {
-      // Opportunistic contract: a failed subscribe only switches THIS holder's live sync
-      // off; it must never bubble into the settled boot.
-      warn('[live-graph] plugin-events subscription failed; live sync is off for this holder', error)
+      reportError('subscribe-failed', describeThrown(error))
     }
   }
   openSubscription()
@@ -721,6 +767,9 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
   return {
     resync(): boolean {
       if (disposed || subscribe === undefined) return false
+      subscriptionEpoch += 1
+      waitingForGraph = false
+      pendingFrame = null
       try {
         subscription?.close()
       } catch (error) {
@@ -728,12 +777,14 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       }
       subscription = undefined
       openSubscription()
+      publishClientSync()
       return subscription !== undefined
     },
     disarm(): Promise<void> {
       if (disposed) return current
       disposed = true
       pendingFrame = null
+      deps.publishClientSync?.({ syncing: false, failures: [] })
       try {
         subscription?.close()
       } catch (error) {

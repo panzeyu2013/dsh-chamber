@@ -796,6 +796,7 @@ test('a live-carrier opening timeout retries only that logical stream', async (t
   const sibling = client.open('$events', { args: {} }, lifetime.signal)
   const siblingOpening = sibling.next()
   const failureReports: Error[] = []
+  const openingTimeouts: Error[] = []
   const stream = new RemoteStream({
     generation: { getSnapshot: () => undefined, subscribe: () => () => {} },
   }, {
@@ -803,6 +804,7 @@ test('a live-carrier opening timeout retries only that logical stream', async (t
     open: signal => client.open('session/follow', { args: {} }, signal),
     ended: () => new Error('unexpected end'),
     carrierFailed: error => { failureReports.push(error) },
+    openingTimedOut: error => { openingTimeouts.push(error) },
   })
   t.after(async () => { lifetime.abort(); await stream.dispose() })
   const journal = stream[Symbol.asyncIterator]()
@@ -819,6 +821,8 @@ test('a live-carrier opening timeout retries only that logical stream', async (t
     assert.deepEqual(await received, { done: false, value: attempt })
     t.mock.timers.tick(OPENING_TIMEOUT_MS)
     await flushMicrotasks()
+    assert.equal(openingTimeouts.length, attempt + 1)
+    assert.equal(openingTimeouts[attempt]?.name, 'RemoteStreamOpeningTimeoutError')
     t.mock.timers.tick(250)
     await flushMicrotasks()
     assert.equal(FakeSocket.instances.length, 1)

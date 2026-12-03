@@ -146,6 +146,20 @@ test('a superseded boot can neither open a window nor resync', () => {
   assert.equal(h.listeners.size, 0)
 })
 
+test('manual retry only resyncs a current boot and leaves reload arbitration alone', () => {
+  const h = controlHarness()
+  h.control.retryClient()
+  assert.deepEqual(h.resyncs, ['resync'])
+  assert.equal(h.listeners.size, 0)
+  h.state.current = false
+  h.control.retryClient()
+  h.state.current = true
+  h.control.dispose()
+  h.control.retryClient()
+  assert.deepEqual(h.resyncs, ['resync'])
+  assert.deepEqual(h.reloads, [])
+})
+
 test('the boot fence is re-checked when the fact arrives', () => {
   const h = controlHarness()
   h.control.requestRefresh(1_000)

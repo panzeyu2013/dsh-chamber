@@ -56,25 +56,24 @@ test('the chamber mounts the page as the plugin-manager settings section', () =>
   assert.match(registration, /store,/u, 'the navigation store must ride the registration')
   // 0.2.2: the page also drives its sticky/compact header through the injected face
   // (createHeaderRef); the chamber synthesizes it onto the controller face like upstream does.
-  // alpha.1 page contract (plan §12.3.4 / C1): the page also consumes `InjectFace<ClientSyncFace>`
-  // (`props.useClientSync` + `props.retryClient` are read UNCONDITIONALLY at first render), so the
-  // registration must synthesize the client-sync hooks + retry on the same face object. Chamber
-  // ships the static fallback (the boot never calls modules.entries.start ⇒ entries.state vacuous);
-  // the page opens, the sync line/notice never appears (registered limitation).
-  assert.match(registration, /inject: \(\) => \(\{[\s\S]*?\.\.\.face,[\s\S]*?createHeaderRef: createPluginHeaderRef,[\s\S]*?hooks: \{ \.\.\.face\.hooks, clientSync: CLIENT_SYNC_OBSERVABLE \},[\s\S]*?retryClient: \(\) => \{\},/u,
+  // The page reads `InjectFace<ClientSyncFace>` at first render. The source's
+  // boot context supplies both the snapshot and retry on the same injected face.
+  assert.match(registration, /inject: \(\) => \(\{[\s\S]*?\.\.\.face,[\s\S]*?createHeaderRef: createPluginHeaderRef,[\s\S]*?hooks: \{ \.\.\.face\.hooks, clientSync: pluginRefresh\?\.clientSync \?\? CLIENT_SYNC_FALLBACK \},[\s\S]*?retryClient: \(\) => \{ pluginRefresh\?\.retryClient\(\) \},/u,
     'the controller + header-layout + client-sync faces must ride the registration (the intersection is the type lock)')
   assert.match(registration, /as PluginManagerFace & PluginHeaderLayoutFace & ClientSyncFace/u,
     'the registration face intersection names the alpha.1 client-sync contract')
   assert.match(page, /& InjectFace<ClientSyncFace>/u, 'the pinned page still consumes the client-sync injected face')
   assert.match(page, /props\.useClientSync\(/u, 'the pinned page reads the bound useClientSync hook (unconditional first-render call)')
-  assert.match(index, /const CLIENT_SYNC_IDLE: ClientSyncSnapshot = \{ syncing: false, failures: \[\] \}/u,
+  assert.match(index, /const CLIENT_SYNC_IDLE = \{ syncing: false, failures: \[\] \}/u,
     'the static fallback snapshot is exactly the idle shape (no invented failures)')
-  assert.match(index, /const CLIENT_SYNC_OBSERVABLE = \{/u, 'the static fallback observable is the one the face binds')
+  assert.match(index, /const CLIENT_SYNC_FALLBACK:[^\n]* = \{/u, 'the idle fallback satisfies the upstream snapshot face')
   assert.doesNotMatch(index, /ctx\.modules/u,
-    'the fallback must not touch ctx.modules (U1 unproven; the static arm is the batch decision)')
+    'the embedded page consumes the per-context graph without a second module manager')
   // The static fallback must never fabricate sync activity: a `syncing: true` literal would make the
   // page claim a sync that does not exist.
   assert.doesNotMatch(index, /syncing: true/u, 'the fallback never claims a sync in flight')
+  assert.match(index, /ctx\.reflect\.provide\('pluginChanges', \{\s*bundle: \(packageName: string\) => controller\.observeChanges\(packageName\),/u,
+    'pluginChanges is available on the same context independently of opening the settings section')
   assert.match(pluginManagerIndex, /order: 15,/u,
     'the upstream plugins-link settings.section stays at order 15 (chamber 16 sits directly after the upstream sequence)')
   assert.match(pluginManagerIndex, /settingsEntry/u, 'the order-15 anchor is the upstream Plugins settings link')

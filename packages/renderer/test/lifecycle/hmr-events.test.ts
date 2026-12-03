@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import {
   hmrFrameToPluginEventText, subscribeHmrPluginEvents, type HmrEventsContext, type SnapshotStreamOptions,
 } from '../../src/hmr-events.ts'
+import { createClientPluginSyncStore, startLiveGraphSync } from '../../src/live-graph.ts'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const readSource = (rel: string): string =>
@@ -44,7 +45,8 @@ function harness() {
   let unmounted = 0
   let controlDisposed = 0
   let accessReleased = 0
-  let streamOptions: { open(signal: AbortSignal): AsyncIterable<unknown> } | undefined
+  type StreamOptions = Parameters<NonNullable<HmrEventsContext['remote']>['$stream']>[0]
+  let streamOptions: StreamOptions | undefined
   const frameQueue: unknown[] = []
   let accessCallback: (() => () => void) | undefined
   // Structural fake: the real remote face is generic (`$stream<Item>`); the fixture's
@@ -55,8 +57,8 @@ function harness() {
         calls.push('mount')
         return async () => { unmounted += 1 }
       },
-      $stream<Item>(options: { name: string; open(signal: AbortSignal): AsyncIterable<Item> }) {
-        streamOptions = options as unknown as { open(signal: AbortSignal): AsyncIterable<unknown> }
+      $stream(options: StreamOptions) {
+        streamOptions = options
         calls.push('stream:' + options.name)
         streamOpened += 1
         return {
@@ -188,15 +190,56 @@ test('access revoke then regrant re-arms the stream (whenAllowed semantics)', as
   const release1 = h.install()
   await h.tick()
   assert.equal(h.streamOpened, 1, 'first grant mounts one generation')
+  const revoked = h.snapshotOptions
   release1()
   await h.tick()
   assert.equal(h.unmounted, 1, 'revocation tears down the current generation')
+  assert.equal(h.accessReleased, 0, 'revocation keeps the observer for a later grant')
+  revoked?.replace({ type: 'baseline', graph: { entries: [] } })
+  assert.deepEqual(h.items, [])
   const release2 = h.install()
   await h.tick()
   assert.equal(h.streamOpened, 2, 'a later grant re-arms instead of being latched off forever')
   release2()
   subscription.close()
   await h.tick()
+})
+
+test('a missed opening graph exposes Retry, and a later baseline clears the failure', async (t) => {
+  const h = harness()
+  const client = createClientPluginSyncStore()
+  const sync = startLiveGraphSync({
+    sourceId: 'local', basePath: '/api/i/local', initialRows: [],
+    loader: { entries: () => [], remove() {}, create: async () => '', resolve: () => ({}) },
+    registerChunkOwners() {}, removeChunkOwners() {}, loadBundle: async () => {},
+    diagnostics: { read: () => undefined, write() {} },
+    isCurrent: () => true, fiberIsActive: () => false, fiberIsTerminal: () => false,
+    publishClientSync: client.publish, warn() {},
+    subscribePluginGraph: graphHandlers => subscribeHmrPluginEvents(h.ctx, graphHandlers, h.seams),
+  })
+  t.after(() => sync.disarm())
+  h.install()
+  await h.tick()
+  assert.equal(client.state.getSnapshot().syncing, true)
+
+  const firstOpening = h.streamOptions
+  assert.ok(firstOpening?.openingTimedOut)
+  firstOpening.openingTimedOut(new Error('No opening item'))
+  const timedOut = { syncing: false, failures: [{ id: 'pluginEvents/follow', message: 'No opening item' }] }
+  assert.deepEqual(client.state.getSnapshot(), timedOut)
+  firstOpening.openingTimedOut(new Error('No opening item'))
+  assert.deepEqual(client.state.getSnapshot(), timedOut)
+  assert.equal(h.streamOpened, 1, 'the stream still owns automatic retries')
+
+  assert.equal(sync.resync(), true)
+  h.install()
+  await h.tick()
+  assert.equal(client.state.getSnapshot().syncing, true)
+  firstOpening.openingTimedOut(new Error('Obsolete deadline'))
+  assert.equal(client.state.getSnapshot().syncing, true)
+  h.snapshotOptions?.replace({ type: 'baseline', graph: { entries: [] } })
+  await h.tick()
+  assert.deepEqual(client.state.getSnapshot(), { syncing: false, failures: [] })
 })
 
 test('subscribeHmrPluginEvents: no remoteAccess ⇒ no mount, live sync stays off', async () => {
@@ -218,6 +261,39 @@ test('subscribeHmrPluginEvents: close before/during arming tears down without le
   assert.equal(h.unmounted <= 1, true, 'a racing close never mounts twice or leaks a namespace')
   assert.equal(h.controlDisposed <= 1, true)
   release()
+})
+
+test('resubscribe waits for a pending mount and its release on the same context', async () => {
+  const h = harness()
+  let mountCount = 0
+  let finishMount: (() => void) | undefined
+  let finishRelease: (() => void) | undefined
+  h.ctx.remote!.$mount = async () => {
+    mountCount += 1
+    if (mountCount === 1) {
+      await new Promise<void>(resolve => { finishMount = resolve })
+      return () => new Promise<void>(resolve => { finishRelease = resolve })
+    }
+    return () => {}
+  }
+  const old = subscribeHmrPluginEvents(h.ctx, handlers(h), h.seams)
+  h.install()
+  await h.tick()
+  old.close()
+  const retry = subscribeHmrPluginEvents(h.ctx, handlers(h), h.seams)
+  h.install()
+  await h.tick()
+  assert.equal(mountCount, 1)
+  finishMount!()
+  await h.tick()
+  assert.equal(mountCount, 1)
+  finishRelease!()
+  await h.tick()
+  assert.equal(mountCount, 2)
+  assert.equal(h.streamOpened, 1)
+  assert.deepEqual(h.errors, [])
+  retry.close()
+  await h.tick()
 })
 
 test('subscribeHmrPluginEvents: close inside the consumer-import window disposes the late consumer', async () => {

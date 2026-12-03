@@ -54,6 +54,8 @@ export interface RemoteStreamOptions<Item> {
   readonly ended: (accepted: boolean) => Error
   /** Observe a retryable carrier loss before the supervisor waits or reopens. */
   readonly carrierFailed?: (error: RemoteStreamCarrierFailure) => void
+  /** Observe a request that missed its opening deadline while its carrier was still live. */
+  readonly openingTimedOut?: (error: RemoteStreamOpeningTimeoutError) => void
 }
 
 /**
@@ -170,8 +172,13 @@ export class RemoteStream<Item> implements AsyncIterable<RemoteStreamItem<Item>>
             throw new RemoteError('gateway/auth', error.message, { closeCode: error.closeCode }, { cause: error })
           }
           const carrierFailed = isRemoteStreamCarrierFailure(error)
-          if (carrierFailed) this.options.carrierFailed?.(error)
-          else if (!(error instanceof RemoteStreamOpeningTimeoutError)) throw terminalStreamFailure(error)
+          if (carrierFailed) {
+            this.options.carrierFailed?.(error)
+          } else if (error instanceof RemoteStreamOpeningTimeoutError) {
+            this.options.openingTimedOut?.(error)
+          } else {
+            throw terminalStreamFailure(error)
+          }
           if (revision !== this.revision) continue
           attempt++
           try {

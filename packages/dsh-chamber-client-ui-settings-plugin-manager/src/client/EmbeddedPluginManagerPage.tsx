@@ -7,8 +7,10 @@
  * implementation; the wrapper only forwards the slot props.
  */
 import type { ComponentType } from 'react'
-import { PluginManagerPage } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/PluginManagerPage.tsx'
+import { PluginManagerPage, type ClientSyncFace } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/PluginManagerPage.tsx'
 import css from './EmbeddedPluginManagerPage.module.css'
+
+export type { ClientSyncFace }
 
 /**
  * The page's own prop type names the main runtime, which a settings section does

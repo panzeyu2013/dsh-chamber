@@ -40,7 +40,7 @@ import {
 } from './host-graph.ts'
 import { installSyncedConfigSupply, type SyncedConfigValues } from './synced-config.ts'
 import {
-  readLiveSyncEnabled, startLiveGraphSync,
+  createClientPluginSyncStore, readLiveSyncEnabled, startLiveGraphSync,
   type LiveGraphSync, type LiveLoaderFace,
 } from './live-graph.ts'
 import { readSafeModeFlag, SAFE_MODE_GLOBAL } from './safe-mode.ts'
@@ -418,6 +418,7 @@ export function createChamberContextSetup(
   bootGeneration?: number,
   reportBootDegraded?: (report: ShellDegradedReport) => void,
   stageWarmHistory?: ReturnType<typeof scopeWarmHistoryOpening>,
+  clientSync = createClientPluginSyncStore().state,
 ): (ctx: Pick<Context, 'provide'> & Partial<Pick<Context, 'effect'>>) => void {
   if (instanceId.trim() === '') throw new Error('shell: empty instance id')
   if (!isChamberSourceId(instanceId)
@@ -459,6 +460,8 @@ export function createChamberContextSetup(
     ctx.provide('chamberPluginRefresh', {
       requestRefresh: (startedAt: number) => { pluginRefresh.requestRefresh(startedAt) },
       actionStarted: () => { pluginRefresh.actionStarted() },
+      clientSync,
+      retryClient: pluginRefresh.retryClient,
     })
     ctx.effect?.(() => () => { pluginRefresh.dispose() }, 'shell: plugin refresh convergence')
   }
@@ -756,9 +759,11 @@ export function bootInstanceShell(
     if (!mayPublish()) return
     reportSettledDegrade(instanceId, report, serial)
   }
+  const clientSync = createClientPluginSyncStore()
   const configureContext = createChamberContextSetup(
     instanceId, basePath, sourceFingerprint, transport, gen, reportBootDegraded,
-    options.pageViewStore === undefined ? undefined : scopeWarmHistoryOpening(options.pageViewStore, instanceId, mayPublish))
+    options.pageViewStore === undefined ? undefined : scopeWarmHistoryOpening(options.pageViewStore, instanceId, mayPublish),
+    clientSync.state)
   const previousInstanceTail = instanceBootTails.get(instanceId)
   // 前代 boot 的起始时刻（绝对等待上限用）：必须在覆盖本代记录之前读取。
   const previousInstanceBootStartedAt = instanceBootStartedAt.get(instanceId)
@@ -1104,6 +1109,7 @@ export function bootInstanceShell(
               read: () => chamberBridge.getPluginDiagnostics()[instanceId],
               write: record => { reportPluginDiagnostic(instanceId, record) },
             },
+            publishClientSync: clientSync.publish,
             isCurrent: () => entries.get(instanceId) === holder && mayPublish(),
             fiberIsActive: fiber => fiber?.state === FIBER_STATE.ACTIVE,
             // A terminal fiber can never activate: live drops the entry and retries via the

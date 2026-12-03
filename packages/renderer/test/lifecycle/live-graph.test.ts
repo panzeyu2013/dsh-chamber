@@ -17,7 +17,7 @@ import { restartRequiredMessage, type ExtraModuleRow, type HostGraphRow } from '
 import { readFile } from 'node:fs/promises'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import {
-  diffLiveRows, parsePluginEventFrame,
+  createClientPluginSyncStore, diffLiveRows, parsePluginEventFrame,
   readLiveSyncEnabled, startLiveGraphSync,
   type LiveDiagnosticSink, type LiveGraphSyncDeps,
   type LiveLoaderEntryFace, type LiveLoaderFace, type LivePluginGraphHandlers,
@@ -457,7 +457,7 @@ test('a channel onError logs once, schedules NO timer and leaves the subscriptio
   await Promise.resolve()
   assert.equal(timers, 0, 'a channel failure must not schedule any timer of its own')
   assert.equal(h.channel.closed, false, 'the handle stays live: the channel retries by itself')
-  assert.equal(h.warns.filter(message => message.includes('the stream retries on its own')).length, 1)
+  assert.equal(h.warns.filter(message => message.includes('plugin-events subscription failed')).length, 1)
   // Positive control: the subscription is still wired — a later item still reconciles.
   h.channel.emit(graphFrame([row('@scope/after-error')]))
   await tick()
@@ -469,7 +469,69 @@ test('a fresh onOpen ends the outage: the next failure logs again', async (t) =>
   h.channel.fail('upstream_end', '第一次中断')
   h.channel.ready()
   h.channel.fail('channel_closed', '第二次中断')
-  assert.equal(h.warns.filter(message => message.includes('the stream retries on its own')).length, 2)
+  assert.equal(h.warns.filter(message => message.includes('plugin-events subscription failed')).length, 2)
+})
+
+test('the embedded manager receives sync status, every failed row and a clean retry', async (t) => {
+  const client = createClientPluginSyncStore()
+  const otherSource = createClientPluginSyncStore()
+  let refuse = true
+  const h = harness(t, {
+    publishClientSync: client.publish,
+    registerChunkOwners: rows => {
+      if (refuse) throw new Error('cannot register ' + rows[0]?.id)
+    },
+  })
+  const initial = client.state.getSnapshot()
+  h.channel.ready()
+  assert.equal(client.state.getSnapshot().syncing, true)
+  h.channel.emit(graphFrame([row('@scope/a'), row('@scope/b')]))
+  await tick()
+  assert.deepEqual(client.state.getSnapshot(), {
+    syncing: false,
+    failures: [
+      { id: '@scope/a', message: 'cannot register @scope/a' },
+      { id: '@scope/b', message: 'cannot register @scope/b' },
+    ],
+  })
+  assert.deepEqual(otherSource.state.getSnapshot(), initial)
+  assert.equal(h.sync.resync(), true)
+  h.channel.ready()
+  assert.equal(client.state.getSnapshot().syncing, true)
+  refuse = false
+  h.channel.emit(graphFrame([row('@scope/a'), row('@scope/b')]))
+  await tick()
+  assert.deepEqual(client.state.getSnapshot(), initial)
+  const settled = client.state.getSnapshot()
+  h.channel.emit(graphFrame([row('@scope/a'), row('@scope/b')]))
+  await tick()
+  assert.deepEqual(client.state.getSnapshot(), settled)
+})
+
+test('a transport failure releases the retry and a replaced subscription cannot change the notice', async (t) => {
+  const client = createClientPluginSyncStore()
+  const streams: LivePluginGraphHandlers[] = []
+  const h = harness(t, {
+    publishClientSync: client.publish,
+    subscribePluginGraph: handlers => {
+      streams.push(handlers)
+      return { close() {} }
+    },
+  })
+  streams[0]?.onOpen?.()
+  streams[0]?.onError?.('carrier-failed', 'offline')
+  assert.deepEqual(client.state.getSnapshot(), {
+    syncing: false, failures: [{ id: 'pluginEvents/follow', message: 'offline' }],
+  })
+  assert.equal(h.sync.resync(), true)
+  streams[1]?.onOpen?.()
+  streams[0]?.onError?.('carrier-failed', 'old subscription')
+  assert.deepEqual(client.state.getSnapshot(), {
+    syncing: true, failures: [{ id: 'pluginEvents/follow', message: 'offline' }],
+  })
+  streams[1]?.onItem(graphFrame([]))
+  await tick()
+  assert.deepEqual(client.state.getSnapshot(), { syncing: false, failures: [] })
 })
 
 test('disarm() unsubscribes exactly once (only the live channel handle is closed)', async (t) => {

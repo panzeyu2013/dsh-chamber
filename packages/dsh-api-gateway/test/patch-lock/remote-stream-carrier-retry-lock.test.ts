@@ -116,7 +116,7 @@ test('non-carrier escapes are still marked terminal for consumers', () => {
   // alpha.1 classifies a retryable carrier loss by its `gateway/carrier-lost` code
   // (a domain `ended()` may return a plain Error with it), never by class identity.
   assert.match(carrier, /const carrierFailed = isRemoteStreamCarrierFailure\(error\)/u)
-  assert.match(carrier, /else if \(!\(error instanceof RemoteStreamOpeningTimeoutError\)\) throw terminalStreamFailure\(error\)/u)
+  assert.match(carrier, /else if \(error instanceof RemoteStreamOpeningTimeoutError\) \{\s*this\.options\.openingTimedOut\?\.\(error\)\s*\} else \{\s*throw terminalStreamFailure\(error\)/u)
   assert.match(
     carrier,
     /import \{[\s\S]*?isRemoteStreamCarrierFailure[\s\S]*?\} from '\.\/stream-client\.ts'/u,

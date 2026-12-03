@@ -86,6 +86,7 @@ export function createPluginRefreshReloadGate(deps: PluginRefreshReloadDeps): {
 export interface PluginRefreshControl {
   requestRefresh(startedAt: number): void
   actionStarted(): void
+  retryClient(): void
   dispose(): void
 }
 
@@ -99,14 +100,17 @@ export interface PluginRefreshControlDeps {
 
 /** Build the per-boot control; the reload call itself stays behind the caller's gate. */
 export function createPluginRefreshControl(deps: PluginRefreshControlDeps): PluginRefreshControl {
+  let disposed = false
+  const isCurrent = (): boolean => !disposed && deps.isCurrentBoot()
   const convergence = createPluginRefreshConvergence({
     resync: deps.resync,
     subscribeDiagnostic: deps.subscribeDiagnostic,
-    requestReload: () => deps.isCurrentBoot() && deps.requestReload(),
+    requestReload: () => isCurrent() && deps.requestReload(),
   })
   return {
-    requestRefresh: (startedAt: number) => { if (deps.isCurrentBoot()) convergence.notifyChange(startedAt) },
-    actionStarted: () => { if (deps.isCurrentBoot()) convergence.notifyActionStart() },
-    dispose: () => { convergence.dispose() },
+    requestRefresh: (startedAt: number) => { if (isCurrent()) convergence.notifyChange(startedAt) },
+    actionStarted: () => { if (isCurrent()) convergence.notifyActionStart() },
+    retryClient: () => { if (isCurrent()) deps.resync() },
+    dispose: () => { disposed = true; convergence.dispose() },
   }
 }
