@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { createRemotesStore } from '../../src/host/remotes-store.ts'
+import { createRemotesStore, transportRecovered } from '../../src/host/remotes-store.ts'
 import { appWiringFrame } from '../support/wiring-sources.ts'
 import type { SshInstanceSpec, SshStatusProjection } from '../../src/global.d.ts'
 
@@ -72,23 +72,65 @@ test('identity-preserving writes stay silent, real changes notify once', () => {
   assert.equal(notifications, 1)
 })
 
-test('the status writer returns the ready edge exactly once across pull and push', () => {
-  const store = createRemotesStore({ instances: [spec('a')] })
+test('push and pull publish only newer snapshots of the live transport', () => {
+  const store = createRemotesStore({ instances: [{ ...spec('a'), statusOwner: 'owner' }] })
   const source = { id: 'a', live: new Set(['dsh-a']), ownerHeld: true }
+  const update = (revision: number, phase: SshStatusProjection['phase']) => ({
+    ...projection(phase), order: { owner: 'owner', revision },
+  })
+  let notifications = 0
+  store.subscribe(() => { notifications++ })
+  const down = update(1, 'degraded')
+  const ready = update(2, 'ready')
+  assert.equal(store.receiveStatus({ ...source, projection: down }), true)
+  assert.equal(store.receiveStatus({ ...source, projection: ready, ownerHeld: false }), false)
+  assert.equal(store.receiveStatus({ ...source, projection: { ...ready, transport: 'http' } }), false)
+  assert.equal(store.getSnapshot().status.a, down)
+  assert.equal(store.receiveStatus({ ...source, projection: ready, expectedSourceId: 'dsh-a' }), true)
+  assert.equal(store.receiveStatus({ ...source, projection: { ...ready } }), false)
+  assert.equal(store.receiveStatus({ ...source, projection: down }), false)
+  assert.equal(store.getSnapshot().status.a, ready)
+  assert.equal(notifications, 2)
+})
+
+test('timing attributes recovery only to fresh evidence of the same source', () => {
   const ready = projection('ready')
-  // The first ready observation builds the baseline. It has no earlier failure to recover from.
-  assert.equal(store.receiveStatus({ ...source, projection: ready }), undefined)
   const down: SshStatusProjection = { ...ready, link: { state: 'down', linkEpoch: 1 } }
-  assert.equal(store.receiveStatus({ ...source, projection: down }), undefined)
+  const verified: SshStatusProjection = { ...ready, link: { state: 'healthy', linkEpoch: 1, verifiedAt: 100 } }
+  assert.equal(transportRecovered(undefined, ready), false)
+  assert.equal(transportRecovered(down, ready), true)
+  assert.equal(transportRecovered(ready, verified), true)
+  assert.equal(transportRecovered(verified, { ...verified }), false)
+  assert.equal(transportRecovered(verified, { ...ready, link: { state: 'healthy', linkEpoch: 2 } }), true)
+  assert.equal(transportRecovered(down, { ...ready, link: { state: 'suspect', linkEpoch: 2 } }), false)
+  assert.equal(transportRecovered(down, { ...verified, order: { owner: 'new', revision: 1 } }), false)
+})
 
-  assert.equal(store.receiveStatus({ ...source, projection: ready, ownerHeld: false }), undefined)
-  assert.equal(store.receiveStatus({ ...source, projection: { ...ready, transport: 'http' } }), undefined)
-  assert.equal(store.getSnapshot().status.a, down, 'rejected observations cannot erase the edge')
-
-  assert.equal(store.receiveStatus({ ...source, projection: ready, expectedSourceId: 'dsh-a' }), 'dsh-a',
-    'a status read can observe recovery before the bridge push')
-  assert.equal(store.receiveStatus({ ...source, projection: { ...ready } }), undefined,
-    'the subsequent push sees the ready baseline')
+test('same-id replacement or a restarted sidecar retires the old status before any subscriber reads the roster', () => {
+  const source = { id: 'a', live: new Set(['dsh-a']), ownerHeld: true }
+  const row = spec('a')
+  const store = createRemotesStore({ instances: [{ ...row, statusOwner: 'old' }] })
+  const update = (owner: string, revision: number, phase: SshStatusProjection['phase']) =>
+    store.receiveStatus({ ...source, projection: { ...projection(phase), order: { owner, revision } } })
+  update('old', 21, 'ready')
+  let notifications = 0
+  store.subscribe(() => {
+    const snapshot = store.getSnapshot()
+    const status = snapshot.status.a
+    assert.ok(!status || status.order?.owner === snapshot.instances[0]?.statusOwner)
+    notifications++
+  })
+  store.setInstances([{ ...row, statusOwner: 'new' }])
+  assert.equal(store.getSnapshot().status.a, undefined)
+  update('old', 25, 'ready')
+  store.receiveStatus({ ...source, projection: projection('ready') })
+  assert.equal(store.getSnapshot().status.a, undefined, 'a delayed push or unstamped reply cannot restore stale status')
+  update('new', 1, 'connecting')
+  update('new', 3, 'ready')
+  update('new', 2, 'degraded')
+  update('new', 3, 'ready')
+  assert.equal(notifications, 3, 'the new roster, connecting and ready each publish once')
+  assert.equal(store.getSnapshot().status.a?.phase, 'ready')
 })
 
 test('the App and the bridge hook keep ONE remotes store, not ref mirrors', () => {
@@ -102,4 +144,16 @@ test('the App and the bridge hook keep ONE remotes store, not ref mirrors', () =
     assert.doesNotMatch(file, /remoteInstancesRef|remoteStatusRef|setRemoteInstances|setRemoteStatus/,
       'the render-time ref mirrors and their setters must not come back')
   }
+})
+
+test('one roster notification installs rows with statuses, retaining pushes newer than the sample', () => {
+  const store = createRemotesStore()
+  const row = { ...spec('a'), statusOwner: 'owner' }
+  const status = { ...projection('ready'), order: { owner: 'owner', revision: 3 } }
+  const seen: unknown[] = []
+  store.subscribe(() => { seen.push(store.getSnapshot().status.a) })
+  store.setInstances([row], { a: status })
+  store.setInstances([row], { a: { ...projection('error'), order: { owner: 'owner', revision: 2 } } })
+  store.setInstances([{ ...row, statusOwner: 'replacement' }], { a: status })
+  assert.deepEqual(seen, [status, status, undefined])
 })

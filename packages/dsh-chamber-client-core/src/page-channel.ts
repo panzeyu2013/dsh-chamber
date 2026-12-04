@@ -16,8 +16,8 @@
  *
  * 失败语义：订阅级失败只通知该订阅（`onError`），通道自己按有界阶梯重连并重新
  * 订阅；消费方据此把该来源标脏，而不是各自再排一条重连阶梯（禁止重连风暴）。
- * **永久码不重试**：capability_not_found（能力错配）与 upstream_rejected（上游以 4xx
- * 拒绝了请求本身）由 wire 的 isPageChannelPermanentErrorCode 判定——重试只会把同一件
+ * **永久码不重试**：能力错配、来源换代和上游拒绝请求本身由 wire 的
+ * isPageChannelPermanentErrorCode 判定——重试只会把同一件
  * 不可能的事按 30s 一拍重复，消费方应据此进入降级路径。未知码按瞬态处理。
  * 每次socket 关闭都带 close code 落日志，并写进证据账本（`page-channel`）。
  */
@@ -61,10 +61,10 @@ const PAGE_CHANNEL_STABLE_RESET_MS = 30_000
 /** 每次退避的抖动上限（占基数比例）：多个页面/窗口不得在同一毫秒齐步重连。 */
 const PAGE_CHANNEL_JITTER_RATIO = 0.25
 
-/** Link recovery releases parked subscriptions in small waves instead of one
- *  same-tick stampede (first is immediate, each later one waits one slot). */
+/** Page-wide upstream opening cadence, independent of how many links become ready together. */
 const PAGE_CHANNEL_LINK_REJOIN_STAGGER_MS = 120
-const PAGE_CHANNEL_LINK_REJOIN_MAX_STAGGER_SLOTS = 16
+const MAX_PRIORITY_BYPASSES = 3
+const MAX_UPSTREAM_OPENINGS = 3
 /** If a link projection silently disappears, a parked subscription must not wait
  *  forever for a link event: force one probe subscription at this cadence. */
 const PAGE_CHANNEL_LINK_PARK_FALLBACK_MS = 30_000
@@ -93,6 +93,7 @@ export interface PageChannelSubscriptionOptions {
   readonly family: PageChannelFamily
   /** `health` 之外必须给：通道据此在控制面定址到具体实例。 */
   readonly instanceId?: string
+  readonly sourceFingerprint?: string
   /** 一条上游事件（SSE 的 event 名与 data 原样）。按到达顺序串行调用。 */
   onItem(event: string, data: string): void
   /** 本订阅（重新）就绪，之后的 item 属于新的一段。 */
@@ -116,6 +117,10 @@ export interface PageChannelSubscription {
  */
 export interface PageChannelLink {
   ready(sourceId: string): boolean
+  focus?: {
+    getSnapshot(): { active: string; painted: string }
+    subscribe(listener: () => void): () => void
+  }
   epoch(sourceId: string): number
   subscribe(listener: (sourceId: string) => void): () => void
 }
@@ -131,9 +136,10 @@ export function configurePageChannelLink(link: PageChannelLink | null | undefine
   detachChannelLink = undefined
   channelLink = link ?? undefined
   if (channelLink === undefined) return
-  detachChannelLink = channelLink.subscribe(sourceId => reconcileLink(sourceId))
-  for (const record of subscriptions.values()) {
-    const sourceId = record.options.instanceId
+  const detachLink = channelLink.subscribe(sourceId => reconcileLink(sourceId))
+  const detachFocus = channelLink.focus?.subscribe(admitOpenings)
+  detachChannelLink = () => { detachLink(); detachFocus?.() }
+  for (const sourceId of new Set([...subscriptions.values()].map(record => record.options.instanceId))) {
     if (sourceId !== undefined) reconcileLink(sourceId)
   }
 }
@@ -152,7 +158,7 @@ interface ChannelDeps {
 }
 
 interface SubscriptionRecord {
-  readonly id: string
+  id: string
   readonly options: PageChannelSubscriptionOptions
   retryIndex: number
   retryTimer: unknown
@@ -170,6 +176,7 @@ interface SubscriptionRecord {
   /** Last link epoch observed for this subscription. */
   linkEpochSeen: number
   /** 非法组合（非 health 族缺 instanceId）是否已经通知过。 */
+  terminal: boolean
   notifiedInvalid: boolean
   closed: boolean
 }
@@ -208,6 +215,92 @@ let generation = 0
 let nextId = 1
 const subscriptions = new Map<string, SubscriptionRecord>()
 let eventSourceAuditInstalled = false
+
+// Ordered by first eligibility. Priority is read on admission so a selection change
+// overtakes queued work; a bounded number of bypasses always gives the oldest its turn.
+const openings = new Map<SubscriptionRecord, boolean>() // true permits one parked fallback probe
+const openingUpstreams = new Set<SubscriptionRecord>()
+let openingTimer: unknown
+let bypasses = 0
+
+function resetOpenings(): void {
+  if (openingTimer !== undefined) deps.clearTimeout(openingTimer)
+  openingTimer = undefined
+  bypasses = 0
+  openings.clear()
+  openingUpstreams.clear()
+}
+
+function queueOpening(record: SubscriptionRecord, probe = false): void {
+  if (socketOpen && !record.closed && !record.terminal && !record.subscribed && record.retryTimer === undefined
+    && (!record.waitingForLink || probe)) openings.set(record, probe || openings.get(record) === true)
+}
+
+/** A retired wire id cannot deliver late headers or credit to a later attempt. */
+function withdrawOpening(record: SubscriptionRecord): void {
+  openingUpstreams.delete(record)
+  subscriptions.delete(record.id)
+  sendFrame(pageChannelUnsubscribeFrame(record.id))
+  record.id = String(nextId++)
+  record.subscribed = false
+  subscriptions.set(record.id, record)
+}
+
+function nextOpening(): SubscriptionRecord | undefined {
+  const focus = channelLink?.focus?.getSnapshot()
+  if (openingUpstreams.size >= MAX_UPSTREAM_OPENINGS) {
+    // A view switch may turn the previously selected opening into a third
+    // background wait. Reclaim an unconfirmed slot within the same cadence.
+    const waiting = [...openingUpstreams]
+    if (!focus || waiting.some(record => record.options.instanceId === focus.active)
+      || !channelLink?.ready(focus.active) || ![...openings.keys()].some(record => record.options.instanceId === focus.active)) return
+    const candidates = waiting.reverse().filter(record => record.options.family !== 'health')
+    const victim = candidates.find(record => record.options.instanceId !== focus.painted) ?? candidates[0]
+    if (!victim) return
+    withdrawOpening(victim)
+    queueOpening(victim)
+  }
+  const openingSources = new Set([...openingUpstreams].map(record => record.options.instanceId))
+  const reserved = focus && !openingSources.has(focus.active) && openingUpstreams.size === MAX_UPSTREAM_OPENINGS - 1
+  let oldest: SubscriptionRecord | undefined
+  let best: SubscriptionRecord | undefined
+  let rank = Infinity
+  for (const record of openings.keys()) {
+    const id = record.options.instanceId
+    if (openingSources.has(id) || (reserved && id !== focus.active)) continue
+    oldest ??= record
+    const priority = record.options.family === 'health' ? 0 : id && id === focus?.active ? 1
+      : id && id === focus?.painted ? 2 : id === 'local' ? 3 : 4
+    if (priority < rank) { best = record; rank = priority }
+    if (rank === 0) break
+  }
+  if (bypasses >= MAX_PRIORITY_BYPASSES) { bypasses = 0; return oldest }
+  bypasses = best === oldest ? 0 : bypasses + 1
+  return best
+}
+
+function admitOpenings(): void {
+  if (!socketOpen || openingTimer !== undefined || openings.size === 0) return
+  for (let record = nextOpening(); record; record = nextOpening()) {
+    const probe = openings.get(record)
+    openings.delete(record)
+    const id = record.options.instanceId
+    if (!probe && id !== undefined && channelLink && !channelLink.ready(id)) {
+      record.waitingForLink = true
+      armParkFallback(record)
+      continue
+    }
+    clearParkFallback(record)
+    record.waitingForLink = false
+    record.subscribed = subscribeFrameOf(record)
+    if (record.subscribed) openingUpstreams.add(record)
+    openingTimer = deps.setTimeout(() => {
+      openingTimer = undefined
+      admitOpenings()
+    }, PAGE_CHANNEL_LINK_REJOIN_STAGGER_MS)
+    return
+  }
+}
 
 function notifyError(record: SubscriptionRecord, code: string, message: string): void {
   if (record.options.onDiagnostic !== undefined) {
@@ -297,8 +390,9 @@ function armParkFallback(record: SubscriptionRecord): void {
   record.parkTimer = deps.setTimeout(() => {
     record.parkTimer = undefined
     if (record.closed || !record.waitingForLink) return
-    record.waitingForLink = false
-    if (socketOpen) record.subscribed = subscribeFrameOf(record)
+    if (!socketOpen) return armParkFallback(record)
+    queueOpening(record, true)
+    admitOpenings()
   }, PAGE_CHANNEL_LINK_PARK_FALLBACK_MS)
 }
 
@@ -315,15 +409,15 @@ function scheduleSubReconnect(record: SubscriptionRecord): void {
   record.retryTimer = deps.setTimeout(() => {
     record.retryTimer = undefined
     if (record.closed) return
-    if (!socketOpen) return
-    record.subscribed = subscribeFrameOf(record)
+    queueOpening(record)
+    admitOpenings()
   }, delay)
 }
 
 /**
  * 组一组订阅帧。`health` 是控制面级、不带实例；其余族缺 instanceId 是调用方错误——
  * 这种订阅**永远无法成立**，所以按不可用如实通知一次（记 capability_not_found，即
- * 本协议两个永久码之一），绝不把半成品帧发给控制面换一个必然的拒绝。
+ * 本协议的永久码之一），绝不把半成品帧发给控制面换一个必然的拒绝。
  */
 function subscribeFrameOf(record: SubscriptionRecord): boolean {
   const { family, instanceId } = record.options
@@ -338,7 +432,7 @@ function subscribeFrameOf(record: SubscriptionRecord): boolean {
     }
     return false
   }
-  return sendFrame(pageChannelSubscribeFrame({ type: 'subscribe', id: record.id, family, instanceId }))
+  return sendFrame(pageChannelSubscribeFrame({ type: 'subscribe', id: record.id, family, instanceId, sourceFingerprint: record.options.sourceFingerprint }))
 }
 
 /** One link observation: reset the ladder on a new epoch, and release parked subs. */
@@ -347,9 +441,8 @@ function reconcileLink(sourceId: string): void {
   if (link === undefined) return
   const ready = link.ready(sourceId)
   const epoch = link.epoch(sourceId)
-  let released = 0
   for (const record of subscriptions.values()) {
-    if (record.closed || record.options.instanceId !== sourceId) continue
+    if (record.closed || record.terminal || record.options.instanceId !== sourceId) continue
     if (record.linkEpochSeen !== epoch) {
       record.linkEpochSeen = epoch
       // A link epoch releases a failed-but-unparked subscription NOW (the ready
@@ -366,48 +459,22 @@ function reconcileLink(sourceId: string): void {
       }
     }
     if (!ready) {
-      // A link that went down between retry rungs must not let the old ladder
-      // fire into the control plane. Park the pending retry; the next ready edge
-      // releases it (with its own stagger slot).
-      if (record.retryTimer !== undefined) {
-        deps.clearTimeout(record.retryTimer)
+      openings.delete(record)
+      if (openingUpstreams.has(record)) withdrawOpening(record)
+      if (!record.subscribed) {
+        if (record.retryTimer !== undefined) deps.clearTimeout(record.retryTimer)
         record.retryTimer = undefined
         record.waitingForLink = true
+        armParkFallback(record)
       }
-      if (record.waitingForLink) armParkFallback(record)
       continue
     }
     if (!record.waitingForLink) continue
     clearParkFallback(record)
     record.waitingForLink = false
-    if (record.retryTimer !== undefined) {
-      deps.clearTimeout(record.retryTimer)
-      record.retryTimer = undefined
-    }
-    if (!socketOpen) continue
-    // Exactly ONE immediate release per wave, then slots 1..16 cycling: `released % 17`
-    // put the 18th subscription back on slot 0 (a second same-tick subscribe), which
-    // contradicted "the first releases immediately, the rest are staggered".
-    const slot = released === 0
-      ? 0
-      : 1 + ((released - 1) % PAGE_CHANNEL_LINK_REJOIN_MAX_STAGGER_SLOTS)
-    released += 1
-    if (slot === 0) {
-      record.subscribed = subscribeFrameOf(record)
-      continue
-    }
-    record.retryTimer = deps.setTimeout(() => {
-      record.retryTimer = undefined
-      if (record.closed || !socketOpen) return
-      // The link flapped while this slot was waiting: park again; the next ready
-      // edge (with a new epoch) releases it.
-      if (link.ready(sourceId) !== true) {
-        record.waitingForLink = true
-        return
-      }
-      record.subscribed = subscribeFrameOf(record)
-    }, slot * PAGE_CHANNEL_LINK_REJOIN_STAGGER_MS)
+    queueOpening(record)
   }
+  admitOpenings()
 }
 
 function handleMessage(text: string): void {
@@ -419,7 +486,11 @@ function handleMessage(text: string): void {
     return
   }
   const record = subscriptions.get(message.id)
-  if (record === undefined) return
+  if (!record?.subscribed || record.terminal) return
+  // The control plane answers each attempted opening with ready/error/end and
+  // enforces the upstream response-header deadline. Active streams use credit
+  // independently and release their opening slot as soon as headers arrive.
+  if (message.type !== 'item' && openingUpstreams.delete(record)) admitOpenings()
   if (message.type === 'ready') {
     record.readyAt = deps.now()
     clearParkFallback(record)
@@ -452,6 +523,9 @@ function handleMessage(text: string): void {
     // 只会得到同一个拒绝）。永久/瞬态的唯一判据在 wire（未知码按瞬态），本模块不维护
     // 第二份码表。
     if (isPageChannelPermanentErrorCode(message.code)) {
+      record.terminal = true
+      openings.delete(record)
+      clearParkFallback(record)
       // 终态：连已排的阶梯一起撤掉。这是**防御性**的——当前事件序下不可达（服务端失败
       // 一条订阅就拆掉它，不会在同一条订阅上再发第二个 error），但「永久 = 不再有任何
       // 重试」不该依赖那个时序。
@@ -572,18 +646,17 @@ function openSocketNow(): void {
     }
     socketOpen = true
     socketOpenedAt = deps.now()
-    for (const record of [...subscriptions.values()]) {
+    for (const record of subscriptions.values()) {
       record.notifiedUnavailable = false
-      if (record.retryTimer !== undefined) {
-        deps.clearTimeout(record.retryTimer)
-        record.retryTimer = undefined
-      }
+      const id = record.options.instanceId
       if (record.waitingForLink) {
-        record.subscribed = false
-        continue
+        if (id === undefined || !channelLink?.ready(id)) { armParkFallback(record); continue }
+        clearParkFallback(record)
+        record.waitingForLink = false
       }
-      record.subscribed = subscribeFrameOf(record)
+      queueOpening(record)
     }
+    admitOpenings()
   }
   current.onmessage = event => {
     if (socket !== current) return
@@ -604,6 +677,7 @@ function openSocketNow(): void {
     }
     socketOpen = false
     socket = undefined
+    resetOpenings()
     // 只有稳定活过一段时间的连接才把阶梯归零：accept-then-close 的坏对端不能停在最快档。
     if (socketOpenedAt !== undefined && deps.now() - socketOpenedAt >= PAGE_CHANNEL_STABLE_RESET_MS) {
       reconnectIndex = 0
@@ -665,6 +739,7 @@ export function subscribePageChannel(options: PageChannelSubscriptionOptions): P
     subscribed: false,
     readyAt: undefined,
     notifiedUnavailable: false,
+    terminal: false,
     notifiedInvalid: false,
     waitingForLink: false,
     linkEpochSeen: -1,
@@ -683,18 +758,22 @@ export function subscribePageChannel(options: PageChannelSubscriptionOptions): P
   }
   subscriptions.set(id, record)
   ensureSocket()
-  if (socketOpen && !record.waitingForLink) record.subscribed = subscribeFrameOf(record)
+  queueOpening(record)
+  admitOpenings()
   return {
     close: () => {
       if (record.closed) return
       record.closed = true
-      subscriptions.delete(id)
+      subscriptions.delete(record.id)
+      openings.delete(record)
+      openingUpstreams.delete(record)
       if (record.retryTimer !== undefined) {
         deps.clearTimeout(record.retryTimer)
         record.retryTimer = undefined
       }
       clearParkFallback(record)
-      if (record.subscribed) sendFrame(pageChannelUnsubscribeFrame(id))
+      if (record.subscribed) sendFrame(pageChannelUnsubscribeFrame(record.id))
+      admitOpenings()
       if (subscriptions.size === 0) {
         // 最后一条关闭后不得再有"无人认领"的 socket：待命的重连定时器也必须撤掉，
         // 否则它到点会开出一条零订阅的长连接，而这正是本模块要消灭的东西。
@@ -703,6 +782,7 @@ export function subscribePageChannel(options: PageChannelSubscriptionOptions): P
           reconnectTimer = undefined
         }
         reconnectIndex = 0
+        resetOpenings()
         if (openDeadlineTimer !== undefined) {
           deps.clearTimeout(openDeadlineTimer)
           openDeadlineTimer = undefined

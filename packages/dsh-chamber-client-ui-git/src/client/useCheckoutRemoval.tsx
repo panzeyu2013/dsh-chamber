@@ -11,11 +11,11 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { archiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core'
+import { archiveSessionForSource, getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core'
 import { sessionArchiveRefusal } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { GitActionError, gitActionErrorText } from '../shared/action-error.ts'
 import { archiveBeforeRemove, type ArchiveStopPending } from '../shared/checkout-archive.ts'
-import { removeUnregisteredWorktree, reportBranchDeleteFailure } from '../shared/coordinator.ts'
+import { gitCoordinator, removeUnregisteredWorktree, reportBranchDeleteFailure } from '../shared/coordinator.ts'
 import { unregisteredRemoveOptions } from '../shared/remove-input.ts'
 import { removeFailureCode } from '../shared/remove-notes.ts'
 import type { GitSidebarKey } from '../locales.ts'
@@ -115,6 +115,7 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
   // A late archive-plan resolve for an older checkout must never overwrite the
   // current one. One abort controller + generation pair covers the dialog-open
   // preview and the confirm-time re-plan.
+  const targetClient = useRef<ReturnType<typeof getInstanceClient> | null>(null)
   const archiveRequest = useRef(0)
   const archiveAbort = useRef<AbortController | null>(null)
   const removingRef = useRef(false)
@@ -127,6 +128,8 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
   }, [])
 
   const loadArchiveFacts = async (target: RowRemoveTarget): Promise<void> => {
+    const client = targetClient.current
+    if (!client) return
     const requestId = archiveRequest.current + 1
     archiveRequest.current = requestId
     archiveAbort.current?.abort()
@@ -138,7 +141,7 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
     const controller = new AbortController()
     archiveAbort.current = controller
     try {
-      const facts = await fetchCheckoutArchiveFacts(sourceId, target.path, controller.signal)
+      const facts = await fetchCheckoutArchiveFacts(client, target.path, controller.signal)
       if (archiveRequest.current !== requestId || controller.signal.aborted) return
       setArchiveFacts({ state: 'ready', ids: facts.ids, count: facts.count, known: facts.known, titles: facts.titles })
     } catch (error) {
@@ -156,6 +159,7 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
   }
 
   const openRemove = (target: RowRemoveTarget): void => {
+    targetClient.current = getInstanceClient(sourceId, gitCoordinator.getSource(sourceId).sourceFingerprint)
     setRowRemove(target)
     setRowAcknowledged(false)
     setRowDeleteBranch(false)
@@ -176,6 +180,7 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
     archiveAbort.current?.abort()
     archiveAbort.current = null
     resolveStop(false)
+    targetClient.current = null
     setRowRemove(null)
     setRowAcknowledged(false)
     setRowDeleteBranch(false)
@@ -196,7 +201,8 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
 
   const runRemoval = (): void => {
     const target = rowRemove
-    if (target === null || removingRef.current) return
+    const client = targetClient.current
+    if (!client || target === null || removingRef.current) return
     removingRef.current = true
     setRemoving(true)
     setRemoveError(undefined)
@@ -206,13 +212,14 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
       // created in the checkout since the last poll, or the archive set changed).
       // The roots are the sessions physically in the checkout, not a polled
       // workspace membership.
+      client.signal.throwIfAborted()
       let archiveIds: readonly string[] = []
       if (rowArchive) {
         archiveAbort.current?.abort()
         const controller = new AbortController()
         archiveAbort.current = controller
         try {
-          const facts = await fetchCheckoutArchiveFacts(sourceId, target.path, controller.signal)
+          const facts = await fetchCheckoutArchiveFacts(client, target.path, controller.signal)
           archiveIds = facts.ids
           setArchiveFacts({ state: 'ready', ids: facts.ids, count: facts.count, known: facts.known, titles: facts.titles })
         } catch (error) {
@@ -221,8 +228,8 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
       }
       if (archiveIds.length > 0) {
         const proceeded = await archiveBeforeRemove(archiveIds, {
-          archivePlain: sessionId => archiveSessionForSource(sourceId, sessionId),
-          archiveStop: sessionId => archiveSessionForSource(sourceId, sessionId, { stopActivity: true }),
+          archivePlain: sessionId => archiveSessionForSource(sourceId, sessionId, {}, client.fingerprint),
+          archiveStop: sessionId => archiveSessionForSource(sourceId, sessionId, { stopActivity: true }, client.fingerprint),
           readActivityRefusal: error => sessionArchiveRefusal(error),
           confirmStop,
         })
@@ -234,7 +241,7 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
         }
       }
       const discard = target.dirty || rowForce
-      const result = await removeUnregisteredWorktree(sourceId, {
+      const result = await removeUnregisteredWorktree(client, {
         repoId: target.repoId,
         worktreeId: target.worktreeId,
         path: target.path,

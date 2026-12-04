@@ -8,11 +8,20 @@
  * updates, so the rendered value and the callback value can no longer diverge.
  */
 
-import { createListenerSet, linkReady } from '@dsh-chamber/dsh-chamber-client-core'
+import { createListenerSet, linkEpochOf, linkReady, retainTransportStatuses } from '@dsh-chamber/dsh-chamber-client-core'
 import type { SshInstanceSpec, SshStatusProjection } from '../global.d.ts'
-import { sourceIdForTransport, statusWriteAccepted } from '../transport-source.ts'
+import { statusWriteAccepted } from '../transport-source.ts'
 
-type IncomingStatus = Omit<Parameters<typeof statusWriteAccepted>[0], 'instances'>
+type IncomingStatus = Omit<Parameters<typeof statusWriteAccepted>[0], 'instances' | 'previous'>
+
+/** A successful per-source proof. A suspect route may still forward traffic. */
+export function transportRecovered(previous: SshStatusProjection | undefined, current: SshStatusProjection | undefined): boolean {
+  if (!previous || !current || previous.kind !== current.kind || previous.transport !== current.transport
+    || previous.order?.owner !== current.order?.owner) return false
+  if (!linkReady(current) || current.link?.state === 'suspect') return false
+  return !linkReady(previous) || previous.link?.state === 'suspect' || linkEpochOf(current) > linkEpochOf(previous)
+    || (current.link?.verifiedAt ?? 0) > (previous.link?.verifiedAt ?? 0)
+}
 
 export interface RemotesSnapshot {
   instances: SshInstanceSpec[]
@@ -22,10 +31,10 @@ export interface RemotesSnapshot {
 export interface RemotesStore {
   subscribe(listener: () => void): () => void
   getSnapshot(): RemotesSnapshot
-  setInstances(next: SshInstanceSpec[]): void
+  setInstances(next: SshInstanceSpec[], sampled?: Record<string, SshStatusProjection | null>): void
   setStatus(update: (prev: Record<string, SshStatusProjection>) => Record<string, SshStatusProjection>): void
-  /** Publish an accepted observation and return the source on a rising-to-ready edge. */
-  receiveStatus(input: IncomingStatus): string | undefined
+  /** True when the observation was accepted and published to subscribers. */
+  receiveStatus(input: IncomingStatus): boolean
 }
 
 export function createRemotesStore(seed?: Partial<RemotesSnapshot>): RemotesStore {
@@ -40,16 +49,16 @@ export function createRemotesStore(seed?: Partial<RemotesSnapshot>): RemotesStor
   return {
     subscribe: listeners.subscribe,
     getSnapshot: () => snapshot,
-    setInstances(next) { emit({ instances: next }) },
+    setInstances(next, sampled) {
+      emit({ instances: next, status: retainTransportStatuses(next, snapshot.status, sampled) })
+    },
     setStatus(update) { emit({ status: update(snapshot.status) }) },
     receiveStatus(input) {
       const { id, projection } = input
-      if (projection === null || !statusWriteAccepted({ ...input, instances: snapshot.instances })) return
       const previous = Object.hasOwn(snapshot.status, id) ? snapshot.status[id] : undefined
+      if (projection === null || !statusWriteAccepted({ ...input, previous, instances: snapshot.instances })) return false
       emit({ status: { ...snapshot.status, [id]: projection } })
-      if (snapshot.status[id] === projection && previous !== undefined && !linkReady(previous) && linkReady(projection)) {
-        return sourceIdForTransport(projection.kind, id)
-      }
+      return true
     },
   }
 }

@@ -192,6 +192,12 @@ export class NotificationSourceProofs {
     this.#dirty = false
   }
 
+  /** Bind a live dial spec to the proof already published for this logical deployment. */
+  proofFor(instance: NotificationSourceProofInstance): string | null {
+    const entry = this.#current.get(`${instance.kind}-${instance.id}`)
+    return entry && entry.identityDigest === notificationSourceIdentityDigest(instance) ? entry.proof : null
+  }
+
   replaceRemoteInstances<T extends NotificationSourceProofInstance>(
     next: readonly T[],
     options?: { retainMissing?: boolean },

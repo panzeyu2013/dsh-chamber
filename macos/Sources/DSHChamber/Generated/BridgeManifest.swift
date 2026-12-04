@@ -1,7 +1,7 @@
 // BridgeManifest.swift — GENERATED, do not edit.
 //
 // 通道 manifest（design 25 §4.4.3）：Swift 侧 IPC 白名单单源
-// （90 通道 = 75 invoke + 15 push）。
+// （92 通道 = 77 invoke + 15 push）。
 // 重新生成（工作目录 packages/desktop）：node scripts/emit-bridge-manifest.mjs
 // 落位：macos/Sources/DSHChamber/Generated/ —— target 内随编译接线
 // （bridge-manifest.test.ts 守重生成 == 提交物）。
@@ -11,7 +11,7 @@
 
 /// IPC 通道 manifest —— 生成物，勿手改；增删通道请先改 IPC_CHANNELS 并重新生成。
 enum BridgeManifest {
-    /// invoke 通道：renderer invoke → main 的 handle 注册面（ipcMain|deps.ipc），共 75 条。
+    /// invoke 通道：renderer invoke → main 的 handle 注册面（ipcMain|deps.ipc），共 77 条。
     static let invokeChannels: Set<String> = [
         "dsh-chamber:info",
         "dsh-chamber:settings-get",
@@ -65,6 +65,8 @@ enum BridgeManifest {
         "desktop_ssh_disconnect",
         "desktop_ssh_status",
         "desktop_ssh_reverify",
+        "desktop_ssh_roster_snapshot",
+        "desktop_ssh_recovery_hint",
         "desktop_ssh_logs",
         "desktop_ssh_logs_clear",
         "desktop_ssh_start_service",

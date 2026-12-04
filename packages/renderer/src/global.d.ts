@@ -24,6 +24,8 @@ export type TransportMethod = 'ssh' | 'http'
 
 /** Normalized non-secret instance spec as held by the registry (design 05 §8). */
 export interface SshInstanceSpec {
+  /** Assigned by the live transport manager, never persisted. */
+  statusOwner?: string
   id: string
   label: string
   /** Target type: a plain dsh web profile or a gateway deployment. */
@@ -133,6 +135,8 @@ export type SaveConnectionResult =
 
 /** The non-secret status projection (design 05 §8): never a transport URL. */
 export interface SshStatusProjection {
+  /** Opaque process-and-registry incarnation; revisions order all observations of this row. */
+  order?: { owner: string; revision: number }
   /** Target kind ('dsh' | 'gateway'; mirrors desktop TARGET_KINDS). */
   kind: TransportKind
   transport: TransportMethod
@@ -186,6 +190,9 @@ export interface SshStatusProjection {
   link?: {
     state: 'healthy' | 'suspect' | 'down'
     linkEpoch: number
+    verifiedAt?: number
+    /** Changes only on a committed proxy target or credential replacement. */
+    registrationEpoch?: number
   }
 }
 
@@ -331,6 +338,9 @@ export interface DesktopSshSurface {
    *  roster gate, and an incomplete (row-dropping) load's partial roster must
    *  not retire its durable notification keys. */
   instances_health(): Promise<SshInstancesHealth>
+  rosterSnapshot?(): Promise<SshInstancesHealth & {
+    snapshot?: { version: 1; instances: SshInstanceSpec[]; status: Record<string, SshStatusProjection | null> }
+  }>
   /** Exact id-addressed main-owned delete; an absent id is an idempotent no-op. */
   delete_connection(id: string): Promise<SshInstanceSpec[]>
   /** Main-owned registry + all applicable credential dimensions transaction.
@@ -351,6 +361,8 @@ export interface DesktopSshSurface {
   connect(id: string): Promise<SshStatusProjection | null>
   disconnect(id: string): Promise<SshStatusProjection | null>
   status(id: string): Promise<SshStatusProjection | null>
+  /** Swift sidecar recovery priority and the page-wide online signal. */
+  recoveryHint?(id: string | null, reason: 'selection' | 'online' | 'foreground', expectedOwner?: string): Promise<SshStatusProjection | null | void>
   /** On-demand ready-state re-verification (user activation of a source/
    *  session): main runs one identity probe for a READY transport and
    *  returns the fresh status projection. */

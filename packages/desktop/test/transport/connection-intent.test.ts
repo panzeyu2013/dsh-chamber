@@ -1,7 +1,7 @@
 /**
  * B（v2 §P2-B）：连接意图。三层：
  * 1) 纯函数/行元数据兼容（resolveAppSessionId 形状、readRowHostMetadata 宽松、attach 不改 spec、
- *    T1 provider validateSpec 剥键、isSuppressedByIntent 会话过滤、attemptStillAuthorized 矩阵）；
+ *    T1 provider validateSpec 剥键、isSuppressedByIntent 会话过滤）；
  * 2) registry/manager 意图写（round-trip、编辑保留、删除/重加、健康门只在内存生效（0 写、
  *    volatile）、写失败 pending 重试、补偿恢复、权威新增 onInstancesAdded、canAttempt 门含定时器路径）；
  * 3) 全部 Node-only（无 fs 以外的宿主依赖；manager 注入 fake spawn/probe）。
@@ -11,9 +11,9 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  APP_SESSION_ID_ENV, APP_SESSION_ID_FLAG, attachRowHostMetadata, attemptStillAuthorized,
+  APP_SESSION_ID_ENV, APP_SESSION_ID_FLAG, attachRowHostMetadata,
   createIntentStore, isSuppressedByIntent, readRowHostMetadata, resolveAppSessionId, serializeRoster,
-  type AttemptTicket, type IntentRosterHealth,
+  type IntentRosterHealth,
 } from '../../connection-intent.ts'
 import { createTransportManager, type TransportManager } from '../../transport-manager.ts'
 import { sshProvider } from '../../ssh-provider.ts'
@@ -107,31 +107,6 @@ test('serializeRoster keeps the old byte shape when there is no intent and adds 
   assert.equal(serializeRoster([plain], new Map()), `${JSON.stringify([plain], undefined, 2)}\n`)
   const withIntent = serializeRoster([plain], new Map([['s1', { manualDisconnectSessionId: SESSION_A }]]))
   assert.deepEqual(JSON.parse(withIntent)[0].dshChamber, { manualDisconnectSessionId: SESSION_A })
-})
-
-test('attemptStillAuthorized: quitting > row identity > transport generation > intent', () => {
-  const state = { phase: 'idle' }
-  const ticket: AttemptTicket = { id: 's1', state, tunnelEpoch: 3 }
-  const deps = (overrides: Partial<Parameters<typeof attemptStillAuthorized>[1]> = {}) => ({
-    isQuitting: () => false,
-    stateOf: () => state,
-    tunnelEpochOf: () => 3,
-    suppressed: new Set<string>(),
-    ...overrides,
-  })
-  assert.equal(attemptStillAuthorized(ticket, deps()), 'authorized')
-  assert.equal(attemptStillAuthorized(ticket, deps({ isQuitting: () => true, suppressed: new Set(['s1']) })), 'quitting')
-  // 行对象身份变了（同 id 删行/重加、机制/参数改址）→ stale-row（由调用方重规划一次）。
-  assert.equal(attemptStillAuthorized(ticket, deps({ stateOf: () => ({ phase: 'idle' }) })), 'stale-row')
-  assert.equal(attemptStillAuthorized(ticket, deps({ stateOf: () => null })), 'stale-row')
-  // 传输代变了（disconnect/restart）→ stale-transport（永不重规划）。
-  assert.equal(attemptStillAuthorized(ticket, deps({ tunnelEpochOf: () => 4 })), 'stale-transport')
-  assert.equal(attemptStillAuthorized(ticket, deps({ suppressed: new Set(['s1']) })), 'suppressed')
-  // 两事实同时换代时行身份优先：重规划会按当前 level 再判。
-  assert.equal(attemptStillAuthorized(ticket, deps({ stateOf: () => ({ phase: 'idle' }), tunnelEpochOf: () => 4 })), 'stale-row')
-  // 事实缺失（无该事实）→ 跳过该查，绝不假阳。
-  const bare: AttemptTicket = { id: 's1', state: null, tunnelEpoch: null }
-  assert.equal(attemptStillAuthorized(bare, deps({ tunnelEpochOf: () => null, stateOf: () => null })), 'authorized')
 })
 
 test('createIntentStore: single write, compensation restore (C3), volatile failure, degrade/incomplete refusal', () => {

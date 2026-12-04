@@ -28,6 +28,8 @@
  * (renderer/src/host-graph.ts parses the same envelope; this module only
  * needs `result.value.entries[].id`).
  */
+import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+
 import {
   isRecord, postUnary,
   type UnaryPostOutcome,
@@ -111,6 +113,7 @@ export async function probeOfficialPluginsPage(
 ): Promise<OfficialPluginsPageCapability> {
   let outcome: UnaryPostOutcome
   try {
+    const { basePath } = getInstanceClient(sourceId)
     outcome = await runWithHttpBudget({
       sourceId,
       kind: 'unary',
@@ -118,7 +121,7 @@ export async function probeOfficialPluginsPage(
       leaseMs: httpBudgetLeaseFor(30_000),
       queueDeadlineAt: Date.now() + 10_000,
       label: 'plugin-capability',
-    }, () => postUnary(`/api/i/${sourceId}`, 'clientGraph/graph', {}, {
+    }, () => postUnary(basePath, 'clientGraph/graph', {}, {
       fetchImpl: deps.fetchImpl,
       origin: deps.origin,
     }))

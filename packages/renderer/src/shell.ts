@@ -19,6 +19,8 @@ import {
 } from '@deepseek-ai/dsh-client-web'
 import type { Context } from '@deepseek-ai/cordis'
 
+import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
+import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { parseAuthoritativeSourceFingerprint } from './deep-link-activation.ts'
 import { BOOT_TIMEOUT_MS } from './boot-budget.ts'
 import { withDeadline } from '@dsh-chamber/dsh-stream-state'
@@ -32,6 +34,7 @@ import {
 } from './boot-gap.ts'
 // The graph-channel decision (kind) is owned by source-readiness.ts; this module carries it.
 import type { GraphGapKind } from './source-readiness.ts'
+import { scheduleTranscriptHistory } from './transcript-history-schedule.ts'
 import type { WaitForSessionOpen } from './session-open-pacer.ts'
 import { instanceBasePath, isChamberSourceId, rawInstanceIdFromSourceId } from './transport-source.ts'
 import {
@@ -404,6 +407,12 @@ function createPluginRefreshControl(
   })
 }
 
+function bootProxyPath(sourceId: string, fingerprint: string): string {
+  const base = instanceBasePath(sourceId)
+  return sourceId !== 'local' && typeof window !== 'undefined' && window.dshChamber?.desktopSsh
+    ? sourceBoundBasePath(base, fingerprint) : base
+}
+
 /** Build the per-entry Context initializer: the closure owns immutable values.
  *  Public client-plugin context contract v1 (design 09 §4): every entry provides
  *  `chamberBasePath` before any plugin applies; third-party plugins read it with
@@ -437,10 +446,16 @@ export function createChamberContextSetup(
     throw new Error(`shell: invalid source fingerprint for ${JSON.stringify(instanceId)}`)
   }
   return (ctx) => {
+    const managed = transport !== 'local' && typeof window !== 'undefined' && window.dshChamber?.desktopSsh
     ctx.provide('chamberInstanceId', instanceId)
-    ctx.provide('chamberBasePath', basePath)
+    ctx.provide('chamberBasePath', bootProxyPath(instanceId, sourceFingerprint))
     ctx.provide('chamberSourceFingerprint', sourceFingerprint)
     ctx.provide('chamberTransport', transport)
+    if (managed) {
+      const recovery = pageRecovery.forSource(instanceId, sourceFingerprint)
+      ctx.provide('chamberRecovery', recovery)
+      ctx.effect?.(() => () => { recovery.dispose() }, 'shell: source recovery')
+    }
     if (stageWarmHistory !== undefined) ctx.provide('chamberStageWarmHistory', stageWarmHistory)
     // The machine catalog is a PAGE fact, not per-source: every entry reads the same
     // instance the shell built for the LOCAL instance — a remote source cannot serve it.
@@ -613,7 +628,7 @@ export function prepareSessionCreateGraph(sourceId: string, fingerprint: string,
   existing?.cancel.abort()
   const cancel = new AbortController()
   const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(2_000)])
-  const answer = fetchHostGraph(instanceBasePath(sourceId), signal).catch(() => null)
+  const answer = fetchHostGraph(bootProxyPath(sourceId, fingerprint), signal).catch(() => null)
   preparedSessionGraph = { sourceId, fingerprint, ownsSource, cancel, answer }
   signal.addEventListener('abort', () => {
     if (preparedSessionGraph?.cancel === cancel) preparedSessionGraph = undefined
@@ -846,7 +861,7 @@ export function bootInstanceShell(
     graphFetchAttempted = moduleSystemError === null
     const preparedGraph = graphFetchAttempted ? takePreparedSessionGraph(instanceId, sourceFingerprint) : undefined
     const promise = graphFetchAttempted
-      ? collectExtraRows(instanceId, basePath, {
+      ? collectExtraRows(instanceId, bootProxyPath(instanceId, sourceFingerprint), {
         ...(preparedGraph === undefined ? {} : { preparedGraph }),
         loadModuleBundle,
         readPluginBundle: (url: string) => readPluginBundleText(instanceId, url),
@@ -953,6 +968,8 @@ export function bootInstanceShell(
       ): void => {
         configureContext(targetContext)
         const waitForSessionOpen = options.waitForSessionOpen
+        const viewStore = options.pageViewStore
+        if (viewStore) targetContext.provide('chamberScheduleHistoryFill', (run: () => void) => scheduleTranscriptHistory(viewStore, instanceId, run))
         if (waitForSessionOpen !== undefined) {
           targetContext.provide('chamberSessionOpenGate', {
             wait: (signal: AbortSignal) => waitForSessionOpen(instanceId, signal),
@@ -1088,7 +1105,7 @@ export function bootInstanceShell(
           const modules = installedModulesSystem
           holder.liveSync = startLiveGraphSync({
             sourceId: instanceId,
-            basePath,
+            basePath: bootProxyPath(instanceId, sourceFingerprint),
             initialRows: extraRows,
             loader: liveLoader,
             registerChunkOwners: rows => { registerExtraChunkOwners(modules, rows) },
@@ -1259,9 +1276,21 @@ export function openInstanceSession(instanceId: string, sessionId: string, signa
   return task
 }
 
-function currentSessionFace(instanceId: string): SessionsLoose | undefined {
+export function currentSessionFace(instanceId: string): SessionsLoose | undefined {
   try { return entries.get(instanceId)?.entry.runtimeCtx?.sessions as unknown as SessionsLoose | undefined }
   catch { return undefined }
+}
+
+/** The stable object published by the mounted connection changes on every handshake,
+ * including when a shell is rebuilt for the same source id. */
+export function readInstanceConnectionGeneration(instanceId: string, fingerprint: string): object | undefined {
+  try {
+    const ctx = entries.get(instanceId)?.entry.runtimeCtx as {
+      chamberSourceFingerprint?: string
+      connection?: { generation: { getSnapshot(): object | undefined } }
+    } | undefined
+    return ctx?.chamberSourceFingerprint === fingerprint ? ctx.connection?.generation.getSnapshot() : undefined
+  } catch { return undefined }
 }
 
 /** The page-level recovery seat reads the same concrete session as the header seat. */
@@ -1650,24 +1679,16 @@ export function disposeAllShells(): void {
 }
 
 /**
- * Lightweight reconnect of one instance's connection loop: the App staleness watchdog
- * calls this when a MOUNTED source's pushed snapshots go silent while the transport still
- * reports ready (a half-open upstream leg never fires 'error'/'close'). Reconnect() aborts
- * the current connection generation and opens a fresh one, whose baseline replay
- * re-establishes the workspace follow. NO shell reboot. Guards mirror dispatchOpen (no
- * holder / no ctx are no-ops; external access is try/catch-wrapped; errors logged, never
- * thrown). On transport-ready, retryIfWaiting() can only wake a parked retry. Returns
- * true when either action was dispatched, so a no-op does not consume caller backoff.
- *
- * `reason` is the caller tag and is REQUIRED: the stale and fallback arms have no other
- * attribution, and a caller that forgot the tag would be silently mislabelled. The
+ * Replace one instance's generation on explicit user action, a mounted degraded
+ * view or stuck authority evidence. The page recovery owner admits the new handshake.
+ * The caller tag is required for forensics. The
  * success line is INSPECTOR-LIVE only (console.warn is not captured by the desktop
  * console ring, which keeps error level); the durable trail stays the carrier's
  * `dsh-chamber:stream-forensics` facts plus the control-plane's WS close line.
  */
 export function reconnectInstanceConnection(
   instanceId: string,
-  reason: 'stale' | 'fallback' | 'authority' | 'manual' | 'transport-ready',
+  reason: 'fallback' | 'authority' | 'manual',
 ): boolean {
   const holder = entries.get(instanceId)
   if (holder === undefined) return false
@@ -1676,19 +1697,11 @@ export function reconnectInstanceConnection(
     if (ctx === undefined) return false
     // Shape-typed: the ambient cordis module only declares the sessions face, so read the
     // connection service through its minimal surface instead of extending vendor-modules.d.ts.
-    const connection = (ctx as { connection?: { reconnect(): void; retryIfWaiting?(): boolean } }).connection
-    if (reason === 'transport-ready') {
-      if (connection?.retryIfWaiting?.() !== true) return false
-    } else {
-      if (typeof connection?.reconnect !== 'function') return false
-      connection.reconnect()
-    }
-    // One bounded attribution line per attempt (the arms are backoff-bounded, so this
-    // cannot storm). Isolated: a throwing logger must not turn a successful reconnect
-    // into `false` (the caller would skip its backoff bookkeeping and retry every tick).
+    const connection = (ctx as { connection?: { reconnect(): void } }).connection
+    if (typeof connection?.reconnect !== 'function') return false
+    connection.reconnect()
     try {
-      const action = reason === 'transport-ready' ? 'retry woken' : 'reconnect'
-      console.warn(`[renderer] connection ${action}: ${instanceId} (${reason})`)
+      console.warn(`[renderer] connection reconnect: ${instanceId} (${reason})`)
     } catch { /* logging never decides the reconnect outcome */ }
     // ConnectionHandle.reconnect() is a silent no-op with no owner (deep no-op still reports
     // true here); unreachable for this caller.

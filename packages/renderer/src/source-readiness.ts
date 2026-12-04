@@ -71,7 +71,7 @@ export function deferredBootReason(
 }
 
 /**
- * 终态宽限：用户点击来源会先触发一次即时重连（ensureRemoteConnected），相位需一两个 tick
+ * 终态宽限：选中可自动恢复的来源时，sidecar 可提前一次既有重试，相位需一两个 tick
  * 才翻到 connecting；终态必须**持续**该宽限后才判终态，避免把"正在恢复"误报成未连接。
  */
 export const SERVING_TERMINAL_GRACE_MS = 1_500

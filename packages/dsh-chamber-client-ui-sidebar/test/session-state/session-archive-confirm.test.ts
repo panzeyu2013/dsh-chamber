@@ -54,9 +54,9 @@ test('wiring lock: the confirm phase resends with stopActivity; only a decodable
   const dialogs = stripComments(read('../../src/client/sidebar-root-dialogs.tsx'))
   const sessions = stripComments(read('../../src/client/sidebar-root-sessions.ts'))
   // The second call (after the user confirms) carries the additive field.
-  assert.ok(dialogs.includes('archiveSessionForSource(target.sourceId, target.sessionId, { stopActivity: true })'))
+  assert.ok(dialogs.includes('archiveSessionForSource(target.sourceId, target.sessionId, { stopActivity: true }, target.sourceFingerprint)'))
   // The first call stays plain: no field, no explicit false anywhere in the hook.
-  assert.ok(sessions.includes('await archiveSessionForSource(server.id, sessionId)'))
+  assert.ok(sessions.includes('await archiveSessionForSource(server.id, sessionId, {}, server.sourceFingerprint)'))
   assert.ok(!sessions.includes('stopActivity'), 'the first phase must not pre-send the field')
   // Only a DECODABLE refusal arms; every other failure rethrows to rowErrors.
   assert.ok(sessions.includes("if (attempt.kind === 'reject') throw error"))

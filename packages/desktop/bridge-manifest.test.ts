@@ -129,10 +129,8 @@ test('② 重生成 Swift 与提交物 BridgeManifest.swift 逐字节一致', ()
 
 test('③ 通道数守恒：固定的通道数与两列表长度自洽', () => {
   const { manifest } = regenerated()
-  // 当前仓库事实（77 = 64 + 13，与 ipc-surface-mirror.test.ts 的集合断言
-  // 同一批事实；64 = 62 个命名空间 invoke 成员 + info + native-theme-set）；
-  // 通道增删时须与两提交物同步更新。
-  assert.deepEqual(manifest.counts, { invoke: 75, push: 15, total: 90 })
+  // 通道增删时与 Swift 白名单和 shim 测试同步更新。
+  assert.deepEqual(manifest.counts, { invoke: 77, push: 15, total: 92 })
   assert.equal(manifest.invoke.length, manifest.counts.invoke)
   assert.equal(manifest.push.length, manifest.counts.push)
   assert.equal(manifest.invoke.length + manifest.push.length, manifest.counts.total)

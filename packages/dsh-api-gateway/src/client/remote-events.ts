@@ -98,13 +98,13 @@ export class ClientRemoteEvents {
     return () => { dispose() }
   }
 
-  /** Withdraw the generation source and wait for active listener work to quiesce. */
+  /** Withdraw the source and release its stream. Individual handlers own their cleanup. */
   async dispose(): Promise<void> {
     this.unregisterGeneration()
     await Promise.allSettled([this.activeGeneration])
   }
 
-  /** Track the current generation so plugin disposal waits for listener work to stop. */
+  /** Track the physical generation independently of consumer promises. */
   private readonly runGeneration: ConnectionGenerationSource = (signal, ready) => {
     const tracked = this.pumpEvents(signal, ready).finally(() => {
       if (this.activeGeneration === tracked) this.activeGeneration = undefined
@@ -129,7 +129,7 @@ export class ClientRemoteEvents {
     const failed = new AbortController()
     const generationSignal = AbortSignal.any([signal, failed.signal])
     const active = new Map<string, AbortController>()
-    const tasks = new Set<Promise<void>>()
+
     const source = this.openStream(
       REMOTE_EVENT_STREAM_ENDPOINT,
       REMOTE_EVENT_STREAM_PAYLOAD,
@@ -155,17 +155,16 @@ export class ClientRemoteEvents {
           continue
         }
         const controller = new AbortController()
+        if (active.has(frame.eventId)) throw new Error('client api: duplicate active Remote event id')
         active.set(frame.eventId, controller)
         const deliverySignal = AbortSignal.any([generationSignal, controller.signal])
-        const task = this.answer(frame, clientId, deliverySignal)
+        void this.answer(frame, clientId, deliverySignal)
           .catch((error: unknown) => {
             if (!deliverySignal.aborted) failed.abort(error)
           })
           .finally(() => {
-            active.delete(frame.eventId)
-            tasks.delete(task)
+            if (active.get(frame.eventId) === controller) active.delete(frame.eventId)
           })
-        tasks.add(task)
       }
     } catch (error) {
       streamFailed = true
@@ -174,7 +173,7 @@ export class ClientRemoteEvents {
       for (const controller of active.values()) {
         controller.abort(new Error('client api: Remote event generation ended'))
       }
-      await Promise.allSettled(tasks)
+      active.clear()
     }
     if (failed.signal.aborted) {
       throw toError(failed.signal.reason, 'client api: Remote event result delivery failed')

@@ -154,7 +154,7 @@ test('runManagedRestart: the POST has its own ceiling and reports an unknown out
 
 test('ConnectionsSection keeps both 202 legs wired (poll → honest note)', () => {
   const src = stripComments(readFileSync(new URL('../../src/client/ConnectionsSection.tsx', import.meta.url), 'utf8'))
-  assert.match(src, /await pollGatewayReady\(id, \{ action: 'start' \}\)/,
+  assert.match(src, /await pollGatewayReady\(id, \{ action: 'start', expectedFingerprint: spec\.sourceFingerprint \}\)/,
     'the start leg readiness poll is gone: a bare 202 would read as success')
   assert.match(src, /outcome\.kind === 'served'/,
     'the restart served→ok note mapping is gone')

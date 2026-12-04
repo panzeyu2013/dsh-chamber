@@ -214,7 +214,7 @@ test('wiring: the intent is published before the wire, consumed by the App, appl
   const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\s+/g, ' ')
   const funnel = read('../../../dsh-chamber-client-core/src/workspace-mutations.ts')
   const intentAt = funnel.indexOf('chamberBridge.reportWorkspacePlacement({')
-  const wireAt = funnel.indexOf('await createWorkspace(getInstanceClient(sourceId), path)')
+  const wireAt = funnel.indexOf('await createWorkspace(client, path)')
   assert.notEqual(intentAt, -1, 'the funnel publishes the intent (every create site is covered by one producer)')
   assert.ok(intentAt < wireAt, 'BEFORE the wire: the mounted push renders the row before the create answers')
   const subscriptions = read('../../../renderer/src/app-hooks/use-bridge-subscriptions.ts')

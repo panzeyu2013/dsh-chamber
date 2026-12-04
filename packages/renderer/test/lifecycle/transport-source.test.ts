@@ -141,7 +141,7 @@ test('statusWriteAccepted: write-time instances decide, not a snapshot captured 
   assert.equal(statusWriteAccepted({
     id: 'r1', projection: oldSshReady, instances: [remoteRow('r1', 'ssh')], live,
     expectedSourceId: 'dsh-r1', ownerHeld: true,
-  }), true, 'the pre-await row is indistinguishable — no wire generation fact')
+  }), true, 'the unstamped legacy fixture matches its original roster')
   // The wired receiver passes the CURRENT rows at write time: the same projection is refused.
   assert.equal(statusWriteAccepted({
     id: 'r1', projection: oldSshReady, instances: [remoteRow('r1', 'http')], live,
@@ -179,26 +179,27 @@ test('partitionSourceReachability: ready+down is parked; suspect refreshes; notR
   'the stale old-kind READY is not-connected for the replacement row')
 })
 
-test('push and pull publish transport status and wake recovery through the same store', () => {
+test('push and pull publish transport status to the store observed by page recovery', () => {
   const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   const pull = read('../../src/app-hooks/use-remote-refresh.ts')
   const app = read('../../src/App.tsx')
-  assert.match(pull, /const recovered = remotesStore\.receiveStatus\(\{\s*id,\s*projection,\s*expectedSourceId,\s*live: liveServerIdsRef\.current,\s*ownerHeld: sourceLifecyclesRef\.current!\.owns\(sourceOwner\),\s*\}\)/,
-    'the pull receiver preserves the owner and expected source captured before awaiting status')
-  assert.match(app, /ssh\.onStatusChanged\(\(payload\) => \{\s*const recovered = remotesStore\.receiveStatus\(\{\s*id: payload\.id, projection: payload\.status,\s*live: liveServerIdsRef\.current, ownerHeld: true,\s*\}\)/,
-    'the synchronous push receiver uses the same writer')
-  for (const receiver of [app, pull]) {
-    assert.match(receiver, /\}\)\s*if \(recovered !== undefined\) reconnectInstanceConnection\(recovered, 'transport-ready'\)/)
-  }
+  const recovery = read('../../src/source-recovery.ts')
+  assert.match(pull, /remotesStore\.receiveStatus\(\{\s*id,\s*projection,\s*expectedSourceId,\s*live: liveServerIdsRef\.current,\s*ownerHeld: sourceLifecyclesRef\.current!\.owns\(sourceOwner\)/)
+  assert.match(app, /ssh\.onStatusChanged\(\(payload\) => \{\s*remotesStore\.receiveStatus\(\{\s*id: payload\.id, projection: payload\.status/)
+  assert.match(recovery, /remotes\.subscribe\(project\)/)
 })
 
-test('same-mechanism reconnect has no wire discriminator (documented residual)', () => {
-  const live = new Set(['local', 'dsh-r1'])
-  const sameMechanismOld = status({ transport: 'ssh', phase: 'ready', link: { state: 'healthy', linkEpoch: 7 } })
-  assert.equal(statusWriteAccepted({
-    id: 'r1', projection: sameMechanismOld, instances: [remoteRow('r1', 'ssh')], live, ownerHeld: true,
-  }), true, 'same-mechanism late projections stay accepted: the wire carries no generation fact')
-  const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
-  assert.match(read('../../src/transport-source.ts'), /Same-mechanism reconnect churn has NO wire/,
-    'the acceptance reading names the residual instead of inventing a projection field')
+test('same-mechanism row replacements require a matching owner and order current replies by revision', () => {
+  const input = {
+    id: 'r1', live: new Set(['dsh-r1']), ownerHeld: true,
+    instances: [{ ...remoteRow('r1', 'ssh'), statusOwner: 'live' }],
+  }
+  const current = { ...status({ transport: 'ssh', phase: 'ready' }), order: { owner: 'live', revision: 2 } }
+  const write = (owner: string, revision: number) => statusWriteAccepted({
+    ...input, previous: current, projection: { ...current, order: { owner, revision } },
+  })
+  assert.equal(write('retired', 100), false)
+  assert.equal(write('live', 1), false)
+  assert.equal(write('live', 2), false)
+  assert.equal(write('live', 3), true)
 })

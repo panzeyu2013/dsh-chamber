@@ -35,7 +35,8 @@ function fakeGuard(initial: { known: boolean; state?: FakeGuard['state'] }, dela
     probes: [],
     knownHostsArgs: () => ({ knownHostsFile: '/app/ssh/known_hosts', globalKnownHostsFile: '/dev/null' }),
     isKnown: () => guard.known,
-    probe: async (target: HostKeyTarget) => {
+    probe: async (target: HostKeyTarget, _signal, markStarted) => {
+      markStarted?.()
       guard.probes.push(target)
       if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs))
       return outcomeFor(guard.state)
@@ -56,7 +57,8 @@ test('an unknown ssh target never spawns: error + requiresUserAction + hostkey +
   assert.equal(status.requiresUserAction, true)
   assert.equal(status.userActionKind, 'hostkey')
   assert.deepEqual(status.hostKey, { state: 'unknown', fingerprints: ['SHA256:presented'] })
-  assert.equal(guard.probes.length, 1, 'the gate ran exactly one self-proof probe')
+  assert.deepEqual(await manager.reconcileForeground('s1', status.order!.owner), status)
+  assert.equal(guard.probes.length, 1, 'demand cannot retry SSH while host-key trust is pending')
   assert.deepEqual(guard.probes[0], { host: 'home.example.com', user: 'alice', sshPort: null, remotePort: 2222, label: 'home-server', id: 's1', kind: 'dsh', transport: 'ssh', serviceName: null, remoteDshHome: null, insecureHttp: false })
   assert.ok(manager.logs('s1').some(entry => /host key is not trusted/.test(entry.message)))
 })
@@ -92,8 +94,9 @@ test('a host-key stderr failure probes the presented key and lands on the hostke
   children[0]!.stderrWrite('@@@@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@@@@\n')
   children[0]!.stderrWrite('Host key verification failed.\n')
   children[0]!.simulateExit(255)
-  await waitFor(() => manager.status('s1')?.phase === 'error', 3000, 'host-key terminal state')
+  await waitFor(() => manager.status('s1')?.hostKey?.state === 'changed', 3000, 'fingerprint proof after SSH exit')
   const status = manager.status('s1')!
+  assert.equal(status.phase, 'error')
   assert.equal(status.userActionKind, 'hostkey')
   assert.equal(status.requiresUserAction, true)
   assert.deepEqual(status.hostKey, { state: 'changed', fingerprints: ['SHA256:presented'], changed: true, previousFingerprints: ['SHA256:previous'] })

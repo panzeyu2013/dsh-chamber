@@ -21,6 +21,7 @@ import type { PanelMoreControls } from './sidebar-root-chrome.tsx'
 
 export interface RenameTarget {
   sourceId: string
+  sourceFingerprint: string
   kind: 'workspace'
   id: string
   value: string

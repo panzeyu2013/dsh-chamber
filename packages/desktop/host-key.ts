@@ -1,3 +1,4 @@
+import { runSelfProof, type HostKeySpawnFn } from './host-key-self-proof.ts'
 /**
  * Application-owned SSH known_hosts + the failure-triggered "ssh self-proof" host-key probe
  * (remote-connection hardening §4.3).
@@ -100,8 +101,7 @@ export interface KnownHostsArgs {
   globalKnownHostsFile: string
 }
 
-/** The injectable spawn seam (tests pass a fake; production uses node:child_process.spawn). */
-export type HostKeySpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => SpawnedProcess
+export type { HostKeySpawnFn } from './host-key-self-proof.ts'
 
 /** The store/guard consumed by the transport manager and the host-key IPC handlers. */
 export interface HostKeyGuard {
@@ -111,7 +111,7 @@ export interface HostKeyGuard {
   /** Synchronous pre-spawn gate: does the app file hold ANY key for this target? */
   isKnown(target: HostKeyTarget): boolean
   /** Failure-triggered self-proof; records the outcome for the trust IPC. */
-  probe(target: HostKeyTarget): Promise<HostKeyProbeOutcome>
+  probe(target: HostKeyTarget, signal?: AbortSignal, markStarted?: () => void): Promise<HostKeyProbeOutcome>
   /** The last recorded probe projection for display (null = never probed). */
   projection(target: HostKeyTarget): HostKeyProjection | null
   /** Write the last-probed key into the app file (changed state replaces the target's rows). */
@@ -563,47 +563,9 @@ export function buildSelfProofArgs(
   ]
 }
 
-/** One bounded ssh invocation for the self-proof; resolves on exit/error/timeout, never rejects. */
-function runSelfProof(
-  target: HostKeyTarget,
-  knownHostsFile: string,
-  spawnFn: HostKeySpawnFn,
-  timeoutMs: number,
-  globalKnownHostsFile: string,
-): Promise<{ stderr: string; timedOut: boolean }> {
-  const args = buildSelfProofArgs(target, knownHostsFile, globalKnownHostsFile)
-  return new Promise(resolve => {
-    let settled = false
-    let timer: ReturnType<typeof setTimeout> | null = null
-    let stderr = ''
-    const done = (timedOut: boolean) => {
-      if (settled) return
-      settled = true
-      if (timer !== null) { clearTimeout(timer); timer = null }
-      resolve({ stderr, timedOut })
-    }
-    let child: SpawnedProcess
-    try {
-      child = spawnFn('ssh', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
-    } catch (error) {
-      stderr = String(error)
-      done(false)
-      return
-    }
-    child.stderr?.on('data', chunk => {
-      if (stderr.length < 2048) stderr += String(chunk)
-    })
-    child.on('error', error => { stderr += String(error); done(false) })
-    child.on('exit', () => done(false))
-    timer = setTimeout(() => {
-      try { child.kill('SIGKILL') } catch { /* already gone */ }
-      done(true)
-    }, timeoutMs)
-    timer.unref?.()
-  })
-}
-
 export interface ProbeHostKeyOptions extends KnownHostsStoreOptions {
+  markStarted?: (() => void) | undefined
+  signal?: AbortSignal | undefined
   target: HostKeyTarget
   spawnFn?: HostKeySpawnFn
   timeoutMs?: number
@@ -635,12 +597,12 @@ export async function probeHostKey(options: ProbeHostKeyOptions): Promise<HostKe
     const fd = openSync(probeFile, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600)
     closeSync(fd)
     const proof = await runSelfProof(
-      options.target,
-      probeFile,
+      buildSelfProofArgs(options.target, probeFile),
       options.spawnFn ?? defaultSpawn,
       options.timeoutMs ?? HOST_KEY_PROBE_TIMEOUT_MS,
-      globalKnownHostsFileFor(),
+      options.signal, options.markStarted,
     )
+    if (options.signal?.aborted) return unavailable('ssh self-proof cancelled')
     let probeText = ''
     try { probeText = readFileSync(probeFile, 'utf8') } catch { probeText = '' }
     const entries = parseKnownHosts(probeText)
@@ -725,15 +687,15 @@ export function createHostKeyGuard(options: CreateHostKeyGuardOptions): HostKeyG
     isKnown(target) {
       return isHostKeyKnown(storeOptions, target)
     },
-    async probe(target) {
+    async probe(target, signal, markStarted) {
       const outcome = await probeHostKey({
         ...storeOptions,
-        target,
+        target, signal, markStarted,
         ...(options.spawnFn === undefined ? {} : { spawnFn: options.spawnFn }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options.now === undefined ? {} : { now: options.now }),
       })
-      recordHostKeyProbe(options.knownHostsFile, target, outcome)
+      if (!signal?.aborted) recordHostKeyProbe(options.knownHostsFile, target, outcome)
       return outcome
     },
     projection(target) {

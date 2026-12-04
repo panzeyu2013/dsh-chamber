@@ -82,6 +82,7 @@ export const GROUPS = {
     'test/lifecycle/evidence-log.test.ts',
     // 壳窗口可见性事实（design 14 §D1）：无事件默认可见 + 前台相位门单一判定 + Swift 契约锁。
     'test/lifecycle/shell-visibility.test.ts',
+    'test/lifecycle/source-recovery.test.ts',
     // 页面级同源 HTTP 预算：有界派发、local 保留槽、未派发到期=非来源事实、fail-open/kill switch。
     'test/lifecycle/http-budget.test.ts',
     // 活实例 ctx 的客户端插件热同步：帧解析 / id 集 diff / 装-卸-rev 诊断 / 撤臂栅栏。
@@ -264,6 +265,8 @@ export const GROUPS = {
   'view-runtime': [
     'test/view-runtime/view-transition.test.ts',
     'test/view-runtime/frame-coalescer.test.ts',
+    'test/view-runtime/transcript-history-schedule.test.ts',
+    { file: 'test/view-runtime/recovery-timing.test.mjs', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },
     'test/view-runtime/sidebar-scroll-sync.test.ts',
     // 揭示门（选择/绘制分离 + 有界持有窗）：规则本体（稳态/不可挂载/settled/失败/到期/回拨）。
     'test/view-runtime/reveal-gate.test.ts',

@@ -27,7 +27,19 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { PENDING_WORKSPACE_TTL_MS } from '../../../dsh-chamber-client-core/src/workspace-echo.ts'
 import { deriveServerWorkspaces } from '@dsh-chamber/dsh-chamber-client-core/derive'
-import type { InstanceAggregate, SessionRow, WorkspaceRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { bindInstanceClient, releaseInstanceClient, type InstanceAggregate, type SessionRow, type WorkspaceRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { renameWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
+
+test('a workspace rename armed on a previous source cannot submit to the same workspace id on its replacement', async t => {
+  const id = 'workspace-rename-source'
+  const previous = 'a'.repeat(64)
+  bindInstanceClient(id, previous)
+  t.after(() => releaseInstanceClient(id))
+  const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected dispatch') })
+  bindInstanceClient(id, 'b'.repeat(64))
+  await assert.rejects(renameWorkspaceForSource(id, 'shared-workspace', 'title', previous), /the selected source was replaced/)
+  assert.equal(fetch.mock.callCount(), 0)
+})
 
 const basename = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 
@@ -359,7 +371,7 @@ test('wiring: the single funnel publishes every workspace fact right after its w
   // create/adopt 漏发、行要等用户点开那个服务器才出现的成因。
   const funnel = readFileSync(new URL('../../../dsh-chamber-client-core/src/workspace-mutations.ts', import.meta.url), 'utf8')
   const code = funnel.replace(/\s+/g, ' ')
-  const createWire = code.indexOf('await createWorkspace(getInstanceClient(sourceId), path)')
+  const createWire = code.indexOf('await createWorkspace(client, path)')
   const decorate = code.indexOf('try { options.beforePublish(created) } catch (error) {')
   const createdFact = code.indexOf('chamberBridge.reportWorkspaceCreated({')
   assert.notEqual(createWire, -1, 'the create funnel performs the wire call')
@@ -372,11 +384,11 @@ test('wiring: the single funnel publishes every workspace fact right after its w
   const placementIntent = code.indexOf('chamberBridge.reportWorkspacePlacement({')
   assert.notEqual(placementIntent, -1, 'an anchor-carrying create registers its placement intent')
   assert.ok(placementIntent < createWire, 'the placement intent is published BEFORE the wire call')
-  const deleteWire = code.indexOf('await deleteWorkspace(getInstanceClient(sourceId), workspaceId)')
+  const deleteWire = code.indexOf('await deleteWorkspace(client, workspaceId)')
   const removedFact = code.indexOf('chamberBridge.reportWorkspaceRemoved({ sourceId, workspaceId, path })')
   assert.notEqual(deleteWire, -1, 'the delete funnel performs the wire call')
   assert.ok(removedFact > deleteWire, 'the removal fact is published only after the host accepted the delete')
-  const renameWire = code.indexOf('await renameWorkspace(getInstanceClient(sourceId), workspaceId, title)')
+  const renameWire = code.indexOf('await renameWorkspace(client, workspaceId, title)')
   const renamedFact = code.indexOf('chamberBridge.reportWorkspaceRenamed({ sourceId, workspaceId, title })')
   assert.notEqual(renameWire, -1, 'the rename funnel performs the wire call')
   assert.ok(renamedFact > renameWire, 'the rename fact is published only after the host accepted the rename')
@@ -394,18 +406,18 @@ test('wiring: the single funnel publishes every workspace fact right after its w
   ].join('\n')
   const root = sidebar.replace(/\s+/g, ' ')
   const acceptAt = root.indexOf('const confirmDeleteWorkspace = ()')
-  const deleteAt = root.indexOf('await deleteWorkspaceForSource(target.sourceId, target.workspaceId, path)')
+  const deleteAt = root.indexOf('await deleteWorkspaceForSource(target.sourceId, target.workspaceId, path, target.sourceFingerprint)')
   assert.notEqual(acceptAt, -1, 'the accepted-confirm handler must exist')
   assert.notEqual(deleteAt, -1, 'the delete must go through the funnel')
   assert.ok(deleteAt > acceptAt, 'the delete must run only inside the accepted confirm (never at arm time)')
   assert.ok(root.indexOf('chamberBridge.requestRefresh(target.sourceId)', deleteAt) > deleteAt,
     'the refresh that owns every other row stays')
-  const renameAt = root.indexOf('await renameWorkspaceForSource(target.sourceId, target.id, target.value)')
+  const renameAt = root.indexOf('await renameWorkspaceForSource(target.sourceId, target.id, target.value, target.sourceFingerprint)')
   assert.notEqual(renameAt, -1, 'the workspace rename must go through the funnel')
   assert.ok(root.indexOf('chamberBridge.requestRefresh(target.sourceId)', renameAt) > renameAt,
     'the shared rename path keeps its refresh for both kinds')
-  assert.notEqual(root.indexOf('createWorkspaceForSource(sourceId, path)'), -1, 'the add-workspace dialog must go through the funnel')
-  assert.match(root, /const navigation = beginSessionNavigation\(\).*createWorkspaceForSource\(sourceId, path\) \.then\(\(\{ workspaceId \}\) => \{[^}]*if \(!navigation\.aborted\) onNewSession\(sourceId, workspaceId, navigation\)/,
+  assert.notEqual(root.indexOf('createWorkspaceForSource(sourceId, path, { expectedFingerprint: browseClient.fingerprint })'), -1, 'the add-workspace dialog must go through the funnel')
+  assert.match(root, /const navigation = beginSessionNavigation\(\).*createWorkspaceForSource\(sourceId, path, \{ expectedFingerprint: browseClient\.fingerprint \}\) \.then\(\(\{ workspaceId \}\) => \{[^}]*if \(!navigation\.aborted\) onNewSession\(sourceId, workspaceId, navigation\)/,
     'directory confirmation captures navigation before the first RPC and carries it to the host-selected workspace')
   assert.match(root, /<SidebarRootDialogs[^>]*onNewSession=\{onNewSession\}/,
     'the directory picker and workspace row share the same session action')

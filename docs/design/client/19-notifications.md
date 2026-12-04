@@ -222,7 +222,7 @@
 
   旧 click closure 迟到也不能打开 replacement。
 
-**点击打开会话**（renderer）：App 订阅 `window.dshChamber.notifications.onOpen` → `openSession(sourceId, sessionId)`（既有路径：挂载视图 → `ensureRemoteConnected` → `openInstanceSession`）。**窗口重建竞态**：主进程对 notification-open 用 64 条硬上限 FIFO + reentrancy guard——renderer 注册监听后 invoke `dsh-chamber:notifications-ready` 置位（`did-start-loading`/`render-process-gone` 重置），就绪后才放行。一次 drain 只提交成功发送的前缀；每条 push 携带稳定 `deliveryId`、逐次递增 `attempt` 与来源 proof；`webContents.send` 返回只把记录移入 in-flight，不算消费成功。renderer 在完整 payload 已执行/入有界 roster 队列后调 trusted `notification-open-ack(deliveryId,attempt)`；
+**点击打开会话**（renderer）：App 订阅 `window.dshChamber.notifications.onOpen` → `openSession(sourceId, sessionId)`（既有路径：挂载选中视图 → 按来源对账并调用 `openInstanceSession`）。**窗口重建竞态**：主进程对 notification-open 用 64 条硬上限 FIFO + reentrancy guard——renderer 注册监听后 invoke `dsh-chamber:notifications-ready` 置位（`did-start-loading`/`render-process-gone` 重置），就绪后才放行。一次 drain 只提交成功发送的前缀；每条 push 携带稳定 `deliveryId`、逐次递增 `attempt` 与来源 proof；`webContents.send` 返回只把记录移入 in-flight，不算消费成功。renderer 在完整 payload 已执行/入有界 roster 队列后调 trusted `notification-open-ack(deliveryId,attempt)`；
 
 仅精确当前 attempt 释放容量。reload/crash/start-loading/closed 把全部未 ACK 前缀按 FIFO 放回队首，旧 document 的迟到 ACK 因 attempt 不匹配而无效；同步 send throw 只 rollback 当前项，早先已发送项继续等各自 ACK。pending+in-flight 总计 64；满时 loud 淘汰最旧 pending，全为 in-flight 则 loud 拒绝新点击。主进程 replay 之后还有 renderer 的**权威 roster + proof 二级门**：`local` 立即打开；规范 `dsh-<id>` / `gateway-<id>`（及 legacy `ssh-<id>`）远程来源在当前 generation 首次 `instances_get` 成功前，以完整 `{sourceId,sourceFingerprint,sessionId,deliveryId,attempt}` 的 64 条有界 FIFO hold，roster settle 后按序 replay，目标缺失或 proof 过期才逐项 loud 丢弃并 ACK；
 

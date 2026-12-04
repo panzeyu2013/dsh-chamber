@@ -24,7 +24,7 @@ test('one network failure only marks suspect', () => {
 
 test('second consecutive network failure marks down and asks for reconnect', () => {
   const result = reduceLinkHealth(suspect(), {
-    kind: 'probe-failure', at: 2_000, failureClass: 'network', reason: 'timeout',
+    kind: 'probe-failure', at: 1_000 + LINK_POLICY.suspectProbeIntervalMs, failureClass: 'network', reason: 'timeout',
   })
   assert.equal(result.state.health, 'down')
   assert.equal(result.state.consecutiveNetworkFailures, 2)
@@ -34,7 +34,7 @@ test('second consecutive network failure marks down and asks for reconnect', () 
 
 test('a successful probe clears the streak and recovers from down', () => {
   const down = reduceLinkHealth(suspect(), {
-    kind: 'probe-failure', at: 2_000, failureClass: 'network',
+    kind: 'probe-failure', at: 1_000 + LINK_POLICY.suspectProbeIntervalMs, failureClass: 'network',
   }).state
   const result = reduceLinkHealth(down, { kind: 'probe-ok', at: 3_000 })
   assert.equal(result.state.health, 'healthy')

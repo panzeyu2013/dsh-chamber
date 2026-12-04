@@ -4,6 +4,7 @@
  * packages; one module per domain, and a new contract belongs HERE.
  */
 export * from './archive-cleanup.ts'
+export * from './instance-route.ts'
 // Proxy ⇄ client network-budget contract (design 27): the ONE derivation of the
 // upload/header/call budgets both the control-plane proxy and the page client
 // import, so their ordering inequality cannot drift.

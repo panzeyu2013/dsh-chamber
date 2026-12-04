@@ -29,7 +29,7 @@
 
 ### D2 实例在通道内定址
 
-帧里带 `instanceId`（与 `/api/i/<id>` 同一套 id：`local` / `dsh-*` / `gateway-*`）。控制面按 id 解析目标（本地 dsh 端口或已注册的 tunnel/gateway 传输记录），为每个订阅独立打开上游。页面侧不存在“每个实例一条 socket”的概念，因此**新增实例只增加控制面的上游连接**。上游路由的单一来源：`sessionFacts` 走 `SESSION_STATE_STREAM_PATH`（wire 叶 `packages/dsh-chamber-wire/src/session-state.ts` 的常量，模块内不再写第二份字面量）；`pluginGraph` 族已退役：本代 pin 上游 HMR 改由认证 Remote 流承载（renderer 按实例 `$mount`/`$stream`，design 09 §3.7），控制面不再抓取 `/plugins/events`；flow 用例的负向断言钉住该族与转发不再存在。上游订阅与实例反代共用同一套传输登记：目标被替换/注销时（tunnel 重注册、gateway 传输失效），控制面按登记连接撤销该连接上的订阅并回 `instance_unavailable`，客户端按自己的阶梯重订阅到新传输——旧 incarnation 的流不会被继续消费。`local` 的定址与 `/api/i/local` 同门（exposure + admission）：回收在途的新订阅按 `instance_unavailable` 快速失败，已建立订阅不随该窗口失败（admission 语义与被否方案见 [design 02 §3.6](../runtime/02-host-management-deployment.md)）。
+帧里带 `instanceId`（与 `/api/i/<id>` 同一套 id：`local` / `dsh-*` / `gateway-*`）。控制面按 id 解析目标（本地 dsh 端口或已注册的 tunnel/gateway 传输记录），为每个订阅独立打开上游。页面侧不存在“每个实例一条 socket”的概念，因此**新增实例只增加控制面的上游连接**。上游路由的单一来源：`sessionFacts` 走 `SESSION_STATE_STREAM_PATH`（wire 叶 `packages/dsh-chamber-wire/src/session-state.ts` 的常量，模块内不再写第二份字面量）；`pluginGraph` 族已退役：本代 pin 上游 HMR 改由认证 Remote 流承载（renderer 按实例 `$mount`/`$stream`，design 09 §3.7），控制面不再抓取 `/plugins/events`；flow 用例的负向断言钉住该族与转发不再存在。上游订阅与实例反代共用同一套传输登记：目标被替换/注销时（tunnel 重注册、gateway 传输失效），控制面按登记连接撤销该连接上的订阅并回 `instance_unavailable`，客户端按 D4 重新申请开流。受管来源的事实订阅帧携带注册表颁发的 `sourceFingerprint`，控制面开流前与当前目标比对。同 id 换源后，旧订阅收到终态 `instance_replaced`，新来源的观察器另建订阅。`local` 的定址与 `/api/i/local` 同门（exposure + admission）：回收在途的新订阅按 `instance_unavailable` 快速失败，已建立订阅不随该窗口失败（admission 语义与被否方案见 [design 02 §3.6](../runtime/02-host-management-deployment.md)）。
 
 ### D3 每订阅信用窗口
 
@@ -38,13 +38,17 @@
 ### D4 失败语义：通道拥有唯一重连阶梯
 
 - 订阅级失败（上游结束、上游报错、通道断开）只通知该订阅（`onError(code,message)`），消费方据此标脏；
-- 通道按有界阶梯重连 socket（1s→30s），并自动重订阅仍活跃的订阅；订阅级失败按 3s→30s 阶梯重发 `subscribe`；
+- 物理 socket 断开后按 1s 至 30s 阶梯重连。逻辑订阅的瞬态错误按 3s 至 30s 阶梯重新取得排队资格。物理 socket 恢复保留各订阅已承担的退避。
 - 客户端有**建连期限**（3s）：socket 从构造到 open 的超时由通道自己退役并走阶梯——环回握手实测 1–5ms，而页面“不可达”的可见阈值是 10s，所以挂起的握手总在用户看见遮罩前自愈；此路径不通知消费方（没有订阅失败，可见性由消费方自己的看门狗负责）；
 - 消费方回调一律**异步**到达（`subscribe()` 返回之前绝不回调）：句柄形态的消费方（`subscribeHostHealth`）拿到返回值之后才绑 `onError`，同步投递会丢掉第一条——对没有 WebSocket/页面 origin 的宿主，那也是唯一一条；
 - 消费方**禁止**再排自己的重连阶梯（避免重连风暴与“各自为政”的恢复）；boot graph/官方客户端的 unary 仍是权威，插件图只负责机会性更新；
 - 上游单帧超帧上限、上游 200 但 content-type 明确不是 `text/event-stream`、5xx、401/403/408/425/429、3xx 与未分类状态，一律按**瞬态** `upstream_failed` 处理并继续按阶梯重订阅（帧上限是内存安全线，不是能力判定；3xx 不跟随重定向，不能仅凭状态类变永久）；上游响应头超时是瞬态 `upstream_timeout`；上游流**结束**（正常或提前）走 `end` 帧，客户端映射 `upstream_end`，同样是瞬态并按阶梯重订阅——“有头无体”没有单独的失败路径（有头之后的结束就是一次 `end`）；
 - **4xx（除 401/403/408/425/429）是上游对请求本身的拒绝**（缺路由/不存在/已删除/形状不合法），重发同一条请求只会得到同一个拒绝 ⇒ 永久 `upstream_rejected`，客户端不再重试（旧宿主 404 按瞬态重试的行为不再是契约）。401/403 的 `Authorization` 是传输层注入的，token 刷新/轮换后同一条请求会成功，因此必须留在瞬态阶梯；
-- 永久码只有 `capability_not_found`（能力错配，例如对 non-gateway 目标订阅 sessionFacts）与 `upstream_rejected` 两个；判定单源在 wire 的 `PageChannelErrorCode` + `isPageChannelPermanentErrorCode`，未知码一律按瞬态重试（老客户端不会因为新码静默放弃订阅）。
+- `capability_not_found` 表示能力错配，`upstream_rejected` 表示上游拒绝请求本身，`instance_replaced` 表示订阅指纹已失效。三者使当前订阅进入终态，物理 socket 重开也只恢复仍有资格的订阅。未知码按瞬态重试。判据归 wire 的 `isPageChannelPermanentErrorCode`。
+
+**开流准入**。首次订阅、物理重开、来源恢复、退避到期和停放探针共享页面队列。每次最多派发一条 `subscribe`，其后至少间隔 120ms。挂起数分钟后恢复执行的定时器也只派发一条。等待上游首个 `ready/error/end` 的订阅全页最多三个，同来源最多一个。当前选中来源尚无在途开流时，为其保留一个位置。收到首个结果、显式退订或 socket 关闭即释放名额。上游迟迟未返回响应头时，控制面在 45 秒后回 `upstream_timeout`。该上界从控制面向上游发请求开始计算；页面或控制面自身暂停执行时，计时回调和结果交付也会延后。已就绪的长流继续使用 D3 的信用窗口。[客户端开流准入](../../../packages/dsh-chamber-client-core/src/page-channel.ts) · [控制面上游期限](../../../packages/control-plane/src/page-channel.ts)
+
+每次派发按最新视图依次考虑页面健康、当前选中、实际呈现、本地及其他来源。最早取得资格的等待项被优先请求越过三次后获得下一次符合条件的名额。切换视图会立即重审等待队列。三个位置都还在等应答而新选中来源已可拨号时，下一次派发撤回一个未经确认的旧开流，优先保留健康和仍在呈现的来源，再把被撤回项放回队列。来源下线撤回排队项和已派发但尚未就绪的开流。后者发送 `unsubscribe`，下次使用新订阅 id，迟到的 `ready` 或数据因此失效。已经就绪的流沿用传输层的短时恢复窗口。用户关闭订阅会一并撤销队列项、探针、重试和该订阅的上游。
 
 ### D4.1 收尾闩锁：停止窗口内的 upgrade 一律拒绝
 
@@ -101,10 +105,12 @@ kill switch 开启即回到无预算语义（派发超时会重新按 `deadline`
 9. **只把观测期限调长**：见 §D7；能证明“未派发”的只有自有队列，期限不是归因。
 10. **channel 级 keepalive**：与 socket 级 ping/pong（30s/1miss）重叠；`PAGE_CHANNEL_KEEPALIVE_EVENT` 是把上游 SSE 注释行投影成 item 的活性语义，不是通道帧。新增通道帧要 `protocolVersion`/新帧型；同节奏只是重复，更快则等于把 socket ping 调快，成本与误杀面另算。
 11. **给所有后台工作共用每源上限**会串行化同源启动脚本，也会把管理面不同端点的请求相互阻塞。后台 unary 的每源上限针对具体远端来源的同链路读取。
-11. **订阅硬上限**：容量 = O(活跃订阅)，硬上限会把第 N+1 条流变成永久重试或静默剥夺（D5）；正确表述是不变量 + 静态/运行期断言，不是配额。
-12. **新增 `frame_too_large` 永久码**：帧上限是内存安全线，不是能力判定；超帧是单条订阅的瞬态失败（下一次快照/事件可能合规），永久码会教客户端放弃。冻结词表只允许收窄或新增永久码，不能为它开瞬态例外。
-13. **分片/压缩当前不做**：4MiB 单帧与 256KiB 信用窗下大 session list 仍可能触顶；分片要改 wire 契约、序号/重组/超时与两端测试，压缩（`perMessageDeflate`）要先测 loopback 的 CPU/延迟/内存且默认关，解决不了单帧不可达；两者都另案，涉及协议须新 `protocolVersion` 与通道级帧型。
-14. **原生生产者背压**：① 只记账而继续发送——没有可暂停响应的原生生产者会持续积压；② 为每次健康转移建立无限队列——消费者需要当前完整状态，中间快照可被最新状态取代；③ 发送失败后只记日志——客户端会等待从未收到的帧，信用停读也可能永久悬留。传输缓冲保护是异常连接的回收边界，不是实例或订阅数量配额。
+12. **限制已就绪的订阅总数**会让超过上限的来源长期缺失实时事实。三个名额只覆盖上游建立期间，流就绪后即释放。
+13. **新增 `frame_too_large` 永久码**：帧上限是内存安全线，不是能力判定；超帧是单条订阅的瞬态失败（下一次快照/事件可能合规），永久码会教客户端放弃。冻结词表只允许收窄或新增永久码，不能为它开瞬态例外。
+14. **分片/压缩当前不做**：4MiB 单帧与 256KiB 信用窗下大 session list 仍可能触顶；分片要改 wire 契约、序号/重组/超时与两端测试，压缩（`perMessageDeflate`）要先测 loopback 的 CPU/延迟/内存且默认关，解决不了单帧不可达；两者都另案，涉及协议须新 `protocolVersion` 与通道级帧型。
+15. **原生生产者背压**：① 只记账而继续发送——没有可暂停响应的原生生产者会持续积压；② 为每次健康转移建立无限队列——消费者需要当前完整状态，中间快照可被最新状态取代；③ 发送失败后只记日志——客户端会等待从未收到的帧，信用停读也可能永久悬留。传输缓冲保护是异常连接的回收边界，不是实例或订阅数量配额。
+
+16. **按来源分别错峰**仍会让同一时刻恢复的多个来源一起打开上游，且物理 socket 重开绕开来源计时器。全页准入同时约束开流间隔和等候响应头的数量，慢来源只占自己的一个名额。
 
 ## 6. 关联
 

@@ -217,8 +217,8 @@
           "README.zh.md": "[own-divergent] chamber 冻结中文说明面（同 README.i18n.yaml；当前字节非上游逐字副本）",
           "package.json": "[patch-mod] 追加 chamber test 脚本 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）；deps 面按本仓消费面裁剪（不逐字镜像上游 host/dev 依赖集合）",
           "src/api-path.ts": "[patch-mod] 追加 resolveInstanceBasePath + 头部 chamber 说明（basePath 语义，design 05 §6）",
-          "src/client/connection.ts": "[patch-mod] erasableSyntaxOnly 显式字段改写（两个构造参数属性）+ 顶部 chamber 说明 + 若干上游 JSDoc 压缩删除；追加 TRANSPORT_RECOVERED 与 retryIfWaiting，只唤醒当前退避并重置重试档（design 27 §3.1）；loopEpoch 守卫与 CONNECTION_BACKOFF_MAX_MS 导出退役，改由原生 reconnect/setNetworkAvailable",
-          "src/client/index.ts": "[patch-mod] 当前代重锚：apply(ctx, config: SyncedConfig<ConnectionConfig>) 从第二参取 recovery 时序（上游本代签名；已退役的 __DSH_CONNECTION_RECOVERY__ 页面全局不再读取，ClientTransportGlobal 的该全局声明随上游删除）→ 读 entry Context 的 chamberBasePath → installConnection({basePath, recovery}) → 载波装配（design 05 §6）+ chamberTransport → carrier 分类（local 载体不装 navigator.onLine 网络门：浏览器离线时首连照发、offline 不停泊；远程保持上游门，design 14 §D4）+ SYSTEM_RESUME_EVENT/liveness 触发 + recovery-policy 转出 + ConnectionHandle.retryIfWaiting 转给当前控制器（design 27 §3.1）；上游的 installConnection/ConnectionInstallOptions/transport.rpc 原样保留（ConnectionInstallOptions 加可选 carrier，省略 = remote = 上游行为；isLoopback 语义不变，仅注明它不判载体）",
+          "src/client/connection.ts": "[patch-mod] erasableSyntaxOnly 显式字段改写（两个构造参数属性）+ 顶部 chamber 说明 + 若干上游 JSDoc 压缩删除；Chamber 托管远端按来源传输状态准入，从实际握手到认证就绪持有名额；独立 Web 保留上游网络门（design 14 §D4 / design 27 §3.1）；loopEpoch 守卫与 CONNECTION_BACKOFF_MAX_MS 导出退役，改由原生 reconnect/setNetworkAvailable",
+          "src/client/index.ts": "[patch-mod] 当前代重锚：apply(ctx, config: SyncedConfig<ConnectionConfig>) 从第二参取 recovery 时序（上游本代签名；已退役的 __DSH_CONNECTION_RECOVERY__ 页面全局不再读取，ClientTransportGlobal 的该全局声明随上游删除）→ 读 entry Context 的 chamberBasePath → installConnection({basePath, recovery}) → 载波装配（design 05 §6）+ chamberTransport → carrier 分类（local 载体不装 navigator.onLine 网络门：浏览器离线时首连照发、offline 不停泊；托管远端注入来源专属恢复端口，独立 Web 继续使用浏览器网络门，design 14 §D4）+ 远端网络事件订阅与 SYSTEM_RESUME_EVENT 转出 + recovery-policy 转出 + ConnectionHandle.retryIfWaiting 按 foreground/transport-ready 交给当前来源控制器（design 27 §3.1）；上游的 installConnection/ConnectionInstallOptions/transport.rpc 原样保留（ConnectionInstallOptions 加可选 carrier，省略 = remote = 上游行为；isLoopback 语义不变，仅注明它不判载体）",
           "src/client/rpc.ts": "[patch-mod] 复用上游 unary RPC 源模块，适配实例 base path 与代理 after-body 错误（design 27 §3.5）。",
           "tsconfig.client.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（与上游 files 增量同步维护）",
           "tsconfig.host.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（src/peer.ts、src/client/rpc.ts、src/authentication.ts、src/types.ts；上游删除的 browser-auth.ts 不再列入）"
@@ -237,7 +237,7 @@
         ],
         "ownNotes": {
           "src/client/carrier-assembly.ts": "chamber 载波装配纯策略（basePath 扇出）",
-          "src/client/liveness-triggers.ts": "chamber sleep/wake 活性触发（design 14；原生 reconnect + 离线门 + 唤醒事件旁路）",
+          "src/client/liveness-triggers.ts": "远程来源浏览器网络门与唤醒通知，复核离线等待（design 14 §D4）",
           "src/client/recovery-policy.ts": "chamber 每来源恢复时序策略（远端 45s/5s，本地保持上游默认）",
           "test/": "chamber 自有测试（api-path/carrier-assembly/liveness-triggers/client-apply + fixtures（含 schemastery/fixture/recovery-config 桩 loader））"
         },
@@ -348,8 +348,9 @@
           "package.json": "[patch-mod] description/peer 集裁剪（host 依赖 dropped）+ chamber test 脚本 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）",
           "src/client/index.ts": "[patch-mod] apply(ctx) 读 ctx.chamberBasePath → /api/remote.mux 落到实例前缀 + start(sinks, recoveryOverridesForTransport(transport))（design 05 §6）+ $stream 工厂组合 carrierFailed 发布 dsh-chamber:stream-carrier-failed 页面事实（design 14 §D4）+ 生命周期取证通道 dsh-chamber:stream-forensics（generation 就绪/丢失；卡死排查）；本代 pin：转出 isRemoteStreamCarrierFailure/RemoteStreamCarrierFailure，$stream carrierFailed 类型与 openRemoteStream reporter 谓词改 code 判定（auth 先于 carrier 的终态/重试顺序不变）",
           "src/client/journal-stream.ts": "[patch-mod] 静默看门狗对照游标与域进度，丢弃换代或有新发布期间的迟到探针（design 14 §D4）。初开总期限 90s，用户分页与复连补前段各有 60s 上界。保留紧凑复连和普通窗口回落，普通快照缺前段时按游标补齐并持续读取主流（design 09 §3.6）。保留上游 protected releaseBefore(cursor)",
+          "src/client/remote-events.ts": "[patch-mod] 来源换代立即取消事件交付。插件回调自行释放持有的 Context，退役代不能投递回答或阻塞下一代握手（design 14 §D4）",
           "src/client/remote-stream.ts": "[patch-mod] 载波失败走有界错峰退避，活载波上的开流超时只通知并重试当前请求。4401/4403 先映射为终态 gateway/auth，再判断 gateway/carrier-lost（排除 Host RemoteError）",
-          "src/client/stream-client.ts": "[patch-mod] 每 entry 的 basePath，发送前确认当前 OPEN socket。首帧期限由共享表提供，安静连接与有帧连接均等待 60s。零帧到期走载波判定，有帧到期只失败当前逻辑请求。静默 teardown 用单调时钟，满 15s 且无其他待开流时可触发替换。mux 自查重连退避 1s 至 10s，握手期限 30s。非 OPEN 绕过重建窗口并按 50ms 防抖。证据型拒绝在窗口边排期一次，判词取 reducer，lane 拒绝直接走既有恢复。取证与单一替换所有权见 design 14 §D4 和 design 27 §3.6",
+          "src/client/stream-client.ts": "[patch-mod] 每 entry 的 basePath，发送前确认当前 OPEN socket。首帧期限由共享表提供，安静连接与有帧连接均等待 60s。零帧到期走载波判定，有帧到期只失败当前逻辑请求。静默 teardown 用单调时钟，满 15s 且无其他待开流时可触发替换。mux 物理拨号与托管来源的连接代共享来源名额，自查重连退避 1s 至 10s，握手期限 30s。非 OPEN 绕过重建窗口并按 50ms 防抖。证据型拒绝在窗口边排期一次，判词取 reducer，lane 拒绝直接走既有恢复。取证与单一替换所有权见 design 14 §D4 和 design 27 §3.6",
           "src/remote-error-codes.ts": "[patch-mod] P1-3 auth close 词表：登记 gateway/auth{closeCode}，供 remote-stream 把 4401/4403 映射为终态 gateway/auth（不重试）",
           "tsconfig.client.json": "[patch-mod] chamber client 构面（files 表随新增 client 文件同步）",
           "tsconfig.json": "[patch-mod] chamber 构面（files 表随新增 client 文件同步）"

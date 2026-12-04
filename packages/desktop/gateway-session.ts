@@ -159,7 +159,7 @@ export interface GatewaySessionManager {
    *  invalid origin (programmer error, mirroring instance-proxy's baseUrl gate). */
   ensureSession(origin: GatewaySessionOrigin, password: string, signal?: AbortSignal): Promise<GatewaySessionResult>
   /** Publish a successful renewal only if the current route accepts its Cookie synchronously. */
-  renewSession(origin: GatewaySessionOrigin, password: string, accept: (cookie: string) => boolean): Promise<GatewaySessionResult>
+  renewSession(origin: GatewaySessionOrigin, password: string, accept: (cookie: string) => boolean, signal?: AbortSignal): Promise<GatewaySessionResult>
   /** Exact-session generation. Invalidation and successful renewal supersede old credential flows. */
   generation(origin: GatewaySessionOrigin): number
   /** Current-generation proof from verification or an accepted renewal. */
@@ -543,11 +543,11 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
 
   return {
     ensureSession: (origin, password, signal) => login(origin, password, true, signal),
-    async renewSession(origin, password, accept) {
+    async renewSession(origin, password, accept, signal) {
       const { key } = resolveOrigin(origin)
       const previousGeneration = generationForKey(key)
-      const result = await login(origin, password, false)
-      const isCurrent = () => !disposed && generationForKey(key) === previousGeneration
+      const result = await login(origin, password, false, signal)
+      const isCurrent = () => !disposed && !signal?.aborted && generationForKey(key) === previousGeneration
       if (!isCurrent()) return staleResult()
       if (!result.ok) return result
       let accepted = false

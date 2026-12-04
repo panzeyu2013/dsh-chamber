@@ -10,6 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { archivePurgeNote, purgeRemovedContent, runArchivePurge } from '../../src/client/archive-purge.ts'
+import { bindInstanceClient, getInstanceClient, releaseInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import type {
   ArchiveCleanupPurgeResult,
   SessionRunningLineage,
@@ -35,6 +36,54 @@ function keysOf(lines: readonly { key: string }[]): string[] {
 }
 
 // runArchivePurge: one shape, in every state.
+
+test('a same-id retarget between the advisory read and force-purge cannot reach the new source', async t => {
+  const id = 'dsh-purge-owner'
+  const oldProof = 'a'.repeat(64)
+  const newProof = 'b'.repeat(64)
+  let completeRead!: () => void
+  let onStart!: () => void
+  const pending = new Promise<void>(resolve => { completeRead = resolve })
+  const started = new Promise<void>(resolve => { onStart = resolve })
+  const calls: string[] = []
+  t.after(() => releaseInstanceClient(id))
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    calls.push(url.pathname)
+    onStart()
+    await pending
+    return Response.json({
+      type: 'server-response', rpcId: JSON.parse(String(init.body)).rpcId,
+      result: { ok: true, value: { items: [] } },
+    })
+  })
+  bindInstanceClient(id, oldProof)
+  const owner = getInstanceClient(id)
+  bindInstanceClient(id, oldProof)
+  assert.equal(getInstanceClient(id), owner, 'same-endpoint reconnect keeps the captured client')
+  const run = runArchivePurge(owner, ['archived-on-old'], undefined)
+  await started
+  bindInstanceClient(id, newProof)
+  completeRead()
+  await assert.rejects(run, { name: 'NotForwardedError' })
+  assert.throws(() => getInstanceClient(id, oldProof), /replaced/)
+  assert.deepEqual(calls, [`/api/i/${id}/_source/${oldProof}/api/session/list`])
+})
+
+test('only a new roster binding can revive a source after the proxy refused its proof', async t => {
+  const id = 'dsh-proof-refused'
+  const proof = 'c'.repeat(64)
+  t.after(() => releaseInstanceClient(id))
+  const send = t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 'instance_replaced' }, { status: 409 }))
+  bindInstanceClient(id, proof)
+  const first = getInstanceClient(id)
+  await assert.rejects(first.session.rename({ sessionId: 'original', title: 'rename' }), { name: 'NotForwardedError' })
+  assert.equal(first.signal.aborted, true)
+  assert.throws(() => getInstanceClient(id))
+  bindInstanceClient(id, proof)
+  assert.notEqual(getInstanceClient(id), first)
+  await assert.rejects(first.session.rename({ sessionId: 'original', title: 'late' }), { name: 'NotForwardedError' })
+  assert.equal(send.mock.callCount(), 1)
+})
 
 test('runArchivePurge: a known viewed session is protected and force is always on', async () => {
   const stopCalls: unknown[] = []

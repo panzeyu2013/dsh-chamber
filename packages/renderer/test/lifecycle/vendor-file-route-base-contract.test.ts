@@ -43,6 +43,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isRemoteSourceProof, sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const VENDOR_ROOT = fileURLToPath(new URL('../../../../vendor/harness-packages/@deepseek-ai', import.meta.url))
@@ -231,23 +232,21 @@ test('the inert official open-in probes stay a recorded, unpatched site', { skip
 })
 
 test('the per-entry base path the producers trust is validated at its only source', { skip: VENDOR_SKIP }, () => {
-  // The patches normalize undefined/'' and otherwise trust the value; the prefix math
-  // (`new URL(`${base}/`, document.baseURI)`) needs the exact `/api/i/<id>` form — with a
-  // trailing slash or a query/fragment it would double the slash or distort the URL.
   const entry = stripComments(readFileSync(CHAMBER_ENTRY, 'utf8'))
-  assert.ok(
-    entry.includes('chamberBasePath !== `/api/i/${chamberInstanceId}`'),
-    'the base-path producer stopped asserting the exact /api/i/<id> form: re-derive the prefix math',
-  )
-
-  // Execute the guard, not just its text: the patches trust the value, so anything but
-  // the exact `/api/i/<id>` form must be rejected at runtime, not only in source.
-  const guardStart = entry.indexOf("if (typeof chamberBasePath !== 'string'")
-  assert.notEqual(guardStart, -1, 'the base-path guard block moved: re-derive the executed check')
-  const guardEnd = entry.indexOf('\n  }', guardStart)
-  assert.notEqual(guardEnd, -1, 'the base-path guard block no longer closes in the expected shape')
-  const guard = entry.slice(guardStart, guardEnd + 4)
-  const check = new Function('chamberBasePath', 'chamberInstanceId', guard + '\nreturn "accepted"') as unknown as (basePath: unknown, instanceId: string) => string
+  // Execute the compositor's production guard with its wire functions. Both the legacy
+  // form and the proof-bound form must be exact matches before any plugin accepts them.
+  const guardStart = entry.indexOf('const basePath = `/api/i/${chamberInstanceId}`')
+  assert.notEqual(guardStart, -1)
+  const guardEnd = entry.indexOf('  const validSourceFingerprint', guardStart)
+  assert.notEqual(guardEnd, -1)
+  const guard = new Function('chamberBasePath', 'chamberInstanceId', 'chamberSourceFingerprint',
+    'isRemoteSourceProof', 'sourceBoundBasePath', entry.slice(guardStart, guardEnd) + '\nreturn "accepted"')
+  const check = (path: unknown, id: string, proof?: string): unknown =>
+    guard(path, id, proof, isRemoteSourceProof, sourceBoundBasePath)
+  const a = 'a'.repeat(64)
+  assert.equal(check('/api/i/dsh-x/_source/' + a, 'dsh-x', a), 'accepted')
+  assert.throws(() => check('/api/i/dsh-x/_source/' + a, 'dsh-x', 'b'.repeat(64)))
+  assert.throws(() => check('/api/i/local/_source/' + a, 'local', a))
   assert.equal(check('/api/i/local', 'local'), 'accepted', 'the exact per-entry base path must be accepted')
   for (const bad of [undefined, null, '', '/api/i/local/', '/api/i/local?x=1', '/api/i/local#f', '/api/i/other', '/api/i/local/../x', 7]) {
     assert.throws(() => check(bad, 'local'), 'a malformed base path must be rejected at its only source: ' + String(bad))

@@ -4,6 +4,7 @@
  * owner revocation, retried seeds and the committed lifecycle push.
  * Split out of host-assembly.ts (B4-2); every effect and clock arrives as a dependency.
  */
+import { withStatusOwners } from './registry-projection.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
 import {
   projectInstanceSecrets, projectNotificationSourceInstances, syncNotificationSourceRegistry,
@@ -42,10 +43,8 @@ export function createRegistryTransition(deps: RegistryTransitionDeps) {
     after: readonly TransportInstanceSpec[],
   ): ProjectedRegistryInstance[] => {
     const projected = projectNotificationSourceInstances(after)
-    if (JSON.stringify(before) === JSON.stringify(after)) {
-      return projected.map(projectInstanceSecrets)
-    }
-    const projectedSaved = projected.map(projectInstanceSecrets)
+    const projectedSaved = withStatusOwners(projected.map(projectInstanceSecrets), sm)
+    if (JSON.stringify(before) === JSON.stringify(after)) return projectedSaved
 
     // The committed diff is computed HERE (no third argument): this function already holds
     // the authoritative before/after snapshots, and the same pure change set drives the

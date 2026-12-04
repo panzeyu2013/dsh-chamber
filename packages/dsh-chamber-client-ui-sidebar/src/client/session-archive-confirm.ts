@@ -74,6 +74,7 @@ export function archiveActivityLines(
 /** 对话框武装目标：标题在点击时解析（行可能在确认仍开着时卸载）。 */
 export interface SessionArchiveConfirmRequest {
   readonly sourceId: string
+  readonly sourceFingerprint: string
   readonly sessionId: string
   readonly displayTitle: string
   readonly activity: readonly SessionArchiveActivity[]

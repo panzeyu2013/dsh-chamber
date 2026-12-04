@@ -1,15 +1,6 @@
 /**
- * Per-server dsh runtime section, `settings.section` id `dsh-runtime`
- * (order 31, design 18 §3.6): local = full management surface; gateway = the
- * same segment proxied through the same-origin `/chamber/runtime`. Facts and
- * mutations stay main-process/gateway-authoritative — no token ever leaves the
- * main process. Direct dsh targets mount no section; every mounted source gets
- * the「重启 dsh」action to refresh mounted plugins.
- *
- * Every action capsule is the shared ui-primitives `Button`; every confirmation is
- * ONE in-app `Modal`: native chrome cannot ride the panel's `--dsw-alias-*` tokens
- * or its dismiss/focus discipline in a multi-shell document, and the gateway shape
- * has no native dialog.
+ * Per-server runtime controls (design 18 §3.6). Local actions call the native surface.
+ * The gateway panel binds its REST actions and their confirmations to the selected logical source.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
@@ -144,6 +135,7 @@ export interface DshRuntimeSectionProps {
   instanceSource?: DshRuntimeSource
   /** The canonical per-instance id (local | gateway-<id>). */
   chamberInstanceId?: string
+  expectedFingerprint?: string
 }
 
 /**
@@ -252,6 +244,7 @@ function RuntimeConfirmDialog({
 function GatewayRuntimeSection({
   t,
   chamberInstanceId,
+  expectedFingerprint,
   restarting,
   onRestartDsh,
   restartNote,
@@ -261,6 +254,7 @@ function GatewayRuntimeSection({
 }: {
   t: RuntimeTranslate
   chamberInstanceId: string
+  expectedFingerprint?: string
   restarting: boolean
   onRestartDsh: () => void
   restartNote: string | null
@@ -339,7 +333,7 @@ function GatewayRuntimeSection({
         registryInFlight,
       })
     }
-  }, [chamberInstanceId])
+  }, [chamberInstanceId, expectedFingerprint])
 
   // The section stays live through dsh-down windows: a transient fetch failure
   // keeps the last status beside an honest error line, and a transition out of
@@ -359,7 +353,7 @@ function GatewayRuntimeSection({
       let timedOut = false
       const deadline = setTimeout(() => { timedOut = true; request.abort() }, STATUS_REQUEST_TIMEOUT_MS)
       try {
-        const status = await fetchRemoteRuntimeStatus(chamberInstanceId, { signal: request.signal })
+        const status = await fetchRemoteRuntimeStatus(chamberInstanceId, { expectedFingerprint, signal: request.signal })
         if (!cancelled && applyRemoteStatus(status, seq)) {
           if ((lastPhaseRef.current === 'installing' || lastPhaseRef.current === 'applying')
             && status.phase !== 'installing' && status.phase !== 'applying') {
@@ -384,7 +378,7 @@ function GatewayRuntimeSection({
       controller.abort()
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [chamberInstanceId])
+  }, [chamberInstanceId, expectedFingerprint])
 
   // Version list: pulled on entry and re-pulled after a status change
   // (versionsEpoch) or an explicit「检查更新」(checkIntent). BACKGROUND pulls
@@ -401,7 +395,7 @@ function GatewayRuntimeSection({
       timedOut = true
       controller.abort()
     }, 30_000)
-    fetchRemoteRuntimeVersions(chamberInstanceId, { signal: controller.signal })
+    fetchRemoteRuntimeVersions(chamberInstanceId, { expectedFingerprint, signal: controller.signal })
       .then((versions) => {
         if (!cancelled) {
           setRemoteVersions(versions)
@@ -434,7 +428,7 @@ function GatewayRuntimeSection({
       clearTimeout(timeout)
       controller.abort()
     }
-  }, [chamberInstanceId, versionsEpoch])
+  }, [chamberInstanceId, expectedFingerprint, versionsEpoch])
 
   // Descending semver order (newest first); entries that do not parse as
   // exact semver keep their server-relative order at the tail.
@@ -551,19 +545,19 @@ function GatewayRuntimeSection({
       // select = async install job (202, progress via status.phase); after it
       // settles apply() arms the next-startup switch: select records the choice
       // WITHOUT pending, apply is the separate action that arms it.
-      const result = await remoteRuntimeAction(chamberInstanceId, { kind: 'select', version: chosenRemote }, { signal })
+      const result = await remoteRuntimeAction(chamberInstanceId, { kind: 'select', version: chosenRemote }, { expectedFingerprint, signal })
       if (result.status === 202) {
         const seq = nextStatusSeq()
-        const status = await pollRemoteRuntimeUntilSettled(chamberInstanceId, 'select', { signal })
+        const status = await pollRemoteRuntimeUntilSettled(chamberInstanceId, 'select', { expectedFingerprint, signal })
         if (!signal.aborted) applyRemoteStatus(status, seq)
       }
       if (chosenRemote !== remoteActive) {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'apply' }, { signal })
+        await remoteRuntimeAction(chamberInstanceId, { kind: 'apply' }, { expectedFingerprint, signal })
       }
       // The install may have added a cached tree — refresh the selector.
       setVersionsEpoch((epoch) => epoch + 1)
     })
-  }, [chamberInstanceId, chosenRemote, isActiveRemote, mutationDisabled, remoteActive, runRemoteAction])
+  }, [chamberInstanceId, expectedFingerprint, chosenRemote, isActiveRemote, mutationDisabled, remoteActive, runRemoteAction])
 
   // 确认走应用内对话框（原 confirm(message) 正文即对话框描述）；取消 = 什么都不做。
   // 每个 request 带 `stillValid` —— 与 ARM 时同一谓词、读 liveFacts 的当前事实，
@@ -577,10 +571,10 @@ function GatewayRuntimeSection({
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => restoreBuiltinStillValid(liveFacts.current),
       run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'restore-builtin' }, { signal })
+        await remoteRuntimeAction(chamberInstanceId, { kind: 'restore-builtin' }, { expectedFingerprint, signal })
       }),
     })
-  }, [chamberInstanceId, t, runRemoteAction, askConfirm])
+  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   const onRetryApply = useCallback(() => {
     if (!retryApplyStillValid(liveFacts.current)) return
@@ -591,10 +585,10 @@ function GatewayRuntimeSection({
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => retryApplyStillValid(liveFacts.current),
       run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'retry-apply' }, { signal })
+        await remoteRuntimeAction(chamberInstanceId, { kind: 'retry-apply' }, { expectedFingerprint, signal })
       }),
     })
-  }, [chamberInstanceId, t, runRemoteAction, askConfirm])
+  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   const onRetryRestore = useCallback(() => {
     if (!retryRestoreStillValid(liveFacts.current)) return
@@ -605,10 +599,10 @@ function GatewayRuntimeSection({
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => retryRestoreStillValid(liveFacts.current),
       run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'retry-restore' }, { signal })
+        await remoteRuntimeAction(chamberInstanceId, { kind: 'retry-restore' }, { expectedFingerprint, signal })
       }),
     })
-  }, [chamberInstanceId, t, runRemoteAction, askConfirm])
+  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   // 清理已安装版本：候选来自服务端 removableVersions；目标版本在 arm 时捕获，
   // accept 时要求它仍在当前候选表里 —— 否则会递出对话框点名之外的版本。
@@ -621,11 +615,11 @@ function GatewayRuntimeSection({
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => cleanupVersionStillValid(liveFacts.current, version),
       run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'cleanup-version', version }, { signal })
+        await remoteRuntimeAction(chamberInstanceId, { kind: 'cleanup-version', version }, { expectedFingerprint, signal })
         setVersionsEpoch((epoch) => epoch + 1)
       }),
     })
-  }, [chamberInstanceId, t, runRemoteAction, askConfirm])
+  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   // 恢复回滚前数据：row 在 idle 且存在暂存时出现，恢复 half 会进入
   // restore-blocked 由 retry-restore 续作。暂存名同样在 arm 时捕获，accept 时
@@ -641,10 +635,10 @@ function GatewayRuntimeSection({
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => restorePreRollbackStillValid(liveFacts.current, stashName),
       run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'restore-pre-rollback', stashName }, { signal })
+        await remoteRuntimeAction(chamberInstanceId, { kind: 'restore-pre-rollback', stashName }, { expectedFingerprint, signal })
       }),
     })
-  }, [chamberInstanceId, t, runRemoteAction, askConfirm])
+  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   // 元数据救援：状态投影给出可救援能力时才显示。
   const canRecoverMetadataRemote = remoteStatus?.canRecoverMetadata === true
@@ -657,10 +651,10 @@ function GatewayRuntimeSection({
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => recoverMetadataStillValid(liveFacts.current),
       run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'recover-metadata' }, { signal })
+        await remoteRuntimeAction(chamberInstanceId, { kind: 'recover-metadata' }, { expectedFingerprint, signal })
       }),
     })
-  }, [chamberInstanceId, t, runRemoteAction, askConfirm])
+  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   // Metadata corruption notice rows (same copy as the local branch; the fields
   // are absent on pre-recovery servers, so the block never renders).
@@ -689,16 +683,16 @@ function GatewayRuntimeSection({
       // (apply-now targets the server's current pending record).
       stillValid: () => applyNowStillValid(liveFacts.current, target),
       run: () => runRemoteAction(async (signal) => {
-        const result = await remoteRuntimeAction(chamberInstanceId, { kind: 'apply-now' }, { signal })
+        const result = await remoteRuntimeAction(chamberInstanceId, { kind: 'apply-now' }, { expectedFingerprint, signal })
         if (result.status === 202) {
           const seq = nextStatusSeq()
-          const status = await pollRemoteRuntimeUntilSettled(chamberInstanceId, 'apply-now', { signal })
+          const status = await pollRemoteRuntimeUntilSettled(chamberInstanceId, 'apply-now', { expectedFingerprint, signal })
           if (!signal.aborted) applyRemoteStatus(status, seq)
         }
         setVersionsEpoch((epoch) => epoch + 1)
       }),
     })
-  }, [chamberInstanceId, t, runRemoteAction, askConfirm])
+  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   const registryOrigin = remoteStatus?.registry ?? ''
   const registryMode = registryOrigin === NPMJS || registryOrigin === NPMMIRROR
@@ -719,7 +713,7 @@ function GatewayRuntimeSection({
     setRegistryBusy(true)
     setRegistryError(null)
     try {
-      const result = await remoteRuntimeSetRegistry(chamberInstanceId, origin, { signal: controller.signal })
+      const result = await remoteRuntimeSetRegistry(chamberInstanceId, origin, { expectedFingerprint, signal: controller.signal })
       if (!controller.signal.aborted && componentActive.current) {
         setRegistryEditing(false)
         // The server's own echo (canonical origin) is authoritative: reflect it
@@ -742,7 +736,7 @@ function GatewayRuntimeSection({
         if (componentActive.current) setRegistryBusy(false)
       }
     }
-  }, [chamberInstanceId])
+  }, [chamberInstanceId, expectedFingerprint])
 
   // 「检查更新」：gateway 侧 = 从 registry 重拉版本列表（服务端无周期出网）。
   // 同步 ref 围栏防同帧双击；忙碌态「正在检查更新…」保持到列表真正 settle。
@@ -1299,6 +1293,7 @@ export function DshRuntimeSection({
   t,
   instanceSource = 'local',
   chamberInstanceId,
+  expectedFingerprint,
 }: DshRuntimeSectionProps) {
   const selectVersionId = useId()
   const state = useSyncExternalStore(subscribeRuntimeState, getRuntimeState)
@@ -1442,6 +1437,7 @@ export function DshRuntimeSection({
         const restartController = new AbortController()
         restartPollAbort.current = restartController
         const control = await remoteRuntimeControl(chamberInstanceId, 'restart', {
+          expectedFingerprint,
           signal: restartController.signal,
         })
         if (control.kind === 'busy') throw new Error(t('dshRuntimeActionBusy'))
@@ -1456,7 +1452,7 @@ export function DshRuntimeSection({
         // The 202 only accepts the restart; readiness is confirmed here so the
         // success note is never claimed for a restart that did not come back
         // (the poll's classified failure rides the panel's error line).
-        await pollGatewayReady(chamberInstanceId, { action: 'restart' })
+        await pollGatewayReady(chamberInstanceId, { action: 'restart', expectedFingerprint })
         setRestartNote(t('dshRuntimeRestarted'))
         return
       } else {
@@ -1471,7 +1467,7 @@ export function DshRuntimeSection({
       restartingRef.current = false
       setRestarting(false)
     }
-  }, [t, instanceSource, chamberInstanceId])
+  }, [t, instanceSource, chamberInstanceId, expectedFingerprint])
   const onRestartDsh = useCallback((): void => {
     if (restartingRef.current) return
     askConfirm({
@@ -1764,6 +1760,7 @@ export function DshRuntimeSection({
           key={chamberInstanceId}
           t={t}
           chamberInstanceId={chamberInstanceId}
+          expectedFingerprint={expectedFingerprint}
           restarting={restarting}
           onRestartDsh={onRestartDsh}
           restartNote={restartNote}

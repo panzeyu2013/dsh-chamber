@@ -20,6 +20,8 @@
  * this repo and are dropped at parse.
  */
 
+import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+
 import {
   errorMessage, isInstanceUnavailable, isRecord, postUnary, throwIfInstanceUnavailable, wrapWireError,
   type UnaryPostOutcome,
@@ -151,6 +153,7 @@ export async function loadPluginInventory(sourceId: string): Promise<PluginInven
   // loading forever; fail loud instead. The bare crypto.randomUUID() rpcId stays inside this try.
   let outcome: UnaryPostOutcome
   try {
+    const { basePath } = getInstanceClient(sourceId)
     outcome = await runWithHttpBudget({
       sourceId,
       kind: 'unary',
@@ -158,7 +161,7 @@ export async function loadPluginInventory(sourceId: string): Promise<PluginInven
       leaseMs: httpBudgetLeaseFor(30_000),
       queueDeadlineAt: Date.now() + 10_000,
       label: 'plugin-inventory',
-    }, () => postUnary(`/api/i/${sourceId}`, 'pluginInventory/list', {}, {
+    }, () => postUnary(basePath, 'pluginInventory/list', {}, {
       rpcId: crypto.randomUUID(),
     }))
   } catch (error) {

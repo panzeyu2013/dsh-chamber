@@ -298,17 +298,15 @@ test('a wake retries immediately and retains only the remaining established reco
   reconnectStaleTransports(manager, () => false, (_message, error) => { assert.fail(String(error)) }, '[test]')
   await waitFor(() => spawnCalls.length === 3, 2_000, 'wake replaces the parked retry')
   children[2].simulateExit(1)
-  await waitFor(() => spawnCalls.length === 4)
-  children[3].simulateExit(1)
   await waitFor(() => manager.status('s1')?.phase === 'error')
+  assert.equal(manager.status('s1')?.retryAttempt, 1, 'the failed wake does not replenish the fast burst')
   assert.match(manager.logs('s1').at(-1)?.message ?? '', /slow re-probe in 12000ms/)
   offset = 91_000
   reconnectStaleTransports(manager, () => false, (_message, error) => { assert.fail(String(error)) }, '[test]')
-  await waitFor(() => spawnCalls.length === 5)
-  children[4].simulateExit(1)
-  await waitFor(() => spawnCalls.length === 6)
-  children[5].simulateExit(1)
+  await waitFor(() => spawnCalls.length === 4)
+  children[3].simulateExit(1)
   await waitFor(() => manager.status('s1')?.phase === 'error')
+  assert.equal(manager.status('s1')?.retryAttempt, 1)
   assert.match(manager.logs('s1').at(-1)?.message ?? '', /slow re-probe in 60000ms/)
 })
 
@@ -1382,7 +1380,7 @@ test('a down link that recovers inside the grace stays ready without a reconnect
   assert.equal(spawnCalls.length, spawnedAtReady, 'recovery in grace must not reconnect')
 })
 
-test('a forced resume probe is re-queued behind an in-flight probe', async t => {
+test('a forced resume probe is re-queued behind an in-flight weak proof', async t => {
   let calls = 0
   let release: (() => void) | null = null
   let hold = false
@@ -1396,7 +1394,7 @@ test('a forced resume probe is re-queued behind an in-flight probe', async t => 
     },
   })
   hold = true
-  manager.reverify('s1', 'resume')
+  manager.reverify('s1', 'user')
   await waitFor(() => calls >= 2, 1000, 'first forced probe starts')
   // The next resume arrives while the first is in flight: it must be remembered.
   manager.reverify('s1', 'resume')
@@ -1426,7 +1424,7 @@ test('reverify: one quiet-windowed on-demand probe, a no-op while not ready, and
   assert.equal(verifyCalls, atReady + 2, 'resume reverify is not quiet-windowed')
   manager.reverify('s1', 'online')
   await sleep(30)
-  assert.equal(verifyCalls, atReady + 3, 'online reverify is not quiet-windowed')
+  assert.equal(verifyCalls, atReady + 2, 'online and resume share a recent network-change proof')
   manager.disconnect('s1')
   await waitFor(() => manager.status('s1')!.phase === 'idle', 3000, 'idle')
   const before = verifyCalls
@@ -2086,7 +2084,7 @@ test('the failure-driven probe only fires on a HEALTHY link (suspect already has
   assert.equal(probes, atSuspect, 'suspect/down already have their own cadence: no extra forced probe')
   // A healthy link DOES honour it (the same seam, the other side of the guard).
   fail = false
-  manager.reverify('s1', 'resume')
+  manager.reverify('s1', 'user')
   await waitFor(() => manager.status('s1')?.link?.state === 'healthy', 1_000, 'recovered')
   const atHealthy = probes
   manager.notifyLinkFailure('s1')

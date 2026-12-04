@@ -1,7 +1,7 @@
 /** Connection generation readiness, cancellation, and continuous recovery.
  *  chamber patch: explicit constructor field assignment (erasableSyntaxOnly);
- *  liveness triggers drive native reconnect()/setNetworkAvailable() instead of
- *  stop()+start(), so no second pump loop and no epoch guard. */
+ *  the managed remote loop takes a source-scoped page handshake lease.
+ *  Standalone network hints and explicit reconnects retain their semantics. */
 import { resolveConnectionConfig, type ConnectionRecoveryConfig } from '../recovery-config.ts'
 
 export type { ConnectionRecoveryConfig } from '../recovery-config.ts'
@@ -19,6 +19,7 @@ export interface ConnectionGeneration {
 
 const MANUAL_RECONNECT = new Error('connection: manual reconnect requested')
 const NETWORK_STATE_CHANGED = new Error('connection: browser network state changed')
+const WAKE_OFFLINE_PROBE = new Error('connection: system wake while parked offline')
 const TRANSPORT_RECOVERED = new Error('connection: source transport recovered')
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -45,6 +46,17 @@ export type ConnectionState =
   | 'disconnected'
   | 'connecting'
 
+/** Structural port provided by the Chamber page composition to each remote context. */
+export interface ChamberRecoveryPort {
+  attach(owner: {
+    recoveryPhase(): 'healthy' | 'opening' | 'waiting'
+    retryIfWaiting(reason: 'transport-ready'): boolean
+    cancelOpening(): void
+    stop(): void
+  }): () => void
+  acquire(signal: AbortSignal): Promise<() => void>
+}
+
 export interface ConnectionSinks {
   /** After the generation source reports ready, first connect included. */
   onConnected?: (host: ConnectionHostInfo) => void
@@ -67,7 +79,7 @@ export class ConnectionController {
   private generation = 0
   private attempt = 0
   private current: AbortController | null = null
-  private retryDelay: AbortController | null = null
+  private retryDelay: { kind: 'offline' | 'backoff'; timer: AbortController } | null = null
   private running = false
   private immediateRetry = false
   private networkAvailable = true
@@ -77,11 +89,15 @@ export class ConnectionController {
   private readonly source: ConnectionGenerationSource
   private readonly sinks: ConnectionSinks
 
+  private readonly admission: ChamberRecoveryPort | undefined
+
   constructor(
     source: ConnectionGenerationSource,
     sinks: ConnectionSinks = {},
     config: ConnectionRecoveryConfig = {},
+    admission?: ChamberRecoveryPort,
   ) {
+    this.admission = admission
     this.source = source
     this.sinks = sinks
     this.config = resolveConnectionConfig(config)
@@ -96,11 +112,21 @@ export class ConnectionController {
 
   /** Stop the loop and abort the current generation source. */
   stop(): void {
+    this.immediateRetry = false
     this.running = false
     this.current?.abort()
     this.current = null
-    this.retryDelay?.abort()
+    this.retryDelay?.timer.abort()
     this.retryDelay = null
+  }
+
+  recoveryPhase(): 'healthy' | 'opening' | 'waiting' {
+    if (!this.current || this.current.signal.aborted) return 'waiting'
+    return this.lastState === 'connected' ? 'healthy' : 'opening'
+  }
+
+  cancelOpening(): void {
+    if (this.recoveryPhase() === 'opening') this.current?.abort()
   }
 
   /** Reset the retry sequence and replace the current generation or retry delay immediately. */
@@ -111,29 +137,46 @@ export class ConnectionController {
     this.emitState('connecting')
     if (!this.isRunning()) return
     this.current?.abort(MANUAL_RECONNECT)
-    this.retryDelay?.abort(MANUAL_RECONNECT)
+    this.retryDelay?.timer.abort(MANUAL_RECONNECT)
   }
 
-  /** Expedite backoff after the source recovers, without replacing a live attempt. */
-  retryIfWaiting(): boolean {
+  /** Foreground only shortens online backoff. A verified route for this source
+   * grants one attempt even offline. If a handshake is running it gets to finish
+   * first: success consumes the grant and failure uses it on the next iteration. */
+  retryIfWaiting(reason: 'foreground' | 'transport-ready' = 'foreground'): boolean {
     const delay = this.retryDelay
-    if (!this.running || !this.networkAvailable || delay === null || delay.signal.aborted) return false
+    if (!this.running || this.immediateRetry) return false
+    if (reason === 'foreground') {
+      if (!this.networkAvailable || delay?.kind !== 'backoff' || delay.timer.signal.aborted) return false
+    } else if (this.lastState === 'connected' && !this.current?.signal.aborted) return false
     this.immediateRetry = true
-    delay.abort(TRANSPORT_RECOVERED)
+    delay?.timer.abort(TRANSPORT_RECOVERED)
     return true
   }
 
-  /** Suspend automatic retries while offline; restart backoff when the network returns. */
+  /** Recover a missed online edge, or try a parked offline source once. A live
+   * generation and an in-flight handshake already own their own loss detection. */
+  resumeFromSleep(reportedOnline: boolean): void {
+    if (reportedOnline) this.setNetworkAvailable(true)
+    else if (this.retryDelay?.kind === 'offline') this.retryDelay.timer.abort(WAKE_OFFLINE_PROBE)
+  }
+
+  /** A return online releases the offline wait, including a missed browser edge.
+   * A probe that already succeeded while offline keeps its established generation. */
   setNetworkAvailable(available: boolean): void {
     if (this.networkAvailable === available) return
     this.networkAvailable = available
     this.attempt = 0
+    if (available) {
+      if (this.retryDelay?.kind === 'offline') this.retryDelay.timer.abort(NETWORK_STATE_CHANGED)
+      return
+    }
     this.immediateRetry = false
     if (!this.running) return
-    this.emitState(available ? 'connecting' : 'disconnected')
+    this.emitState('disconnected')
     if (!this.isRunning()) return
     this.current?.abort(NETWORK_STATE_CHANGED)
-    this.retryDelay?.abort(NETWORK_STATE_CHANGED)
+    this.retryDelay?.timer.abort(NETWORK_STATE_CHANGED)
   }
 
   private backoffCap(attempt: number): number {
@@ -147,8 +190,8 @@ export class ConnectionController {
   }
 
   /** Re-read retry inputs after a potentially reentrant state sink. */
-  private isRetryInterrupted(immediate: boolean): boolean {
-    return this.immediateRetry || (!this.networkAvailable && !immediate)
+  private isRetryInterrupted(allowOffline: boolean): boolean {
+    return this.immediateRetry || (!this.networkAvailable && !allowOffline)
   }
 
   /** Read through a method: stop() flips the flag across awaits, so narrowing from the loop condition must not stick. */
@@ -164,15 +207,17 @@ export class ConnectionController {
   private async loop(): Promise<void> {
     let retry = false
     while (this.running) {
+      let wakeProbe = false
       if (!this.networkAvailable && !this.immediateRetry) {
         const retryDelay = new AbortController()
-        this.retryDelay = retryDelay
+        this.retryDelay = { kind: 'offline', timer: retryDelay }
         this.emitState('disconnected')
         await waitForAbort(retryDelay.signal)
-        if (this.retryDelay === retryDelay) this.retryDelay = null
+        if (this.retryDelay?.timer === retryDelay) this.retryDelay = null
         if (!this.isRunning()) return
         retry = true
-        continue
+        wakeProbe = retryDelay.signal.reason === WAKE_OFFLINE_PROBE
+        if (!wakeProbe) continue
       }
 
       let manualAttempt = false
@@ -184,23 +229,40 @@ export class ConnectionController {
         const attempt = ++this.attempt
         this.emitState('connecting')
         if (!this.isRunning()) return
-        if (this.isRetryInterrupted(immediate)) continue
+        if (this.isRetryInterrupted(immediate || wakeProbe)) continue
         if (!immediate) {
           const retryDelay = new AbortController()
-          this.retryDelay = retryDelay
+          this.retryDelay = { kind: 'backoff', timer: retryDelay }
           await sleep(this.backoffDelay(attempt), retryDelay.signal)
-          if (this.retryDelay === retryDelay) this.retryDelay = null
+          if (this.retryDelay?.timer === retryDelay) this.retryDelay = null
           if (!this.isRunning()) return
           if (retryDelay.signal.aborted) continue
         }
-        console.warn(`[connection] connection lost, retry #${String(attempt)}`)
-        this.callSink(() => { this.sinks.onReconnectRequested?.() })
-        if (!this.isRunning()) return
       }
 
       const gen = ++this.generation
       const ac = new AbortController()
       this.current = ac
+      let release: (() => void) | undefined
+      if (this.admission) {
+        try {
+          release = await this.admission.acquire(ac.signal)
+        } catch {
+          if (!this.isRunning()) return
+          retry = true
+          continue
+        }
+      }
+      if (retry && this.isGenerationActive(ac)) {
+        console.warn(`[connection] connection lost, retry #${String(this.attempt)}`)
+        this.callSink(() => { this.sinks.onReconnectRequested?.() })
+      }
+      if (!this.isGenerationActive(ac)) {
+        release?.()
+        if (!this.isRunning()) return
+        retry = true
+        continue
+      }
 
       let sourceReady = false
       let resolveReady!: (host: ConnectionHostInfo) => void
@@ -225,7 +287,9 @@ export class ConnectionController {
           resolve()
         }
         void Promise.resolve()
-          .then(() => this.source(ac.signal, reportReady))
+          .then(() => {
+            if (this.isGenerationActive(ac)) return this.source(ac.signal, reportReady)
+          })
           .then(
             () => {
               const error = new Error('connection generation ended')
@@ -250,6 +314,7 @@ export class ConnectionController {
           sourceLost,
         ])
         if (ac.signal.aborted) throw new Error('generation aborted during readiness handshake')
+        this.immediateRetry = false
         this.attempt = 0
         this.emitState('connected')
         // A state sink may synchronously stop this controller.
@@ -258,6 +323,8 @@ export class ConnectionController {
         }
       } catch (error) {
         if (!ac.signal.aborted) ac.abort(error)
+      } finally {
+        release?.()
       }
 
       await failed

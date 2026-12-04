@@ -4,7 +4,7 @@
  * source-readiness.ts / dsh-stream-state 的 ladder）；本 hook 只做装配与定时器生命周期：
  * refreshAggregate（按实例取序的拉取 + 有界重试）、runBoundedAggregateWave（至多
  * AGGREGATE_POLL_CONCURRENCY 并发一波）、pollAggregates（连接/生产者变化的边沿重估）、
- * runStalenessWatchdogNow（30s 陈旧臂 + http 重连臂 + 权威 ladder）。
+ * runStalenessWatchdogNow（30s 列表对账 + fallback 修复 + 权威 ladder）。
  */
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import {
@@ -33,10 +33,9 @@ import {
   retainSessionLabels,
   isFallbackDerivedView,
   isSnapshotStale,
-  reconnectStalenessMsForTransport,
+  repairMissingSessionRows,
   shouldDropUnverifiedRunningFacts,
   shouldRebaselineFallbackView,
-  shouldReconnectStaleMounted,
   shouldRetainPushedAggregate,
   type AggregateRefreshQueue,
 } from '../aggregate-refresh.ts'
@@ -45,9 +44,9 @@ import type { HealthResponse } from '../api.ts'
 import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
-import { reconnectInstanceConnection } from '../shell.ts'
+import { currentSessionFace, reconnectInstanceConnection } from '../shell.ts'
 import { errorMessage } from '../status.ts'
-import { partitionSourceReachability, sourceIdForInstance } from '../transport-source.ts'
+import { partitionSourceReachability } from '../transport-source.ts'
 import type { SshInstanceSpec, SshStatusProjection } from '../global.d.ts'
 import { planLadder, type LadderObservation, type LadderRecord } from '@dsh-chamber/dsh-stream-state'
 
@@ -244,6 +243,13 @@ export function useAggregateRefresh(deps: AggregateRefreshDeps): AggregateRefres
       // 事实重新可验证：记水位并撤下「无法确认」呈现。
       factsAtRef.current[instanceId] = Date.now()
       setUnverified(prev => (prev.includes(instanceId) ? prev.filter(id => id !== instanceId) : prev))
+      if (mutationTag === undefined && mountedSources.getSnapshot()[instanceId] === true) {
+        try {
+          await repairMissingSessionRows(currentSessionFace(instanceId), snapshot.sessions)
+        } catch (error) {
+          console.warn('[renderer] failed to refresh the mounted session list', instanceId, errorMessage(error))
+        }
+      }
     } catch (err) {
       if (!stillOwnsSource()) return
       // A push/newer pull supersedes an error fact: a stale failure must never replace a healthy push.
@@ -472,46 +478,14 @@ export function useAggregateRefresh(deps: AggregateRefreshDeps): AggregateRefres
       return next
     })
   }
-  // Factual refresh uses wall time. Rebuilding a mounted connection requires
-  // a full transport-specific window of observable push silence.
+  // Push silence only requests a read. Connection replacement needs separate evidence.
   const runStalenessWatchdogNow = useCallback(() => {
     const now = Date.now()
     const ready = partitionSourceReachability(health, remoteStatus, remoteInstances).ready
     const staleIds = ready
-      .filter(id => isSnapshotStale(snapshotAtRef.current[id]?.receivedAt, now, AGGREGATE_FALLBACK_POLL_MS))
+      .filter(id => isSnapshotStale(snapshotAtRef.current[id], now, AGGREGATE_FALLBACK_POLL_MS))
     if (staleIds.length > 0) runBoundedAggregateWave(staleIds)
-    const transportBySourceId = new Map(
-      remoteInstances.map(instance => [sourceIdForInstance(instance), instance.transport]),
-    )
-    // 本 tick 内真正执行过 reconnect 的来源（三条臂共享）：用局部集合而不是墙钟窗口
-    // 判断，避免把已到期的 L2 推迟一个退避周期。**每条执行了 reconnect 的臂都必须
-    // 登记**——漏登记会让后面的臂对同一来源再重连一次。
     const reconnectedThisTick = new Set<string>()
-    for (const id of ready) {
-      if (id === LOCAL_INSTANCE_ID) continue
-      const stalenessMs = reconnectStalenessMsForTransport(transportBySourceId.get(id))
-      if (stalenessMs === null) continue
-      // mounted = "the ctx producer pushed at least one snapshot this generation":
-      // a channel dead from first boot never pushes and stays on the unary fallback.
-      if (!shouldReconnectStaleMounted({
-        mounted: mountedSources.getSnapshot()[id] === true,
-        lastSnapshotAt: snapshotAtRef.current[id]?.watchdogAt,
-        lastReconnectAt: lastReconnectAtRef.current[id],
-        now,
-        stalenessMs,
-        reconnectBackoffMs,
-      })) continue
-      // Record the attempt synchronously with firing so overlapping ticks cannot
-      // double-fire — but only when reconnect() was actually invoked: a no-op must not
-      // consume the backoff window. NOTE: each reconnect resets the ctx's official
-      // exponential backoff to an immediate retry (MANUAL_RECONNECT), so a ready-but-dead
-      // target probes at a fixed ~60s cadence until the main-process reverify flips it to
-      // not-connected. Bounded and intended.
-      if (reconnectInstanceConnection(id, 'stale')) {
-        lastReconnectAtRef.current[id] = now
-        reconnectedThisTick.add(id)
-      }
-    }
     for (const id of ready) {
       if (id === LOCAL_INSTANCE_ID) continue
       if (!shouldRebaselineFallbackView({

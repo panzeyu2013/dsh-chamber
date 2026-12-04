@@ -226,7 +226,8 @@ test('socket 关闭后重连并重新订阅仍然存活的订阅', async (t) => 
   }
 })
 
-test('close() 只退订自己的订阅，最后一条关闭 socket', async () => {
+test('close() 只退订自己的订阅，最后一条关闭 socket', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -235,6 +236,8 @@ test('close() 只退订自己的订阅，最后一条关闭 socket', async () =>
     assert.equal(FakeWebSocket.instances.length, 1, '第二条订阅复用同一条 socket')
     const socket = FakeWebSocket.latest()
     socket.open()
+    socket.message(JSON.stringify({ type: 'ready', id: '1' }))
+    t.mock.timers.tick(120)
     assert.deepEqual(socket.frames(), [
       { type: 'subscribe', id: '1', family: 'health' },
       { type: 'subscribe', id: '2', family: 'health' },
@@ -413,7 +416,8 @@ test('握手期限：期限内没有 open 的 socket 被主动退役并按阶梯
   }
 })
 
-test('onItem 抛错仍然确认信用，且不影响同一条 socket 上的其他订阅', async () => {
+test('onItem 抛错仍然确认信用，且不影响同一条 socket 上的其他订阅', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -426,9 +430,10 @@ test('onItem 抛错仍然确认信用，且不影响同一条 socket 上的其�
     })
     const socket = FakeWebSocket.latest()
     socket.open()
+    t.mock.timers.tick(120)
     socket.message(JSON.stringify({ type: 'item', id: '1', event: 'graph', data: 'abc' }))
     socket.message(JSON.stringify({ type: 'item', id: '2', event: 'graph', data: 'xyz' }))
-    await new Promise(resolve => { setTimeout(resolve, 10) })
+    await Promise.resolve()
     assert.ok(socket.frames().some(frame => frame.type === 'ack' && frame.id === '1' && frame.bytes === 3),
       '抛错的处理器必须照样回执，否则信用窗口被永久卡住')
     assert.deepEqual(received, ['graph:xyz'], '兄弟订阅不受影响')
@@ -487,6 +492,7 @@ test('永久码（capability_not_found / upstream_rejected）不重试；瞬时�
     const rejected = mod.subscribePageChannel({ family: 'sessionFacts', instanceId: 'dsh-y', onItem: () => undefined })
     const socket = FakeWebSocket.latest()
     socket.open()
+    t.mock.timers.tick(120)
     socket.message(JSON.stringify({ type: 'error', id: '1', code: 'capability_not_found', message: 'non-gateway' }))
     // upstream_rejected 是另一侧的永久码：上游以 4xx 拒绝了请求本身（P2-2 的分类）。
     socket.message(JSON.stringify({ type: 'error', id: '2', code: 'upstream_rejected', message: 'upstream answered 404 instead of 200' }))
@@ -494,13 +500,25 @@ test('永久码（capability_not_found / upstream_rejected）不重试；瞬时�
     const subscribes = (id: string) => socket.frames().filter(frame => frame.type === 'subscribe' && frame.id === id).length
     assert.equal(subscribes('1'), 1, '能力错配不得每 30s 重试一次')
     assert.equal(subscribes('2'), 1, 'upstream_rejected 同样是永久码：重试只会重复同一个拒绝')
-    socket.message(JSON.stringify({ type: 'error', id: '1', code: 'upstream_failed', message: 'boom' }))
-    // 未知码必须按瞬态（版本兼容）：更新的宿主可能新增一个码，本构建不能因此永久放弃。
-    socket.message(JSON.stringify({ type: 'error', id: '2', code: 'some_future_code', message: 'new host code' }))
+    const transient = mod.subscribePageChannel({ family: 'sessionFacts', instanceId: 'dsh-z', onItem: () => undefined })
+    const future = mod.subscribePageChannel({ family: 'sessionFacts', instanceId: 'dsh-w', onItem: () => undefined })
+    t.mock.timers.tick(120)
+    socket.message(JSON.stringify({ type: 'error', id: '3', code: 'upstream_failed', message: 'boom' }))
+    socket.message(JSON.stringify({ type: 'error', id: '4', code: 'some_future_code', message: 'new host code' }))
     t.mock.timers.tick(2_999)
-    assert.deepEqual([subscribes('1'), subscribes('2')], [1, 1])
+    assert.deepEqual([subscribes('3'), subscribes('4')], [1, 1])
     t.mock.timers.tick(1)
-    assert.deepEqual([subscribes('1'), subscribes('2')], [2, 2], '瞬时和未知码按第一档重订阅')
+    assert.deepEqual([subscribes('3'), subscribes('4')], [2, 1], 'eligible retries still share page admission')
+    t.mock.timers.tick(120)
+    assert.deepEqual([subscribes('3'), subscribes('4')], [2, 2])
+    socket.drop(1006)
+    t.mock.timers.tick(1_000)
+    const reopened = FakeWebSocket.latest()
+    reopened.open()
+    t.mock.timers.tick(120)
+    assert.deepEqual(reopened.frames().map(frame => frame.id), ['3', '4'], 'permanent errors stay terminal across physical reconnects')
+    transient.close()
+    future.close()
     capability.close()
     rejected.close()
   } finally {
@@ -508,7 +526,8 @@ test('永久码（capability_not_found / upstream_rejected）不重试；瞬时�
   }
 })
 
-test('instance_unavailable parks the subscription and the ready edge releases it immediately', async () => {
+test('instance_unavailable parks the subscription and the ready edge releases it immediately', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   const listeners = new Set<(sourceId: string) => void>()
   let ready = false
@@ -532,6 +551,7 @@ test('instance_unavailable parks the subscription and the ready edge releases it
     })
     const socket = FakeWebSocket.latest()
     socket.open()
+    t.mock.timers.tick(120)
     const subscribeFrames = (): number => socket.frames().filter(frame => frame.type === 'subscribe').length
     assert.equal(subscribeFrames(), 0, 'an initially-down link must not spend a subscribe round-trip')
     await Promise.resolve()
@@ -548,7 +568,8 @@ test('instance_unavailable parks the subscription and the ready edge releases it
   }
 })
 
-test('a link epoch also wakes a failed-but-unparked subscription before its ladder rung', async () => {
+test('a link epoch also wakes a failed-but-unparked subscription before its ladder rung', async (t) => {
+  useRetryClock(t)
   installFakeWebSocket()
   const listeners = new Set<(sourceId: string) => void>()
   let ready = true
@@ -566,6 +587,7 @@ test('a link epoch also wakes a failed-but-unparked subscription before its ladd
     const sub = mod.subscribePageChannel({ family: 'sessionFacts', instanceId: 'dsh-a', onItem: () => undefined })
     const socket = FakeWebSocket.latest()
     socket.open()
+    t.mock.timers.tick(120)
     const subscribeFrames = (): number => socket.frames().filter(frame => frame.type === 'subscribe').length
     const id = String(socket.frames()[0].id)
     socket.message(JSON.stringify({ type: 'error', id, code: 'upstream_failed', message: 'upstream broke' }))
@@ -606,6 +628,7 @@ test('link recovery staggers a wave of parked subscriptions', async () => {
     epoch = 1
     for (const listener of [...listeners]) listener('dsh-a')
     assert.equal(subscribeFrames(), 1, 'the first parked subscription resumes immediately')
+    socket.message(JSON.stringify({ type: 'ready', id: '1' }))
     await new Promise(resolve => { setTimeout(resolve, 60) })
     assert.equal(subscribeFrames(), 1, 'the second waits its stagger slot')
     await new Promise(resolve => { setTimeout(resolve, 100) })
@@ -775,7 +798,8 @@ test('keepalive 判据是「名字 + 空 data」：带数据的同名事件不�
   }
 })
 
-test('消费方在 onItem 里关闭订阅：unsubscribe 之后不得再回执该订阅', async () => {
+test('消费方在 onItem 里关闭订阅：unsubscribe 之后不得再回执该订阅', async t => {
+  useRetryClock(t)
   installFakeWebSocket()
   try {
     const mod = await loadPageChannel()
@@ -786,8 +810,9 @@ test('消费方在 onItem 里关闭订阅：unsubscribe 之后不得再回执该
     const subB = mod.subscribePageChannel({ family: 'sessionFacts', instanceId: 'dsh-b', onItem: () => undefined })
     const socket = FakeWebSocket.latest()
     socket.open()
+    t.mock.timers.tick(120)
     socket.message(JSON.stringify({ type: 'item', id: '1', event: 'graph', data: big }))
-    await new Promise(resolve => { setTimeout(resolve, 10) })
+    await Promise.resolve()
     const frames = socket.frames()
     assert.ok(frames.some(frame => frame.type === 'unsubscribe' && frame.id === '1'), '关闭必须发出 unsubscribe')
     assert.equal(frames.some(frame => frame.type === 'ack' && frame.id === '1'), false,
@@ -861,6 +886,7 @@ test('socket 关闭时在 onError 里关掉兄弟订阅：被关掉的那条不�
     sibling = b
     const socket = FakeWebSocket.latest()
     socket.open()
+    socket.message(JSON.stringify({ type: 'ready', id: '1' }))
     await waitFor(() => socket.frames().filter(frame => frame.type === 'subscribe').length >= 2, '两条订阅', 1_000)
     socket.drop()
     await waitFor(() => events.length >= 1, '关闭通知', 1_000)
@@ -1141,7 +1167,7 @@ test('同源 fetch 的唯一所有权：页面代码的每个调用点都经预�
     + '或把它登记为 design 26 §D7 的已声明残余并同笔更新本表')
 })
 
-test('a wave larger than the slot table releases exactly one subscription immediately', async (t) => {
+test('large link waves admit exactly one subscription in each slot, including after suspended timers', async (t) => {
   installFakeWebSocket()
   t.mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => { t.mock.timers.reset() })
@@ -1168,11 +1194,15 @@ test('a wave larger than the slot table releases exactly one subscription immedi
     ready = true
     epoch = 1
     for (const listener of [...listeners]) listener('dsh-a')
-    // The wrap must not put the 18th subscription back on slot 0 (a second
-    // same-tick subscribe); exactly one immediate release is the contract.
-    assert.equal(frames(), 1, 'only the first parked subscription resumes immediately')
-    t.mock.timers.tick(1_920)
-    assert.equal(frames(), 18, 'the remaining seventeen spread over the 120ms slots')
+    assert.equal(frames(), 1)
+    socket.message(JSON.stringify({ type: 'ready', id: '1' }))
+    t.mock.timers.tick(180_000)
+    assert.equal(frames(), 2, 'overdue work after suspension must not catch up as a burst')
+    for (let count = 3; count <= 18; count++) {
+      socket.message(JSON.stringify({ type: 'ready', id: String(count - 1) }))
+      t.mock.timers.tick(120)
+      assert.equal(frames(), count)
+    }
     for (const sub of subs) sub.close()
     mod.configurePageChannelLink(null)
   } finally {
@@ -1212,7 +1242,8 @@ test('a link epoch does not reset the retry ladder (no hot retry under a flappin
     // A recovery edge releases it immediately...
     epoch = 2
     for (const listener of [...listeners]) listener('dsh-a')
-    assert.equal(frames(), 3, 'the epoch still wakes the pending rung immediately')
+    t.mock.timers.tick(120)
+    assert.equal(frames(), 3, 'the epoch wakes the pending rung in the first free page slot')
     // ...but the NEXT failure continues at rung 3 (10s), not back at the 3s rung.
     socket.message(JSON.stringify({ type: 'error', id, code: 'upstream_failed', message: 'still broken' }))
     t.mock.timers.tick(4_000)
@@ -1226,3 +1257,206 @@ test('a link epoch does not reset the retry ladder (no hot retry under a flappin
   }
 })
 
+
+test('a reopened physical socket admits health, current and local facts across 24 gateways without a catch-up burst', async t => {
+  useRetryClock(t)
+  installFakeWebSocket()
+  const handles: Array<{ close(): void }> = []
+  try {
+    const mod = await loadPageChannel()
+    let active = 'gateway-23'
+    mod.configurePageChannelLink({
+      ready: id => !id.startsWith('parked'), epoch: () => 1, subscribe: () => () => {},
+      focus: { getSnapshot: () => ({ active, painted: active }), subscribe: () => () => {} },
+    })
+    const add = (id: string) => handles.push(mod.subscribePageChannel({
+      family: 'sessionFacts', instanceId: id, onItem: () => {},
+    }))
+    for (let index = 0; index < 24; index++) add('gateway-' + index)
+    handles.push(mod.subscribePageChannel({ family: 'health', onItem: () => {} }))
+    add('local')
+    for (let index = 0; index < 3; index++) add('parked-' + index)
+    const first = FakeWebSocket.latest()
+    first.open()
+    const acknowledgeLast = (socket: FakeWebSocket) => socket.message(JSON.stringify({ type: 'ready', id: socket.frames().at(-1)?.id }))
+    for (let count = 1; count < 26; count++) {
+      acknowledgeLast(first)
+      t.mock.timers.tick(120)
+    }
+    assert.equal(first.frames().length, 26)
+    first.drop(1006)
+    t.mock.timers.tick(1000)
+    const second = FakeWebSocket.latest()
+    second.open()
+    assert.notEqual(second, first)
+    assert.deepEqual(second.frames().map(frame => frame.family), ['health'])
+    const next = (expected: string) => {
+      acknowledgeLast(second)
+      const before = second.frames().length
+      t.mock.timers.tick(120)
+      assert.equal(second.frames().length, before + 1)
+      assert.equal(second.frames().at(-1)?.instanceId, expected)
+    }
+    next('gateway-23')
+    active = 'gateway-22'
+    next('gateway-22')
+    next('gateway-0') // fourth dispatch pays the oldest eligible background subscription
+    next('local')
+    handles[1]!.close() // cancelled before dispatch
+    acknowledgeLast(second)
+    t.mock.timers.tick(10_000)
+    assert.equal(second.frames().length, 6, 'suspended timers cannot replay accrued slots at once')
+    for (let count = 7; count <= 25; count++) {
+      acknowledgeLast(second)
+      t.mock.timers.tick(120)
+      assert.equal(second.frames().length, count)
+    }
+    const ids = second.frames().map(frame => frame.instanceId).filter(Boolean)
+    assert.equal(new Set(ids).size, 24)
+    assert.equal(ids.includes('gateway-1'), false)
+    assert.equal(ids.some(id => String(id).startsWith('parked')), false)
+  } finally {
+    for (const handle of handles) handle.close()
+    restoreHost()
+  }
+})
+
+test('two stalled backgrounds leave an opening for a newly selected source and a single source can occupy only one slot', async t => {
+  useRetryClock(t)
+  installFakeWebSocket()
+  const handles: Array<{ close(): void }> = []
+  try {
+    const mod = await loadPageChannel()
+    let active = 'no-stream'
+    const listeners = new Set<() => void>()
+    mod.configurePageChannelLink({
+      ready: () => true, epoch: () => 1, subscribe: () => () => {},
+      focus: {
+        getSnapshot: () => ({ active, painted: active }),
+        subscribe: fn => { listeners.add(fn); return () => { listeners.delete(fn) } },
+      },
+    })
+    for (const id of ['slow-a', 'slow-a', 'slow-b', 'older', 'selected']) {
+      handles.push(mod.subscribePageChannel({ family: 'sessionFacts', instanceId: id, onItem: () => {} }))
+    }
+    const socket = FakeWebSocket.latest()
+    socket.open()
+    t.mock.timers.tick(120); t.mock.timers.tick(120)
+    assert.deepEqual(socket.frames().map(frame => frame.instanceId), ['slow-a', 'slow-b'])
+    active = 'selected'
+    for (const listener of listeners) listener()
+    assert.deepEqual(socket.frames().map(frame => frame.instanceId), ['slow-a', 'slow-b', 'selected'])
+    t.mock.timers.tick(120)
+    assert.equal(socket.frames().length, 3)
+    // A server timeout frees its one opening, even if its retry ladder will run later.
+    socket.message(JSON.stringify({ type: 'error', id: '1', code: 'upstream_timeout', message: 'headers timeout' }))
+    assert.equal(socket.frames().length, 4)
+    assert.equal(socket.frames().at(-1)?.id, '2')
+  } finally {
+    for (const handle of handles) handle.close()
+    restoreHost()
+  }
+})
+
+test('physical reconnect preserves backoff already owed by a failed logical subscription', async t => {
+  useRetryClock(t)
+  installFakeWebSocket()
+  try {
+    const mod = await loadPageChannel()
+    const sub = mod.subscribePageChannel({ family: 'sessionFacts', instanceId: 'gateway-a', onItem: () => {} })
+    const first = FakeWebSocket.latest()
+    first.open()
+    first.message(JSON.stringify({ type: 'error', id: '1', code: 'upstream_failed', message: 'transient' }))
+    first.drop(1006)
+    t.mock.timers.tick(1000)
+    const second = FakeWebSocket.latest()
+    second.open()
+    assert.equal(second.frames().length, 0)
+    t.mock.timers.tick(1999)
+    assert.equal(second.frames().length, 0)
+    t.mock.timers.tick(1)
+    assert.equal(second.frames().length, 1)
+    sub.close()
+  } finally { restoreHost() }
+})
+
+test('a route drop withdraws a pending upstream open and late frames cannot settle its replacement', async t => {
+  useRetryClock(t)
+  installFakeWebSocket()
+  const listeners = new Set<(id: string) => void>()
+  let ready = true, accepted = 0
+  try {
+    const mod = await loadPageChannel()
+    mod.configurePageChannelLink({
+      ready: () => ready, epoch: () => 1,
+      subscribe: fn => { listeners.add(fn); return () => { listeners.delete(fn) } },
+    })
+    const sub = mod.subscribePageChannel({
+      family: 'sessionFacts', instanceId: 'gateway-source', onOpen: () => { accepted++ }, onItem: () => {},
+    })
+    const socket = FakeWebSocket.latest()
+    socket.open()
+    ready = false
+    for (const listener of listeners) listener('gateway-source')
+    assert.deepEqual(socket.frames().map(f => [f.type, f.id]), [['subscribe', '1'], ['unsubscribe', '1']])
+    ready = true
+    for (const listener of listeners) listener('gateway-source')
+    t.mock.timers.tick(120)
+    assert.equal(socket.frames().at(-1)?.id, '2')
+    socket.message(JSON.stringify({ type: 'ready', id: '1' }))
+    assert.equal(accepted, 0)
+    socket.message(JSON.stringify({ type: 'ready', id: '2' }))
+    assert.equal(accepted, 1)
+    ready = false
+    for (const listener of listeners) listener('gateway-source')
+    assert.equal(socket.frames().length, 3, 'an established stream retains the control-plane link grace')
+    sub.close()
+    assert.deepEqual(socket.frames().at(-1), { type: 'unsubscribe', id: '2' })
+  } finally { restoreHost() }
+})
+
+test('focus change can reclaim a fully occupied opening budget before any upstream replies', async t => {
+  useRetryClock(t)
+  installFakeWebSocket()
+  const listeners = new Set<() => void>()
+  let active = 'active', painted = active, staleOpens = 0
+  const handles: Array<{ close(): void }> = []
+  try {
+    const mod = await loadPageChannel()
+    mod.configurePageChannelLink({
+      ready: () => true, epoch: () => 1, subscribe: () => () => {},
+      focus: { getSnapshot: () => ({ active, painted }), subscribe: fn => {
+        listeners.add(fn)
+        return () => { listeners.delete(fn) }
+      } },
+    })
+    for (const id of ['slow-a', 'slow-b', 'active', 'next']) {
+      handles.push(mod.subscribePageChannel({
+        family: 'sessionFacts', instanceId: id, onItem: () => {},
+        onOpen: () => { if (id === 'slow-b') staleOpens++ },
+      }))
+    }
+    const socket = FakeWebSocket.latest()
+    socket.open()
+    t.mock.timers.tick(120); t.mock.timers.tick(120)
+    assert.deepEqual(socket.frames().map(f => f.instanceId), ['active', 'slow-a', 'slow-b'])
+    active = 'next'
+    for (const listener of listeners) listener()
+    t.mock.timers.tick(120)
+    assert.deepEqual(socket.frames().slice(-2).map(f => [f.type, f.id]), [['unsubscribe', '2'], ['subscribe', '4']])
+    socket.message(JSON.stringify({ type: 'ready', id: '2' }))
+    assert.equal(staleOpens, 0)
+    painted = active
+    socket.message(JSON.stringify({ type: 'ready', id: '3' }))
+    socket.message(JSON.stringify({ type: 'ready', id: '1' }))
+    t.mock.timers.tick(120)
+    const replacement = socket.frames().at(-1)
+    assert.equal(replacement?.instanceId, 'slow-b')
+    assert.notEqual(replacement?.id, '2')
+    socket.message(JSON.stringify({ type: 'ready', id: replacement?.id }))
+    assert.equal(staleOpens, 1)
+  } finally {
+    for (const handle of handles) handle.close()
+    restoreHost()
+  }
+})

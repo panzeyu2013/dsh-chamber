@@ -8,7 +8,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, IconChevronRightOutlineRegular, Input, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { basenameOf } from '@dsh-chamber/dsh-chamber-client-core'
+import { basenameOf, getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core'
 import { createFromPreview, gitCoordinator, previewCreate } from '../shared/coordinator.ts'
 import { gitActionErrorCode, gitActionErrorText } from '../shared/action-error.ts'
 import {
@@ -392,7 +392,8 @@ export function CreateWorktreeDialog({
     const finalDirectory = uniqueDirectoryName(cleanDirectory, sameRepoTaken)
     if (finalDirectory !== cleanDirectory) setDirectoryDraft(finalDirectory)
     try {
-      const preview = await previewCreate(sourceId, {
+      const client = getInstanceClient(sourceId, source.sourceFingerprint)
+      const preview = await previewCreate(client, {
         sourceWorkspaceId,
         basename: finalDirectory,
         branch: { kind: mode, name: cleanBranch },
@@ -401,7 +402,7 @@ export function CreateWorktreeDialog({
       // The create saga is host create + refresh ONLY — no workspace is
       // registered and no session is committed (the checkout becomes an
       // unregistered row on the next facts refresh).
-      await createFromPreview(sourceId, preview)
+      await createFromPreview(client, preview)
       onClose()
     } catch (error) {
       // The code→copy resolver: user-reachable refusals render localized copy;

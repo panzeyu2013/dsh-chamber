@@ -1,5 +1,5 @@
 /**
- * 远程 roster 提交簇：一次 roster 刷新 = 一个逻辑快照对（先 health，再 instances_get），
+ * 远程 roster 提交簇：一次 roster 刷新 = 一个 sidecar 快照（旧桥先 health，再 instances_get），
  * 决策在纯规划器 host/roster-commit.ts，执行顺序在这里落地——retire → activate/reincarnate →
  * install → settle → live → remount → refreshStatus。App 只保留接线。
  *
@@ -11,15 +11,17 @@
  * await 后返回 false。
  */
 import { useCallback } from 'react'
+import { bindInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { reincarnate, type SourceRegistry } from '@dsh-chamber/dsh-stream-state'
 import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
-import type { SshInstanceSpec, SshInstancesHealth } from '../global.d.ts'
+import type { SshInstanceSpec, DesktopSshSurface } from '../global.d.ts'
 import type { RemotesStore } from '../host/remotes-store.ts'
 import { planRosterCommit, type RosterCommitPlan } from '../host/roster-commit.ts'
 import type { RosterGate } from '../host/roster-gate.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { bootTransportOf } from '../shell.ts'
 import { sourceIdForInstance } from '../transport-source.ts'
+import { migrateLegacySourceSelection } from '../source-selection-storage.ts'
 import {
   healthProbeUnavailableDiagnostic, rosterIncompleteDiagnostic,
   type HealthProbeUnavailableKind,
@@ -100,7 +102,7 @@ export interface RosterCommitInputs {
   sourceLifecyclesRef: { current: SourceOwnershipRegistry | null }
   /** 每来源生命周期账本（reincarnate 的写入目标）。 */
   sourceLedgerStoreRef: { current: SourceRegistry }
-  refreshRemoteStatus: (id: string, expectedSourceId?: string) => Promise<void>
+  refreshRemoteStatus: (id: string, expectedSourceId?: string) => Promise<unknown>
   /** 同步退役实体（App 的 retireSources：owner/壳/账本/outbox/facts 观察者同拍收敛）。 */
   retireSources: (sourceIds: ReadonlySet<string>) => void
   /** 窄重挂执行端（App 的 remountSourceShell：只换壳，绝不触 durable 账本/owner/facts）。 */
@@ -148,9 +150,9 @@ export function useRosterCommit(inputs: RosterCommitInputs): () => Promise<boole
       warnHealthProbeUnavailable('missing-method')
       return false
     }
-    let health: SshInstancesHealth
+    let health: Awaited<ReturnType<NonNullable<DesktopSshSurface['rosterSnapshot']>>>
     try {
-      health = await ssh.instances_health()
+      health = ssh.rosterSnapshot ? await ssh.rosterSnapshot() : await ssh.instances_health()
     } catch {
       warnHealthProbeUnavailable('invoke-failed')
       return false
@@ -185,7 +187,8 @@ export function useRosterCommit(inputs: RosterCommitInputs): () => Promise<boole
         }
       }
       setRosterIncomplete(incomplete)
-      const instances = await ssh.instances_get()
+      const snapshot = health.snapshot?.version === 1 ? health.snapshot : undefined
+      const instances = snapshot?.instances ?? await ssh.instances_get()
       if (remoteRosterRefreshSeqRef.current !== seq) return false
       const lifecycle = sourceLifecyclesRef.current!
       const plan = planRosterCommit({
@@ -198,15 +201,21 @@ export function useRosterCommit(inputs: RosterCommitInputs): () => Promise<boole
       })
       return commitRosterPlan(plan, {
         retireSources,
-        activateSource: (sourceId, fingerprint) => { lifecycle.activate(sourceId, fingerprint) },
+        activateSource: (sourceId, fingerprint) => {
+          if (lifecycle.capture(sourceId) === null) migrateLegacySourceSelection(sourceId, fingerprint)
+          bindInstanceClient(sourceId, fingerprint)
+          lifecycle.activate(sourceId, fingerprint)
+        },
         reincarnateSource: (sourceId, fingerprint) => {
           sourceLedgerStoreRef.current = reincarnate(sourceLedgerStoreRef.current, { sourceId, fingerprint })
         },
-        installInstances: rows => { remotesStore.setInstances(rows) },
+        installInstances: rows => { remotesStore.setInstances(rows, snapshot?.status) },
         settleRoster: () => { rosterGate.settle() },
         setLive: sourceIds => { liveServerIdsRef.current = sourceIds },
         remountShell,
-        refreshStatus: (instance, sourceId) => { void refreshRemoteStatus(instance.id, sourceId) },
+        refreshStatus: (instance, sourceId) => {
+          if (!snapshot) void refreshRemoteStatus(instance.id, sourceId)
+        },
       })
     } catch {
       // 桌面 SSH 面不可达时保持现状；首次权威结果前 settled 仍为 false，deep-link intent 继续 held，由快速重试/30s 轮询再拉。

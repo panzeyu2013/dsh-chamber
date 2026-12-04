@@ -9,6 +9,7 @@
  * password), only while still ready on the SAME origin, with no further timer armed.
  */
 
+import { RecoveryAdmission } from './transport-recovery-admission.ts'
 import { buildGatewaySessionOrigin } from './gateway-session.ts'
 import type { GatewaySessionManager, GatewaySessionOrigin, GatewaySessionResult } from './gateway-session.ts'
 
@@ -74,6 +75,7 @@ export interface GatewaySessionRefreshTarget {
 }
 
 export interface GatewaySessionRefreshDeps {
+  admission?: RecoveryAdmission
   sessionManager: Pick<GatewaySessionManager, 'renewSession' | 'expiresAt'>
   targetFor(id: string): GatewaySessionRefreshTarget | null
   passwordFor(id: string): string | null
@@ -111,6 +113,8 @@ export interface GatewaySessionRefresh {
 }
 
 export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): GatewaySessionRefresh {
+  const admission = deps.admission ?? new RecoveryAdmission(4)
+  const active = new Map<string, AbortController>()
   const now = deps.now ?? (() => Date.now())
   const schedule = deps.schedule ?? ((fn: () => void, ms: number) => {
     const timer = setTimeout(fn, ms)
@@ -135,6 +139,9 @@ export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): Ga
   }
 
   function clearTimer(id: string): void {
+    admission.cancel(id, 'renewal')
+    active.get(id)?.abort()
+    active.delete(id)
     const timer = timers.get(id)
     if (timer !== undefined) {
       cancel(timer.handle)
@@ -144,7 +151,9 @@ export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): Ga
 
   function scheduleRefresh(id: string, epoch: number, delayMs: number): void {
     if (!epochIsCurrent(id, epoch)) return
-    const handle = schedule(() => { void refresh(id, epoch) }, delayMs)
+    const handle = schedule(() => {
+      void admission.run(id, () => refresh(id, epoch), false, 'renewal').catch(() => deps.warn('gateway session renewal failed'))
+    }, delayMs)
     // A custom scheduler may synchronously trigger a generation change.
     if (!epochIsCurrent(id, epoch)) {
       cancel(handle)
@@ -166,14 +175,16 @@ export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): Ga
       && deps.targetFor(id)?.recordGen === target.recordGen
       && deps.passwordFor(id) === password
       && deps.tokenFor(id) === token
+    const abort = new AbortController()
+    active.set(id, abort)
     let login: GatewaySessionResult
     try {
       login = await deps.sessionManager.renewSession(target.origin, password, cookie =>
-        isCurrent() && deps.register(id, target, cookie),
+        isCurrent() && deps.register(id, target, cookie), abort.signal,
       )
     } catch {
       login = { ok: false, code: 'other', error: 'gateway session renewal did not complete' }
-    }
+    } finally { if (active.get(id) === abort) active.delete(id) }
     if (login.ok) {
       // The accepted Cookie may have advanced the registration's recordGen.
       if (epochIsCurrent(id, epoch)) arm(id)

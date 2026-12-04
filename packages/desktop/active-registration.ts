@@ -19,15 +19,12 @@ import {
 } from './transport-registration.ts'
 import type { TransportInstanceSpec } from './transport-provider.ts'
 
-/** Link-health sub-state of one transport: the control-plane's
- *  `RegistrationHealth` union, restated here because the package does not
- *  re-export it on the PlaneHandle surface. The `setInstanceTransportHealth` call
- *  below is the compile-time lockstep check against the canonical union. */
+/** Matches PlaneHandle.setInstanceTransportHealth. */
 export type RegistrationHealth = 'healthy' | 'suspect' | 'down'
 
-/** One committed registration's dial + auth descriptor. All five fields MUST come
- *  from the same transport incarnation (the wiring test asserts the lockstep). */
+/** Dial coordinates, source proof and authorization for a single transport incarnation. */
 export interface RegistrationFacts {
+  readonly sourceFingerprint?: string
   readonly url: string
   readonly transport: 'ssh' | 'http'
   readonly socketPath?: string
@@ -73,10 +70,7 @@ export interface ActiveRegistrationView {
 /** Manager-side live facts for one raw instance id (read-only). */
 export interface LiveRegistrationState {
   readonly spec: TransportInstanceSpec
-  /** State-object identity: a same-id delete/re-add creates a NEW object, so a
-   *  tombstone only fences generations of the SAME incarnation (numeric transport
-   *  generations restart with a new state; a re-created registration must never be
-   *  blocked by that reuse). */
+  /** Manager state identity distinguishes delete/re-add even if numeric generations repeat. */
   readonly incarnation: object
   /** Tunnel incarnation number (transport-manager tunnelEpoch). */
   readonly transportGen: number
@@ -164,11 +158,13 @@ export interface ActiveRegistrationRegistry {
 }
 
 export interface ActiveRegistrationDeps {
+  sourceFingerprint?(spec: TransportInstanceSpec): string | null
   plane(): PlaneHandle | null
   live(id: string): LiveRegistrationState | null
   tokenFor(id: string): string | null
   passwordFor(id: string): string | null
   sessions: Pick<GatewaySessionManager, 'cachedCookie' | 'registrationAuthProof'>
+  onRegistered?(id: string): void
   /** Non-secret warn sink (never a header/cookie value). */
   warn?(message: string): void
 }
@@ -303,8 +299,10 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
     const planeHandle = deps.plane()
     if (planeHandle === null) return { ok: false, reason: 'not-ready' }
     const previous = records.get(request.id)
+    const sourceFingerprint = deps.sourceFingerprint?.(live.spec)
+    if (sourceFingerprint === null) return { ok: false, reason: 'stale-generation' }
     const sameTransport = previous !== undefined && previous.transportGen === live.transportGen
-      && recordIncarnations.get(request.id) === live.incarnation
+      && recordIncarnations.get(request.id) === live.incarnation && previous.facts.sourceFingerprint === sourceFingerprint
     if (request.kind === 'health') {
       if (!sameTransport) return { ok: false, reason: 'stale-generation' }
       planeHandle.setInstanceTransportHealth(previous.connectionId, ready.health)
@@ -319,7 +317,7 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
     if (!authorized.ok) {
       return revokedOutcome(request.id, 'auth-failed', { url: ready.url, scope: authorized.scope })
     }
-    const facts = factsFor(live, ready, authorized)
+    const facts = { ...factsFor(live, ready, authorized), ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }) }
     const targetKey = registrationKey(facts)
     const connectionId = connectionIdForRawInstance(live.spec.id, live.spec.kind)
     let proxyError: unknown = null
@@ -328,6 +326,7 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
       register: () => {
         try {
           planeHandle.registerInstanceTransport(connectionId, facts.url, facts.headers, {
+            ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
             transport: facts.transport,
             health: ready.health,
             ...(renewing ? { renewGatewaySession: true } : {}),
@@ -362,6 +361,7 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
     records.set(record.id, record)
     recordIncarnations.set(record.id, live.incarnation)
     tombstones.delete(record.id)
+    deps.onRegistered?.(record.id)
     return { ok: true, action: 'registered', registration: viewOf(record) }
   }
 

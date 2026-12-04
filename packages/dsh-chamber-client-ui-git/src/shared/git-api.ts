@@ -372,11 +372,15 @@ export function decodeRemoveValue(
  *  creation without applying it, so it stays a read. */
 const GIT_MUTATION_METHODS: ReadonlySet<string> = new Set(['create', 'remove', 'enter'])
 
-async function callGitRemote(sourceId: string, method: string, input?: unknown, signal?: AbortSignal): Promise<unknown> {
+export type GitSourceClient = ReturnType<typeof getInstanceClient>
+type GitSource = string | GitSourceClient
+
+async function callGitRemote(source: GitSource, method: string, input?: unknown, signal?: AbortSignal): Promise<unknown> {
   const endpoint = `gitWorktree/${method}`
   let transport: UnaryResult<unknown>
   try {
-    transport = await getInstanceClient(sourceId).callUnary(
+    const client = typeof source === 'string' ? getInstanceClient(source) : source
+    transport = await client.callUnary(
       endpoint,
       // Typert validates the named argument object exactly: snapshot() has none, mutating methods take `input`.
       input === undefined ? {} : { input },
@@ -451,13 +455,13 @@ function carrierFailureMessage(error: unknown): string {
 }
 
 export const gitWorktreeApi = {
-  async snapshot(sourceId: string): Promise<GitWorktreeSnapshot> {
+  async snapshot(sourceId: GitSource): Promise<GitWorktreeSnapshot> {
     return decodeSnapshotValue(await callGitRemote(sourceId, 'snapshot'))
   },
   /** On-demand picker candidates (design 08 §2.1/§4.1): the value at open time, never the
    *  polled snapshot's possibly one-wave-old list. Read-only; abortable by the dialog. */
   async listBranches(
-    sourceId: string,
+    sourceId: GitSource,
     input: { sourceWorkspaceId: string; expectedRepoId?: string },
     signal?: AbortSignal,
   ): Promise<BranchCandidatesResult> {
@@ -469,20 +473,20 @@ export const gitWorktreeApi = {
     )
     return decodeBranchesValue(value, input, input.expectedRepoId)
   },
-  async previewCreate(sourceId: string, input: PreviewCreateInput): Promise<PreviewCreateResult> {
+  async previewCreate(sourceId: GitSource, input: PreviewCreateInput): Promise<PreviewCreateResult> {
     return decodePreviewCreateValue(await callGitRemote(sourceId, 'previewCreate', input), input)
   },
   async create(
-    sourceId: string,
+    sourceId: GitSource,
     input: CreateWorktreeInput,
     preview: PreviewCreateResult,
   ): Promise<CreateWorktreeResult> {
     return decodeCreateValue(await callGitRemote(sourceId, 'create', input), input, preview)
   },
-  async remove(sourceId: string, input: RemoveWorktreeInput, expectedPath: string): Promise<RemoveWorktreeResult> {
+  async remove(sourceId: GitSource, input: RemoveWorktreeInput, expectedPath: string): Promise<RemoveWorktreeResult> {
     return decodeRemoveValue(await callGitRemote(sourceId, 'remove', input), input, expectedPath)
   },
-  async enter(sourceId: string, input: EnterWorktreeInput): Promise<EnterWorktreeResult> {
+  async enter(sourceId: GitSource, input: EnterWorktreeInput): Promise<EnterWorktreeResult> {
     return decodeEnterValue(await callGitRemote(sourceId, 'enter', input), input)
   },
 }

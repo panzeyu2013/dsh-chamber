@@ -313,6 +313,10 @@ test('恢复补偿：宿主可见边沿也补偿一轮，且不新增第二前�
     '页面 visibilitychange 复用同一相位边沿函数')
   assert.match(compensation, /lastPhase = phase/u, '相位记忆随每个边沿推进')
   assert.match(compensation, /visibilitychange/, '页面级 visibilitychange 补偿不得丢失')
+  assert.doesNotMatch(compensation, /reconnectInstanceConnection|pageRecovery/,
+    'maintenance has no ownership of page generations')
+  const recovery = readRepoFile('packages/renderer/src/source-recovery.ts')
+  assert.match(recovery, /subscribePageForeground/, 'activation also reconciles when the visible window never became occluded')
   assert.doesNotMatch(compensation, /detail\.visible && !detail\.occluded/,
     '旧「只看壳 detail」的边沿必须废弃（active-only 变化不得驱动补偿）')
 })

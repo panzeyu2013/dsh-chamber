@@ -261,3 +261,14 @@ test('the two a11y nits are fixed (decorative spinner, alert overlays)', () => {
   const alerts = app.match(/fatal-overlay[^`]*?role="alert"/g) ?? []
   assert.equal(alerts.length, 2, 'both fatal overlays must carry role="alert"')
 })
+
+test('a selected source with a working shell can retry session authentication without reloading the shell', () => {
+  const app = readCode('../../src/App.tsx')
+  const notice = readCode('../../src/components/AuthenticationRetryNotice.tsx')
+  assert.ok(app.includes('useSyncExternalStore(pageRecovery.subscribeAuthentication, () => pageRecovery.authenticationRejection(activeView))'))
+  assert.match(app, /auth && !controlUnreachable && activeShellError === null && \( <AuthenticationRetryNotice /)
+  assert.ok(app.includes('retry={() => pageRecovery.retryAuthentication(activeView, auth)}'))
+  assert.ok(notice.includes('onClick={retry}'))
+  assert.equal(zh['sourceAuth.retry'], '重试认证')
+  assert.equal(en['sourceAuth.retry'], 'Retry authentication')
+})

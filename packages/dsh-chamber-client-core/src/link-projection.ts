@@ -46,3 +46,47 @@ export function linkEpochOf(projection: LinkProjectionShape | undefined): number
   const epoch = projection?.link?.linkEpoch
   return typeof epoch === 'number' && Number.isFinite(epoch) ? epoch : 0
 }
+
+interface TransportRow {
+  id: string
+  kind: string
+  transport: string
+  statusOwner?: string
+}
+
+interface OrderedTransportStatus {
+  kind: string
+  transport: string
+  order?: { owner: string; revision: number }
+}
+
+function matchesRow(row: TransportRow | undefined, status: OrderedTransportStatus): boolean {
+  return !!row && row.kind === status.kind && row.transport === status.transport && row.statusOwner === status.order?.owner
+}
+
+/** Pull results, operation replies and pushes all describe the same ordered status. */
+export function acceptsTransportStatus(row: TransportRow | undefined, next: OrderedTransportStatus, previous?: OrderedTransportStatus): boolean {
+  if (!matchesRow(row, next)) return false
+  const order = next.order
+  if (!order) return true
+  return Number.isSafeInteger(order.revision) && order.revision > 0 &&
+    (previous?.order?.owner !== order.owner || order.revision > previous.order.revision)
+}
+
+/** Install a roster atomically with the statuses it still owns. */
+export function retainTransportStatuses<T extends OrderedTransportStatus>(rows: readonly TransportRow[], statuses: Record<string, T>, sampled?: Record<string, T | null>): Record<string, T> {
+  const byId = new Map(rows.map(row => [row.id, row]))
+  let kept = statuses
+  for (const [id, status] of Object.entries(statuses)) {
+    if (matchesRow(byId.get(id), status)) continue
+    if (kept === statuses) kept = { ...statuses }
+    delete kept[id]
+  }
+  if (!sampled) return kept
+  const newer = Object.entries(sampled).filter((entry): entry is [string, T] => {
+    const [id, next] = entry
+    const previous = Object.hasOwn(kept, id) ? kept[id] : undefined
+    return next !== null && acceptsTransportStatus(byId.get(id), next, previous)
+  })
+  return newer.length ? { ...kept, ...Object.fromEntries(newer) } : kept
+}

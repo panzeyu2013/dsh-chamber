@@ -4,8 +4,11 @@
  * 稳定签名（id + 化身指纹 + connected）决定重探/停订阅；判定与状态仍在既有纯模块与 App
  * 的 ref/state 容器里，本 hook 只做订阅生命周期装配。
  */
+import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core'
+import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
+import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { subscribePageChannel } from '@dsh-chamber/dsh-chamber-client-core/page-channel'
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
 import type { FactsStore } from '../host/facts-store.ts'
@@ -17,21 +20,8 @@ import { shouldDispatchRefreshHint } from '../source-refresh-hint.ts'
 import type { NotificationSaveCoalescer } from '../notification-store.ts'
 import { createFactsReconcileQueue } from '../source-facts-reconcile.ts'
 
-/**
- * A3 **调试开关**（devtools/测试用，**默认关闭**）：打开后不再为「已挂载壳」的来源创建
- * gateway 事实源 / mux 观察者——挂载壳的官方 ctx 快照已经是行权威，facts 订阅在那类来源
- * 上是冗余的事实面。这里只提供开关，收益由 macOS 真机 A/B 量化。
- *
- * 读取纪律沿用既有页面级 devtools 开关先例（live-graph.ts 的
- * `__DSH_CHAMBER_LIVE_PLUGIN_SYNC__`）：arm/渲染时读取、**无缓存**、不做持久化（刷新即回默认）；
- * 与那个开关相反的方向：那个默认开、只认显式 `false` 关；本开关默认关、只认显式 `true` 开。
- *
- * **风险（只允许调试 A/B，绝不默认启用）**：开关打开时，mounted 表变化会让来源进出 desired
- * 集 ⇒ 走既有 teardown——gateway 侧 `factsStore.dropSession + withdrawSource`（= 事实载体
- * 换代 S2：旧代数行立刻删除、通知账本的易失轨与观测状态撤回），mux 侧 `stop()` 退役快照 +
- * `withdrawSource`。也就是每个「挂载」边沿可能触发一次换代：待结算的完成候选可能被撤回、
- * 完成点会被重新播种，通知完整性必须作为 A/B 的观察指标而不是被假设不变。另：mounted 是 sticky 权威位（壳静默死亡后不撤）——开关打开时若壳静默死亡 >~5min 而 observer 已不存在，该来源只剩 enabled=false 的 gate 与归档动作；A/B 协议必须含「隐藏壳静默死亡 + 恢复」。
- */
+/** A3 调试开关，默认关闭，绝不默认启用。挂载壳接管行权威时，S2 移除观察者会撤回待结算通知，
+ * 已挂载却静默的来源也失去基线补偿。真机 A/B 须核对通知及长时间隐藏后的恢复。 */
 const A3_SKIP_MOUNTED_FACTS_GLOBAL = '__DSH_CHAMBER_A3_SKIP_MOUNTED_FACTS__'
 
 /**
@@ -143,11 +133,6 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
   const serversRef = useRef(servers)
   serversRef.current = servers
   const sourceMuxObserversRef = useRef(new Map<string, SourceMuxFacts>())
-  /**
-   * 事实健康面包屑（本 hook 的记录点：与 use-notifications 各自一个 recorder 实例、
-   * 同一权威日志环、记录点不同）：观察者每次快照后采样一次，状态不变不写环。它给「观察者
-   * 一直不可判」这类形状留下盘上时间线——没有它，画面外的人只能看到空账本。
-   */
   const factsHealthRef = useRef<FactsHealthRecorder | null>(null)
   factsHealthRef.current ??= createFactsHealthRecorder()
   /** 步骤级 never-throw 包装：每个 listener 注册边界（emit 环看不到 chamber listener 抛错）。 */
@@ -166,6 +151,10 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
       reconcileFactsRef.current = () => {}
       window.removeEventListener('dsh-chamber:sidecar-ready', reconcile)
       cancel()
+      for (const observer of sourceMuxObserversRef.current.values()) observer.stop()
+      sourceMuxObserversRef.current.clear()
+      sourceMuxTeardownRef.current.clear()
+      sourceMuxIdentityRef.current.clear()
     }
   }, [])
 
@@ -250,14 +239,17 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
     for (const [sourceId, input] of wanted) {
       let source = sessionFactsSourcesRef.current.get(sourceId)
       if (source === undefined) {
+        const sourceFingerprint = window.dshChamber?.desktopSsh ? input.fingerprint : undefined
         const created = createSessionFactsSource({
           sourceId,
+          basePath: sourceFingerprint === undefined ? undefined : sourceBoundBasePath('/api/i/' + sourceId, sourceFingerprint),
           onDiagnostic: (message, error) => console.warn(message, error ?? ''),
           // 增量面 = 页面唯一长连接上的一条逻辑订阅：通道自己重连、重订阅与按字节确认，
           // 事实源只持有代际/指纹门与 close()（不得自排重连阶梯）。
           subscribeSessionFacts: handlers => subscribePageChannel({
             family: 'sessionFacts',
             instanceId: sourceId,
+            sourceFingerprint,
             onItem: handlers.onItem,
             onOpen: () => { handlers.onOpen?.() },
             onError: (code, message) => { handlers.onError?.(code, message) },
@@ -313,8 +305,6 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
     }
     for (const [sourceId, fingerprint] of wanted) {
       if (sourceMuxTeardownRef.current.has(sourceId)) continue
-      // 观察者实例要先有才能采样（onSnapshot 闭包在构造时就存在，只能经 created 拿实例）：
-      // createSourceMuxFacts 构造期不 emit，且赋值在 start() 之前 ⇒ 这里必定已赋值，无需恒真守卫。
       let created: SourceMuxFacts | null = null
       const sampleFactsHealth = (): void => {
         const status = created!.status()
@@ -331,9 +321,13 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
           lastTrustedBaselineAt: status.lastTrustedBaselineAt,
         })
       }
+      const managed = sourceId !== LOCAL_INSTANCE_ID && window.dshChamber?.desktopSsh
       const observer = createSourceMuxFacts({
         sourceId,
         origin: window.location.origin,
+        sourceFingerprint: managed ? fingerprint : undefined,
+        acquireOpening: managed
+          ? attempt => pageRecovery.acquireObserver(sourceId, fingerprint, attempt) : undefined,
         onSnapshot: snapshot => {
           factsStepGuard.guard(sourceId, 'mux-snapshot', () => {
             applySessionFacts(sourceId, snapshot)
@@ -346,8 +340,6 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
       created = observer
       observer.start()
       sourceMuxObserversRef.current.set(sourceId, observer)
-      // The mux observer registers NO content-stall evidence: source-level $events
-      // silence is not this session's content progress (see session-content-stall.ts).
       sourceMuxTeardownRef.current.set(sourceId, () => {
         observer.stop()
         sourceMuxObserversRef.current.delete(sourceId)

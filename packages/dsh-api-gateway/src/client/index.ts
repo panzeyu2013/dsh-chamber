@@ -188,11 +188,23 @@ class ClientRemoteService extends Service implements ClientRemote {
     installStreamForensicsSnapshotBridge(forensics, chamberInstanceId)
     const connection = ctx.get('connection') as ConnectionHandle
     this.connection = connection
+    // The page injects the same source port into Connection and Gateway. A
+    // loader may need its eager socket before the event generation starts.
+    const admission = ctx.get('chamberRecovery', false) as {
+      acquireCarrier(attempt: AbortController): Promise<import('./stream-auth.ts').CarrierPermit>
+      onDispose(listener: () => void): () => void
+    } | undefined
     this.streams = new RemoteStreamMuxClient({
       basePath,
       forensics,
+      ...(admission ? { admitCarrier: (attempt: AbortController) => admission.acquireCarrier(attempt) } : {}),
       openSocket: path => connection.openWebSocket(path),
       waitForReconnect: connection.interactions === 'answer',
+    })
+    const unsubscribeRetirement = admission?.onDispose(() => {
+      // A healthy socket no longer has a handshake lease. Retirement must
+      // sever it even if unloading a Remote event handler is still pending.
+      void this.streams.close().catch(error => { console.error('[api-gateway] source socket disposal failed', error) })
     })
     const unsubscribeForensics = connection.generation.subscribe(() => {
       const active = connection.generation.getSnapshot()
@@ -221,7 +233,10 @@ class ClientRemoteService extends Service implements ClientRemote {
     )
     const start = (): void => {
       if (disposed || connection.interactions === 'none') return
-      if (connection.rpc.open === undefined) this.streams.start()
+      if (connection.rpc.open === undefined) {
+        if (admission) this.streams.useGenerationRecovery()
+        this.streams.start()
+      }
       loop = connection.start({
         onConnected: () => { this.ownerCtx.emit('connection/reset') },
         onReconnectRequested: () => {
@@ -234,10 +249,10 @@ class ClientRemoteService extends Service implements ClientRemote {
     else void loader.await().then(start, () => {})
     ctx.effect(() => async () => {
       disposed = true
+      unsubscribeRetirement?.()
       unsubscribeForensics()
       loop?.stop()
-      await this.events?.dispose()
-      await this.streams.close()
+      await Promise.all([this.events?.dispose(), this.streams.close()])
     }, 'api-gateway.client.transport')
   }
 

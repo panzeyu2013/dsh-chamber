@@ -37,6 +37,8 @@
  */
 
 /** WebSocket path on the control-plane origin (same-origin with the page). */
+import { isRemoteSourceProof } from './instance-route.ts'
+
 export const PAGE_CHANNEL_PATH = '/api/page-channel'
 
 /**
@@ -101,6 +103,7 @@ export type PageChannelSubscribe =
     readonly id: string
     readonly family: Exclude<PageChannelFamily, 'health'>
     readonly instanceId: string
+    readonly sourceFingerprint?: string
   }
 
 /** Client -> host: close one logical subscription. */
@@ -160,6 +163,7 @@ export interface PageChannelItem {
  */
 export type PageChannelErrorCode =
   | 'instance_unavailable'
+  | 'instance_replaced'
   | 'capability_not_found'
   | 'upstream_rejected'
   | 'upstream_failed'
@@ -171,6 +175,7 @@ export type PageChannelErrorCode =
  * typecheck instead of silently classifying nothing.
  */
 const PAGE_CHANNEL_PERMANENT_ERROR_CODES: readonly PageChannelErrorCode[] = [
+  'instance_replaced',
   'capability_not_found',
   'upstream_rejected',
 ]
@@ -281,7 +286,10 @@ export function parsePageChannelClientMessage(text: string): PageChannelClientMe
     }
     const instanceId = value.instanceId
     if (instanceId !== undefined && !validId(instanceId)) throw new Error('page channel: invalid instanceId')
+    const proof = value.sourceFingerprint
+    if (proof !== undefined && !isRemoteSourceProof(proof)) throw new Error('page channel: invalid source proof')
     if (value.family === 'health') {
+      if (proof !== undefined) throw new Error('page channel: health takes no source proof')
       if (instanceId !== undefined) throw new Error('page channel: health takes no instanceId')
       return { type: 'subscribe', id: value.id as string, family: 'health' }
     }
@@ -293,6 +301,7 @@ export function parsePageChannelClientMessage(text: string): PageChannelClientMe
       id: value.id as string,
       family: value.family as Exclude<PageChannelFamily, 'health'>,
       instanceId: instanceId as string,
+      ...(proof === undefined ? {} : { sourceFingerprint: proof }),
     }
   }
   if (value.type === 'unsubscribe') {

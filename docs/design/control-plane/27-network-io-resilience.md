@@ -18,7 +18,7 @@
 - **I1** 单次非确定性探测失败只标 `suspect`；连续两次**网络级**失败才 `down`。
 - **I2** `TransportPhase` 保持 `idle/connecting/ready/degraded/error`；健康是 `ready` 子态，用 `link.state` + `linkEpoch` 表达。
 - **I3** `suspect` 正常转发；只有 `down` 快速失败（新请求与新订阅，沿用 `instance_unavailable`）；**已建立**的页面订阅在 down 边沿不失败，交给确认窗到期后的 teardown（unregister/替换）撤销；health 更新经活动注册单一提交入口的 `health-only` 路径，绝不 re-register，也不直接 revoke 在途；撤销经幂等 `revoke` + 墓碑。
-- **I4** 页面通道在 link epoch 变化时清掉待发 timer 并立即重订阅；**不清重试阶梯**（阶梯跨 epoch 继续爬升，只有稳定运行 30s 才归零，避免 flapping 时每次恢复都把退避打回 3s）。普通 `ready` 保留 30s 稳定窗。epoch 的递增点有两处且只有两处：任何进入 `ready` 的新化身（含重连），以及 ready 期内的 down→healthy 恢复；suspect→healthy 不递增。
+- **I4** 页面通道在 link epoch 变化且路由可转发时，撤销待发退避并恢复订阅的全页排队资格；**不清重试阶梯**（阶梯跨 epoch 继续爬升，只有稳定运行 30s 才归零，避免 flapping 时每次恢复都把退避打回 3s）。普通 `ready` 保留 30s 稳定窗。epoch 的递增点有两处且只有两处：任何进入 `ready` 的新化身（含重连），以及 ready 期内的 down→healthy 恢复；suspect→healthy 不递增。
 - **I5** 复用现有 `RemoteStream`/mux 重试道；v1 **不**新增 `$events` 软重试。
 - **I6** 链路阈值在 desktop-only 的 `transport-health.ts`（唯一消费者是 transport-manager）；代理侧阈值留在 `proxy-forward.ts`；不建共享策略包、不改 `dsh-stream-state` 的流表。唯一的跨 owner **契约**是上传/头窗/mutation 预算的推导（`dsh-chamber-wire/src/net-budget.ts`）：它不是策略包，而是代理与页面客户端必须共同守住的一条不等式（客户端预算 ≥ 代理最坏情形 + 余量）。
 - **I7** mutation 不自动重试：分类是 **opt-in**（已知 mutation 表 + 调用点显式声明），默认端点按读处理。body 已发出后上游超时/断流返回 `details.phase=after-body`；mutation 映射 `MutationOutcomeUnknownError`，非 mutation 映射 `ResponseLostError`（可重试）。已派发后的传输级丢失（超时/截断/连接失败）在客户端同样归为 unknown；调用方主动 abort 除外。
@@ -33,6 +33,8 @@
 interface TransportLinkProjection {
   state: 'healthy' | 'suspect' | 'down'
   linkEpoch: number       // 进入 ready/新可用世代时递增；页面重置键
+  registrationEpoch?: number  // 本进程实际提交给代理的目标与凭据版本
+  verifiedAt?: number     // 最近一次按需身份复验成功的时间戳，周期心跳不更新
 }
 interface TransportStatusProjection { /* existing fields */ link?: TransportLinkProjection }
 ```
@@ -41,7 +43,43 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 
 **已连接隧道的短时恢复窗口**。连接从 ready 掉线后记录 90 秒窗口。快速重试耗尽且窗口仍有效时保留单个 12 秒基准的带抖动后台重试。窗口过期回到 60 秒基准。系统唤醒触发错峰即时重试，保留原窗口的截止时间。手动连接开始新一轮，手动断开撤销待发尝试，鉴权与主机密钥失败沿用用户处理路径。拒绝对所有冷连失败持续高频重试，因为长时间离线和配置错误会积累 SSH 进程启动开销。 [重试调度](../../../packages/desktop/transport-manager.ts)
 
-已知来源从不可用转为可用时，渲染器唤醒该来源页面连接的退避，并从首档重新计重试序列。桥推送与状态补读共用同一个写入口，先接受恢复状态的一方只触发一次。已连通、正在握手或受系统离线门约束的连接沿用当前处理。继续等待页面自己的退避会让恢复后的点击滞后数秒，强制重连则可能中断已恢复的流。 [连接循环](../../../packages/dsh-client-connection/src/client/connection.ts)
+Swift 的 `desktopSsh.rosterSnapshot()` 在 sidecar 的一次同步读取中返回注册表健康位、来源指纹和每行的有序传输状态。页面一次发布行与状态，到达较晚的快照保留已经收到的较新推送。损坏或不完整的名单仍按原有规则保护已确认来源。缺少快照能力的桥使用原来的健康、名单及按行读取接口。[快照投影](../../../packages/desktop/registry-projection.ts) · [快照提交](../../../packages/renderer/src/app-hooks/use-roster-commit.ts)
+
+注册表中的 `statusOwner` 标识 sidecar 内的一次来源状态生命周期。状态推送与快照读取均携带同一 owner 和单调 revision。页面只接受当前注册行上更高版本的快照，sidecar 重启或同 id 重建后重新对齐注册表。选中来源恢复注意力时，先按需核查该源。页面仍在等待期间以递增间隔补读本机快照，失去注意力或来源切换会停止原来源的补读。传输要求人工处理时停止自动恢复；已呈现的端点认证拒绝按 §3.6 低频读取本机注册状态。当前来源切回时可提前既有尝试，在 20 秒交互窗口内使用同一个重试时钟，以 1–2 秒抖动上限重新探测。切换来源会撤销加速。单独合并短时间内重复的关注提示和网络恢复提示；后者可越过一次已经失败的关注提示。另一个已连接过的来源恢复时仅可推动当前来源一次，仍由当前来源验证自己的端点。复核与提前重试都校验来源归属、手动断开和修复凭据的意图。[状态接收](../../../packages/renderer/src/host/remotes-store.ts)
+
+页面连接由每个来源的连接控制器维护，跨来源只共享握手名额。可转发的路由才进入实际拨号，选中来源优先，另一个名额允许后台推进。切换来源时，已开始的握手仍有机会在其期限内完成。每个远端壳在实际拨号与同代认证期间共享一个名额，独立的后台事实观察器也须排队并占用自己的后台名额。认证事件流就绪或握手失败、撤销、超时后释放对应资源，已建立的连接可以长期存活。与 sidecar 的建连与复验队列分别约束两个进程中实际占用的资源。[页面握手准入](../../../packages/dsh-chamber-client-core/src/page-recovery.ts)
+
+每个 sidecar 用两个队列管理在途资源。建连从开始到端点身份验证完成持有名额，上限 2；SSH 主机密钥检查也在建连池中执行，取消会传到探测子进程。就绪端点复验与网关会话续签共用 4 个名额。相邻的系统唤醒和浏览器 online 共享同一次物理复验，已有弱探测早于网络变化时可追加一次验证。网络失败计数要求独立的采样间隔，最近的成功证明可供短时间内连续切回复用。有选中远端时各保留一个前台名额。手动连接可使用保留名额。后台按到达顺序前进，等待满 5 秒可与手动请求同级。同来源的等待项可合并，断开和移除撤销排队项，派发再次校验来源身份与传输代。 [物理建连准入](../../../packages/desktop/transport-connection-admission.ts) · [复验与续签准入](../../../packages/desktop/transport-recovery-admission.ts)
+
+**当前对话恢复计时**。已选中且已呈现的远端会话失去连接代，或可转发路由中断时，记录中断时刻。来源 id、注册指纹、状态 owner 与会话 id 共同确定本次等待。首次收到浏览器 online、该来源传输恢复、具体连接代就绪，或事后首次读到仍有效的连接代时，记录可观察的恢复起点与证据类型。`interruptionMs` 包含后台时间，`foregroundWaitMs` 从最近一次带着中断切回前台或前台发生中断算起。真正接通到首次证据之间的时间只能通过外部试验时钟得到。[对话计时](../../../packages/renderer/src/conversation-recovery-timing.ts)
+
+只有当前路由可转发且壳仍持有对应连接代时，计时器才在前台读取该会话的 `session/projections`。应答须有完整的 `sequenced` 投影。收到应答后的动画帧再次核查来源、链路、具体连接代、选中与呈现的会话、前台注意力、已打开且已结束重同步的会话流，以及编辑或接管控件的命中结果，通过后发布 `dsh:recovery:conversation-operable`。路由再次断开或传输／连接换代时，撤销旧读取和应答，在同一等待内重新取证。删除、换源或切换会话结束旧样本。详情保留代就绪、读取派发和应答时刻。首个实际编辑和首个对应容器滚动另记各自的下一帧，原生像素覆盖由窗口截图验证。每个 measure 名称仅保留最近样本。[首个交互计时](../../../packages/renderer/src/return-interaction-timing.ts)
+
+#### 3.1.1 物理建连的调度契约
+
+Swift 发布唤醒和窗口事实，页面发布当前来源并保留会话与订阅。sidecar 内的每来源状态机拥有身份、连接意图、退避期限和进行中的连接代。启动、增配、唤醒、online、切回、手动连接和到期重试都把合格来源交给同一个建连准入器。批次先提交当前来源。来源的退避定时器只表示它何时有资格再试，来源之间的启动节奏由准入器独占。
+
+```mermaid
+flowchart LR
+    window["Swift 窗口与唤醒事实"] --> source["sidecar 每来源状态与退避"]
+    view["页面选择与网络提示"] --> source
+    source --> prepare["本地准备与来源代际"]
+    prepare --> admit["sidecar 物理建连准入"]
+    admit --> proof["未知或变更的主机密钥证明"]
+    proof --> trust["等待用户确认"]
+    trust --> source
+    admit --> ssh["SSH 隧道"]
+    admit --> gateway["网关首次探测"]
+    ssh --> route["代理可转发"]
+    gateway --> route
+    route --> session["页面认证、订阅与当前会话读回"]
+```
+
+准入器同时管理两个量。已经发起、仍在握手的建连最多两项。整个 sidecar 相邻两次应用发起的外部建连动作至少相隔 120 ms，手动请求也计入。首项可立即开始。使用单调时钟，按实际启动重新计算下一拍，每次只放行一项。长时间空闲、事件循环停顿或系统睡眠之后只可立即启动一项。已启动的慢握手可以重叠，归还并发名额也要遵守同一启动间隔。
+
+启动时刻取在调用 SSH 主机密钥扫描、启动隧道 SSH 子进程或直连网关首次向远端探测的边界。在本地端口分配等异步准备结束后才提交可启动的工作，核发许可与调用外部动作在同一个同步回调内完成。连接状态 connecting 包括本地准备、排队和已开始的握手。sidecar 通过 Node 诊断通道 `dsh-chamber.transport.start` 发布来源 ID、动作类别与单调启动时间，供采样者区分实际启动与状态变化。协议内部的数据包、已建隧道上的就绪轮询、普通请求、就绪链路复验和续签有各自的生命周期。就绪复验与续签沿用独立的四项在途预算。
+
+同来源同一操作合并，已准备好但未发出的动作在每次派发时使用最新选择排序。当前来源先取得下一次可用机会，手动操作及已等待五秒的后台工作随后按队列次序推进。在途握手持有名额到完成或撤销。移除、手动断开、身份替换、退出与连接换代使旧工作失效，派发前重新核对意图和代际。被撤销的排队项不消耗启动机会，排队时间不计入实际网络握手的期限。
 
 ### 3.2 探测策略（LINK_POLICY）
 
@@ -56,7 +94,7 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 - **命名空间**：控制面的 transport 面**一律用 connectionId**（`dsh:<raw>`，与 unregister/health 同一命名空间），raw id（manager/registry 的 `<raw>`）与 connectionId 的换算只允许走 `packages/desktop/transport-identity.ts`（sourceId `dsh-<raw>` 归渲染器的 `transport-source.ts`，desktop 不需要）——两侧自洽但命名空间错配会让 seam 静默 no-op。
 - **心跳两级**：稳定链路 30s（旧值 60s 会让「零业务流量」的半开盲窗长达 ≈62s；30s 是成本与盲窗的折中，每实例每半分钟一次小 RPC）；**ready 边沿或任何健康迁移后的 120s 观察窗内收紧到 10s**（刚重连/刚抖过的路径最容易掉 NAT 状态），两档都带 ±10% jitter。显式注入 `readyVerifyIntervalMs` 时固定单档（测试确定性 seam）。
 - **探针可取消**：探针超时或传输断开、改绑时，`verifyUp(spec, endpoint, signal?)` 的信号取消直连和 SSH 上的身份探针，也会取消本次 Gateway 初次登录或重登。已取消的登录结果失去缓存与退避写权限，见 [Gateway 设计](../gateway/17-server-side-gateway.md) §9.3。
-- `resume`/`online` 对 `ready` 也强制一次复验，绕过用户 10s 静默窗；`online` 波次由 manager 合并并按 120ms/实例错峰（页面只报事件，不自己扇出）；`reverifyAll` 按 120ms/实例错峰，心跳两档（30s / 观察窗 10s）加 ±10% jitter；故障驱动的复探（2s/10s）不加 jitter——表值就是防风暴机制。
+- Swift 页面随选择变化通知 sidecar 当前来源，浏览器 online 通过一次桥调用送达。系统唤醒和 online 先提交当前来源，再提交其余合格项。实际建连按 §3.1.1 放行，已就绪端点的复验单独错峰。健康心跳在稳定期 30s、观察窗 10s 的基础上加 ±10% 抖动。
 - **down 确认窗**：连续两次网络失败进入 down 后保留 `downGraceMs`（默认 **30s**，覆盖设计目标里的 10–30s 黑洞）ready 确认窗：窗内新请求/新订阅快速失败，已建立的页面订阅与在途请求继续；**每次进入 down 都重开窗口**（down→可达失败→down 不得继承旧截止点）；窗内继续按 suspect 节奏探针，恢复即取消 grace；窗满仍 down 才交给 reconnect。到期时若有在途探针，最多顺延到「窗口 + 该 provider 的探针预算」这个硬截止点。
 - forced resume/online 探针若撞上 in-flight 探针，会在其 settle 后补跑一次。
 - **终态可自愈**：`verifyUp` 可带 provider 显式 `terminalRetryable`（仅「远端 dsh 版本/身份不匹配」的升级窗口）；manager 只认该位，**不用 `failureKind`/`userActionKind` 猜**——gateway 403 与 dsh 404 同为 `protocol`，gateway 口令拒绝也是 `protocol+terminal`，按 protocol 挂探会向确定性拒绝重发凭据。命中时落 error + `requiresUserAction`，按 5m→15m→45m→60m 上限慢重探；复探期 `phase=connecting` 但修复位保持（连接页提示不闪断），瞬时失败恢复红态并继续，成功 ready 清红。凭据/配置拒绝永不设位。
@@ -89,14 +127,16 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 - 判据是 **opt-in** 而不是排除法：`MUTATION_ENDPOINTS`（14 个 chamber 端点）同时派生长预算与 unknown 分类；表外的写调用（gitWorkTree 的 create/rollbackCreate/remove）用 `CallOptions.mutation=true` 显式声明；其余端点一律按读处理（重试安全）。幂等破坏性调用（archiveCleanup/purge）刻意留在表外，保留「可能仍在运行、可重试」的文案。
 - 代理在 body 已完整发出后超时/上游连接失败，返回 504 `upstream_timeout` 或 502 `upstream_failed` + `details:{phase:'after-body'}`。客户端据此：mutation → `MutationOutcomeUnknownError`（不得重试）；非 mutation → `ResponseLostError`（可重试的「响应丢失」）。已派发后的传输级丢失（客户端超时、连接失败、响应体截断且无法解析）在 mutation 上同样归为 unknown，读保持普通失败；调用方主动 abort 保持 AbortError。响应头已写出后无法再改状态码，客户端对 mutation 的截断响应同样按 unknown 处理——这是 I7 的客户端侧另一半。
 
+桌面托管来源把持久来源指纹放入本机代理路径 `/api/i/<id>/_source/<proof>/…`。代理在选择 HTTP、WebSocket 或页面订阅的上游时比对当前注册，随后移除本地路由段。来源配置换代撤销旧客户端。跨步骤的操作保留发起时的客户端，排队中的步骤在派发前确认它仍有效。已经派发的写入沿用结果未知语义。同一来源正常重拨或更新凭据保留业务客户端。普通代理入口继续服务既有调用方。[路径契约](../../../packages/dsh-chamber-wire/src/instance-route.ts) · [实例客户端](../../../packages/dsh-chamber-client-core/src/instance-api.ts)
+
 ### 3.6 页面通道恢复与载波 throttle
 
-- `linkEpoch` 变化时清掉待发 timer、立即重订阅（**不**清零重试阶梯）；同一 source 的等待订阅按首个立即、其余 120ms/槽（**槽 1..16 轮转**，第 18 条回到槽 1 而不是槽 0）错峰释放，避免恢复瞬间风暴；本地 source 没有 transport 投影，其 epoch 由 `health.dsh.status` 的上升沿驱动（renderer 的 `localLinkEpochRef`）。
+- 可转发的 `linkEpoch` 恢复该来源的开流资格。物理通道重开、来源恢复与普通订阅重试统一进入页面准入队列。派发时读取最新选择，按全页开流间隔、并发和每源上限放行。已承担的逻辑退避在物理重开后继续计时，来源 epoch 唤醒等待项时保留其阶梯档位。本地来源的 epoch 由 `health.dsh.status` 的上升沿推进。[页面通道 D4](../client/26-page-channel.md#d4-失败语义通道拥有唯一重连阶梯)
 - **停放是粘性的**：停放期间的迟到瞬态错误不再排阶梯、也不在投递时伪造 `instance_unavailable`（已在调度时停放的通知仍照常投递——初始停放靠它）；30s 的 `PAGE_CHANNEL_LINK_PARK_FALLBACK_MS` 兜底重探一次，避免依赖未来投影边沿。
 - **载波非 OPEN 绕过 rebuild 窗**：载波 socket **非 OPEN**（closed/closing 或仍在 CONNECTING）时绕过 60s rebuild 窗：没有健康载波可保；多次非 OPEN 替换按 50ms 下限防抖（`replaceSocket` 自身也刷新该时间戳），并补一条 `carrier-rebuild-bypass` 取证。
 - **证据型延迟替换**：socket 仍 open 但 reducer 拒绝 rebuild 时，只有**证据型**请求在窗口/间距到期点做**一次**延迟替换（`carrier-throttle-expired` 取证；重试至少 1s 后，若窗口边不足 1s 则最多推迟 1s），随后交给下一次真实边沿；证据型拒绝仍先 `reopenLogicalStream`（lane 拒绝没有 streamId，重开由连接泵完成），不留空转。可到达的两条证据腿：零帧开流期限的 `socketNoFrame` 与零帧 teardown 的 `teardownNoFrame`；**arm 与 expired/rebuild 的取证都取 reducer 的裁决 reason**（不取请求侧字面量），因此延迟替换记录与最初的静默判定一致。`handshakeTimeout` 虽是 union 成员，但本驱动没有发射点：握手到期只 reject 连接候选，pre-OPEN 的替换走 non-OPEN bypass 或连接泵的 maintain 退避，不经本窗口。
 - **lane 拒绝不排期**：lane 请求是启发式（「代际丢了/可能陈旧」），不是载波证据——它已经由 non-OPEN bypass 或逻辑流重开满足，真实载波故障各有自己的证据腿重新入队。排期它会把「每窗口最多一次重建」的上限变成 60s 排期：延迟替换杀掉新 socket 上活着的代际 → lane 在窗口内再次被拒 → 再排期，形成健康载波上永久的一分钟一次重建（`mux-self-heal` 有 300s 虚拟时钟回归用例）。
-- **WS 上游认证拒绝**：代理在上游 401/403 时完成本地 101 并 close `4401/4403`（浏览器拿不到失败升级的 HTTP 状态）；客户端 `RemoteStreamAuthError` 先于 `withReopenSpread` 原样透传（auth 不需要 reopen 抖动），`RemoteStream` 映射为终态 `gateway/auth`，不再进入阶梯或静默悬挂。
+- **WS 上游认证拒绝**：代理在上游 401/403 时完成本地 101 并 close `4401/4403`（浏览器拿不到失败升级的 HTTP 状态）；客户端 `RemoteStreamAuthError` 先于 `withReopenSpread` 原样透传（auth 不需要 reopen 抖动），`RemoteStream` 映射为终态 `gateway/auth`，不再进入阶梯或静默悬挂。托管页面把这次明确拒绝归到授予握手的来源和代理注册，连接代与只读观察者共用这个结果。首次拒绝触发一次 sidecar 核验，返回的有序快照也写入页面状态。在前台等待该来源期间，页面以约 30 秒间隔读取本机状态，以便在丢失推送时仍能发现新注册；隐藏、切换来源或手动断开会停止补读。读取本机快照不拨远端。相同注册的普通健康信息保留拒绝状态。代理注册更新后，等待项可以重新参与调度。已启动的当前会话显示非模态「重试认证」，操作绑定于用户当时看到的来源与注册。一次点击只放行该注册的连接，保留当前壳、会话与草稿。启动失败覆盖层继续提供其恢复动作。[页面状态观测](../../../packages/renderer/src/source-recovery.ts) · [认证重试提示](../../../packages/renderer/src/components/AuthenticationRetryNotice.tsx)
 
 ## 4. 模块落点
 
@@ -150,7 +190,7 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 9. down grace 默认 30s；超过该窗的在途仍会被 reconnect revoke（不是无限期保护）。确认窗到期时若有在途探针，最多顺延一个 provider 预算。
 10. 「尚未判 down 的半开」仍无服务端 idle watchdog（sessionFacts SSE 无 keepalive 契约），只能靠探针/重订阅收敛；down 边沿不再失败已建立订阅，半开 SSE 在确认窗内保持安静。
 11. mutation 客户端预算 = 代理总最坏（buffered：inbound + flush + 45s 头窗；streaming：`max(inbound, flush)` + 45s 头窗）+ 5s 余量（buffered 下限 170s、上限 60min50s；streaming 下限 110s、上限 30min50s），由 wire 契约唯一推导；上传 flush 慢于 128KiB/s 假设时客户端仍可能先 abort（客户端侧已把该传输丢失归为 unknown）。
-12. `reverifyAll` 已按 120ms/实例错峰、心跳两档（30s/10s 观察窗）都加 ±10% jitter；仍未对连接尝试本身做全局配额。
+12. 单次连接的实际完成时间仍由远端链路决定。已派发的后台握手可以先完成。前台优先约束可派发尝试的顺序。
 13. `linkEpoch` 有两处递增点（进入 ready 的新化身、ready 期内的 down→healthy）；suspect→healthy 不 bump。down 恢复仍会让页面通道立即重置，这是「恢复即唤醒」与「30s 稳定窗防抖」的取舍。
 14. manager 的兜底分类会从 detail 的 `HTTP nnn` 取 statusCode；shipped provider 的普通失败都显式声明 `failureKind`（gateway 口令 401 的终态走 `terminal:true`，不声明 failureKind），该兜底只对旧/自定义 provider 生效（防御性双写）。
 15. auth 恢复接线：可测驱动器 `auth-recovery.ts`（节流/延迟/取消/取消后重试，注入时钟的组装态用例）与纯守卫 `authRecoveryStillApplies`（phase/readyUrl/kind/口令/scope 五轴 fail-closed 用例）；**每个注册边沿**（状态推送 register / sessionRefresh.register / onVerified）都会取消待发的延迟恢复，尝试本身延后一个 microtask 以避开 onStatusChanged 重入。装配侧只剩观测取值，没有 fake plane+sm 的整链集成用例。
@@ -165,7 +205,7 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 24. connect 期 `verifyUp` 与 ready 探针共用 provider 声明的外层期限和取消信号，信号覆盖身份请求以及 Gateway 的 `ensureSession`。该期限（Gateway 35s）可长于只管理端口和可达性的 `READY_TIMEOUT_MS`（10s），给复合复验留足时间。取消后收到的登录响应无法改写会话状态，已重连的同一目标继续使用新注册。
 25. 每连接 agent 池有**真实 socket** 用例（同连接复用、两条连接各自成池、替换/注销后新开连接）；veth+netem 真实链路验收（13 项断言 + opt-in 上传 3 项，含「宽限期内恢复不重连」「reverifyAll 在 ready+down 上 <1.5s 恢复」「20MB@2Mbit 上传期间不判 down」）由 `pnpm run acceptance:netem` 跑，真实 WAN/ssh 中继与真机睡眠只能人工。
 26. `dsh-api-gateway` 的 opening 拒绝后「窗口边缘一次替换」由注入时钟覆盖（60s 真时钟用例不存在）；`mux-self-heal` 覆盖替换/防抖/帧增量刷新；lane 腿已移出延迟替换，新增 300s 虚拟时钟回归用例证明「lane 拒绝不排期」。证据腿的真机 soak 仍开放。
-27. **lane 拒绝不排期后的取舍**：半开载波的兜底从「窗口边必补一次」变为「证据腿之一」——60s 开帧期限（零帧 ⇒ `socketNoFrame`）与 15s 静默 teardown（握手期限不在此列：pre-OPEN 的失败走 non-OPEN bypass 或泵的 maintain 退避，见 §3.6）；最坏多等一个证据预算（合成时序探针 +≈28s），之后立即或下一窗口边缘替换，未发现永久恢复洞。「已 ready 后静默、且没有新流」的偶发自愈不在载波层：由渲染器聚合臂的 staleness 常量兜底（在窗口可见且未遮挡期间累计，http ≈120s / ssh ≈300s，`packages/renderer/src/aggregate-refresh.ts` 的 `AGGREGATE_RECONNECT_HTTP_STALE_MS`/`..._SSH_STALE_MS`；design 14 §D4 把这形态记为传输层看门狗），本改动不改变它。该兜底有前置：源 **`mounted`**（本代际至少 push 过一次）、transport ∈ {http, ssh} 且非 local（`reconnectStalenessMsForTransport`/`shouldReconnectStaleMounted`）；`mounted=false` 或 local/unknown 的源没有载波级自动恢复，恢复 = 下一次新流的 30s 证据或消费者动作（用户可见面 = 未打开会话），登记为该条的窄边界。**已知边界（边界赛跑，不是「必漏」）**：`SILENT_TEARDOWN_MIN_MS`（15s）与本地/unknown 的 `generationReadyTimeoutMs`（15s）同值，teardown 判定是 `Date.now() − sentAt`，而 `sentAt` 在握手之后才打 ⇒ readiness 超时中止时该差值 `= 15000 − 握手时延`；虚拟钟下第二轮（socket 已 OPEN、同毫秒）必过；真机取决于定时器迟到是否 ≥ open 发送延迟，**不保证**。登记为开放项，本次不改阈值（改值会扩大「短命零帧」的误判面）。
+27. **lane 拒绝不排期后的取舍**：半开载波的兜底从「窗口边必补一次」变为「证据腿之一」——60s 开帧期限（零帧 ⇒ `socketNoFrame`）与 15s 静默 teardown（握手期限不在此列：pre-OPEN 的失败走 non-OPEN bypass 或泵的 maintain 退避，见 §3.6）；最坏多等一个证据预算（合成时序探针 +≈28s），之后立即或下一窗口边缘替换，未发现永久恢复洞。已建立的载波没有业务帧时，页面保留该代。30s 有界会话列表对账可以补回宿主已有的行；单靠列表无法证明 workspace 归属、归档或 pin 集变化。只有这些字段变化且所有心跳健康又没有新的流证据时，观察取决于该订阅下一次权威基线。**已知边界（边界赛跑，不是「必漏」）**：`SILENT_TEARDOWN_MIN_MS`（15s）与本地/unknown 的 `generationReadyTimeoutMs`（15s）同值，teardown 判定是 `Date.now() − sentAt`，而 `sentAt` 在握手之后才打 ⇒ readiness 超时中止时该差值 `= 15000 − 握手时延`；虚拟钟下第二轮（socket 已 OPEN、同毫秒）必过；真机取决于定时器迟到是否 ≥ open 发送延迟，**不保证**。登记为开放项，本次不改阈值（改值会扩大「短命零帧」的误判面）。
 28. **终态自愈与就绪延展**：`terminalRetryable` 只由 dsh provider 的「身份/版本不匹配」分支置真；gateway 401/403/421 与非 dsh 应答永不重探。复探期投影是 `connecting + requiresUserAction=true`（连接页 hint 优先 `requiresUserAction`，不再按 phase 隐藏）。就绪延展不覆盖慢 KEX（`ConnectTimeout` 已先杀），DNS/配置求值等不受 `ConnectTimeout` 约束的挂起每次多一个窗口（ProxyCommand 到首 banner 仍受约束）。慢探 ±20% 抖动使均值仍为 60s。
 
 **被否方案（预算账本的口径）**：
@@ -180,7 +220,18 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 
 测试面与门禁成员见 [gate-surfaces.json](../../../scripts/gates/registry/gate-surfaces.json) 与 [release-checklist](../../checklists/release/release-checklist.md)；本文不重复枚举。
 
+验收观察应用调用外部动作的时间，覆盖整批来源到期、快速失败归还名额、异步准备同时完成、休眠后定时器补发、手动请求与换选、撤销与同名换源。分别核对最小启动间隔、在途峰值、当前优先和后台最长等待。原生窗口验收在一次长时间隐藏后模拟双来源断线及恢复，记录同一轮的滚动帧、当前对话可操作耗时与后台来源进展。
+
 ## 8. Rejected alternatives
+
+- 仅在批次入口为每个来源安排定时器会让独立重试和延迟回调重新汇聚。将整个握手串行执行又会让慢来源阻塞用户当前会话。统一限制外部动作的启动速率，同时允许有限的在途重叠。
+
+
+- 仅在页面开始操作时按来源 ID 查找客户端，无法防住请求排队期间同名来源换代。客户端持有来源身份，最后选择上游时再核对一次。
+- 由一个跨进程队列同时控制 SSH、复验和页面流，会把本机代理、远端身份认证及页面首帧的资源释放绑在同一时钟上。各资源的实际持有者负责排队，当前选择和注册版本跨边界传播。
+
+
+- **收到会话读取应答就记为可操作**会把应答到下一帧之间的二次断线、同 id 换源和切走会话误计为成功。最终帧另行验证应答所属连接代、可转发路由和实际呈现的会话控件。
 
 - **只调大链路探针超时**：长期占槽、恢复更慢、掩盖故障；拒绝。
 - **只调大 `requestTimeout` 来表达长上传**：Node 的有效死线是 `max(headersTimeout, requestTimeout)`，调大 request 同时放长头窗（慢头占用随之变长）；且没有应用层窗口可分别表达「短头窗 + 长体预算」。拒绝。
@@ -221,3 +272,5 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 - **手动同步读 `cachedCookie` / 现读 live 参数**：只解决 Cookie，url/authority/socketPath/SPKI 仍非同一代；拒绝，改为读已提交记录 + 目标绑定围栏（轴见 [21](../gateway/21-gateway-plugin-parity.md) §6.5）。
 - **用 `linkEpoch` 当注册代际**：down→healthy 恢复也递增，会误拒仍有效注册；用 `transportGen`（隧道化身）+ `recordGen`（注册表单调号）。
 - **让续签失败冒泡成 sidecar fatal**：一次续签异常不得成为宿主退出；收敛为本次刷新失败，保持旧注册/等待过期路径。
+
+- **所有来源共享一个串行恢复队列**会使慢端点占住下一次前台握手。本设计按建连和复验的实际耗时独立归还名额，保留前台和后台的并行进展。

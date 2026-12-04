@@ -114,7 +114,7 @@ function stripCommentsRobust(text: string): string {
 function interfaceMethodNames(source: string, interfaceName: string): string[] {
   const names: string[] = []
   for (const line of stripComments(interfaceBlock(source, interfaceName)).split('\n')) {
-    const match = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\(/.exec(line)
+    const match = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\??\(/.exec(line)
     if (match !== null) names.push(match[1])
   }
   return names.sort()
@@ -416,10 +416,11 @@ test('renderer connection target/input/spec mirrors desktop v2 fields including 
   )
   const projectionFields = new Set(['sshPasswordSet', 'tokenSet', 'passwordSet', 'secretStorage', 'secretStorageUnreadable', 'sourceFingerprint'])
   assert.deepEqual(
-    interfaceFieldNames(renderer, 'SshInstanceSpec').filter(field => !projectionFields.has(field)),
+    interfaceFieldNames(renderer, 'SshInstanceSpec').filter(field => field !== 'statusOwner' && !projectionFields.has(field)),
     interfaceFieldNames(transportProvider, 'TransportInstanceSpec'),
     'renderer normalized spec mirror drifted from desktop transport spec',
   )
+  assert.ok(interfaceFieldNames(renderer, 'SshInstanceSpec').includes('statusOwner'), 'Swift roster carries its transport owner')
   for (const field of projectionFields) {
     assert.ok(interfaceFieldNames(renderer, 'SshInstanceSpec').includes(field), `renderer spec missing ${field}`)
   }
@@ -453,17 +454,20 @@ test('the renderer SshStatusProjection mirrors the desktop transport projection,
   )
   assert.match(
     rendererBlock.replace(/\s+/g, ' '),
-    /link\?: \{ state: 'healthy' \| 'suspect' \| 'down' linkEpoch: number \}/,
-    'the link projection must keep state + linkEpoch in the renderer mirror',
+    /link\?: \{ state: 'healthy' \| 'suspect' \| 'down' linkEpoch: number verifiedAt\?: number registrationEpoch\?: number \}/,
+    'the renderer must mirror link health, epoch and the optional recovery proof timestamp and committed registration',
   )
   const linkType = stripComments(interfaceBlock(transportProvider, 'TransportLinkProjection')).replace(/\s+/g, ' ')
   assert.match(linkType, /state: 'healthy' \| 'suspect' \| 'down'/)
-  assert.match(linkType, /linkEpoch: number/)
+  assert.match(linkType, /linkEpoch: number verifiedAt\?: number registrationEpoch\?: number/)
 })
 
 test('DesktopSshSurface stays in lockstep across preload / renderer mirrors (L3)', () => {
   const authoritative = interfaceMethodNames(preload, 'DesktopSshSurface')
-  assert.deepEqual(interfaceMethodNames(renderer, 'DesktopSshSurface'), authoritative, 'renderer global.d.ts mirror drifted')
+  const swiftMethods = swiftOnlyAdditions.filter(entry => entry.namespace === 'desktopSsh').map(entry => entry.method)
+  for (const method of swiftMethods) assert.ok(!authoritative.includes(method), `Swift-only desktopSsh.${method} leaked into preload`)
+  assert.deepEqual(interfaceMethodNames(renderer, 'DesktopSshSurface'), [...authoritative, ...swiftMethods].sort(),
+    'renderer desktopSsh must expose the shared methods and its registered Swift extensions')
 })
 
 test('SshInstancesHealth is a type-identical preload/renderer mirror and instances_health stays declared in both surfaces (L3)', () => {
@@ -705,6 +709,11 @@ test('the five remaining surfaces keep identical normalized signatures across pr
   const desktopFields = stripComments(interfaceBlock(renderer, 'DshDesktopCarrier'))
   const swiftOnlyNamespaces = new Set<string>()
   for (const { namespace, method } of swiftOnlyAdditions) {
+    if (namespace === 'desktopSsh') {
+      // This namespace is shared. Its method-level extensions are checked above.
+      assert.ok(bridgeFields.includes('desktopSsh:DesktopSshSurface'))
+      continue
+    }
     const carrier = desktopCarrierTypes.get(namespace)
     if (carrier === undefined) {
       swiftOnlyNamespaces.add(namespace)

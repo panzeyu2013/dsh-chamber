@@ -14,6 +14,8 @@
  * shared `plugin-graph-classify.ts` / postUnary.
  */
 
+import { getInstanceClient } from './instance-api.ts'
+
 import { chamberBridge } from './aggregate-store.ts'
 import type { PluginGraphDiagnostic, PluginGraphDiagnosticState } from './aggregate-store.ts'
 import { postUnary, type UnaryPostOutcome } from './wire-common.ts'
@@ -93,6 +95,7 @@ export async function recheckPluginGraphDiagnostic(
   // randomUUID() would throw → graph-unreachable).
   let outcome: UnaryPostOutcome
   try {
+    const { basePath } = getInstanceClient(sourceId)
     outcome = await runWithHttpBudget({
       sourceId,
       kind: 'unary',
@@ -100,7 +103,7 @@ export async function recheckPluginGraphDiagnostic(
       leaseMs: httpBudgetLeaseFor(30_000),
       queueDeadlineAt: Date.now() + 10_000,
       label: 'graph-return:clientGraph/graph',
-    }, () => postUnary(`/api/i/${sourceId}`, 'clientGraph/graph', {}, {
+    }, () => postUnary(basePath, 'clientGraph/graph', {}, {
       fetchImpl: deps.fetchImpl,
       origin: deps.origin,
     }))

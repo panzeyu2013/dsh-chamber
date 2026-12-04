@@ -13,6 +13,9 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { RemoteStream } from '../../src/client/remote-stream.ts'
 import { ClientUplinkQueue, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamMuxClient } from '../../src/client/stream-client.ts'
+import { createPageRecovery } from '../../../dsh-chamber-client-core/src/page-recovery.ts'
+import { apply } from '../../src/client/index.ts'
+import { createFakeContext } from '../support/client-service-context.ts'
 import { mountProbe } from '../support/generated-probe.ts'
 import {
   REMOTE_STREAM_MAINTAIN_MAX_INTERVAL_MS,
@@ -1337,4 +1340,108 @@ test('a pre-open 4401 stops the mux self-heal ladder (R4 C-M1)', async (t) => {
   await flushMicrotasks()
   assert.equal(FakeSocket.instances.length, 1, 'auth must not be retried on the 10s ladder')
   await client.close()
+})
+
+test('a managed eager socket waits for its own route, withdraws an in-flight candidate and yields ordinary loss to the event generation', async () => {
+  installFakeSocket()
+  const page = createPageRecovery()
+  const port = page.forSource('one', 'fp')
+  const client = new RemoteStreamMuxClient({ waitForReconnect: true, admitCarrier: port.acquireCarrier })
+  try {
+    client.start()
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 0)
+    page.setRoute('one', 'fp', 'ready')
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 1)
+    page.setRoute('one', 'fp', 'blocked')
+    assert.equal(FakeSocket.instances[0]!.readyState, FakeSocket.CLOSED)
+    await flushMicrotasks()
+    client.useGenerationRecovery()
+    client.reconnect()
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 1)
+    page.setRoute('one', 'fp', 'ready')
+    await flushMicrotasks()
+    const replacement = FakeSocket.instances[1]!
+    assert.ok(replacement)
+    replacement.openNow()
+    await flushMicrotasks()
+    replacement.dieNow()
+    await flushMicrotasks()
+    await assert.rejects(client.open('probe/attach', {}, new AbortController().signal).next(), RemoteStreamCarrierError)
+    assert.equal(FakeSocket.instances.length, 2, 'the mux does not initiate another loss retry')
+    client.reconnect()
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 3, 'one generation-owned replacement')
+  } finally {
+    await client.close()
+  }
+})
+
+test('a managed 4403 blocks generation reconnect until its proxy registration changes', async () => {
+  installFakeSocket()
+  const page = createPageRecovery()
+  const port = page.forSource('endpoint', 'target')
+  page.setRoute('endpoint', 'target', 'ready', 'one')
+  const client = new RemoteStreamMuxClient({ waitForReconnect: true, admitCarrier: port.acquireCarrier })
+  try {
+    client.start()
+    await flushMicrotasks()
+    FakeSocket.instances[0]!.openNow()
+    await flushMicrotasks()
+    FakeSocket.instances[0]!.closeWithCode(4403)
+    await flushMicrotasks()
+    client.reconnect()
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 1)
+    page.setRoute('endpoint', 'target', 'ready', 'two')
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 2)
+  } finally { await client.close() }
+})
+
+test('disposing a managed client parked on admission never constructs the retired socket', async () => {
+  installFakeSocket()
+  const page = createPageRecovery()
+  const port = page.forSource('parked', 'fingerprint')
+  const client = new RemoteStreamMuxClient({ waitForReconnect: true, admitCarrier: port.acquireCarrier })
+  client.start()
+  await flushMicrotasks()
+  await client.close()
+  page.setRoute('parked', 'fingerprint', 'ready')
+  await flushMicrotasks()
+  assert.equal(FakeSocket.instances.length, 0)
+})
+
+test('the gateway apply seam gates its eager carrier and starts event recovery only after loader settlement', async () => {
+  installFakeSocket()
+  const page = createPageRecovery()
+  const port = page.forSource('managed', 'fp')
+  let settleLoader!: () => void
+  const readiness = new Promise<void>(resolve => { settleLoader = resolve })
+  let starts = 0
+  const ctx = createFakeContext({
+    ...generatedMuxConnection(), interactions: 'answer',
+    start: () => { starts++; return { stop() {} } },
+  }, { chamberRecovery: port, loader: { await: () => readiness } })
+  apply(ctx as never)
+  try {
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 0)
+    page.setRoute('managed', 'fp', 'ready')
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 1, 'bootstrap callers can open streams before loader settlement')
+    FakeSocket.instances[0]!.openNow()
+    assert.equal(starts, 0)
+    settleLoader()
+    await flushMicrotasks()
+    assert.equal(starts, 1)
+    assert.equal(FakeSocket.instances.length, 1)
+    port.dispose()
+    assert.equal(FakeSocket.instances[0]!.readyState, FakeSocket.CLOSED, 'an established socket is severed before root cleanup')
+  } finally {
+    settleLoader()
+    await ctx.disposeAll()
+  }
 })

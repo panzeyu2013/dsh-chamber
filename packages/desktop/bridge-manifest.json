@@ -209,6 +209,14 @@
       "key": "SSH_REVERIFY"
     },
     {
+      "channel": "desktop_ssh_roster_snapshot",
+      "key": "SSH_ROSTER_SNAPSHOT"
+    },
+    {
+      "channel": "desktop_ssh_recovery_hint",
+      "key": "SSH_RECOVERY_HINT"
+    },
+    {
       "channel": "desktop_ssh_logs",
       "key": "SSH_LOGS"
     },
@@ -364,8 +372,8 @@
     }
   ],
   "counts": {
-    "invoke": 75,
+    "invoke": 77,
     "push": 15,
-    "total": 90
+    "total": 92
   }
 }

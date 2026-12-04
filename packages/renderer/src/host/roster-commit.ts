@@ -127,12 +127,8 @@ function sameRows(next: readonly SshInstanceSpec[], prior: readonly SshInstanceS
   return true
 }
 
-/**
- * 部分提交（health 健康但 roster 只是子集）：已确认来源的**当前显示行**（同一行对象、同序）
- * 原样保留，清单里缺失的行也一样——缺行不是退役权威。partial 清单里此前未确认的行分两种：
- * 新来源 id 安装并激活（V5-A 可见性）；已确认但当前无显示行的来源只安装该行、保持身份。
- * 同 id 新指纹属于候选：已确认来源一律保留 prior 行与旧身份，不 activate、不 reincarnate。
- */
+/** Partial reads preserve confirmed rows and business ownership. A sidecar restart
+ * may renew a matching row's ephemeral status owner while other rows are missing. */
 function planPartialCommit(
   accepted: readonly AcceptedInstance[],
   priorInstances: SshInstanceSpec[],
@@ -140,15 +136,28 @@ function planPartialCommit(
 ): RosterCommitPlan {
   const display: SshInstanceSpec[] = []
   const listed = new Set<string>()
+  const candidates = new Map(accepted.map(entry => [entry.sourceId, entry]))
+  const refreshStatus: RosterStatusRefresh[] = []
   // 1) 已确认来源的当前显示行先按 prior 顺序原样保留（含 partial 清单里缺失的行）。
   for (const row of priorInstances) {
     const sourceId = sourceIdForInstance(row)
     if (!fingerprints.has(sourceId)) continue
-    display.push(row)
+    const current = candidates.get(sourceId)?.instance
+    if (current?.statusOwner && current.statusOwner !== row.statusOwner
+      && current.sourceFingerprint === fingerprints.get(sourceId) && current.sourceFingerprint === row.sourceFingerprint
+      && current.transport === row.transport && current.host === row.host && current.user === row.user
+      && current.sshPort === row.sshPort && current.remotePort === row.remotePort
+      && current.insecureHttp === row.insecureHttp && current.spkiPin === row.spkiPin
+      && current.serviceName === row.serviceName && current.remoteDshHome === row.remoteDshHome) {
+      const renewed = { ...row, statusOwner: current.statusOwner }
+      display.push(renewed)
+      refreshStatus.push({ instance: renewed, sourceId })
+    } else {
+      display.push(row)
+    }
     listed.add(sourceId)
   }
   const activate: RosterActivation[] = []
-  const refreshStatus: RosterStatusRefresh[] = []
   // 2) partial 清单里尚未显示的行：新来源 id 安装并激活；已确认来源只装行、不重新激活。
   for (const { instance, sourceId, fingerprint } of accepted) {
     if (listed.has(sourceId)) continue

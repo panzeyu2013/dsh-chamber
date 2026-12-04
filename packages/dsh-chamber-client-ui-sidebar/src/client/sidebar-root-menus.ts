@@ -43,7 +43,7 @@ export function useSidebarMenus({ servers, runAction, painted }: {
   useEffect(() => {
     if (renaming === null) return
     const server = servers.find(candidate => candidate.id === renaming.sourceId)
-    const alive = server?.workspaces.some(workspace => workspace.id === renaming.id) === true
+    const alive = server?.sourceFingerprint === renaming.sourceFingerprint && server.workspaces.some(workspace => workspace.id === renaming.id)
     if (!alive) setRenaming(null)
   }, [servers, renaming])
 
@@ -55,7 +55,7 @@ export function useSidebarMenus({ servers, runAction, painted }: {
       // The PATCH half of the workspace echo: an echo row's title is `basenameOf(path)`,
       // so on a source whose shell is not mounted the rename looks like a no-op until
       // the mount push arrives; published by the single funnel with the wire call.
-      await renameWorkspaceForSource(target.sourceId, target.id, target.value)
+      await renameWorkspaceForSource(target.sourceId, target.id, target.value, target.sourceFingerprint)
       chamberBridge.requestRefresh(target.sourceId)
     })
   }

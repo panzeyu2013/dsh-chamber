@@ -15,6 +15,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createPageRecovery } from '../../../dsh-chamber-client-core/src/page-recovery.ts'
 
 import {
   apply,
@@ -174,37 +175,20 @@ function fakeBrowserWindow(onLine: boolean): FakeBrowserWindow {
   }
 }
 
-/**
- * Run one probe with the page globals the real seam reads: `window` (the browser
- * network target), `document` (visibility), `location` (the page location apply
- * forwards) and `navigator` (the liveness network gate). All are restored afterwards, so
- * every fixture leaves the process-global as it found it.
- */
-async function withFakePage<T>(onLine: boolean, body: (
-  win: FakeBrowserWindow, doc: EventTarget & { visibilityState: string },
-) => Promise<T>): Promise<T> {
+async function withFakePage<T>(onLine: boolean, body: (win: FakeBrowserWindow) => Promise<T>): Promise<T> {
   const win = fakeBrowserWindow(onLine)
-  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
   const globals = globalThis as Record<string, unknown>
   const previousWindow = globals.window
-  const previousDocument = globals.document
   const previousLocation = globals.location
-  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   globals.window = win
-  globals.document = doc
   globals.location = { search: '', origin: 'http://dsh.internal', hostname: '127.0.0.1' }
-  Object.defineProperty(globalThis, 'navigator', { value: win.navigator, configurable: true })
   try {
-    return await body(win, doc)
+    return await body(win)
   } finally {
-    if (previousDocument === undefined) delete globals.document
-    else globals.document = previousDocument
     if (previousWindow === undefined) delete globals.window
     else globals.window = previousWindow
     if (previousLocation === undefined) delete globals.location
     else globals.location = previousLocation
-    if (previousNavigator === undefined) delete (globalThis as Record<string, unknown>).navigator
-    else Object.defineProperty(globalThis, 'navigator', previousNavigator)
   }
 }
 
@@ -223,6 +207,7 @@ interface ProbedConnection {
 function probedConnection(options: {
   basePath: string
   chamberTransport?: CarrierTransport
+  chamberRecovery?: ReturnType<ReturnType<typeof createPageRecovery>['forSource']>
   failFirst?: boolean
   /** false = a pre-fact shell that exposes only the Context property, no `ctx.get`. */
   providedRead?: boolean
@@ -235,7 +220,10 @@ function probedConnection(options: {
     },
   }
   if (options.providedRead === false) ctx.chamberTransport = options.chamberTransport
-  else ctx.get = (name: string): unknown => (name === 'chamberTransport' ? options.chamberTransport : undefined)
+  else {
+    const services: Record<string, unknown> = { chamberTransport: options.chamberTransport, chamberRecovery: options.chamberRecovery }
+    ctx.get = (name: string): unknown => services[name]
+  }
   apply(ctx as never, syncedConfig())
   if (handle === undefined) throw new Error('apply did not provide the connection service')
   const connection = handle
@@ -287,8 +275,13 @@ test('source recovery wakes one pending retry without replacing a healthy or off
       // The disconnected state is emitted before the pump parks on its offline
       // delay. Let the pump install that delay so the offline guard is exercised.
       await new Promise<void>(resolve => setImmediate(resolve))
-      assert.equal(probe.handle.retryIfWaiting(), false, 'a transport edge cannot bypass the browser offline gate')
+      assert.equal(probe.handle.retryIfWaiting(), false, 'a foreground hint respects the browser offline gate')
       assert.equal(probe.attempts(), 2)
+      assert.equal(probe.handle.retryIfWaiting('transport-ready'), true)
+      assert.equal(probe.handle.retryIfWaiting('transport-ready'), false)
+      await until(() => probe.states.at(-1) === 'connected', 'verified source to reconnect while browser still offline')
+      assert.equal(probe.attempts(), 3)
+      assert.equal(probe.handle.retryIfWaiting('transport-ready'), false, 'a healthy connection stays open')
     } finally {
       loop.stop()
     }
@@ -296,31 +289,26 @@ test('source recovery wakes one pending retry without replacing a healthy or off
   })
 })
 
-test('returning to the visible page keeps a ready source and wakes only the source in backoff', async t => {
-  await withFakePage(true, async (win, doc) => {
-    const realNow = Date.now
-    let elapsed = 0
-    t.mock.method(Date, 'now', () => realNow() + elapsed)
+test('wake and online preserve a healthy generation and leave a failed peer on its own backoff', async () => {
+  await withFakePage(true, async win => {
     const healthy = probedConnection({ basePath: '/api/i/healthy', chamberTransport: 'http' })
     const failed = probedConnection({ basePath: '/api/i/failed', chamberTransport: 'ssh', failFirst: true })
     const loops = [healthy.start(), failed.start({ backoffBaseMs: 10_000, backoffMaxMs: 10_000 })]
     try {
       await until(() => healthy.states.at(-1) === 'connected' && failed.states.at(-1) === 'connecting', 'ready and backoff')
       const generation = healthy.handle.generation.getSnapshot()
-      doc.visibilityState = 'hidden'
-      doc.dispatchEvent(new Event('visibilitychange'))
-      elapsed += 125_000
-      doc.visibilityState = 'visible'
-      doc.dispatchEvent(new Event('visibilitychange'))
-      await until(() => failed.states.at(-1) === 'connected', 'the waiting retry to connect')
-      assert.equal(healthy.handle.generation.getSnapshot(), generation)
-      assert.equal(healthy.attempts(), 1)
-      assert.equal(failed.attempts(), 2)
       win.emit(SYSTEM_RESUME_EVENT)
-      await until(() => healthy.attempts() === 2, 'a subsequent OS wake to replace the ready generation')
+      win.emit('online')
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(healthy.handle.generation.getSnapshot(), generation)
+      assert.equal(failed.attempts(), 1)
+      assert.equal(failed.handle.retryIfWaiting(), true)
+      await until(() => failed.states.at(-1) === 'connected', 'the selected retry to connect')
+      assert.equal(healthy.attempts(), 1)
     } finally {
       for (const loop of loops) loop.stop()
     }
+    assert.deepEqual(win.listenerTypes(), [])
   })
 })
 
@@ -332,7 +320,7 @@ test('a local carrier makes its first attempt while the browser reports offline'
     assert.equal(probe.attempts(), 1, 'navigator.onLine === false must not delay the first attempt')
     assert.deepEqual(probe.states, ['connected'])
     assert.equal(win.listenerTypes().includes('offline'), false, 'a local carrier installs no browser network gate')
-    assert.equal(win.listenerTypes().filter(type => type === 'online').length, 1, 'only the liveness online trigger remains')
+    assert.deepEqual(win.listenerTypes(), [], 'loopback subscribes to no network or wake events')
     loop.stop()
   })
 })
@@ -354,29 +342,27 @@ test('a remote carrier still parks before its first attempt while the browser re
   })
 })
 
-test('offline events and the wake bypass leave a local carrier un-parked', async () => {
-  await withFakePage(false, async (win) => {
-    const probe = probedConnection({ basePath: '/api/i/local', chamberTransport: 'local' })
-    const loop = probe.start()
-    await until(() => probe.states.at(-1) === 'connected', 'the local carrier to connect')
-    const firstGeneration = probe.handle.generation.getSnapshot()?.id
-    // No offline listener exists, so the event cannot park the loop.
-    win.emit('offline')
-    // An online event while the browser still reports offline stays behind the
-    // liveness gate: it must not churn a healthy local loop.
-    win.emit('online')
-    await new Promise(resolve => setTimeout(resolve, 20))
-    assert.equal(probe.states.at(-1), 'connected')
-    assert.equal(probe.attempts(), 1, 'offline/online events add no attempt')
-    // The OS-wake bypass is unchanged for local: exactly one bounded reconnect,
-    // never a parked ('disconnected') loop.
-    win.emit(SYSTEM_RESUME_EVENT)
-    await until(() => probe.attempts() === 2, 'the wake bypass to force one attempt')
-    await until(() => probe.states.at(-1) === 'connected', 'the woken loop to reconnect')
-    assert.equal(probe.states.includes('disconnected'), false, 'a local loop never parks')
-    assert.notEqual(probe.handle.generation.getSnapshot()?.id, firstGeneration, 'the wake replaced the generation')
-    loop.stop()
-  })
+test('wake repairs a missed online edge and preserves an established offline probe on later online', async () => {
+  for (const onlineDuringWake of [false, true]) {
+    await withFakePage(false, async win => {
+      const probe = probedConnection({ basePath: '/api/i/remote', chamberTransport: 'ssh' })
+      const loop = probe.start({ backoffBaseMs: 20, backoffMaxMs: 20 })
+      try {
+        win.navigator.onLine = onlineDuringWake
+        win.emit(SYSTEM_RESUME_EVENT)
+        win.emit(SYSTEM_RESUME_EVENT)
+        await until(() => probe.states.at(-1) === 'connected', 'one wake attempt')
+        const firstGeneration = probe.handle.generation.getSnapshot()
+        win.navigator.onLine = true
+        win.emit('online')
+        win.emit(SYSTEM_RESUME_EVENT)
+        await new Promise(resolve => setImmediate(resolve))
+        assert.equal(probe.attempts(), 1)
+        assert.equal(probe.handle.generation.getSnapshot(), firstGeneration)
+        assert.deepEqual(probe.states, ['disconnected', 'connecting', 'connected'])
+      } finally { loop.stop() }
+    })
+  }
 })
 
 test('a carrier fact absent from the Context keeps the stock remote gate', async () => {
@@ -421,4 +407,71 @@ test('the synced Config is the one recovery source', () => {
     'the upstream apply signature reaches the chamber fork unchanged')
   assert.match(source, /resolveConnectionConfig\(config\.recovery\.get\(\)\)/u,
     'recovery timing is read from the synced config ref')
+})
+
+test('managed remote waits for its route despite stale offline, then keeps a healthy open generation across offline and wake', async () => {
+  await withFakePage(false, async win => {
+    const page = createPageRecovery()
+    const port = page.forSource('first', 'fp')
+    const other = page.forSource('second', 'fp2')
+    const probe = probedConnection({ basePath: '/api/i/first', chamberTransport: 'ssh', chamberRecovery: port })
+    const loop = probe.start({ generationReadyTimeoutMs: 20, backoffBaseMs: 10_000 })
+    try {
+      await new Promise(resolve => setTimeout(resolve, 35))
+      assert.equal(probe.attempts(), 0, 'the deadline starts after admission')
+      page.setRoute('first', 'fp', 'ready')
+      await until(() => probe.states.at(-1) === 'connected', 'admitted generation')
+      const generation = probe.handle.generation.getSnapshot()
+      win.emit('offline')
+      win.emit(SYSTEM_RESUME_EVENT)
+      assert.deepEqual(win.listenerTypes(), [])
+      assert.equal(page.reconcile('first'), 'healthy')
+      page.setRoute('second', 'fp2', 'ready')
+      const release = await other.acquireCarrier(new AbortController())
+      release()
+      assert.equal(probe.attempts(), 1)
+      assert.equal(probe.handle.generation.getSnapshot(), generation)
+      page.setRoute('first', 'fp', 'blocked')
+      probe.handle.reconnect()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(probe.attempts(), 1, 'manual/watchdog retries cannot bypass route admission')
+      page.setRoute('first', 'fp', 'ready')
+      await until(() => probe.attempts() === 2 && probe.states.at(-1) === 'connected', 'restored source')
+    } finally { loop.stop() }
+    assert.equal(page.phase('first'), 'absent')
+  })
+})
+
+test('a readiness timeout frees the background slot even if the cancelled source is slow to unwind', async () => {
+  await withFakePage(true, async () => {
+    const page = createPageRecovery()
+    const port = page.forSource('stuck', 'fp')
+    page.setRoute('stuck', 'fp', 'ready')
+    const other = page.forSource('other', 'f2')
+    page.setRoute('other', 'f2', 'ready')
+    let handle: ConnectionHandle | undefined
+    const context = {
+      chamberBasePath: '/api/i/stuck',
+      get: (name: string) => name === 'chamberTransport' ? 'ssh' : port,
+      provide: (_name: string, value: ConnectionHandle) => { handle = value },
+    }
+    apply(context as never, syncedConfig())
+    let signal: AbortSignal | undefined
+    let finish!: () => void
+    handle!.registerGenerationSource(ac => { signal = ac; return new Promise(resolve => { finish = resolve }) })
+    const loop = handle!.start({}, { generationReadyTimeoutMs: 35, backoffBaseMs: 10_000 })
+    try {
+      await until(() => signal !== undefined, 'first handshake')
+      let secondStarted = false
+      const second = other.acquireCarrier(new AbortController()).then(release => { secondStarted = true; release() })
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(secondStarted, false)
+      await until(() => secondStarted, 'the timed-out claim to release during cleanup')
+      assert.equal(signal!.aborted, true)
+      await second
+    } finally {
+      loop.stop()
+      finish()
+    }
+  })
 })

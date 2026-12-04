@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
-import { WebSocket } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
 import { SESSION_STATE_STREAM_PATH } from '@dsh-chamber/dsh-chamber-wire/session-state'
 import { createControlPlane } from '../../src/index.ts'
@@ -197,6 +197,68 @@ test('wiring: sessionFacts resolves through the registered instance transport an
   assert.equal(requests[0].url, SESSION_STATE_STREAM_PATH, 'the page channel addresses the instance route, not /api/i/*')
   assert.equal(requests[0].headers['accept-encoding'], undefined)
 
+  await harness.stop()
+})
+
+test('a delayed source owner cannot write, upgrade or reopen the facts stream against a replacement', async t => {
+  const hits: string[] = []
+  async function upstream(name: string): Promise<string> {
+    const server = createServer((req, res) => {
+      hits.push(name + ':' + req.method + ':' + req.url)
+      if (req.url === SESSION_STATE_STREAM_PATH) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.write('data: ready\n\n')
+      } else res.end(name)
+    })
+    const mux = new WebSocketServer({ server })
+    mux.on('connection', (ws, req) => {
+      hits.push(name + ':WS:' + req.url)
+      ws.close()
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => { mux.close(); server.closeAllConnections(); server.close() })
+    return 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  }
+  const harness = await startPlane(t)
+  const first = await upstream('first')
+  const next = await upstream('next')
+  const a = 'a'.repeat(64)
+  const b = 'b'.repeat(64)
+  const origin = 'http://127.0.0.1:' + harness.plane.port
+  const route = (proof: string): string => origin + '/api/i/gateway-proof/_source/' + proof
+  const register = (url: string, proof: string): void =>
+    harness.plane.registerInstanceTransport('gateway:proof', url, undefined, { transport: 'http', sourceFingerprint: proof })
+  const send = (proof: string): Promise<Response> => fetch(route(proof) + '/api/session/rename?rev=1', { method: 'POST', body: '{}' })
+  const open = (proof: string): Promise<number> => new Promise((resolve, reject) => {
+    const ws = new WebSocket(route(proof).replace(/^http/, 'ws') + '/api/remote.mux')
+    ws.once('open', () => { ws.close(); resolve(101) })
+    ws.once('unexpected-response', (_, response) => { response.resume(); ws.terminate(); resolve(response.statusCode!) })
+    ws.on('error', reject)
+  })
+  register(first, a)
+  assert.equal(await (await send(a)).text(), 'first')
+  harness.plane.unregisterInstanceTransport('gateway:proof')
+  register(first, a)
+  assert.equal(await (await send(a)).text(), 'first', 'same deployment reconnect accepts its existing owner')
+  register(next, b)
+  const refused = await send(a)
+  assert.equal(refused.status, 409)
+  assert.equal((await refused.json()).code, 'instance_replaced')
+  assert.equal(await open(a), 409)
+  assert.equal(await open(b), 101)
+  assert.equal(await (await send(b)).text(), 'next')
+  const page = await connectClient(origin.replace(/^http/, 'ws') + PAGE_CHANNEL_PATH)
+  t.after(() => page.ws.terminate())
+  const subscribe = (id: string, sourceFingerprint: string) => page.send({ type: 'subscribe', id, family: 'sessionFacts', instanceId: 'gateway-proof', sourceFingerprint })
+  subscribe('old', a)
+  assert.equal((await page.waitForType('error', 'old')).code, 'instance_replaced')
+  subscribe('new', b)
+  await page.waitForType('item', 'new')
+  assert.deepEqual(hits, [
+    'first:POST:/api/session/rename?rev=1', 'first:POST:/api/session/rename?rev=1',
+    'next:WS:/api/remote.mux', 'next:POST:/api/session/rename?rev=1', 'next:GET:' + SESSION_STATE_STREAM_PATH,
+  ])
   await harness.stop()
 })
 

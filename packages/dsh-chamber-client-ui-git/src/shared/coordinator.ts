@@ -21,7 +21,7 @@ import { notDispatchedRetryDelay } from './retry-budget.ts'
 import { unregisteredRemoveInput } from './remove-input.ts'
 import { SerializedRefreshes } from './refresh-flight.ts'
 import {
-  GitWorktreeRpcError, gitWorktreeApi, isAgentNotReady, isAmbiguousGitRpcFailure, isDeterministicGitRejection,
+  type GitSourceClient, GitWorktreeRpcError, gitWorktreeApi, isAgentNotReady, isAmbiguousGitRpcFailure, isDeterministicGitRejection,
 } from './git-api.ts'
 import { canTargetSession, effectiveSnapshot } from './git-facts.ts'
 import { repoLayouts } from './layout.ts'
@@ -172,12 +172,21 @@ function syncServers(): void {
   const refreshIds: string[] = []
   let changed = false
   for (const server of roster) {
-    const current = states.get(server.id)
+    let current = states.get(server.id)
+    if (current && current.sourceFingerprint !== server.sourceFingerprint) {
+      states.delete(server.id)
+      clearWorkspaceGitFlags(server.id)
+      actionLedger.forget(server.id)
+      clearNotDispatchedRetry(server.id)
+      retryAttempts.delete(server.id)
+      current = undefined
+    }
     if (server.connected) {
       if (current === undefined || !current.connected) {
         bumpSourceEpoch(server.id)
         states.set(server.id, {
           sourceId: server.id,
+          sourceFingerprint: server.sourceFingerprint,
           connected: true,
           status: 'loading',
           busy: actionLedger.current(server.id),
@@ -202,6 +211,7 @@ function syncServers(): void {
       clearWorkspaceGitFlags(server.id)
       states.set(server.id, {
         sourceId: server.id,
+        sourceFingerprint: server.sourceFingerprint,
         connected: false,
         status: 'idle',
         busy: actionLedger.current(server.id),
@@ -217,6 +227,9 @@ function syncServers(): void {
     if (!ids.has(sourceId)) {
       bumpSourceEpoch(sourceId)
       states.delete(sourceId)
+      actionLedger.forget(sourceId)
+      clearNotDispatchedRetry(sourceId)
+      retryAttempts.delete(sourceId)
       lastWorkspaceKeys.delete(sourceId)
       changed = true
     }
@@ -315,7 +328,10 @@ export async function refreshSource(sourceId: string, force = false): Promise<Gi
   return refreshFlights.run(sourceId, force, () => beginRefresh(sourceId))
 }
 
-async function runBusy<T>(sourceId: string, busy: GitBusyState, operation: () => Promise<T>): Promise<T> {
+async function runBusy<T>(source: string | GitSourceClient, busy: GitBusyState, operation: (client: GitSourceClient) => Promise<T>): Promise<T> {
+  const client = typeof source === 'string' ? getInstanceClient(source, states.get(source)?.sourceFingerprint) : source
+  client.signal.throwIfAborted()
+  const sourceId = client.sourceId
   const current = states.get(sourceId)
   if (current?.recovery !== undefined && busy.kind !== 'recovery') {
     throw new GitActionError('recovery-pending', 'Finish the pending Git recovery before starting another action')
@@ -326,16 +342,17 @@ async function runBusy<T>(sourceId: string, busy: GitBusyState, operation: () =>
   }
   try {
     patchSource(sourceId, { busy, actionError: undefined, actionErrorCode: undefined, notice: undefined })
-    const result = await operation()
+    const result = await operation(client)
+    client.signal.throwIfAborted()
     patchSource(sourceId, { actionError: undefined, actionErrorCode: undefined })
     return result
   } catch (error) {
     // The code is what the source-level strip localizes; the raw message stays
     // for diagnostics and as the unmapped fallback (English by construction).
-    patchSource(sourceId, { actionError: errorText(error), actionErrorCode: gitActionErrorCode(error) })
+    if (!client.signal.aborted) patchSource(sourceId, { actionError: errorText(error), actionErrorCode: gitActionErrorCode(error) })
     throw error
   } finally {
-    if (actionLedger.end(lease)) patchSource(sourceId, { busy: undefined })
+    if (actionLedger.end(lease) && !client.signal.aborted) patchSource(sourceId, { busy: undefined })
   }
 }
 
@@ -361,9 +378,9 @@ function requestOpenSession(sourceId: string, sessionId: string): void {
   }
 }
 
-export async function previewCreate(sourceId: string, input: PreviewCreateInput): Promise<PreviewCreateResult> {
+export async function previewCreate(sourceId: string | GitSourceClient, input: PreviewCreateInput): Promise<PreviewCreateResult> {
   const operationId = nextId('preview')
-  return runBusy(sourceId, { kind: 'preview', operationId }, () => gitWorktreeApi.previewCreate(sourceId, input))
+  return runBusy(sourceId, { kind: 'preview', operationId }, client => gitWorktreeApi.previewCreate(client, input))
 }
 
 /** One bounded enter retry (P0-1): the agent may not exist the instant
@@ -372,13 +389,13 @@ export async function previewCreate(sourceId: string, input: PreviewCreateInput)
  *  final. */
 const ENTER_READY_RETRY_MS = 500
 
-async function enterCheckout(sourceId: string, sessionId: string, path: string): Promise<void> {
+async function enterCheckout(client: GitSourceClient, sessionId: string, path: string): Promise<void> {
   try {
-    await gitWorktreeApi.enter(sourceId, { sessionId, path })
+    await gitWorktreeApi.enter(client, { sessionId, path })
   } catch (error) {
     if (!isAgentNotReady(error)) throw error
     await new Promise(resolve => setTimeout(resolve, ENTER_READY_RETRY_MS))
-    await gitWorktreeApi.enter(sourceId, { sessionId, path })
+    await gitWorktreeApi.enter(client, { sessionId, path })
   }
 }
 
@@ -387,21 +404,23 @@ async function enterCheckout(sourceId: string, sessionId: string, path: string):
  *  An ambiguous host answer keeps the preview/operation recovery for one same-id
  *  replay; nothing else is compensated. */
 async function performCreateSaga(
-  sourceId: string,
+  client: GitSourceClient,
   preview: PreviewCreateResult,
   operationId: string,
   previousRecovery?: Extract<GitRecovery, { kind: 'git-create' }>,
 ): Promise<string> {
+  const { sourceId } = client
   try {
     const created = await runCreateSaga({
-      hostCreate: input => gitWorktreeApi.create(sourceId, input, preview),
+      hostCreate: input => gitWorktreeApi.create(client, input, preview),
       isAmbiguousHostFailure: isAmbiguousGitRpcFailure,
     }, preview, { operationId })
+    client.signal.throwIfAborted()
     setRecovery(sourceId, undefined)
     finishMutation(sourceId)
     return created.path
   } catch (error) {
-    if (error instanceof GitSagaError) {
+    if (error instanceof GitSagaError && !client.signal.aborted) {
       setRecovery(sourceId, recoveryForFailure(error, previousRecovery))
       if (error.refreshNeeded || previousRecovery !== undefined) finishMutation(sourceId)
     }
@@ -411,12 +430,12 @@ async function performCreateSaga(
 
 /** Execute the create saga: preview -> create -> refresh. Never opens a session. */
 export async function createFromPreview(
-  sourceId: string,
+  sourceId: string | GitSourceClient,
   preview: PreviewCreateResult,
 ): Promise<string> {
   const operationId = nextId('create')
-  return runBusy(sourceId, { kind: 'create', operationId }, () => (
-    performCreateSaga(sourceId, preview, operationId)
+  return runBusy(sourceId, { kind: 'create', operationId }, client => (
+    performCreateSaga(client, preview, operationId)
   ))
 }
 
@@ -428,10 +447,10 @@ export async function createFromPreview(
  * `session.list` is read because the `enter` move is a persisted projection,
  * not shell memory.
  */
-async function reusableCheckoutBlankSession(sourceId: string, path: string, sourcePath: string): Promise<string | undefined> {
-  return probeReusableCheckoutBlankSession(sourceId, path, sourcePath, {
+async function reusableCheckoutBlankSession(client: GitSourceClient, path: string, sourcePath: string): Promise<string | undefined> {
+  return probeReusableCheckoutBlankSession(client.sourceId, path, sourcePath, {
     getServers: () => chamberBridge.getServers(),
-    readSessions: id => fetchInstanceSnapshot(getInstanceClient(id)).then(snapshot => snapshot.sessions),
+    readSessions: () => fetchInstanceSnapshot(client).then(snapshot => snapshot.sessions),
     warn: (message, error) => { console.warn(message, errorText(error)) },
   })
 }
@@ -444,9 +463,10 @@ async function reusableCheckoutBlankSession(sourceId: string, path: string, sour
  */
 export async function createSessionHere(sourceId: string, path: string): Promise<string> {
   const operationId = nextId('session-enter')
-  return runBusy(sourceId, { kind: 'session-enter', operationId }, async () => {
+  return runBusy(sourceId, { kind: 'session-enter', operationId }, async client => {
     const refreshStartedAt = Date.now()
     const fresh = await refreshSource(sourceId, true)
+    client.signal.throwIfAborted()
     if (fresh.snapshot === undefined || fresh.sourceError !== undefined) {
       throw new GitActionError('fresh-facts-unavailable', 'The latest Git worktree facts are unavailable', fresh.sourceError)
     }
@@ -469,16 +489,18 @@ export async function createSessionHere(sourceId: string, path: string): Promise
     if (main === undefined || main.workspaceId === null) {
       throw new GitActionError('source-workspace-missing', 'The repository main checkout is not a registered workspace')
     }
-    const candidate = await reusableCheckoutBlankSession(sourceId, path, main.path)
+    const candidate = await reusableCheckoutBlankSession(client, path, main.path)
+    client.signal.throwIfAborted()
     let created: string | undefined
     try {
       const { workspaceId } = main
       const session = await resolveCheckoutSession({
         candidate, path,
         allocate: () => nextId('session'),
-        claim: identity => createSessionForSource(sourceId, workspaceId, { ...identity, origin: 'user', workingDirectory: path }),
-        readDirectory: sessionId => readSessionWorkingDirectory(getInstanceClient(sourceId), sessionId),
+        claim: identity => createSessionForSource(sourceId, workspaceId, { ...identity, origin: 'user', workingDirectory: path }, client.fingerprint),
+        readDirectory: sessionId => readSessionWorkingDirectory(client, sessionId),
       })
+      client.signal.throwIfAborted()
       if (!session.needsEnter) {
         requestOpenSession(sourceId, session.sessionId)
         finishMutation(sourceId)
@@ -486,7 +508,8 @@ export async function createSessionHere(sourceId: string, path: string): Promise
       }
       created = session.sessionId
       requestOpenSession(sourceId, created)
-      await enterCheckout(sourceId, created, path)
+      await enterCheckout(client, created, path)
+      client.signal.throwIfAborted()
       // enter 的 workingDirectory 变化是 projection-only：宿主只在 session/agent 生命周期
       // 事件上重发列表，enter 不会。挂载壳的 summary 因此仍带创建时的源根 cwd（App 在
       // create 回声时已请求过一次官方刷新，那时壳读到的还是源根）。enter 成功后再请求一次
@@ -504,7 +527,7 @@ export async function createSessionHere(sourceId: string, path: string): Promise
       // A committed session still needs the aggregate refresh. The create echo may
       // briefly place it in the checkout; the next authoritative refresh moves it
       // back to the source row when enter refused.
-      if (created !== undefined) {
+      if (created !== undefined && !client.signal.aborted) {
         // The placement intent will never land: void it BEFORE the refresh, so the
         // projection stops holding the row in the checkout and follows the host cwd
         // at once instead of parking it there until the echo's TTL (design 08 §4.2).
@@ -522,14 +545,15 @@ type RemoveRecoveryInput = Omit<Extract<GitRecovery, { kind: 'git-remove' }>, 'k
  *  original (the host fingerprints the whole input — a path-less replay mismatch
  *  would wedge recovery), and the saga never touches a workspace registry row. */
 async function performRemoveSaga(
-  sourceId: string,
+  client: GitSourceClient,
   request: RemoveRecoveryInput,
   previousRecovery?: Extract<GitRecovery, { kind: 'git-remove' }>,
 ): Promise<void> {
+  const { sourceId } = client
   const discardChanges = request.discardChanges === true ? { discardChanges: true } : {}
   try {
     await runRemoveSaga({
-      hostRemove: () => gitWorktreeApi.remove(sourceId, {
+      hostRemove: () => gitWorktreeApi.remove(client, {
         operationId: request.operationId,
         path: request.path,
         expected: request.expected,
@@ -540,10 +564,11 @@ async function performRemoveSaga(
         ? { kind: 'git-remove', ...request, message: errorText(error) }
         : undefined,
     })
+    client.signal.throwIfAborted()
     setRecovery(sourceId, undefined)
     finishMutation(sourceId)
   } catch (error) {
-    if (error instanceof GitSagaError) {
+    if (error instanceof GitSagaError && !client.signal.aborted) {
       // A host-PROVEN pre-mutation refusal (original serialized with
       // retryable: false — the target still exists) resolves a pending replay as
       // "not removed": clear the entry instead of retrying a doomed operationId.
@@ -559,16 +584,18 @@ async function performRemoveSaga(
  *  explicit discard acknowledgement, which arrives here as `discardChanges: true`
  *  (build with `unregisteredRemoveInput`). */
 export async function removeUnregisteredWorktree(
-  sourceId: string,
+  source: string | GitSourceClient,
   target: { repoId: string; worktreeId: string; path: string; branch: string | null; head: string },
   options: { deleteBranch?: string; discardChanges?: boolean } = {},
 ): Promise<RemoveWorktreeResult> {
   const operationId = nextId('remove')
-  return runBusy(sourceId, { kind: 'remove', operationId }, async () => {
+  return runBusy(source, { kind: 'remove', operationId }, async client => {
+    const { sourceId } = client
     // Fresh refresh first: the row identity may be up to 30s stale. Inside the busy
     // lease so a second click cannot spend another forced pull.
     const refreshStartedAt = Date.now()
     const fresh = await refreshSource(sourceId, true)
+    client.signal.throwIfAborted()
     if (fresh.sourceError !== undefined) {
       throw new GitActionError('fresh-facts-unavailable', 'The latest Git worktree facts are unavailable', fresh.sourceError)
     }
@@ -583,16 +610,17 @@ export async function removeUnregisteredWorktree(
     let result: RemoveWorktreeResult
     try {
       result = await runRemoveSaga({
-        hostRemove: () => gitWorktreeApi.remove(sourceId, input, target.path),
+        hostRemove: () => gitWorktreeApi.remove(client, input, target.path),
         ambiguousRecovery: error => isAmbiguousGitRpcFailure(error) && !isDeterministicGitRejection(error)
           ? { kind: 'git-remove', ...input, message: errorText(error) }
           : undefined,
       })
+      client.signal.throwIfAborted()
       finishMutation(sourceId)
     } catch (error) {
       // Ambiguous failures become a durable git-remove recovery (the host may have
       // committed the removal) — never a one-shot actionError.
-      if (error instanceof GitSagaError) {
+      if (error instanceof GitSagaError && !client.signal.aborted) {
         setRecovery(sourceId, recoveryForFailure(error, undefined))
         if (error.refreshNeeded) finishMutation(sourceId)
       }
@@ -606,14 +634,14 @@ export async function retryRecovery(sourceId: string): Promise<void> {
   const recovery = states.get(sourceId)?.recovery
   if (recovery === undefined) return
   const busyId = nextId('recovery')
-  return runBusy(sourceId, { kind: 'recovery', operationId: busyId }, async () => {
+  return runBusy(sourceId, { kind: 'recovery', operationId: busyId }, async client => {
     if (recovery.kind === 'git-create') {
       // Same preview + operation id: the host create is idempotent per operation.
-      await performCreateSaga(sourceId, recovery.preview, recovery.operationId, recovery)
+      await performCreateSaga(client, recovery.preview, recovery.operationId, recovery)
       return
     }
     // recovery.kind === 'git-remove' (the only kind left after the create branch).
-    await performRemoveSaga(sourceId, recovery, recovery)
+    await performRemoveSaga(client, recovery, recovery)
   })
 }
 

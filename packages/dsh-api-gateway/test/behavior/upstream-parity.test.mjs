@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks, stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
+import { ClientRemoteEvents } from '../../src/client/remote-events.ts'
 import { RemoteStream } from '../../src/client/remote-stream.ts'
 import { RemoteStreamCarrierError, RemoteStreamMuxClient } from '../../src/client/stream-client.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
@@ -434,4 +435,48 @@ test('a follow keeps reading while history fills and then publishes live frames 
   ])
   assert.deepEqual(chamber.changes[3].entry, nextDurable)
   assert.deepEqual(chamber.failures, [])
+})
+
+test('ending an event generation cancels an unresolved plugin without blocking its successor or sending a stale reply', { timeout: 2000 }, async () => {
+  const invoked = Promise.withResolvers()
+  const disconnected = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const cleaned = Promise.withResolvers()
+  let pump, receivedSignal, opens = 0, replies = 0
+  const target = { events: { waterfall(_ctx, _key, { signal }) {
+    receivedSignal = signal
+    invoked.resolve()
+    return finish.promise
+  } } }
+  const owned = { [Symbol.for('dsh.typert.owned-value')]: true, value: target, [Symbol.dispose]: cleaned.resolve }
+  const ctx = { typert: { contexts: { getClient: () => ({ resolve: () => owned }) } } }
+  const events = new ClientRemoteEvents(ctx, {
+    registerGenerationSource(source) { pump = source; return () => {} },
+    rpc: { call() { replies++; return Promise.resolve({ ok: true }) } },
+  }, async function* (_endpoint, _payload, signal) {
+    const generation = ++opens
+    yield { type: 'ready', clientId: 'client', host: { home: '/fixture' } }
+    if (generation === 1) {
+      yield { type: 'waterfall', eventId: 'question', agentId: 'agent', event: 'approval', request: {} }
+      await disconnected.promise
+      throw new Error('connection closed')
+    }
+    if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+  })
+  const first = pump(new AbortController().signal, () => {})
+  await invoked.promise
+  disconnected.resolve()
+  await assert.rejects(first, /connection closed/)
+  assert.equal(receivedSignal.aborted, true)
+  const next = new AbortController()
+  const ready = Promise.withResolvers()
+  const second = pump(next.signal, ready.resolve)
+  await ready.promise
+  assert.equal(opens, 2)
+  finish.resolve('late answer')
+  await cleaned.promise
+  assert.equal(replies, 0)
+  next.abort()
+  await second
+  await events.dispose()
 })

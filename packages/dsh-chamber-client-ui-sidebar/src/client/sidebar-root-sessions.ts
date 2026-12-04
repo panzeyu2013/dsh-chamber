@@ -89,7 +89,7 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginS
     const task = runAction(key, async () => {
       // 唯一出口：归档同时撤下该会话的待定回声，创建后立即归档不留幽灵行。
       try {
-        await archiveSessionForSource(server.id, sessionId)
+        await archiveSessionForSource(server.id, sessionId, {}, server.sourceFingerprint)
       } catch (error) {
         const attempt = classifyArchiveFailure(error)
         // 非拒绝、或 details 不可解码：保持行级失败上报（绝不弹空/残缺列表）。
@@ -98,7 +98,7 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginS
         // 下，本就没有 server.sessions）：确认打开期间行可能卸载，仍需点击时的可读标题。
         const title = displayTitle === '' ? sessionId : displayTitle
         // 单层规则拒绝武装时保留原始上报：用户的动作绝不静默消失。
-        if (!openArchiveConfirm({ sourceId: server.id, sessionId, displayTitle: title, activity: attempt.activity })) throw error
+        if (!openArchiveConfirm({ sourceId: server.id, sourceFingerprint: server.sourceFingerprint, sessionId, displayTitle: title, activity: attempt.activity })) throw error
         return
       }
       chamberBridge.requestRefresh(server.id)

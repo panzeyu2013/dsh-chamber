@@ -87,7 +87,7 @@ export function apply(ctx: ClientContext): void {
       locale: localeFace,
       sourceFingerprint,
     }), 'dsh-chamber: settings source face')
-    registerRuntimeSection(ctx, chamberInstanceId, localeFace)
+    registerRuntimeSection(ctx, chamberInstanceId, sourceFingerprint, localeFace)
   }
 
   // Per-ctx settings-navigation seat (design 05 §5): another plugin in THIS boot ctx
@@ -125,6 +125,7 @@ export function apply(ctx: ClientContext): void {
 function registerRuntimeSection(
   ctx: ClientContext,
   instanceId: string,
+  sourceFingerprint: string,
   localeFace: SettingsSourceLocale,
 ): void {
   ctx.slots.inject('settings.section', () => {
@@ -132,7 +133,7 @@ function registerRuntimeSection(
     let lastKey: string | undefined
     const reconcile = (): void => {
       const row = chamberBridge.getServers().find(server => server.id === instanceId)
-      const projection = row === undefined ? undefined : {
+      const projection = row?.sourceFingerprint !== sourceFingerprint ? undefined : {
         id: row.id,
         sourceFingerprint: row.sourceFingerprint,
         kind: row.kind,
@@ -164,6 +165,7 @@ function registerRuntimeSection(
           t: localeFace.bind(NS),
           instanceSource: source,
           chamberInstanceId: instanceId,
+          expectedFingerprint: sourceFingerprint,
         }),
       }, DshRuntimeSection) as () => void
     }

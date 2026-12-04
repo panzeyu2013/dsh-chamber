@@ -64,6 +64,7 @@ import { pruneSourceList, pruneSourceRecord } from './source-registry.ts'
 import { LOCAL_INSTANCE_ID } from './local-instance.ts'
 import {classifyRosterGatedSource, deliveryMatchesCurrentSource, enqueueBoundedRosterIntent, SerialIntentRunner, SourceOwnershipRegistry, subscribeRosterBeforeRefresh, type SourceOwnershipToken} from './deep-link-activation.ts'
 import { useAppRegistry } from './app-hooks/use-app-registry.ts'
+import { useConnectionRecovery } from './app-hooks/use-connection-recovery.ts'
 import { useRemoteRefresh } from './app-hooks/use-remote-refresh.ts'
 import { useRosterCommit } from './app-hooks/use-roster-commit.ts'
 import { useViewSelection } from './app-hooks/use-view-selection.ts'
@@ -128,6 +129,8 @@ import {shouldRunBackgroundPhase} from './background-phase.ts'
 import { bootDeferralReasonForSource, type BootDeferralReason } from './source-readiness.ts'
 import { harvestSatisfied } from './baseline-harvest.ts'
 import InstanceView from './components/InstanceView.tsx'
+import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
+import { AuthenticationRetryNotice } from './components/AuthenticationRetryNotice.tsx'
 import { ReloadPageButton } from './components/ReloadPageButton.tsx'
 import { useAggregateRefresh } from './app-hooks/use-aggregate-refresh.ts'
 import { useShellRetry } from './app-hooks/use-shell-retry.ts'
@@ -147,15 +150,11 @@ import { PERF_MARKS, perfMark } from './perf-marks.ts'
  *  app-hooks/use-aggregate-refresh.ts，两者都要求 stuck 证据。 */
 const SESSION_AUTHORITY_ESCALATION_LADDER = sessionAuthorityEscalationLadder(LADDER_TABLES.authority)
 
-// 桥面探测常量与 effect：app-hooks/use-ssh-bridge-probe.ts（App.tsx 行数棘轮，逻辑已抽出）。
-
-
 /** Stable empty list for boots whose failure carries no loader entries. */
 const NO_FAILED_ENTRIES: readonly string[] = []
 
 type DeepLinkDelivery = PendingDeepLinkDelivery
 type NotificationOpenDelivery = ReplayNotificationOpenDelivery
-
 
 interface ErrorBoundaryState {
   error: Error | null
@@ -256,6 +255,7 @@ export default function App() {
   const [waitForSessionOpen] = useState(() => createSessionOpenPacer(viewStore))
   const view = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot, viewStore.getSnapshot)
   const activeView = view.active
+  const auth = useSyncExternalStore(pageRecovery.subscribeAuthentication, () => pageRecovery.authenticationRejection(activeView))
   /**
    * 延迟揭示：**屏上真正可见的那个视图**，与 activeView（选择）分离——点击只改选择，painted 由
    * use-view-reveal（温壳等正文、其余等首帧可用）收敛。相等 = 稳态；不等 = 一次在途揭示（至多一个）。
@@ -625,6 +625,7 @@ export default function App() {
     const retired = new Set([...sourceIds].filter(sourceId => sourceId !== LOCAL_INSTANCE_ID))
     if (retired.size === 0) return
     sourceLifecyclesRef.current!.retire(retired, { evict: true })
+    for (const sourceId of retired) releaseInstanceClient(sourceId)
     const selection = getSessionSelection()
     if (selection !== undefined && retired.has(selection.sourceId)) cancelSessionNavigation(selection.signal)
     // A retired source's generation leaves the registry with it, so a same-id re-add starts from a clean epoch.
@@ -684,7 +685,6 @@ export default function App() {
       harvestIntentRef.current.delete(sourceId)
       chamberBridge.retireInstanceProducers(sourceId)
       disposeInstanceShell(sourceId)
-      releaseInstanceClient(sourceId)
       chamberBridge.clearPluginDiagnostic(sourceId)
       delete prevRunningRef.current[sourceId]
       completionObservationRef.current.delete(sourceId)
@@ -880,6 +880,7 @@ export default function App() {
    * 并订阅 onStatusChanged / onInstancesChanged，卸载时退订。
    */
   const [sshBridgeReady, setSshBridgeReady] = useState(false)
+  useConnectionRecovery(viewStore, remotesStore, factsStore, sshBridgeReady, refreshRemoteStatus, refreshRemotes)
   useSshBridgeProbe({
     ready: sshBridgeReady, setReady: setSshBridgeReady, setVerdict: setBridgeVerdict,
   })
@@ -892,11 +893,10 @@ export default function App() {
     const ssh = window.dshChamber?.desktopSsh
     if (ssh === undefined) return
     const unsubscribe = ssh.onStatusChanged((payload) => {
-      const recovered = remotesStore.receiveStatus({
+      remotesStore.receiveStatus({
         id: payload.id, projection: payload.status,
         live: liveServerIdsRef.current, ownerHeld: true,
       })
-      if (recovered !== undefined) reconnectInstanceConnection(recovered, 'transport-ready')
     })
     // 注册表变更推送：设置页增/删/改实例即时重拉 roster（自动连接新 id、回收已删视图），不等 30s 轮询。
     const refreshAuthoritativeRoster = (): void => {
@@ -915,30 +915,11 @@ export default function App() {
       refreshAuthoritativeRoster,
     )
     rosterGate.setListenerReady(true)
-    // OS 唤醒分发：主进程 push system-resume → 本页面所有 dsh 前端连接（N-ctx 单页共享 window）
-    // 立即重连——dsh-client-connection 的补丁监听该 window 事件。事件名以该包的共享常量
-    // `SYSTEM_RESUME_EVENT`（值为 'dsh-chamber:system-resume'）为唯一权威，本处字面量必须与之一致
-    // （tsconfig 无法解析该包深路径导出，故用字面量 + 此注释锁定同步）。桥与 desktopSsh 同一批 expose。
+    // Remote controllers re-read the network gate on wake. Only an offline wait needs
+    // releasing; each carrier owns its existing handshake, loss detection and retry timer.
     const unsubscribeResume = window.dshChamber?.systemResume?.onResume(() => {
       window.dispatchEvent(new Event('dsh-chamber:system-resume'))
     })
-    // Browser online is the only network-change signal available to the page in
-    // all flavors. It re-verifies READY remote transports (not just page sockets),
-    // closing the ready-but-half-open gap after Wi-Fi/cellular switches.
-    const reverifyOnOnline = (): void => {
-      const ssh = window.dshChamber?.desktopSsh
-      if (ssh === undefined) return
-      for (const instance of remotesStore.getSnapshot().instances) {
-        void ssh.reverify(instance.id, 'online').catch(() => {
-          // A reverify is best-effort; a closed window/IPC race must not surface
-          // as an unhandled rejection on the online event.
-        })
-      }
-    }
-    window.addEventListener('online', reverifyOnOnline)
-    // 通知点击打开：主进程推送 notification-open → openSession（切 shell → ensureRemoteConnected →
-    // openInstanceSession）。桥与 desktopSsh 同一批 expose，存在则 notifications 必存在。
-    // 监听注册后立即发就绪信号：主进程只在就绪后放行推送（did-finish-load 早于本监听注册，事件不能丢）。
     const notifications = window.dshChamber?.notifications
     const unsubscribeNotifications = notifications?.onOpen((open) => {
       const { sourceId } = open
@@ -1016,7 +997,6 @@ export default function App() {
       notificationReadyCancelled = true
       if (notificationReadyRetryTimer !== null) clearTimeout(notificationReadyRetryTimer)
       unsubscribe()
-      window.removeEventListener('online', reverifyOnOnline)
       unsubscribeInstances()
       unsubscribeResume?.()
       unsubscribeNotifications?.()
@@ -1045,6 +1025,7 @@ export default function App() {
   useEffect(() => { healthRef.current = health }, [health])
   useEffect(() => {
     const link = {
+      focus: viewStore,
       ready(sourceId: string): boolean {
         // `rawInstanceIdFromSourceId('local')` is null by contract: check the local
         // id BEFORE the null fallback, or this branch is unreachable and a local
@@ -1075,7 +1056,6 @@ export default function App() {
   // Reference-diff the status map: one instance's health push must reconcile only
   // that source, not every subscription of every source (O(N×S) per push).
   const notifiedStatusRef = useRef<Record<string, unknown>>({})
-  // 页面通道链路通知（状态/健康引用差投影）：实现在 app-hooks/use-page-channel-link-notify.ts。
   usePageChannelLinkNotify({
     notifiedStatusRef, remotesStore, pageChannelLinkListenersRef, remoteStatus, health,
     localReadyRef, localLinkEpochRef, localNotifiedEpochRef,
@@ -1091,7 +1071,6 @@ export default function App() {
    * 从不触发隧道 connect——error/degraded 的来源需要点击立刻再试，不等慢速重探周期。idle（手动断开）
    * 绝不触碰；requiresUserAction 终态同样放行。connect 对 connecting/ready 幂等，重复点击无副作用。
    */
-  // 视图选择/重试/遮罩切换：实现在 app-hooks/use-view-selection.ts（依赖全部显式入参）。
   const {
     retryView, selectView, switchSourceFromVeil, connectSourceFromVeil,
   } = useViewSelection({
@@ -1199,7 +1178,7 @@ export default function App() {
   })
   const recentLayoutSource = useRecentPaintedLayout(viewStore, runtimeFacts, memoryAllowsLayout)
   useVisibilityCompensation({
-    runStalenessWatchdogRef, snapshotAtRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
+    runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
   })
 
@@ -1391,9 +1370,11 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="app">
-        {/* 运行位活性守卫的 L3：L1 对账与 L2 有界 reconnect 都没能收敛时，只给用户两个选择——轻恢复
-            （重新连接，不丢页面状态）与重恢复（重新加载应用页面）。绝不自动重载：观测者只呈现，动作由用户决定。 */}
-        {visibleStalls.length > 0 && !controlUnreachable && activeShellError === null && (
+        {auth && !controlUnreachable && activeShellError === null && (
+          <AuthenticationRetryNotice message={t('sourceAuth.rejected', { source: servers.find(s => s.id === activeView)?.label ?? activeView })}
+            action={t('sourceAuth.retry')} retry={() => pageRecovery.retryAuthentication(activeView, auth)} />
+        )}
+        {!auth && visibleStalls.length > 0 && !controlUnreachable && activeShellError === null && (
           <div className="session-stall-layer">
             <div className="session-stall">
               {/* role=status 只包**文本**：交互后代放进 live region 会在整区变化时被读屏整体重播。 */}
@@ -1497,7 +1478,7 @@ export default function App() {
             必须提供逃生通道。覆盖层 = 失败报告 + 重试 + 服务器切换，绝不阻断切换/重试（一个实体的
             失败不得抹除/阻断无关的健康实体）。仅活动视图渲染；非活动视图失败在激活时呈现。
             控制面不可达是更高层的全局条件，渲染在其之上（下方 JSX 顺序在后）。 */}
-        {activeBootGap !== null && !controlUnreachable && (
+        {!auth && activeBootGap !== null && !controlUnreachable && (
           <div className="boot-gap-layer">
             {/* 降级呈现：boot 成功但整个面缺席时的现场说明。非模态、不阻断——侧栏/会话头/composer/
                 切换来源全部照常，命中测试只落在卡片本身。role="status" 而非 "alert"：不夺焦点也不打断

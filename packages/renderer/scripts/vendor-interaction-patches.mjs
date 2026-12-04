@@ -147,6 +147,16 @@ export const STREAM_PUBLICATION_EDITS = Object.freeze([
 
 export const STAGED_HISTORY_EDITS = Object.freeze([
   Object.freeze({
+    expect: '    private readonly retained: ObservableSnapshot<boolean>,',
+    replace: `    private readonly retained: ObservableSnapshot<boolean>,
+    private readonly scheduleHistoryFill?: (run: () => void) => () => void,`,
+  }),
+  Object.freeze({
+    expect: '      this.retainedConversation(owner),',
+    replace: `      this.retainedConversation(owner),
+      owner.ctx.get('chamberScheduleHistoryFill') as ((run: () => void) => () => void) | undefined,`,
+  }),
+  Object.freeze({
     expect: 'class BoundConversation implements ConversationBinding {',
     replace: `declare module '../contract/snapshot.ts' {
   interface ConversationSnapshot {
@@ -175,10 +185,42 @@ class BoundConversation implements ConversationBinding {`,
     expect: `  private folded = false`,
     replace: `  private folded = false
   /** chamber patch: staged window fill state (open-time fold cost). */
-  private staged: { readonly chunks: readonly (readonly SessionEventWindow['entries'][number][])[]; index: number } | null = null
+  private staged: { entries: SessionEventWindow['entries']; end: number; settled?: SessionEventWindow } | null = null
   private stagedHasMore = false
   private stagedTimer: ReturnType<typeof setTimeout> | undefined
+  private cancelHistoryFill: (() => void) | undefined
   private stagedFrame: number | undefined`,
+  }),
+  Object.freeze({
+    expect: `    this.disposeFeed = this.feed.subscribe(() => {
+      if (this.following) this.accept(this.feed.getSnapshot())
+    })
+    this.foldWindow()`,
+    replace: `    let hasHistory = this.feed.getSnapshot().entries.length > 0
+    this.disposeFeed = this.feed.subscribe(() => {
+      if (!this.following) return
+      const window = this.feed.getSnapshot()
+      const opening = !hasHistory
+      hasHistory ||= window.entries.length > 0
+      this.accept(window, opening)
+    })
+    this.foldWindow(true)`,
+  }),
+  Object.freeze({
+    expect: '  private foldWindow(): void {',
+    replace: '  private foldWindow(opening: boolean): void {',
+  }),
+  Object.freeze({
+    expect: `  private accept(window: SessionEventWindow): void {
+    if (!this.folded) {
+      this.foldWindow()`,
+    replace: `  private accept(window: SessionEventWindow, opening: boolean): void {
+    if (!this.folded) {
+      this.foldWindow(opening)`,
+  }),
+  Object.freeze({
+    expect: '      this.replace(window)',
+    replace: '      this.replace(window, opening)',
   }),
   Object.freeze({
     expect: `    const window = this.feed.getSnapshot()
@@ -199,15 +241,15 @@ class BoundConversation implements ConversationBinding {`,
     // the first paint and the composer never wait for the whole window parse; the
     // older steps follow in separate tasks after a paint opportunity. Kill switch:
     // globalThis.__dshChamberStagedWindow = false (sampled per fold and per chunk).
-    const plan = this.stagedEnabled() ? this.stagedPlan(loaded.entries) : null
+    const plan = opening && this.stagedEnabled() ? this.stagedPlan(loaded.entries) : null
     if (plan === null) {
       this.foldFullWindow()
       return
     }
-    this.startStaged(plan.chunks, loaded.hasMore)
+    this.startStaged(loaded.entries, plan, loaded.hasMore)
     try {
       this.publishing(() => {
-        this.assembler.rebuildRegistry(plan.tail, true)
+        this.assembler.rebuildRegistry(loaded.entries.slice(plan), true)
         this.revision = loaded.revision
         this.folded = true
         return this.assembler.flush()
@@ -259,59 +301,47 @@ class BoundConversation implements ConversationBinding {`,
     }
     return length
   }
-  /** chamber patch: tail fold plus backward step-aligned chunks; null when staging does not apply. */
-  private stagedPlan(entries: readonly SessionEventWindow['entries'][number][]): { tail: readonly SessionEventWindow['entries'][number][], chunks: readonly (readonly SessionEventWindow['entries'][number][])[] } | null {
-    const groups: { start: number, end: number, chars: number }[] = []
-    for (let index = 0; index < entries.length; index++) {
-      if (entries[index]?.event.type !== 'step/start') continue
-      const previous = groups[groups.length - 1]
-      if (previous !== undefined) previous.end = index
-      groups.push({ start: index, end: entries.length, chars: 0 })
-    }
-    if (groups.length < 4) return null
-    for (const group of groups) {
-      let chars = 0
-      for (let index = group.start; index < group.end; index++) chars += this.stagedEntryChars(entries[index]!)
-      group.chars = chars
-    }
-    let tailGroups = 0
-    let tailChars = 0
-    for (let index = groups.length - 1; index >= 0; index--) {
-      const group = groups[index]!
-      if (tailGroups >= 2 && tailChars >= 16000) break
-      tailGroups += 1
-      tailChars += group.chars
-    }
-    if (tailGroups >= groups.length) return null
-    const tailStart = groups[groups.length - tailGroups]!.start
-    const chunks: (readonly SessionEventWindow['entries'][number][])[] = []
-    let end = tailStart
+  /** Find just the initial tail. Older payloads stay untouched until their scheduled fill. */
+  private stagedPlan(entries: SessionEventWindow['entries']): number | null {
+    let steps = 0
     let chars = 0
-    for (let index = tailStart - 1; index >= 0; index--) {
-      if (entries[index]?.event.type === 'step/start' && chars >= 20000) {
-        chunks.push(entries.slice(index, end))
-        end = index
-        chars = 0
-      }
-      chars += this.stagedEntryChars(entries[index]!)
+    let tail: number | null = null
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const entry = entries[index]!
+      if (tail === null) chars += this.stagedEntryChars(entry)
+      if (entry.event.type !== 'step/start') continue
+      steps += 1
+      if (tail !== null && steps >= 4) return tail
+      if (tail === null && steps >= 2 && chars >= 16000) tail = index
     }
-    if (end > 0) chunks.push(entries.slice(0, end))
-    if (chunks.length === 0) return null
-    return { tail: entries.slice(tailStart), chunks }
+    return null
+  }
+  private stagedChunkStart(entries: SessionEventWindow['entries'], end: number): number {
+    let chars = 0
+    for (let index = end - 1; index >= 0; index--) {
+      const entry = entries[index]!
+      if (entry.event.type === 'step/start' && chars >= 20000) return index
+      chars += this.stagedEntryChars(entry)
+    }
+    return 0
   }
   /** chamber patch: publish staged chunks one task at a time, newest first. */
-  private startStaged(chunks: readonly (readonly SessionEventWindow['entries'][number][])[], hasMore: boolean): void {
-    this.staged = { chunks, index: 0 }
+  private startStaged(entries: SessionEventWindow['entries'], end: number, hasMore: boolean): void {
+    this.staged = { entries, end }
     this.stagedHasMore = hasMore
     this.scheduleStagedStep()
   }
   private scheduleStagedStep(): void {
     const batch = this.staged
-    if (this.stagedTimer !== undefined || batch === null) return
+    if (this.stagedTimer !== undefined || this.cancelHistoryFill !== undefined || batch === null) return
     const run = (): void => {
       if (this.staged !== batch) return
       this.cancelStagedSchedule()
       this.stepStaged()
+    }
+    if (this.scheduleHistoryFill !== undefined) {
+      this.cancelHistoryFill = this.scheduleHistoryFill(run)
+      return
     }
     if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {
       this.stagedTimer = setTimeout(run, 0)
@@ -340,15 +370,26 @@ class BoundConversation implements ConversationBinding {`,
       this.staged = null
       return
     }
-    const chunk = staged.chunks[staged.index]
-    if (chunk === undefined) {
-      this.staged = null
-      return
+    let { entries, end } = staged
+    if (staged.settled !== undefined) {
+      // A settlement can remove transient rows from the not-yet-presented prefix.
+      // Resume from the newest authoritative window, strictly before our last cut.
+      const before = entries[end]!.event.seq
+      entries = staged.settled.entries
+      let low = 0
+      let high = entries.length
+      while (low < high) {
+        const mid = low + Math.floor((high - low) / 2)
+        if (entries[mid]!.event.seq < before) low = mid + 1
+        else high = mid
+      }
+      end = low
     }
-    const last = staged.index === staged.chunks.length - 1
-    this.staged = last ? null : { chunks: staged.chunks, index: staged.index + 1 }
+    const start = this.stagedChunkStart(entries, end)
+    const last = start === 0
+    this.staged = last ? null : { entries, end: start }
     try {
-      this.publishStagedWindow(this.assembler.prepend(chunk, last ? this.stagedHasMore : true))
+      this.publishStagedWindow(this.assembler.prepend(entries.slice(start, end), last ? this.stagedHasMore : true))
     } catch (error) {
       this.recoverFullWindow(error)
     }
@@ -360,6 +401,8 @@ class BoundConversation implements ConversationBinding {`,
     else this.publish(publication)
   }
   private cancelStagedSchedule(): void {
+    this.cancelHistoryFill?.()
+    this.cancelHistoryFill = undefined
     if (this.stagedTimer !== undefined) clearTimeout(this.stagedTimer)
     if (this.stagedFrame !== undefined) cancelAnimationFrame(this.stagedFrame)
     this.stagedTimer = undefined
@@ -374,18 +417,18 @@ class BoundConversation implements ConversationBinding {`,
   // chamber patch: staged-window (open-time fold cost) - staged-replace
   Object.freeze({
     expect: "  private replace(window: SessionEventWindow): void {\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n  }",
-    replace: `  private replace(window: SessionEventWindow): void {
+    replace: `  private replace(window: SessionEventWindow, opening: boolean): void {
     this.cancelStaged()
     this.revision = window.revision
-    // A cold opening replaces the empty window before the view has its history.
-    const plan = this.stagedEnabled() ? this.stagedPlan(window.entries) : null
+    // Preserve the visible window until its whole authoritative replacement is ready.
+    const plan = opening && this.stagedEnabled() ? this.stagedPlan(window.entries) : null
     if (plan === null) {
       this.publishStagedWindow(this.assembler.replaceWindow(window.entries, window.hasMore))
       return
     }
-    this.startStaged(plan.chunks, window.hasMore)
+    this.startStaged(window.entries, plan, window.hasMore)
     try {
-      const publication = this.assembler.replaceWindow(plan.tail, true)
+      const publication = this.assembler.replaceWindow(window.entries.slice(plan), true)
       this.folded = true
       this.publishStagedWindow(publication)
     } catch (error) {
@@ -403,10 +446,14 @@ class BoundConversation implements ConversationBinding {`,
     expect: "  dispose(): void {\n    this.following = false",
     replace: "  dispose(): void {\n    this.cancelStaged()\n    this.following = false",
   }),
+  Object.freeze({
+    expect: "      case 'settle-assistant':\n        this.publish(this.assembler.settleAssistant(",
+    replace: "      case 'settle-assistant':\n        if (this.staged !== null) this.staged.settled = window\n        this.publish(this.assembler.settleAssistant(",
+  }),
   // chamber patch: staged-window (open-time fold cost) - staged-accept-prepend
   Object.freeze({
     expect: "      case 'prepend':\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
-    replace: "      case 'prepend':\n        // chamber patch: a competing older-page arrival invalidates the staged cut.\n        if (this.staged !== null) {\n          this.cancelStaged()\n          this.foldWindow()\n          return\n        }\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
+    replace: "      case 'prepend':\n        // chamber patch: a competing older-page arrival invalidates the staged cut.\n        if (this.staged !== null) {\n          this.cancelStaged()\n          this.foldWindow(false)\n          return\n        }\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
   }),
 ])
 

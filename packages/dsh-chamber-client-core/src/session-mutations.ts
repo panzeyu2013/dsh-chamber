@@ -58,10 +58,13 @@ export async function createSessionForSource(
   sourceId: string,
   workspaceId: string,
   options: CreateSessionOptions = {},
+  expectedFingerprint?: string,
 ): Promise<string> {
   const { reuseSessionId } = options
   const identity = reuseSessionId === undefined ? options.sessionId : { reuseSessionId }
-  const sessionId = await createSession(getInstanceClient(sourceId), workspaceId, identity)
+  const client = getInstanceClient(sourceId, expectedFingerprint)
+  const sessionId = await createSession(client, workspaceId, identity)
+  client.signal.throwIfAborted()
   // The workspace host already owns the matching id. Refresh still handles a
   // candidate that disappeared before the host could claim it under that id.
   if (sessionId === reuseSessionId) return sessionId
@@ -247,6 +250,7 @@ export async function forkSessionForSource(
   const sourceTitle = options.increaseTitleFrom
   if (sourceTitle === undefined || sourceTitle === '') {
     const childId = await forkSession(client, sessionId)
+    client.signal.throwIfAborted()
     reportForkChildCreated(sourceId, childId, sessionId, options, options.title)
     return childId
   }
@@ -257,9 +261,10 @@ export async function forkSessionForSource(
   try {
     childId = await forkSession(client, sessionId)
   } catch (error) {
-    releaseForkTitle(sourceId, intendedTitle)
+    if (!client.signal.aborted) releaseForkTitle(sourceId, intendedTitle)
     throw error
   }
+  client.signal.throwIfAborted()
   // Upstream reads `taken` AFTER the fork resolves; re-check the AUTHORITY only
   // (our own reservation must never bump us). For an unmounted source no push
   // lands inside the fork RTT, so this is normally a no-op there.
@@ -272,6 +277,7 @@ export async function forkSessionForSource(
   try {
     await renameSession(client, childId, intendedTitle)
   } catch (error) {
+    if (client.signal.aborted) throw error
     const reason = error instanceof Error ? error.message : String(error)
     if (renameOutcomeUnknown(error)) {
       // May already have applied: keep the reservation; the authority settles it.
@@ -290,6 +296,7 @@ export async function forkSessionForSource(
   }
   // Success: keep the reservation until the authority lists the title (observed
   // on the next fork) or the TTL retires it; the echoed title is the intent.
+  client.signal.throwIfAborted()
   reportForkChildCreated(sourceId, childId, sessionId, options, intendedTitle)
   return childId
 }
@@ -306,17 +313,21 @@ export async function archiveSessionForSource(
   sourceId: string,
   sessionId: string,
   options: { stopActivity?: boolean } = {},
+  expectedFingerprint?: string,
 ): Promise<void> {
-  await archiveSession(getInstanceClient(sourceId), sessionId, options)
+  const client = getInstanceClient(sourceId, expectedFingerprint)
+  await archiveSession(client, sessionId, options)
+  client.signal.throwIfAborted()
   chamberBridge.reportSessionRemoved({ sourceId, sessionId })
 }
 
 /** 对 `sourceId` 执行官方 `workspace/unarchiveSession`（0.1.7，幂等），并发布恢复
  *  事实。App 据此立即清除该会话的本地归档墓碑——权威集合收缩**不**覆盖它，墓碑的收敛规则
  *  只退休仍被集合覆盖的 id；重列由挂载 push 的 archive-set 收缩走既有重列机器。 */
-export async function unarchiveSessionForSource(sourceId: string, sessionId: string): Promise<void> {
-  const client = getInstanceClient(sourceId)
+export async function unarchiveSessionForSource(sourceId: string, sessionId: string, expectedFingerprint?: string): Promise<void> {
+  const client = getInstanceClient(sourceId, expectedFingerprint)
   await callAndThrow(() => client.workspace.unarchiveSession({ sessionId }))
+  client.signal.throwIfAborted()
   reportSessionRestored({ sourceId, sessionId })
 }
 
