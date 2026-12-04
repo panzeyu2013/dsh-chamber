@@ -86,6 +86,8 @@ dsh web profile 实例（Node）×N ── 远程宿主（ssh/gateway）
    - 退出链复刻 before-quit/will-quit（§5 E9/E12/E20）：确认-取消-重建三分支（mac close-behavior='quit' 时窗口已关 → 取消后重建）、keep-awake 停 → badge 清 → 并行回收（传输层 → 控制面 → 本地 dsh 实例 → runtime 资源）→ **5s 硬顶强退**（Swift terminate 超时 = exit(_:)）；「本地实例在跑」判据 = cp.localProcessAlive + LOCAL_RUNNING_STATES 同款，勿只看 connectionState。`applicationShouldTerminate` 在关窗决策在飞时把该次 terminate 并入在飞决策（记标志 + 保持 `.terminateLater`，决策结算时转退出清理并补回该轮 `terminateLater`），`QuitGate.isDecisionInFlight` 保证确认框永不吸收该合并、重复退出仍按重复请求忽略——Sparkle 的 quit 无超时等待，吞掉即更新永不安装。
 5. SIGTERM/SIGINT：Swift 捕获后转 `terminate` 优雅路径；sidecar 自身也处理信号——纯 Node 下 `process.on('SIGTERM')` 真实可达（Electron 43 下是死代码）。
 
+**壳文档 origin 单源**：`cpURL` 的 origin（打包 `localhost`、dev `127.0.0.1`、显式 `DSH_CHAMBER_SHELL_CP_URL` 只取 origin 根）是 TrustGuard、page facts、A 桥与缩放键的唯一 origin；页面实际导航/请求的 URL（含预览 `frame-src` 源）不得由控制面监听 bind 地址重建（按请求 Host 派生，见 [04 §5](../control-plane/04-control-plane-api-data.md)）。
+
 **Rejected alternatives（首屏就绪门）**：① 只等 sidecar ready 帧——会把「控制面开始监听」误当成「本地 dsh 已 ready」，因为 `runStartupTail()` 有意异步启动本地实例；② 对所有状态无限等待——会把终态错误的诊断/恢复 UI 一并藏掉（`stopped`/`restart-exhausted` 正是「重试已停止、需手动启动」的终态）；③ **在途相位（`starting`/`restarting`）继续等到 ready 再导航**（曾按 0.5→5s 退避实施）——实测首帧因此多等宿主冷启动的整段（3.7s），而「半初始化 UI」的风险已由渲染端每实例服务门承接（`waitForServing` 在 `starting` 期等待、`error` 期判不可服务），故不再成立；④ 也给等待加第二个时间所有者（壳侧总期限）——会把控制面已经在管的事再管一遍，并让「超时之后显示什么」变成新的兜底。
 
 启动耗时以 Swift 入口为零点。`Process.run` 调用首尾、首次读到管道字节、sidecar ready、文档提交和首次成功通知握手共享 Swift 单调时钟。侧车日志保留进程内分段。首次管道读取可能先于 `Process.run` 返回，因此从调用开始计算到首字节的间隔。 [启动采集](../../../scripts/perf/README.md)

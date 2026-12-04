@@ -139,6 +139,9 @@ const GROUPS = {
     'test/proxy/uds-forward.test.ts',
     'test/proxy/ws-frames.test.ts',
     'test/proxy/static-serving.test.ts',
+    // HTML preview frame-src source: the requesting page's own loopback origin
+    // (the shared Host fence), never the listener bind address.
+    'test/proxy/html-preview.test.ts',
     // v2 embedded-browser CSP sources (design 28 §16.3): default v1 claim,
     // wire-generated alias+loopback grid, loud rejection of 'self'/bare scheme.
     'test/proxy/browser-frame-sources.test.ts',
@@ -227,6 +230,8 @@ const WIN32_FILES = [
   // 孪生探针的纯解析对拍：平台中性（win32-gated exec 段自行 skip），
   // 与 test/windows/win-probes.test.ts 同批在 Windows 腿再跑一遍。
   'test/protocol/win-probes-parity.test.ts',
+  // HTML preview frame source: pure URL/Host contract (no fs, no network).
+  'test/proxy/html-preview.test.ts',
   // 随包 pnpm 供给的单元面：两种平台的 wrapper 文本 + PATH 探测（PATHEXT）都是
   // 纯函数，落盘用 mkdtemp；POSIX 才执行 wrapper，Windows 腿只跳过那一段。
   'test/host-lifecycle/pnpm-shim.test.ts',

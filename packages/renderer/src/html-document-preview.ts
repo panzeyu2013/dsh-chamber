@@ -82,6 +82,9 @@ export function mountHtmlPreviewFrame(
 
   page.addEventListener('message', offer)
   owner.addEventListener('visibilitychange', checkDeadline)
+  // Root-relative on purpose: the carrier derives its postMessage targetOrigin
+  // from its own location and its response requires the embedding origin
+  // (frame-ancestors 'self' / XFO); an absolute listener address loses READY.
   frame.src = HTML_PREVIEW_PATH
   return () => {
     disconnect()

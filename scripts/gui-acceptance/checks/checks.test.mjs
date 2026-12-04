@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import {
   BROWSER_ADDRESS_LABELS, BROWSER_FRAME_CONTRACT, BROWSER_FRAME_CSP_MAX_BYTES, BROWSER_FRAME_CSP_SOURCES,
-  BROWSER_FRAME_CSP_V1, BROWSER_TOOLBAR_LABELS,
+  BROWSER_FRAME_CSP_V1, BROWSER_TOOLBAR_LABELS, HTML_PREVIEW_META, HTML_PREVIEW_PATH,
   EXPECTED_FIXTURE_CONSOLE_NOISE, EXPECTED_FIXTURE_REQUEST_FAILURES,
   HOVER_RACE_FALLBACK_OFFSETS, HOVER_RACE_WINDOW_CAP_MS, KNOWN_UPSTREAM_BOOT_NOISE,
   RAIL_TOGGLE_BAND_MAX_TOP_PX, RAIL_TOGGLE_BOX_MAX_PX, RAIL_TOGGLE_LEFT_FRACTION, TOLERATED_REQUEST_FAILURES,
@@ -24,7 +24,7 @@ import {
   closeReleaseVerdict, createRecorder, deriveSourceIds, embedFrameVerdict, hasSecurityHeaders,
   hoverCardVerdict, hoverDismissVerdict, hoverExclusiveVerdict, hoverRaceVerdict,
   isHonestError, isInstanceIndex, isShellIndex, isWriterQuiescent, leakedFileContent,
-  normalizeCardText, parseBaseHref, parseInstanceAssets, parsePluginLoaderUrls, parseShellAssets,
+  normalizeCardText, parseBaseHref, parseInstanceAssets, parsePluginLoaderUrls, parseShellAssets, previewFrameSourceFromShell,
   partitionFailures, pickBrowserGuideEntry, pickRailToggle, raceBandForWindow, railToggleVerdict,
   externalExitVerdict, remoteEmbedVerdict, renderMarkdown, railFactsSnapshot, resolveDeclaredUrl, safeJson, sourceFoldVerdict,
   fixtureNoiseRules, pickDirectoryEditButton, pickDirectoryOpenButton, pickNewSessionControl,
@@ -1632,6 +1632,66 @@ test('SH-7: the v3 short frame-src passes, the retired v2 extended set and any d
   assert.equal(partialVerdict.ok, false)
   assert.equal(partialVerdict.shape, 'drift')
   assert.match(partialVerdict.evidence, /127\.0\.0\.1:\*/u)
+})
+
+test('SH-7: a loopback shell may append exactly its own-origin preview source', () => {
+  const preview = 'http://localhost:17500/_chamber/document-preview.html'
+  const csp = frame => "default-src 'self'; frame-src " + frame + "; frame-ancestors 'none'; script-src 'self'"
+  const pass = browserFrameCspVerdict(csp('blob: ' + preview), preview)
+  assert.equal(pass.ok, true)
+  assert.equal(pass.shape, 'v3')
+  assert.match(pass.evidence, /本页 origin/u)
+  // The shipped regression: a 127 listener source while the page origin is localhost.
+  const regression = browserFrameCspVerdict(csp('blob: http://127.0.0.1:17500/_chamber/document-preview.html'), preview)
+  assert.equal(regression.ok, false)
+  assert.equal(regression.shape, 'drift')
+  assert.match(regression.evidence, /127\.0\.0\.1:17500/u)
+  // The shell advertised the carrier but the source is missing.
+  assert.equal(browserFrameCspVerdict(csp('blob:'), preview).ok, false)
+  // A preview source without the advertised carrier is also a drift.
+  assert.equal(browserFrameCspVerdict(csp('blob: ' + preview), null).ok, false)
+  // One extra source beyond the exact pair fails.
+  assert.equal(browserFrameCspVerdict(csp('blob: ' + preview + ' https:'), preview).ok, false)
+  // A lookalike host does not satisfy the exact request origin.
+  assert.equal(browserFrameCspVerdict(csp('blob: http://localhost:17500.evil.example/_chamber/document-preview.html'), preview).ok, false)
+  // A meta/CSP pair that drifted together still fails: the meta path must equal
+  // the wire constant even when the CSP matches the drifted value.
+  const metaDrift = browserFrameCspVerdict(csp('blob: ' + preview), preview, 'http://127.0.0.1:17500/_chamber/document-preview.html')
+  assert.equal(metaDrift.ok, false)
+  assert.match(metaDrift.evidence, /meta/u)
+  assert.equal(browserFrameCspVerdict(csp('blob: ' + preview), preview, HTML_PREVIEW_PATH).ok, true)
+})
+
+test('SH-7: the expected preview source is derived from the wire path and plane origin', () => {
+  const shell = content => '<!doctype html><meta name="dsh-chamber-html-preview" content="' + content + '"><title>x</title>'
+  const origin = 'http://localhost:17500'
+  assert.deepEqual(previewFrameSourceFromShell(shell(HTML_PREVIEW_PATH), origin), {
+    expectedPreviewUrl: origin + HTML_PREVIEW_PATH,
+    metaPath: HTML_PREVIEW_PATH,
+  })
+  assert.deepEqual(previewFrameSourceFromShell('<html></html>', origin), { expectedPreviewUrl: null, metaPath: null })
+  // The expected URL comes from the wire constant, not the meta content: a
+  // coordinated meta/CSP drift still yields the wire expectation, and the
+  // separate metaPath lets the verdict reject the drifted pair.
+  assert.deepEqual(previewFrameSourceFromShell(shell('/drifted.html'), origin), {
+    expectedPreviewUrl: origin + HTML_PREVIEW_PATH,
+    metaPath: '/drifted.html',
+  })
+  assert.deepEqual(previewFrameSourceFromShell(shell('https://cdn.example/preview.html'), origin), {
+    expectedPreviewUrl: origin + HTML_PREVIEW_PATH,
+    metaPath: 'https://cdn.example/preview.html',
+  })
+  assert.deepEqual(previewFrameSourceFromShell(shell(HTML_PREVIEW_PATH), 'http://localhost:17500/app'), {
+    expectedPreviewUrl: origin + HTML_PREVIEW_PATH,
+    metaPath: HTML_PREVIEW_PATH,
+  })
+  assert.deepEqual(previewFrameSourceFromShell(undefined, origin), { expectedPreviewUrl: null, metaPath: null })
+})
+
+test('the SH-7 preview meta/path mirror equals the wire constants', () => {
+  const wire = readFileSync(new URL('../../../packages/dsh-chamber-wire/src/html-preview.ts', import.meta.url), 'utf8')
+  assert.equal(/HTML_PREVIEW_META = '([^']+)'/u.exec(wire)?.[1], HTML_PREVIEW_META)
+  assert.equal(/HTML_PREVIEW_PATH = '([^']+)'/u.exec(wire)?.[1], HTML_PREVIEW_PATH)
 })
 
 test('CSP size ceiling: a short frame-src behind an >8KB header FAILs', () => {
