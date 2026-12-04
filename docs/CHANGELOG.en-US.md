@@ -10,6 +10,21 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.11] - 2026-12-04
+
+### Changed
+
+- **Only affected sidebar rows update.** Structure and session state subscribe separately, so completing a session, changing selection or replacing a source refreshes only the related rows; the Dock badge and completion notifications settle per source.
+- **New sessions no longer insert a blank placeholder row.** New rows, errors and automatic window changes follow the upstream row motion, while creating a workspace on another source still shows visible confirmation on the button and row.
+
+### Fixed
+
+- **Long-reply Markdown parsing leaves the input thread free.** Assistant text blocks of 8,192 characters or more have their render tree prepared by the page's same-origin Worker, so typing, scrolling and switching sources are not blocked by parsing; when the Worker is unavailable or times out it is rebuilt on demand and the block falls back to its source text, and a single failure stays readable and copyable.
+- **An opened conversation lands on its saved position.** The first paint reads the real layout and settles at the bottom or the saved reading position, and background history backfill no longer moves the text being read; switching sources keeps the transcript and sidebar scroll anchors.
+- **The composer control row folds to its actual width.** Model and effort labels collapse into the compact button when space runs out, capped by that seat's width, and wrapped or third-party control groups keep their layout.
+- **Settings open faster.** General Settings cards mark the divider line instead of relying on a following-sibling selector, so WebKit no longer recalculates the whole card's styles when Settings opens.
+- **HTML document previews load in the packaged app.** The preview document's `frame-src` derives from the main page's request origin, so a window loaded from `localhost` no longer falls back to the static preview after the timeout.
+
 ## [0.4.6-beta.10] - 2026-12-04
 
 ### Changed
