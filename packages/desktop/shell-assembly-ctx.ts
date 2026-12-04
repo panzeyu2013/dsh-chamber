@@ -162,11 +162,15 @@ export interface ShellAssemblyCtx {
     | 'disconnect'
     | 'connect'
     | 'reverify'
+    | 'probeHostKey'
+    | 'reconcileForeground'
     | 'logs'
     | 'clearLogs'
     | 'exec'
     | 'appendLog'
     | 'loadFailure'
+    | 'registryIncomplete'
+    | 'loadDroppedCount'
     | 'setSourceRetiredListener'
   >
   /** 非秘密审计叶（appendAuditEvent({ file:

@@ -70,7 +70,7 @@ const DEADLINE_SCHEDULER = {
 
 const INTERNAL_BASE = 'http://dsh.internal'
 
-import { isRemoteStreamAuthCloseCode } from './stream-auth.ts'
+import { type CarrierPermit, isRemoteStreamAuthCloseCode } from './stream-auth.ts'
 
 export { isRemoteStreamAuthCloseCode, REMOTE_STREAM_AUTH_CLOSE_CODES } from './stream-auth.ts'
 
@@ -190,6 +190,8 @@ export class RemoteStreamMuxClient {
   private readonly openSocket: (path: string) => ConnectionWebSocket
   /** Answering Clients wait for Connection to replace a lost socket; passive Clients fail later opens immediately. */
   private readonly waitForReconnect: boolean
+  private readonly admitCarrier: ((attempt: AbortController) => Promise<CarrierPermit>) | undefined
+  private generationOwnsRecovery = false
   /** Injectable RNG for the per-stream first-reopen spread (tests pass a fixed sequence). */
   private readonly random: () => number
   private socket: ConnectionWebSocket | undefined
@@ -249,6 +251,7 @@ export class RemoteStreamMuxClient {
     forensics?: StreamForensicsReporter
     openSocket?: (path: string) => ConnectionWebSocket
     waitForReconnect?: boolean
+    admitCarrier?: (attempt: AbortController) => Promise<CarrierPermit>
     random?: () => number
   } = {}) {
     const normalized = (options.basePath ?? '').replace(/\/+$/, '')
@@ -256,6 +259,7 @@ export class RemoteStreamMuxClient {
     this.forensics = options.forensics
     this.openSocket = options.openSocket ?? (() => new WebSocket(this.remoteStreamUrl()))
     this.waitForReconnect = options.waitForReconnect ?? false
+    this.admitCarrier = options.admitCarrier
     this.random = options.random ?? Math.random
   }
 
@@ -269,6 +273,13 @@ export class RemoteStreamMuxClient {
     const pending = this.keepAlive
     if (pending === undefined) this.maintain()
     else void pending.then(() => { this.maintain() })
+  }
+
+  /** Once the managed event generation mounts it owns ordinary loss/backoff.
+   * Before loader settlement, bootstrap streams can still recover the eager socket. */
+  useGenerationRecovery(): void {
+    this.generationOwnsRecovery = true
+    this.stopHealTimer()
   }
 
   /** Cancel the current socket or retry wait and start a fresh attempt immediately. */
@@ -825,7 +836,31 @@ export class RemoteStreamMuxClient {
     await Promise.all(this.socketClosures)
   }
 
-  private async connect(): Promise<ConnectionWebSocket> {
+  private async admittedConnect(admit: (attempt: AbortController) => Promise<CarrierPermit>): Promise<ConnectionWebSocket> {
+    const attempt = new AbortController()
+    const cancelAdmission = (error: Error): void => { attempt.abort(error) }
+    this.cancelCandidate = cancelAdmission
+    let release: CarrierPermit | undefined
+    const abortSocket = (): void => {
+      this.cancelCandidate?.(new RemoteStreamCarrierError('api gateway: source route withdrawn'))
+    }
+    try {
+      release = await admit(attempt)
+      attempt.signal.throwIfAborted()
+      this.cancelCandidate = undefined
+      attempt.signal.addEventListener('abort', abortSocket, { once: true })
+      return await this.connect(release.rejectAuthentication)
+    } catch (error) {
+      if (attempt.signal.aborted && attempt.signal.reason instanceof Error) throw attempt.signal.reason
+      throw error
+    } finally {
+      attempt.signal.removeEventListener('abort', abortSocket)
+      if (this.cancelCandidate === cancelAdmission) this.cancelCandidate = undefined
+      release?.()
+    }
+  }
+
+  private async connect(rejectAuthentication?: () => void): Promise<ConnectionWebSocket> {
     let socket: ConnectionWebSocket
     try {
       socket = this.openSocket(REMOTE_STREAM_MUX_PATH)
@@ -892,6 +927,7 @@ export class RemoteStreamMuxClient {
             closeCode,
           )
           : null
+        if (auth && (!settled || this.socket === socket)) rejectAuthentication?.()
         if (!settled) {
           rejectCandidate(auth ?? new RemoteStreamCarrierError(
             'api gateway: Remote stream WebSocket closed before opening',
@@ -1013,9 +1049,9 @@ export class RemoteStreamMuxClient {
     this.socketOpenedAt = undefined
     this.observeCarrier({ kind: 'carrierClosed', at: Date.now() })
     this.forensics?.('socket-lost', error.message)
-    if (!this.waitForReconnect) this.failure = error
+    if (!this.waitForReconnect || this.generationOwnsRecovery) this.failure = error
     this.failAll(error)
-    if (!this.waitForReconnect) {
+    if (!this.waitForReconnect || this.generationOwnsRecovery) {
       for (const waiter of [...this.waiters]) waiter.reject(error)
     }
     // A rejected credential is not a transport failure: self-heal would retry the
@@ -1051,7 +1087,7 @@ export class RemoteStreamMuxClient {
     // a socket that provably delivered no frame in either mode — a silent socket is
     // indistinguishable from a lost one, and a passive caller only ever fails its own
     // streams (no lane depends on the rebuild). Registered as a deliberate asymmetry.
-    if (!this.running || this.disposed || !this.waitForReconnect) return
+    if (!this.running || this.disposed || !this.waitForReconnect || this.generationOwnsRecovery) return
     if (this.socket?.readyState === 1 || this.keepAlive !== undefined) return
     const elapsed = Date.now() - this.lastMaintainAt
     if (elapsed >= this.maintainIntervalMs) {
@@ -1090,7 +1126,8 @@ export class RemoteStreamMuxClient {
     this.lastMaintainAt = Date.now()
     const revision = this.revision
     this.failure = undefined
-    const task = this.connect().then(
+    const connecting = this.admitCarrier ? this.admittedConnect(this.admitCarrier) : this.connect()
+    const task = connecting.then(
       () => undefined,
       (error: unknown) => {
         if (!this.running) return
@@ -1117,7 +1154,7 @@ export class RemoteStreamMuxClient {
         // handler consumes the rejection). Self-heal is the ANSWERING leg's only: a
         // passive client keeps upstream's fail-fast semantics.
         if (this.keepAlive === task) this.keepAlive = undefined
-        if (this.waitForReconnect) {
+        if (this.waitForReconnect && !this.generationOwnsRecovery) {
           if (!(error instanceof RemoteStreamReconnectRequest)) {
             this.maintainIntervalMs = Math.min(this.maintainIntervalMs * 2, REMOTE_STREAM_MAINTAIN_MAX_INTERVAL_MS)
             this.forensics?.(

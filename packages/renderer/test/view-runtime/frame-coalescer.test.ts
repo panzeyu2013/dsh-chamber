@@ -10,7 +10,30 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createFrameCoalescer } from '../../src/frame-coalescer.ts'
+import { afterNextPaint, createFrameCoalescer } from '../../src/frame-coalescer.ts'
+
+test('work requiring a paint stays parked when native frames stop, including across overdue timers', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const previousRequest = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame')
+  const previousCancel = Object.getOwnPropertyDescriptor(globalThis, 'cancelAnimationFrame')
+  let frame: FrameRequestCallback | undefined
+  globalThis.requestAnimationFrame = callback => { frame = callback; return 1 }
+  globalThis.cancelAnimationFrame = () => { frame = undefined }
+  t.after(() => {
+    if (previousRequest) Object.defineProperty(globalThis, 'requestAnimationFrame', previousRequest)
+    else Reflect.deleteProperty(globalThis, 'requestAnimationFrame')
+    if (previousCancel) Object.defineProperty(globalThis, 'cancelAnimationFrame', previousCancel)
+    else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
+  })
+  let count = 0
+  afterNextPaint(() => { count++ }, { requireFrame: true })
+  t.mock.timers.tick(180_000)
+  assert.equal(count, 0)
+  frame!(0)
+  assert.equal(count, 0)
+  t.mock.timers.tick(1)
+  assert.equal(count, 1)
+})
 
 interface Harness {
   readonly frames: Array<() => void>

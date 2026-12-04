@@ -282,12 +282,13 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
     // `protectSessionIds`, so its tree is skipped; when the client cannot name
     // one the run still proceeds (the host's running guard and the cancel pass
     // are the safety boundary) and the hint line above states that fact.
-    const client = getInstanceClient(server.id)
     setBusyKind('purge')
     setNote(null)
     void (async () => {
       try {
+        const client = getInstanceClient(server.id, server.sourceFingerprint)
         const run = await runArchivePurge(client, sessionIds, liveViewedSessionId())
+        client.signal.throwIfAborted()
         // UNCONDITIONAL refresh: even if this dialog already unmounted, the
         // host purge may have completed and App-side consumers are global.
         chamberBridge.requestRefresh(server.id)
@@ -356,7 +357,7 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
         let failure: string | null = null
         for (const id of sessionIds) {
           try {
-            await unarchiveSessionForSource(server.id, id)
+            await unarchiveSessionForSource(server.id, id, server.sourceFingerprint)
             restored += 1
           } catch (error) {
             if (failure === null) {

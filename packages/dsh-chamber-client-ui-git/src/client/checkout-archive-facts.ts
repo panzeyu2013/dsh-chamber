@@ -8,8 +8,9 @@
  * explicitly unknown, so it is never used to claim "already archived".
  */
 import {
-  chamberBridge, fetchInstanceSnapshot, getInstanceClient,
+  chamberBridge, fetchInstanceSnapshot,
 } from '@dsh-chamber/dsh-chamber-client-core'
+import type { GitSourceClient } from '../shared/git-api.ts'
 import { planCheckoutArchive } from '../shared/checkout-archive.ts'
 import { authoritativeArchivedSessionIds } from '../shared/checkout-new-session.ts'
 
@@ -40,12 +41,13 @@ export interface CheckoutArchivePlanFacts {
  * @throws the transport/unary failure (the caller localizes it).
  */
 export async function fetchCheckoutArchiveFacts(
-  sourceId: string,
+  client: GitSourceClient,
   checkoutPath: string,
   signal?: AbortSignal,
 ): Promise<CheckoutArchivePlanFacts> {
-  const instance = await fetchInstanceSnapshot(getInstanceClient(sourceId), signal)
-  const server = chamberBridge.getServers().find(candidate => candidate.id === sourceId)
+  const instance = await fetchInstanceSnapshot(client, signal)
+  client.signal.throwIfAborted()
+  const server = chamberBridge.getServers().find(candidate => candidate.id === client.sourceId)
   const archived = authoritativeArchivedSessionIds(server)
   const plan = planCheckoutArchive(
     instance.sessions.map(session => ({

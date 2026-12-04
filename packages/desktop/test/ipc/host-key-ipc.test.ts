@@ -54,6 +54,7 @@ function harness(guardResult: { ok: true; replaced: boolean } | { ok: false; err
       ctx: {
         transportManager: {
           listInstances: () => [SSH_SPEC, HTTP_SPEC],
+          probeHostKey: (id: string) => { assert.equal(id, SSH_SPEC.id); return guard.probe(SSH_SPEC) },
           status: () => PROJECTION,
         },
         gatewaySessions: null,

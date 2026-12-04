@@ -84,6 +84,11 @@ test('the observer covers every dsh-protocol source: local profile and remote in
   // The lifecycle hook must consume the predicate, not re-state a kind literal.
   const hook = readFileSync(fileURLToPath(new URL('../../src/app-hooks/use-session-facts-lifecycle.ts', import.meta.url)), 'utf8')
   assert.match(hook, /isMuxObservableSourceKind\(server\.kind\)/)
+  assert.match(hook, /const managed = sourceId !== LOCAL_INSTANCE_ID && window\.dshChamber\?\.desktopSsh/)
+  assert.match(hook, /sourceFingerprint: managed \? fingerprint : undefined/)
+  assert.match(hook, /acquireOpening: managed\s*\? attempt => pageRecovery\.acquireObserver\(sourceId, fingerprint, attempt\)/)
+  const proof = 'a'.repeat(64)
+  assert.equal(muxUrlFor('http://127.0.0.1:17500', 'dsh-x', proof), 'ws://127.0.0.1:17500/api/i/dsh-x/_source/' + proof + '/api/remote.mux')
   assert.doesNotMatch(hook, /server\.kind === 'dsh'|server\.kind !== 'dsh'/)
 })
 
@@ -1179,6 +1184,59 @@ test('a partial or malformed baseline cannot forge a completion or certify facts
   } finally { facts.stop() }
 })
 
+test('a remote observer acquires before dialing, holds through protocol ready, and fences cancelled generations', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  const sockets: FakeSocket[] = []
+  const requests: { attempt: AbortController; grant: () => void; releases: number }[] = []
+  const facts = createSourceMuxFacts({
+    sourceId: 'dsh-observed', origin: 'http://cp', onSnapshot() {},
+    acquireOpening: attempt => new Promise(resolve => {
+      const request = { attempt, releases: 0, grant: () => resolve(() => { request.releases++ }) }
+      requests.push(request)
+    }),
+    openSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket },
+    fetchImpl: rpcFetch({ 'session/list': () => ({ items: [] }) }) as never,
+  })
+  const advance = async () => { await new Promise<void>(resolve => setImmediate(resolve)) }
+  try {
+    facts.start()
+    mock.timers.tick(TABLE_SNAPSHOT.handshakeTimeoutMs * 2)
+    assert.equal(sockets.length, 0, 'a queued observer neither opens a socket nor expires a remote handshake')
+    facts.stop()
+    assert.equal(requests[0]!.attempt.signal.aborted, true)
+    facts.start()
+    requests[0]!.grant()
+    await advance()
+    assert.equal(requests[0]!.releases, 1, 'a late grant releases only its own lease')
+    assert.equal(sockets.length, 0)
+    requests[1]!.grant()
+    await advance()
+    sockets[0]!.open()
+    assert.equal(requests[1]!.releases, 0, 'the WS upgrade alone has no protocol identity')
+    mock.timers.tick(TABLE_SNAPSHOT.handshakeTimeoutMs + 1)
+    assert.equal(sockets[0]!.closed, true, 'an upgraded socket without protocol ready times out')
+    assert.equal(requests[1]!.releases, 1)
+    mock.timers.tick(1_000)
+    requests[2]!.grant()
+    await advance()
+    sockets[0]!.item({ type: 'ready', clientId: 'stale' })
+    assert.equal(requests[2]!.releases, 0)
+    requests[2]!.attempt.abort()
+    assert.equal(sockets[1]!.closed, true, 'revoking a granted attempt closes its physical socket')
+    assert.equal(requests[2]!.releases, 1)
+    mock.timers.tick(2_000)
+    requests[3]!.grant()
+    await advance()
+    sockets[2]!.open()
+    sockets[2]!.item({ type: 'ready', clientId: 'live' })
+    assert.equal(requests[3]!.releases, 1, 'the live stream occupies no more establishment slots')
+    sockets[0]!.onerror?.({})
+    assert.equal(sockets[2]!.closed, false)
+    facts.stop()
+    assert.equal(requests[3]!.releases, 1)
+  } finally { facts.stop(); mock.timers.reset() }
+})
+
 test('a carrier that never opens is failed by the handshake deadline and retried', () => {
   mock.timers.enable({ apis: ['setTimeout'] })
   try {
@@ -1384,7 +1442,7 @@ test('a real carrier failure reconnects through the bounded exponential backoff'
       const delays = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000]
       for (const delay of delays) {
         const before: number = sockets.length
-        sockets[before - 1].open() // 清掉连接期限；不送 ready ⇒ 稳定复位不参与本段
+        sockets[before - 1].open() // 不送 ready，稳定复位不参与本段
         sockets[before - 1].onclose?.({})
         mock.timers.tick(delay - 1)
         assert.equal(sockets.length, before, `${delay}ms 退避内不得提前重连`)

@@ -45,7 +45,7 @@ API Gateway Client 把内部 `$events` logical stream 注册为唯一 generation
 
 `$events` 结束、返回 Remote stream error、收到非 ready 首项或畸形事件项，都会使当前 generation 失效。默认情况下，挂起的握手在 3 秒后记录 Host 响应缓慢告警，在 15 秒后记录就绪超时并中止，包含等待物理 socket 的时间。取消后，source 必须停止投递、释放资源并结束，替换 source 才能启动；已取消 source 迟到的 ready 不能发布 generation。浏览器报告网络可用时，Controller 发布 `connecting`，并在 500ms、1s、2s、4s、8s 与 10s 上限内采用 50%–100% 抖动重试，达到终档后继续尝试直到恢复。每次重试都要求 Gateway 替换一次物理 WebSocket，再重开 `$events`。[持续恢复决策](../../../.agents/notes/implemented/bug-fix/2026-09-05-continuous-client-recovery.zh.md)规定握手期限与重试策略。
 
-`ctx.connection.reconnect()` 会中断活动工作、重置序列，并立即开始 retry 1。Chamber 的 `ctx.connection.retryIfWaiting()` 在来源传输恢复后唤醒等待中的退避并开始一轮新的重试。正在握手、已连接、循环已停止或客户端离线时返回 false。浏览器 `offline` 会中断活动工作、发布 `disconnected` 并暂停自动尝试；下一次 `online` 转换会重置序列并从 500ms 档开始。只有 ready 项会发布 `connected`。Gateway mux 不拥有独立重试调度。
+`ctx.connection.reconnect()` 会中断活动工作、重置序列，并立即开始 retry 1。Chamber 的 `ctx.connection.retryIfWaiting()` 在来源传输恢复后唤醒等待中的退避并开始一轮新的重试。正在握手、已连接、循环已停止或客户端离线时返回 false。远端载体收到浏览器 `offline` 后中断活动工作、发布 `disconnected` 并停泊自动重试。`online` 解除等待，沿用随机退避。系统唤醒会复核浏览器网络状态。若仍报告离线，停泊的载体可按随机退避尝试一次。之后到达的 `online` 保留该次尝试的握手或已就绪连接。本地 loopback 独立监测自己的传输。只有 ready 项会发布 `connected`。Gateway mux 不拥有独立重试调度。
 
 可通过 Host Connection 行的 `config.recovery` 覆盖重试上限、增长因子或握手告警与取消时间；[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-client-connection)列出接受的字段。Host 校验这些值并注入每个已服务页面。Client 在提供 Connection 前校验启动数据，并在 Gateway 启动循环时采用这些默认值；显式传给 `start()` 的时序覆盖优先。增长因子必须是至少为一的有限数。若就绪、失败、取消或硬期限先于告警发生，该告警会被取消。修改 Host 恢复配置后需重新加载页面。
 

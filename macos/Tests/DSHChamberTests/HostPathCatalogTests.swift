@@ -911,6 +911,29 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertTrue(watchdogBody.contains("hangProbeTimer = timer"))
     }
 
+    @MainActor
+    func testVisibilityRetryCannotReplayAnOlderForegroundOverHidden() {
+        var retries: [() -> Void] = []
+        var sent: [ShellVisibilityFacts] = []
+        var replies: [(Error?) -> Void] = []
+        let delivery = ShellVisibilityDelivery { _, retry in retries.append(retry) }
+        let send: ShellVisibilityDelivery.Send = { facts, reply in sent.append(facts); replies.append(reply) }
+        let visible = ShellVisibilityFacts(visible: true, occluded: false, active: true)
+        let error = NSError(domain: "test", code: 1)
+        delivery.publish(visible, force: false, send: send)
+        replies.removeFirst()(error)
+        delivery.publish(.hidden, force: false, send: send)
+        retries.removeFirst()()
+        XCTAssertEqual(sent, [visible, .hidden])
+        replies.removeFirst()(nil)
+        delivery.publish(visible, force: false, send: send)
+        replies.removeFirst()(error)
+        retries.removeFirst()()
+        replies.removeFirst()(nil)
+        delivery.publish(visible, force: false, send: send)
+        XCTAssertEqual(sent, [visible, .hidden, visible, visible])
+    }
+
     /// 相位/注意力分域 + 落盘事实行（v3 A7/A8）：dispatch 只消费纯计划；
     /// phaseChanged 才跑相位钩子；任何变化都推 focused 派生并落盘五项
     /// （visible/occluded/active/key/focused）。key= 是 gui-acceptance-checklist P6

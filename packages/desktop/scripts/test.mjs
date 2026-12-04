@@ -61,8 +61,7 @@ export const GROUPS = {
     // B（v2 §P2-B）：连接意图——行内 dshChamber 元数据兼容/纯函数矩阵/registry 写与补偿恢复/
     // manager canAttempt 门（connect + 定时器 startTransport）。
     'test/transport/connection-intent.test.ts',
-    // B（v2 §P2-B / O2）：宿主统一尝试调度器——planHostAttempts 纯矩阵 + startup/added/wake
-    // 执行、错峰票据三查+stale-row 重规划、旧唤醒入口兼容（不另立 remote-roster-reconcile 模块）。
+    // Eligibility and focus order for startup, roster changes and wake.
     'test/transport/host-attempts.test.ts',
     // B（v2 §P2-B / O2）：显式动作的 IPC 组合面——partial roster 下 connect/disconnect 当次生效、
     // 意图只在本会话内存生效且 0 次写盘（fake ShellIpcCtx 驱动真实 handler）。
@@ -70,6 +69,10 @@ export const GROUPS = {
     // D1：名册变更集纯函数（逻辑来源身份/传输重建/exec 撤销/种子/forward 维度矩阵）。
     'test/transport/roster-change.test.ts',
     { file: 'test/transport/transport-connection-recovery.test.ts', startEarly: true },
+    'test/transport/transport-admission.test.ts',
+    'test/transport/transport-connection-admission.test.ts',
+    'test/transport/transport-recovery-demand.test.ts',
+    'test/transport/transport-recovery-ownership.test.ts',
     'test/transport/transport-health.test.ts',
     'test/transport/transport-registration.test.ts',
     'test/transport/auth-recovery-policy.test.ts',

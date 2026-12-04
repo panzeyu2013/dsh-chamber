@@ -70,7 +70,7 @@ test('the checkout row offers exactly its three actions behind the host reveal h
     'new session: session.create(source) + enter(path) — PR1 createSessionHere')
   assert.match(flat(checkoutBranch), /\{removal\.dialog\}/,
     'the checkout row renders the shared path-based removal confirmation')
-  assert.match(flat(REMOVAL), /removeUnregisteredWorktree\(sourceId, \{/,
+  assert.match(flat(REMOVAL), /removeUnregisteredWorktree\(client, \{/,
     'removal goes through the path-based unregistered removal (no workspace.delete)')
   assert.match(flat(checkoutBranch), /copyCheckoutPath\(checkout\.path\)/,
     'copy path: the row canonical path through the clipboard affordance')
@@ -107,7 +107,7 @@ test('the checkout row never renders workspace management (no create dialog, no 
 test('the registered-workspace mount keeps ONLY the create entry', () => {
   assert.match(flat(workspaceBranch), /if \(primary === undefined \|\| !primary\.isMain\) return null/,
     'a registered worktree (or non-git workspace) renders no Git action')
-  assert.match(CREATE_DIALOG, /createFromPreview\(sourceId, preview\)/)
+  assert.match(CREATE_DIALOG, /createFromPreview\(client, preview\)/)
 })
 
 test('the removal flow is close-safe, re-plans the archive at confirm, and arms the force acknowledgements', () => {
@@ -126,7 +126,7 @@ test('the removal flow is close-safe, re-plans the archive at confirm, and arms 
     'an unknown archive set is never read as nothing-archived')
   assert.match(flat(ARCHIVE_FACTS), /blank: session\.blank/,
     'the unary blank fact reaches the plan: a default "new session" placeholder is never archived')
-  assert.match(flat(REMOVAL), /fetchCheckoutArchiveFacts\(sourceId, target\.path/,
+  assert.match(flat(REMOVAL), /fetchCheckoutArchiveFacts\(client, target\.path/,
     'the confirm path re-plans with fresh facts')
   assert.doesNotMatch(flat(REMOVAL), /main\.sessionIds/, 'archive roots do not depend on polled membership')
   assert.match(flat(REMOVAL), /readActivityRefusal: error => sessionArchiveRefusal\(error\)/,

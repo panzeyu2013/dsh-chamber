@@ -124,12 +124,11 @@ export function signalChild(child: SpawnedProcess | null, signal: NodeJS.Signals
   } catch { /* already gone */ }
 }
 
-/**
- * The non-secret status projection: phase, local ports, retryAttempt, requiresUserAction,
- * serviceActive, logSummary. Never a tunnel URL, never credential material. `kind`/`transport`
- * let the renderer branch; `insecureHttp` drives the honest 明文 badge.
- */
+/** Non-secret phase, local listener, recovery and service facts for the renderer.
+ * Tunnel URLs and credential material stay in the sidecar. */
 export interface TransportStatusProjection {
+  /** Opaque process-and-registry incarnation; revisions order all observations of this row. */
+  order?: { owner: string; revision: number }
   kind: TransportKind
   /** The live mechanism ('ssh' tunnel vs 'http' direct endpoint). Non-secret. */
   transport: TransportMethod
@@ -246,15 +245,14 @@ export interface SpawnedProcess {
 /** Ready-state link health projection; never carries credentials or a tunnel URL. */
 export interface TransportLinkProjection {
   state: 'healthy' | 'suspect' | 'down'
-  /** Increments when the link enters a usable generation; page consumers reset on this. */
   linkEpoch: number
+  /** Last successful on-demand identity check, even if the route stayed healthy. */
+  verifiedAt?: number
+  registrationEpoch?: number
 }
 
-/** The endpoint a transport exposes to probes: the local tunnel listener
- *  127.0.0.1:<localPort>, or — POSIX UDS tunnels — a filesystem socket. For a
- *  socket endpoint `host`/`port` still name the REMOTE loopback destination:
- *  they are the HTTP Host/authority the probe and proxy must present, never a
- *  local TCP dial target. */
+/** TCP probes dial the local listener. For a POSIX socket the remote host and
+ * port are the HTTP authority, and socketPath is the local dial target. */
 export interface TransportProbeEndpoint {
   host: string
   port: number

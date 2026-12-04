@@ -6,6 +6,7 @@
  */
 
 import { evictHttpBudgetSource } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+import { migrateLegacySourceSelection } from './source-selection-storage.ts'
 
 export interface DeepLinkActivationDecision {
   /** Remote source held until the first authoritative roster settles. */
@@ -137,7 +138,10 @@ export class SourceOwnershipRegistry {
   retire(sourceIds: Iterable<string>, options?: { evict?: boolean }): void {
     for (const sourceId of sourceIds) {
       this.#current.delete(sourceId)
-      if (options?.evict === true) evictHttpBudgetSource(sourceId)
+      if (options?.evict === true) {
+        evictHttpBudgetSource(sourceId)
+        migrateLegacySourceSelection(sourceId)
+      }
     }
   }
 

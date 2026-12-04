@@ -290,7 +290,7 @@ test('parseDshDesktopCarrierDomains accepts double-quoted rows but rejects a par
 
 test('the shape gate agrees on the committed Swift-only surfaces', () => {
   const swiftOnly = loadSwiftOnlyAdditions()
-  assert.equal(swiftOnly.length, 23)
+  assert.equal(swiftOnly.length, 25)
   const verdict = comparePayloadShapes({
     preloadText: REAL_PRELOAD, shimText: REAL_SHIM, manifest: REAL_MANIFEST, swiftOnly,
   })

@@ -14,6 +14,7 @@
  * module is the thin shell — the forwarding core is proxy-forward.ts.
  */
 
+import { INSTANCE_SOURCE_SEGMENT, isRemoteSourceProof, sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { authCookieFor } from './browser-auth-cookie.ts'
 import { isServiceableLocalState } from './local-connection.ts'
 import {
@@ -67,6 +68,7 @@ export type { ProxyRequest, ProxyResponse, ProxySocket }
 /** A parsed /api/i/<id> path. */
 export interface InstancePath {
   id: string
+  sourceFingerprint?: string
   rest: string
   search: string
 }
@@ -222,6 +224,7 @@ export interface InstanceProxy {
 export type InstanceTransportHealth = 'healthy' | 'suspect' | 'down'
 
 export interface InstanceTransportRegistrationOptions {
+  sourceFingerprint?: string
   transport?: 'ssh' | 'http'
   tls?: { spkiPin?: string }
   authority?: string
@@ -275,12 +278,16 @@ export function parseInstancePath(raw: string): InstancePath | null {
   if (parts.length < 3 || parts[0] !== 'api' || parts[1] !== 'i') return null
   const id = parts[2]
   if (parseInstanceId(id) === null) return null
+  const scoped = parts[3] === INSTANCE_SOURCE_SEGMENT
+  const fingerprint = parts[4]
+  if (scoped && (id === 'local' || !isRemoteSourceProof(fingerprint))) return null
+  const start = scoped ? 5 : 3
   // Preserve the trailing slash: extra-bundle URLs are `/plugins/??…` and the upstream
   // serveBundle keys by the EXACT pathname+search, so without the slash every extra
   // preload 404s and boot fails.
-  const trailingSlash = pathname.endsWith('/') && parts.length > 3 ? '/' : ''
-  const rest = parts.length === 3 ? '/' : `/${parts.slice(3).join('/')}${trailingSlash}`
-  return { id, rest, search }
+  const trailingSlash = pathname.endsWith('/') && parts.length > start ? '/' : ''
+  const rest = parts.length === start ? '/' : `/${parts.slice(start).join('/')}${trailingSlash}`
+  return { id, rest, search, ...(scoped ? { sourceFingerprint: fingerprint } : {}) }
 }
 
 /** The root `/chamber` namespace is reserved for gateway targets. Normalize URL dot
@@ -359,6 +366,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
    *  https SPKI pin applied by proxy-forward. */
   interface TransportRecord {
     baseUrl: string
+    sourceFingerprint?: string
     transport?: 'ssh' | 'http'
     headers?: Record<string, string>
     tls?: { spkiPin?: string }
@@ -723,6 +731,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
     const connectionId = connectionIdForInstance(instanceId)
     return {
       baseUrl: record.baseUrl,
+      ...(record.sourceFingerprint === undefined ? {} : { sourceFingerprint: record.sourceFingerprint }),
       health: record.health,
       ...(connectionId === null ? {} : { connectionId }),
       ...(record.headers === undefined ? {} : { headers: { ...record.headers } }),
@@ -760,6 +769,11 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       const target = resolveTarget(parsed.id, res)
       if (target === null) {
         counters.failures += 1
+        return
+      }
+      if (parsed.sourceFingerprint !== undefined && parsed.sourceFingerprint !== target.sourceFingerprint) {
+        counters.failures += 1
+        writeError(res, 409, 'instance_replaced', 'the selected source was replaced', logger)
         return
       }
       // A DOWN link is fast-failed with the existing instance_unavailable code;
@@ -845,7 +859,8 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
         await forwardHttp(req, res, forwardTarget, releaseRequest, logger, counters, {
           ...forwardDeps,
           id: parsed.id,
-          responseBasePath: `/api/i/${parsed.id}`,
+          responseBasePath: parsed.sourceFingerprint === undefined ? `/api/i/${parsed.id}`
+            : sourceBoundBasePath(`/api/i/${parsed.id}`, parsed.sourceFingerprint),
           agents: agentsFor(connectionId),
           ...(transportSignal === undefined ? {} : { transportSignal }),
           ...(connectionId === null ? {} : {
@@ -895,6 +910,11 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       if (target === null) {
         counters.failures += 1
         rejectUpgrade(socket, 503, 'instance_unavailable', parsed.id === 'local' ? 'the local instance is not ready' : 'no tunnel is available for this instance', logger)
+        return
+      }
+      if (parsed.sourceFingerprint !== undefined && parsed.sourceFingerprint !== target.sourceFingerprint) {
+        counters.failures += 1
+        rejectUpgrade(socket, 409, 'instance_replaced', 'the selected source was replaced', logger)
         return
       }
       if (target.health === 'down') {
@@ -953,6 +973,9 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
      * the previous baseUrl/headers and revokes traffic authenticated through the old record.
      */
     registerTransport(connectionId: string, baseUrl: string, extraHeaders?: Record<string, string>, opts?: InstanceTransportRegistrationOptions) {
+      if (opts?.sourceFingerprint !== undefined && !isRemoteSourceProof(opts.sourceFingerprint)) {
+        throw new TypeError('invalid transport source proof')
+      }
       if (typeof connectionId !== 'string' || connectionId === '' || typeof baseUrl !== 'string' || baseUrl === '') {
         throw new TypeError('registerInstanceTransport: connectionId and baseUrl must be non-empty strings')
       }
@@ -1103,6 +1126,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       const previous = transports.get(connectionId)
       if (opts?.renewGatewaySession === true) {
         if (!isGateway || previous?.headers?.cookie === undefined || extraHeaders?.cookie === undefined
+          || previous.sourceFingerprint !== opts.sourceFingerprint
           || previous.baseUrl !== baseUrl || previous.transport !== transport || previous.socketPath !== socketPath
           || previous.authority !== authority || previous.tls?.spkiPin !== tlsSpkiPin
           || previous.headers.authorization !== extraHeaders.authorization) {
@@ -1123,6 +1147,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       transportGenerations.set(connectionId, ++incarnationSeq)
       transports.set(connectionId, {
         baseUrl,
+        ...(opts?.sourceFingerprint === undefined ? {} : { sourceFingerprint: opts.sourceFingerprint }),
         ...(transport === undefined ? {} : { transport }),
         health: opts?.health ?? 'healthy',
         ...(extraHeaders !== undefined ? { headers: { ...extraHeaders } } : {}),

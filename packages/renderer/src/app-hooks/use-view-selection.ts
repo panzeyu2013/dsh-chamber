@@ -1,12 +1,12 @@
 /**
- * View selection commands: click-to-reconnect (tunnel), ready-state reverify, the
- * three-part retry, the delayed-reveal selector, the veil switch (abandon intent)
+ * View selection commands: explicit transport and view retry, the delayed-reveal selector, the veil switch (abandon intent)
  * and the veil connect.
  *
  * Session requests carry their navigation signal into the reveal. A source-only
  * selection supersedes any pending session request.
  */
-import { useCallback, useRef } from 'react'
+import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
+import { useCallback } from 'react'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { rawInstanceIdFromSourceId } from '../transport-source.ts'
 import { PERF_MARKS, perfMark } from '../perf-marks.ts'
@@ -45,52 +45,20 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     recordPrewarm, harvestSatisfied, getSidebarScrollAnchor, restoreSidebarScroll,
   } = inputs
 
-  const ensureRemoteConnected = useCallback((viewId: string) => {
-    if (viewId === LOCAL_INSTANCE_ID) return
-    const ssh = window.dshChamber?.desktopSsh
-    if (ssh === undefined) return
-    const rawId = rawInstanceIdFromSourceId(viewId)
-    if (rawId === null) return
-    const phase = remotesStore.getSnapshot().status[rawId]?.phase
-    if (phase !== 'error' && phase !== 'degraded') return
-    void ssh.connect(rawId).catch(err => {
-      console.error(`[renderer] click-to-reconnect ${rawId} failed:`, err)
-    })
-  }, [])
-
-  /**
-   * 用户意图即时再验证（ready-state heartbeat 的即时加速）：与 ensureRemoteConnected 互补——非 ready 的
-   * error/degraded 走隧道重连，**ready 但会话/远端已死**（transport 相位不变）由主进程 reverify 立即探测
-   * 一次：终端失败相位翻 error，瞬态失败走有界重连。fire-and-forget：权威状态以相位推送为准；reverify
-   * 对非 ready/静默窗内的调用是主进程侧 no-op。
-   */
-  const reverifying = useRef(new Map<string, Promise<unknown>>())
-  const probeRemoteReady = useCallback((viewId: string, force = false) => {
-    if (viewId === LOCAL_INSTANCE_ID) return
-    const ssh = window.dshChamber?.desktopSsh
-    if (ssh === undefined || ssh.reverify === undefined) return
-    const rawId = rawInstanceIdFromSourceId(viewId)
-    if (rawId === null || (!force && reverifying.current.has(rawId))) return
-    const request = ssh.reverify(rawId)
-    reverifying.current.set(rawId, request)
-    void request.catch(() => {
-      // 探测失败保持现状：权威状态仍由 onStatusChanged 推送/轮询兜底；但失败本身值得留痕（IPC/主进程侧异常）。
-      console.warn(`[renderer] ready-state reverify ${rawId} failed`)
-    }).finally(() => {
-      if (reverifying.current.get(rawId) === request) reverifying.current.delete(rawId)
-    })
-  }, [])
-
-  /**
-   * 重试一个视图：唯一入口，失败覆盖层与降级提示共用同一套三段式——重挂该视图 + error/degraded
-   * 隧道立即再试 + ready 但会话/远端已死的来源立即探测一次（漏掉最后一条会让重试原地失败）。
-   * 令牌递增驱动 InstanceView 复位重 boot；来源非 ready 时前两段是 no-op。
-   */
+  /** The explicit retry affordance may retry a failed tunnel or verify a serving route.
+   * Ordinary navigation only changes selection; recovery observes the committed view. */
   const retryView = useCallback((viewId: string) => {
-    probeRemoteReady(viewId, true)
-    ensureRemoteConnected(viewId)
+    const ssh = window.dshChamber?.desktopSsh
+    const rawId = rawInstanceIdFromSourceId(viewId)
+    if (ssh && rawId) {
+      pageRecovery.retryAuthentication(viewId)
+      const phase = remotesStore.getSnapshot().status[rawId]?.phase
+      const request = phase === 'ready' ? ssh.reverify(rawId)
+        : phase === 'error' || phase === 'degraded' ? ssh.connect(rawId) : undefined
+      void request?.catch(error => console.warn('[renderer] source retry failed', error))
+    }
     setRetryTokens(prev => ({ ...prev, [viewId]: (prev[viewId] ?? 0) + 1 }))
-  }, [ensureRemoteConnected, probeRemoteReady])
+  }, [remotesStore, setRetryTokens])
 
   /** 未就绪的视图切换只提交 activeView + mountedViews。Swift 温壳的目标会话正文已可呈现时
    * （`paintReady`）可合并选中和揭示，否则 `revealSession` 让揭示门等正文。通常屏上仍是
@@ -104,10 +72,6 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     if (navigation === undefined) cancelSessionNavigation()
     // 用户又选中这个视图 = 撤回"放弃"意图（否则它下一次离开会被遮罩切换的放弃臂立即释放）；切换来源的动作写在**另一个** id 上，不会被误删。
     abandonedViewsRef.current.delete(viewId)
-    // 用户点击 = 意图使用该来源：ready 但会话/远端已死的来源立即探测一次（heartbeat 即时加速）。
-    probeRemoteReady(viewId)
-    // 用户点击 = 意图使用该来源：error/degraded 隧道立即再试（idle 手动断开不触碰，见 ensureRemoteConnected）。
-    ensureRemoteConnected(viewId)
     if (navigation?.aborted || (viewId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(viewId))) return false
     // 此刻它仍在自动预热集合里 ⇒ 这次用户选中就是一次**命中**（删除之前判定）。
     if (autoPrewarmedRef.current.has(viewId)) recordPrewarm('hit', viewId)
@@ -150,7 +114,7 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
     restoreSidebarScroll(viewId, scrollAnchor)
     onApply?.(true)
     return true
-  }, [ensureRemoteConnected, probeRemoteReady])
+  }, [])
 
   /**
    * 遮罩「切换来源」的放弃意图：记下意图后切到目标来源，**等切换落地**再由下方 effect 回收被放弃的
@@ -177,7 +141,7 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
 
   /**
    * 遮罩「连接」：显式用户意图，与设置页 Connect 同语义。「手动断开不被自动触碰」正是靠"只有
-   * 显式动作才连接"守恒，因此这里不像 ensureRemoteConnected 那样按相位过滤。
+   * 显式动作才连接"守恒，该按钮由用户明确发起连接。
    */
   const connectSourceFromVeil = useCallback((viewId: string) => {
     const ssh = window.dshChamber?.desktopSsh
@@ -187,5 +151,5 @@ export function useViewSelection(inputs: ViewSelectionInputs) {
       console.error(`[renderer] veil connect ${rawId} failed:`, err)
     })
   }, [])
-  return { ensureRemoteConnected, probeRemoteReady, retryView, selectView, switchSourceFromVeil, connectSourceFromVeil }
+  return { retryView, selectView, switchSourceFromVeil, connectSourceFromVeil }
 }

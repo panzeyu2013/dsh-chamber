@@ -20,6 +20,7 @@ import {
   type GatewaySessionOrigin,
 } from '../../gateway-session.ts'
 import { gatewayTunnelAuthority } from '../../gateway-session-refresh.ts'
+import { NotificationSourceProofs } from '../../notifications.ts'
 import type { TransportInstanceSpec } from '../../transport-provider.ts'
 
 const COOKIE = 'dsh_gateway_session=cookie-1'
@@ -143,6 +144,7 @@ function fakeSessions(sessions: SessionsState) {
 
 function harness(options: {
   spec?: TransportInstanceSpec
+  sourceFingerprint?(spec: TransportInstanceSpec): string | null
   password?: string | null
   token?: string | null
 } = {}) {
@@ -155,6 +157,7 @@ function harness(options: {
     token: options.token ?? null,
   }
   const registry: ActiveRegistrationRegistry = createActiveRegistrationRegistry({
+    sourceFingerprint: options.sourceFingerprint,
     plane: () => plane.plane,
     live: id => (id === spec.id ? live.snapshot() : null),
     tokenFor: id => (id === spec.id ? credentials.token : null),
@@ -169,6 +172,22 @@ function harness(options: {
   }
   return { spec, live, plane, sessions, credentials, registry, commitRegister, syncRecord }
 }
+
+test('registration uses only a current roster proof and preserves it across a dial generation', () => {
+  const proofs = new NotificationSourceProofs()
+  const spec = dshSpec()
+  const h = harness({ spec, sourceFingerprint: live => proofs.proofFor(live) })
+  assert.deepEqual(h.commitRegister(), { ok: false, reason: 'stale-generation' })
+  const [row] = proofs.replaceRemoteInstances([spec])
+  assert.equal(h.commitRegister().ok, true)
+  assert.equal(h.plane.calls.register[0].opts.sourceFingerprint, row.sourceFingerprint)
+  ++h.live.state.transportGen
+  assert.equal(h.commitRegister().ok, true)
+  assert.equal(h.plane.calls.register[1].opts.sourceFingerprint, row.sourceFingerprint)
+  proofs.replaceRemoteInstances([{ ...spec, host: 'replacement.example' }])
+  assert.deepEqual(h.commitRegister(), { ok: false, reason: 'stale-generation' })
+  assert.equal(h.plane.calls.register.length, 2, 'obsolete dial spec cannot register against the new roster')
+})
 
 test('commit publishes exactly the tuple the proxy accepted (two-phase, single read surface)', () => {
   const h = harness({ spec: gatewaySpec({ spkiPin: PIN }) })

@@ -1,8 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AGGREGATE_RECONNECT_HTTP_STALE_MS,
-  AGGREGATE_RECONNECT_SSH_STALE_MS,
   AGGREGATE_UNVERIFIED_FACTS_MS,
   AggregateRefreshQueue,
   archiveSetShrink,
@@ -12,7 +10,7 @@ import {
   invalidateRemovedAggregateSources,
   isFallbackDerivedView,
   isSnapshotStale,
-  reconnectStalenessMsForTransport,
+  repairMissingSessionRows,
   planAggregateRefreshes,
   planSessionListRefresh,
   refreshPullStillCurrent,
@@ -20,7 +18,6 @@ import {
   remoteRetiredSourceIds,
   retireSelectedSource,
   shouldRebaselineFallbackView,
-  shouldReconnectStaleMounted,
   shouldDropUnverifiedRunningFacts,
   shouldRequestSessionListRefresh,
   shouldRetainPushedAggregate,
@@ -28,7 +25,6 @@ import {
   withoutRemovedSourceKeys,
 } from '../../src/aggregate-refresh.ts'
 import { SourceOwnershipRegistry } from '../../src/deep-link-activation.ts'
-import { excludeHiddenPushSilence } from '../../src/host/source-ledger.ts'
 import {
   instanceBasePath,
   isChamberSourceId,
@@ -592,8 +588,8 @@ test('authoritative removal invalidates a deferred unary result and same-id re-a
   const original = {
     failuresBySource: { 'ssh-readd': 4, 'ssh-keep': 1 },
     snapshotAtBySource: {
-      'ssh-readd': { receivedAt: 1_000, watchdogAt: 1_000 },
-      'ssh-keep': { receivedAt: 2_000, watchdogAt: 2_000 },
+      'ssh-readd': 1_000,
+      'ssh-keep': 2_000,
     },
     readySources: new Set(['ssh-readd', 'ssh-keep']),
   }
@@ -615,7 +611,7 @@ test('authoritative removal invalidates a deferred unary result and same-id re-a
   // Unrelated sources survive byte-for-byte, and the helper never mutates the
   // caller's snapshot while deriving the authoritative transition.
   assert.equal(invalidated.failuresBySource['ssh-keep'], 1)
-  assert.equal(invalidated.snapshotAtBySource['ssh-keep']?.receivedAt, 2_000)
+  assert.equal(invalidated.snapshotAtBySource['ssh-keep'], 2_000)
   assert.equal(invalidated.readySources.has('ssh-keep'), true)
   assert.equal(original.readySources.has('ssh-readd'), true)
 
@@ -693,7 +689,7 @@ test('authoritative removal delta survives two pulls that both observe the final
     new Set([...liveBefore].filter(sourceId => !removalDelta.has(sourceId))),
     {
       failuresBySource: { 'ssh-readd': 2 },
-      snapshotAtBySource: { 'ssh-readd': { receivedAt: 100, watchdogAt: 100 } },
+      snapshotAtBySource: { 'ssh-readd': 100 },
       readySources: new Set(['ssh-readd']),
     },
   )
@@ -895,115 +891,21 @@ test('shouldDropUnverifiedRunningFacts: budgetMs 可注入（测试与未来调�
   )
 })
 
-// ---- shouldReconnectStaleMounted (watchdog reconnect of stale MOUNTED
-// sources — 对齐 ssh 断链自动恢复; see aggregate-refresh.ts). The predicate
-// takes `mounted` as a CALLER-DEFINED flag (the App passes "pushed at least
-// once this generation"); these tests exercise the pure predicate with
-// explicit values. The App wiring (transport-axis filter, record-then-fire,
-// backoff recording only on an actual reconnect) is not unit-tested here —
-// see shell.ts reconnectInstanceConnection and the App.tsx watchdog. ----
-
-const STALENESS_MS = 30_000
-const BACKOFF_MS = 60_000
-const NOW = 1_000_000
-
-function decide(partial: {
-  mounted?: boolean
-  lastSnapshotAt?: number | undefined
-  lastReconnectAt?: number | undefined
-  now?: number
-  stalenessMs?: number
-  reconnectBackoffMs?: number
-}): boolean {
-  return shouldReconnectStaleMounted({
-    mounted: partial.mounted ?? true,
-    lastSnapshotAt: partial.lastSnapshotAt,
-    lastReconnectAt: partial.lastReconnectAt,
-    now: partial.now ?? NOW,
-    stalenessMs: partial.stalenessMs ?? STALENESS_MS,
-    reconnectBackoffMs: partial.reconnectBackoffMs ?? BACKOFF_MS,
-  })
-}
-
-test('shouldReconnectStaleMounted: unmounted sources never reconnect (no shell connection to restart — unary fallback owns them)', () => {
-  assert.equal(decide({ mounted: false, lastSnapshotAt: undefined }), false)
-  assert.equal(decide({ mounted: false, lastSnapshotAt: NOW - STALENESS_MS - 1 }), false)
-  // Even with the backoff fully elapsed an unmounted source is excluded.
-  assert.equal(decide({ mounted: false, lastSnapshotAt: NOW - STALENESS_MS - 1, lastReconnectAt: NOW - BACKOFF_MS - 1 }), false)
-})
-
-test('shouldReconnectStaleMounted: a mounted source that never pushed is stale and reconnectable', () => {
-  assert.equal(decide({ lastSnapshotAt: undefined }), true)
-})
-
-test('shouldReconnectStaleMounted: a recent push keeps the source fresh (no reconnect)', () => {
-  assert.equal(decide({ lastSnapshotAt: NOW - 1 }), false)
-  // Exactly at the staleness threshold is still fresh (isSnapshotStale is strict).
-  assert.equal(decide({ lastSnapshotAt: NOW - STALENESS_MS }), false)
-})
-
-test('shouldReconnectStaleMounted: silence past the threshold reconnects when no attempt is recorded', () => {
-  assert.equal(decide({ lastSnapshotAt: NOW - STALENESS_MS - 1, lastReconnectAt: undefined }), true)
-})
-
-test('long hidden periods age the factual baseline while only visible silence can trigger a stale reconnect', () => {
-  const pushes = {
-    quiet: { receivedAt: 0, watchdogAt: 0 },
-    pushedWhileHidden: { receivedAt: 250_000, watchdogAt: 250_000 },
-  }
-  excludeHiddenPushSilence(pushes, 60_000, 380_000)
-  assert.equal(isSnapshotStale(pushes.quiet.receivedAt, 380_000, 30_000), true)
-  assert.equal(pushes.quiet.watchdogAt, 320_000)
-  assert.deepEqual(pushes.pushedWhileHidden, { receivedAt: 250_000, watchdogAt: 380_000 })
-
-  // Keep the first 60s of observation and the next 40s across a second hide.
-  excludeHiddenPushSilence(pushes, 420_000, 800_000)
-  const inputs = { lastSnapshotAt: pushes.quiet.watchdogAt, stalenessMs: AGGREGATE_RECONNECT_HTTP_STALE_MS }
-  assert.equal(decide({ ...inputs, now: 800_000 }), false)
-  assert.equal(decide({ ...inputs, now: 820_001 }), true)
-  assert.equal(decide({ ...inputs, lastSnapshotAt: pushes.pushedWhileHidden.watchdogAt, now: 820_001 }), false)
-})
-
-test('shouldReconnectStaleMounted: a recent reconnect holds off the next attempt (backoff window)', () => {
-  assert.equal(decide({ lastSnapshotAt: NOW - STALENESS_MS - 1, lastReconnectAt: NOW - 1 }), false)
-  assert.equal(decide({ lastSnapshotAt: NOW - STALENESS_MS - 1, lastReconnectAt: NOW - BACKOFF_MS + 1 }), false)
-})
-
-test('shouldReconnectStaleMounted: the backoff elapses at the boundary and reconnects resume', () => {
-  assert.equal(decide({ lastSnapshotAt: NOW - STALENESS_MS - 1, lastReconnectAt: NOW - BACKOFF_MS }), true)
-  assert.equal(decide({ lastSnapshotAt: NOW - STALENESS_MS - 1, lastReconnectAt: NOW - BACKOFF_MS - 1 }), true)
-})
-
-test('shouldReconnectStaleMounted: a fresh push after a reconnect clears staleness before the backoff matters', () => {
-  // The reconnect healed the push channel: a new snapshot arrived, so the
-  // source is fresh even though the last reconnect was recent.
-  assert.equal(decide({ lastSnapshotAt: NOW - 1, lastReconnectAt: NOW - 1 }), false)
-})
-
-// ---- reconnectStalenessMsForTransport (per-transport
-// watchdog thresholds — http tight heal, ssh last-resort heal, local/unknown
-// skipped). ----
-
-test('reconnect threshold: http keeps the tight heal, ssh gets the long last-resort heal', () => {
-  assert.equal(reconnectStalenessMsForTransport('http'), AGGREGATE_RECONNECT_HTTP_STALE_MS)
-  assert.equal(reconnectStalenessMsForTransport('ssh'), AGGREGATE_RECONNECT_SSH_STALE_MS)
-  assert.equal(AGGREGATE_RECONNECT_HTTP_STALE_MS, 120_000)
-  assert.equal(AGGREGATE_RECONNECT_SSH_STALE_MS, 300_000)
-  // The ssh arm exists only as a last resort behind three independent tunnel
-  // detectors (proxy 30s WS ping / host mux 2s×2 / ssh keepalive ~90s), so its
-  // threshold MUST stay strictly longer than the http one — otherwise idle
-  // healthy ssh sources would pay a baseline replay at the http cadence.
-  assert.ok(AGGREGATE_RECONNECT_SSH_STALE_MS > AGGREGATE_RECONNECT_HTTP_STALE_MS)
-  // Both stay well above the 30s unary pull threshold (the arm is an addition
-  // to the pull, never a replacement).
-  assert.ok(AGGREGATE_RECONNECT_HTTP_STALE_MS > 30_000)
-  assert.ok(AGGREGATE_RECONNECT_SSH_STALE_MS > 30_000)
-})
-
-test('reconnect threshold: local and unknown transports are never touched by the arm', () => {
-  for (const transport of ['local', undefined, null, '', 'tcp', 7, {}]) {
-    assert.equal(reconnectStalenessMsForTransport(transport), null, String(transport))
-  }
+test('a quiet mounted source keeps its generation; only host rows missing from a ready official list request a list refresh', async () => {
+  let refreshes = 0
+  const snapshot = { phase: 'ready', byId: { known: {} } }
+  const service = { list: { getSnapshot: () => snapshot }, async refresh() { refreshes++ } }
+  const rows = (id: string) => [{ sessionId: id, running: false, blank: false }]
+  assert.equal(isSnapshotStale(0, 10 * 60_000, 30_000), true)
+  assert.equal(repairMissingSessionRows(service, rows('known')), undefined)
+  assert.equal(repairMissingSessionRows(service, []), undefined)
+  assert.equal(repairMissingSessionRows(undefined, rows('new')), undefined)
+  snapshot.phase = 'pending'
+  assert.equal(repairMissingSessionRows(service, rows('new')), undefined)
+  assert.equal(refreshes, 0)
+  snapshot.phase = 'ready'
+  await repairMissingSessionRows(service, rows('new'))
+  assert.equal(refreshes, 1)
 })
 
 // ---- retainSessionLabels (connection-generation projection-store clear) ----

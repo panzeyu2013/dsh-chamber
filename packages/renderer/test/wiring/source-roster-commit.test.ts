@@ -224,6 +224,21 @@ test('partial commit keeps a dropped row displayed with its confirmed identity a
   assert.notEqual(loadNotifications(h.storage).pending?.[h.sourceId], undefined, 'reload after recovery keeps pending')
 })
 
+test('partial roster refreshes a restarted producer for a confirmed matching transport only', () => {
+  const h = createHarness()
+  const prior = { ...h.alpha, statusOwner: 'old' }
+  h.refresh(HEALTHY, [prior])
+  const owner = h.owners.capture(h.sourceId)
+  const { plan } = h.refresh(PARTIAL, [{ ...prior, statusOwner: 'new', label: 'pending rename' }])
+  assert.deepEqual(plan.instances, [{ ...prior, statusOwner: 'new' }], 'only the transport projection owner changes')
+  assert.deepEqual(plan.refreshStatus, [{ instance: plan.instances[0], sourceId: h.sourceId }])
+  assert.equal(h.owners.capture(h.sourceId), owner)
+  assert.equal(plan.settle, false)
+  const retarget = h.refresh(PARTIAL, [{ ...prior, sshPort: 51, statusOwner: 'different' }]).plan
+  assert.deepEqual(retarget.refreshStatus, [], 'an unconfirmed change of transport cannot stamp the old displayed row')
+  assert.equal(retarget.instances[0]?.statusOwner, 'new')
+})
+
 test('partial commit treats a same-id new fingerprint as a candidate (owner and row stay)', () => {
   const h = createHarness()
   h.refresh(HEALTHY, [h.alpha])

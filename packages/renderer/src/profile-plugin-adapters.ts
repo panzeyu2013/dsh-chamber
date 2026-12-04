@@ -451,7 +451,7 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
     "      if (chamberBasePath !== undefined && (typeof chamberBasePath !== 'string' || chamberBasePath.charAt(0) !== '/' || chamberBasePath.charAt(1) === '/' || chamberBasePath.endsWith('/') || chamberBasePath.includes('?') || chamberBasePath.includes('#'))) {",
     '        throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received an invalid chamberBasePath: ') + ' + JSON.stringify(chamberBasePath));',
     '      }',
-    "      if (chamberInstanceId !== undefined && chamberBasePath !== '/api/i/' + chamberInstanceId) {",
+    "      if (chamberInstanceId !== undefined && chamberBasePath !== '/api/i/' + chamberInstanceId && !(chamberInstanceId !== 'local' && /^[a-f0-9]{64}$/.test(ctx.get('chamberSourceFingerprint')) && chamberBasePath === '/api/i/' + chamberInstanceId + '/_source/' + ctx.get('chamberSourceFingerprint'))) {",
     '        throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received a chamberBasePath that does not belong to its instance: ') + ' + JSON.stringify(chamberBasePath));',
     '      }',
     '      const instance = createInstance(chamberBasePath);',

@@ -43,7 +43,9 @@ import {
   stateRootDir,
   type IpcRegistrar,
   type ShellAssemblyCtx,
+  projectInstances,
 } from './shell-core.ts'
+import { readRosterSnapshot } from './registry-projection.ts'
 import {
   MAX_INBOUND_FRAME_BYTES,
   MAX_PROTOCOL_FRAME_BYTES,
@@ -51,6 +53,8 @@ import {
   HOST_INBOUND,
   QUIT_INBOUND_ERROR,
 } from './node-edges.ts'
+import { IPC_CHANNELS } from './ipc-events.ts'
+import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
 import { buildHeadlessCtx, settleShutdownLegs, type HeadlessCtxAssembly } from './sidecar-ctx.ts'
 import { APP_SESSION_ID_ENV, APP_SESSION_ID_FLAG, APP_SESSION_ID_PATTERN, resolveAppSessionId } from './connection-intent.ts'
 import { disposeForwardService } from './shell-ipc-open-in.ts'
@@ -530,6 +534,24 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
 
   // shell-core 装配（61/61 注册体；installIpcHandlers 恰一次、先于 ready——invoke 只在 ready 帧后到达）。
   installIpcHandlers({ ipc: ipcRegistrar, edges: nodeEdges, ctx: headless.ctx })
+  const rosterManager = headless.ctx.transportManager
+  ipcRegistrar.handle(IPC_CHANNELS.SSH_ROSTER_SNAPSHOT, () => readRosterSnapshot(rosterManager, projectInstances))
+  ipcRegistrar.handle(IPC_CHANNELS.SSH_RECOVERY_HINT, payload => {
+    const { id, reason, expectedOwner } = (payload ?? {}) as { id?: unknown; reason?: unknown; expectedOwner?: unknown }
+    if (id !== null && (typeof id !== 'string' || !INSTANCE_ID_PATTERN.test(id))) throw new Error('invalid recovery source')
+    if (reason !== 'selection' && reason !== 'online' && reason !== 'foreground') throw new Error('invalid recovery hint')
+    if (expectedOwner !== undefined && (typeof expectedOwner !== 'string' || expectedOwner.length > 64)) throw new Error('invalid recovery owner')
+    if (!headless) return null
+    const manager = headless.ctx.transportManager
+    const current = id === null ? null : manager.status(id)
+    const owns = expectedOwner === undefined || expectedOwner === current?.order?.owner
+    if (owns) headless.setRecoveryFocus(id)
+    if (reason === 'foreground') return owns && id !== null ? manager.reconcileForeground(id, expectedOwner) : current
+    if (reason === 'online') {
+      headless.reconnectStaleTransports()
+      headless.reverifyAllTransports()
+    }
+  })
   console.log('[sidecar] installIpcHandlers 完成：' + registry.size + ' 通道注册')
   perfMark('ipcHandlers')
 
@@ -626,7 +648,7 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
   // ready 帧最小化（D8：port + shellVersion；其余身份字段走 dsh-chamber:info）
   writeProtocolLine({ notify: 'ready', payload: { port: controlPlane.port, shellVersion } })
 
-  // B3 宿主对账：plane 已绑定（注册腿可用）且 ready 帧已发；错峰/票据三查在 transport-reconnect。
+  // B3 宿主对账：plane 已绑定（注册腿可用）且 ready 帧已发；提交符合条件的来源，传输层在外部动作启动时复查意图和代际。
   // legacyStart（dev 形状）同样覆盖——本调用在分支之前，不依赖启动事务。
   void headless.runHostAttempts({ kind: 'startup' })
 

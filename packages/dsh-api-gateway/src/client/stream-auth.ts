@@ -13,3 +13,6 @@ export const REMOTE_STREAM_AUTH_CLOSE_CODES: readonly number[] = [4401, 4403]
 export function isRemoteStreamAuthCloseCode(code: number): boolean {
   return code === 4401 || code === 4403
 }
+
+/** A page grant binds an authentication refusal to the route used by this attempt. */
+export type CarrierPermit = (() => void) & { rejectAuthentication?(): void }

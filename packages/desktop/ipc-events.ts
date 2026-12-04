@@ -126,6 +126,8 @@ export const IPC_CHANNELS = {
   /** On-demand ready-state re-verification (user activation of a source or
    *  session): main runs one identity probe for a READY transport. */
   SSH_REVERIFY: 'desktop_ssh_reverify',
+  SSH_ROSTER_SNAPSHOT: 'desktop_ssh_roster_snapshot',
+  SSH_RECOVERY_HINT: 'desktop_ssh_recovery_hint',
   SSH_LOGS: 'desktop_ssh_logs',
   SSH_LOGS_CLEAR: 'desktop_ssh_logs_clear',
   SSH_START_SERVICE: 'desktop_ssh_start_service',

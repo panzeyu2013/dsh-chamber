@@ -20,6 +20,10 @@ export class GitActionLedger {
     return lease
   }
 
+  forget(sourceId: string): void {
+    this.leases.delete(sourceId)
+  }
+
   current(sourceId: string): GitBusyState | undefined {
     return this.leases.get(sourceId)?.busy
   }

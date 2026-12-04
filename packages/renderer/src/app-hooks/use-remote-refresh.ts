@@ -6,9 +6,9 @@
  * refresh callbacks across renders.
  */
 import { useCallback } from 'react'
+import type { SshStatusProjection } from '../global.d.ts'
 import api from '../api.ts'
 import { errorMessage } from '../status.ts'
-import { reconnectInstanceConnection } from '../shell.ts'
 import { sourceIdForRawInstance } from '../transport-source.ts'
 import type { RosterGate } from '../host/roster-gate.ts'
 import type { RemotesStore } from '../host/remotes-store.ts'
@@ -51,26 +51,37 @@ export function useRemoteRefresh(inputs: RemoteRefreshInputs) {
     }
   }, [])
 
-  const refreshRemoteStatus = useCallback(async (id: string, expectedSourceId?: string) => {
+  const refreshRemoteStatus = useCallback(async (id: string, expectedSourceId?: string, read?: () => Promise<SshStatusProjection | null | void>): Promise<'current' | 'roster-changed' | void> => {
     const ssh = window.dshChamber?.desktopSsh
     if (ssh === undefined) return
     const sourceId = expectedSourceId ?? sourceIdForRawInstance(id, remotesStore.getSnapshot().instances)
     if (sourceId === null) return
     const sourceOwner = sourceLifecyclesRef.current!.capture(sourceId)
     if (sourceOwner === null) return
+    const before = remotesStore.getSnapshot().status[id]
     try {
-      const projection = await ssh.status(id)
+      const projection = await (read ? read() : ssh.status(id))
+      if (!sourceLifecyclesRef.current!.owns(sourceOwner)) return
+      // status(id) returns null only when the sidecar no longer has this
+      // registry row. A hint callback may also return null for its own reasons.
+      if (projection === null && read === undefined) return 'roster-changed'
+      if (!projection) return
+      const currentRow = remotesStore.getSnapshot().instances.find(row => row.id === id)
+      if (projection.order && currentRow?.statusOwner !== projection.order.owner) return 'roster-changed'
+      if (!projection.order && before !== remotesStore.getSnapshot().status[id]) return
       // Write-time rows decide (design 06 §4.8): a projection from a replaced transport
       // mechanism must never overwrite the installed row; the owner proof captured before
       // the await still gates the write.
-      const recovered = remotesStore.receiveStatus({
+      const accepted = remotesStore.receiveStatus({
         id,
         projection,
         expectedSourceId,
         live: liveServerIdsRef.current,
         ownerHeld: sourceLifecyclesRef.current!.owns(sourceOwner),
       })
-      if (recovered !== undefined) reconnectInstanceConnection(recovered, 'transport-ready')
+      if (accepted) return 'current'
+      const latest = remotesStore.getSnapshot().status[id]?.order
+      if (latest && projection.order?.owner === latest.owner && latest.revision >= projection.order.revision) return 'current'
     } catch {
       // A failed read leaves the last accepted projection in place.
     }

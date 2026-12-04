@@ -33,6 +33,8 @@
  * 同一套完成判定）。
  */
 import { hadSchedulingGap, isRecord, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import type { CarrierPermit } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
+import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { shouldRunBackgroundPhase } from './background-phase.ts'
 import { HttpBudgetUnscheduledError, acquireHttpBudget, httpBudgetLaneFor, httpBudgetLeaseFor } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import type {
@@ -63,14 +65,17 @@ export interface MuxSocket {
   close(): void
   onopen: (() => void) | null
   onmessage: ((event: { data: unknown }) => void) | null
-  onclose: ((event?: unknown) => void) | null
+  onclose: ((event?: { code?: number }) => void) | null
   onerror: ((event?: unknown) => void) | null
 }
 
 export interface SourceMuxDeps {
   sourceId: string
+  sourceFingerprint?: string
   /** 页面 origin（控制面窗口同源）——不是 host origin。 */
   origin: string
+  /** Remote observation shares page-wide physical handshake admission; local opens directly. */
+  acquireOpening?: (attempt: AbortController) => Promise<CarrierPermit>
   openSocket?: (url: string) => MuxSocket
   fetchImpl?: typeof fetch
   now?: () => number
@@ -209,12 +214,13 @@ export function isMuxObservableSourceKind(kind: string): boolean {
 }
 
 /** 实例代理基址（v1 /api/i/* 无鉴权边界，代理注入 host cookie）。 */
-export function muxBaseFor(origin: string, sourceId: string): string {
-  return origin.replace(/\/+$/, '') + '/api/i/' + encodeURIComponent(sourceId)
+export function muxBaseFor(origin: string, sourceId: string, sourceFingerprint?: string): string {
+  const base = origin.replace(/\/+$/, '') + '/api/i/' + encodeURIComponent(sourceId)
+  return sourceFingerprint === undefined ? base : sourceBoundBasePath(base, sourceFingerprint)
 }
 
-export function muxUrlFor(origin: string, sourceId: string): string {
-  return muxBaseFor(origin, sourceId).replace(/^http/, 'ws') + MUX_PATH
+export function muxUrlFor(origin: string, sourceId: string, sourceFingerprint?: string): string {
+  return muxBaseFor(origin, sourceId, sourceFingerprint).replace(/^http/, 'ws') + MUX_PATH
 }
 
 /** 观察者的开场帧：打开 $events（**不**发 result）。 */
@@ -711,7 +717,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
   const now = deps.now ?? (() => Date.now())
   const fetchImpl = deps.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args))
   const openSocket = deps.openSocket ?? ((url: string) => new WebSocket(url) as unknown as MuxSocket)
-  const base = muxBaseFor(deps.origin, deps.sourceId)
+  const base = muxBaseFor(deps.origin, deps.sourceId, deps.sourceFingerprint)
   const baselineTimeoutMs = deps.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS
   const followTimeoutMs = deps.followTimeoutMs ?? DEFAULT_FOLLOW_TIMEOUT_MS
   const baselineResampleMinMs = deps.baselineResampleMinMs ?? DEFAULT_BASELINE_RESAMPLE_MIN_MS
@@ -797,18 +803,12 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
   let followFailures = 0
   let socketErrors = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  let connectDeadlineTimer: ReturnType<typeof setTimeout> | null = null
+  let cancelOpening: (() => void) | undefined
   let reconcileTimer: ReturnType<typeof setTimeout> | null = null
   let stableTimer: ReturnType<typeof setTimeout> | null = null
   let baselineResampleTimer: ReturnType<typeof setTimeout> | null = null
   let baselineFailureRetryTimer: ReturnType<typeof setTimeout> | null = null
   let baselineFailureRetryStreak = 0
-  /** A carrier that never opens, errors or closes would leave the observer with no
-   *  failure evidence and no retry: the missing handshake is itself a carrier failure. */
-  const clearConnectDeadline = (): void => {
-    if (connectDeadlineTimer !== null) clearTimeout(connectDeadlineTimer)
-    connectDeadlineTimer = null
-  }
   /**
    * One pending baseline re-sample (review O1). The list's sampling point is unknown, so an
    * event that arrived while it was in flight makes it stale - re-sample rather than let the old
@@ -931,10 +931,10 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     if (carrierLostAt !== null) return
     carrierLostAt = now()
     clearCarrierGrace()
-    const atGeneration = generation
+    const atLifetime = lifetime
     carrierGraceTimer = setTimeout(() => {
       carrierGraceTimer = null
-      if (stopped || generation !== atGeneration) return
+      if (stopped || lifetime !== atLifetime) return
       // 宽限内恢复的证据只有一种：**成功基线**（它清 carrierLostAt 并取消本计时器）。计时器
       // 仍挂着（且未恢复）⇒ 这段时间没有任何新证据 ⇒ 必须停止声称可判（socketReady 单独为
       // true 不算证据：unary 可能一直是坏的；ready 帧按设计也不结束宽限）。
@@ -1850,139 +1850,143 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
   }
 
   function connect(): void {
-    if (stopped) return
-    clearBaselineFailureRetry()
-    baselineFailureRetryStreak = 0
-    // 换代即丢套接字，但**不丢真相**：可判性由 carrierOrBaselineLost 在本次代际上裁定
-    // （有旧基线 → 宽限；从来没有 → 立即降级），等待下一个 onopen 之前绝不宣称新连接可用。
-    socketReady = false
-    // 新代际自带 ready 帧基线：旧代际攒下的失效退避不得穿越换代。
-    baselineResampleStreak = 0
-    // I-12：换代后谱系必须由新世代的完整基线重新认证。
-    lineageVerified = false
-    clearStable()
-    if (socket !== null) {
-      // 换代。先 +1 再 close——close 可能同步触发旧 socket 的 onclose。
-      generation += 1
-      const previous = socket
-      cancelBaseline()
-      cancelFollows()
-      socket = null
-      clearReconcile()
-      clearStable()
-      try {
-        previous.close()
-      } catch {
-        // 关旧连接失败不影响重连。
-      }
-    }
-    carrierOrBaselineLost()
+    if (stopped || socket || cancelOpening) return
     const connectGeneration = generation
-    let next: MuxSocket
-    try {
-      next = openSocket(muxUrlFor(deps.origin, deps.sourceId))
-    } catch {
-      // 打开失败按断线处理：计数并走退避，绝不把异常抛回事件循环。
-      socketErrors += 1
-      scheduleReconnect()
-      return
+    const attempt = new AbortController()
+    let release: (() => void) | undefined
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    const ownsAttempt = (): boolean => !stopped && connectGeneration === generation
+    const finishOpening = (): void => {
+      clearTimeout(deadline)
+      attempt.signal.removeEventListener('abort', failCarrier)
+      if (cancelOpening === cancel) cancelOpening = undefined
+      release?.()
+      release = undefined
     }
-    socket = next
-    clearConnectDeadline()
-    connectDeadlineTimer = setTimeout(() => {
-      connectDeadlineTimer = null
-      if (stopped || connectGeneration !== generation || socketReady) return
-      socketErrors += 1
-      failCarrier()
-    }, TABLE_SNAPSHOT.handshakeTimeoutMs)
-    const failCarrier = (): void => {
-      if (stopped || connectGeneration !== generation) return
-      clearConnectDeadline()
-      generation += 1
+    const cancel = (): void => { attempt.abort(); finishOpening() }
+    function failCarrier(): void {
+      if (!ownsAttempt()) return
+      generation++
+      finishOpening()
       cancelBaseline()
       cancelFollows()
+      const previous = socket
       socket = null
       socketReady = false
-      // 不得在此清 baselineTrusted：手上有旧基线时策略是「记一次宽限」，清掉它会让
-      // carrierOrBaselineLost 走「从来没有基线 ⇒ 立即降级」的臂，宽限形同不存在。
       clearReconcile()
       clearStable()
       carrierOrBaselineLost()
-      try { next.close() } catch { /* Already closed or broken. */ }
+      try { previous?.close() } catch { /* Already closed or broken. */ }
       scheduleReconnect()
     }
-    next.onopen = () => {
-      if (stopped || connectGeneration !== generation) return
-      clearConnectDeadline()
-      // 观察者开场：只开 $events；**永不**发 $events/result（不结算任何瀑布）。
-      try { next.send(openEventsFrame()) } catch {
+    cancelOpening = cancel
+    attempt.signal.addEventListener('abort', failCarrier, { once: true })
+    clearBaselineFailureRetry()
+    baselineFailureRetryStreak = 0
+    baselineResampleStreak = 0
+    socketReady = false
+    lineageVerified = false
+    clearStable()
+    carrierOrBaselineLost()
+
+    const open = (granted?: CarrierPermit): void => {
+      if (!ownsAttempt() || attempt.signal.aborted) { granted?.(); return }
+      release = granted
+      let next: MuxSocket
+      try {
+        next = openSocket(muxUrlFor(deps.origin, deps.sourceId, deps.sourceFingerprint))
+      } catch {
+        socketErrors++
+        failCarrier()
+        return
+      }
+      socket = next
+      // Queue wait has no carrier deadline. Once granted, both the upgrade and
+      // the protocol-level $events ready frame are part of the handshake.
+      deadline = setTimeout(() => {
+        if (!ownsAttempt() || socketReady) return
+        socketErrors++
+        failCarrier()
+      }, TABLE_SNAPSHOT.handshakeTimeoutMs)
+      next.onopen = () => {
+        if (stopped || connectGeneration !== generation) return
+        // 观察者开场：只开 $events；**永不**发 $events/result（不结算任何瀑布）。
+        try { next.send(openEventsFrame()) } catch {
+          socketErrors += 1
+          failCarrier()
+          return
+        }
+        armReconcile()
+        runBaseline()
+      }
+      next.onmessage = event => {
+        if (stopped || connectGeneration !== generation) return
+        const frame = parseMuxFrame(event?.data)
+        if (frame === null) return
+        if (frame.streamId !== 'events') {
+          if (follows.has(frame.streamId)) {
+            if (frame.kind === 'stream-end' || frame.kind === 'stream-error'
+                || (isRecord(frame.value) && frame.value.type === 'error')) settleFollow(frame.streamId, EMPTY_FOLLOW_TAIL)
+            else {
+              const tail = parseFollowTail(frame.value)
+              if (tail.turnEnd !== null) settleFollow(frame.streamId, tail)
+            }
+          }
+          return
+        }
+        if (frame.kind === 'stream-end' || frame.kind === 'stream-error') {
+          // The physical socket can remain open after its $events logical stream
+          // ends. Degrade now, then use the carrier's bounded reconnect backoff.
+          failCarrier()
+          return
+        }
+        if (frame.kind === 'other') return
+        lastEventAt = now()
+        if (frame.kind === 'ready') {
+          const freshGeneration = !socketReady
+          socketReady = true
+          finishOpening()
+          // ready 帧只证明**套接字腿**回来了，不证明 unary 基线还能成功：宽限只由成功基线或
+          // 到期结束（否则一个迟到的 ready 帧就能无限续期「旧基线仍可用」，而 rows 早已停更）。
+          // 旧基线是否仍可用由 baseline() 的结果说话，不由握手说话。
+          // A single ready frame is not a stable connection. Repeated logical
+          // stream failures must retain exponential backoff.
+          armStableReconnectReset()
+          // 新的 $events 代际（首连/换代重连；onopen 与 onclose 都置 socketReady=false）：
+          // emit 型帧无重放 ⇒ 进程内 activation 不再可信，表与行一并清回 unknown。
+          if (freshGeneration) {
+            clearGoalActivations()
+            // $events 无重放：上一代的 hold 永远等不到 cancel（控制面 mux 的
+            // releaseHeldWaterfalls 同义）⇒ 配对表清空，行的待决位交还下一次基线的 wire 真相。
+            pendingWaterfalls.clear()
+            for (const [sessionId, row] of rows) {
+              if (row.pendingKind !== null) rows.set(sessionId, { ...row, pendingKind: null })
+            }
+          }
+          // 握手只证明载波可用；事实基线成功前仍必须让运行时边沿负责完成。
+          emit()
+          return
+        }
+        // 瀑布只观察，不回答：这里没有任何 send。
+        if (frame.kind === 'waterfall') handleWaterfall(frame.event!, frame.eventId!, frame.agentId!)
+        else if (frame.kind === 'cancel') handleCancel(frame.eventId!)
+        else if (frame.kind === 'emit') handleEmit(frame.event, frame.args)
+      }
+      next.onclose = event => {
+        if (!ownsAttempt()) return
+        if (event?.code === 4401 || event?.code === 4403) granted?.rejectAuthentication?.()
+        failCarrier()
+      }
+      next.onerror = () => {
+        if (stopped || connectGeneration !== generation) return
+        // Some carriers never deliver onclose after onerror; fail this generation
+        // now and let a later close be ignored by the generation guard.
         socketErrors += 1
         failCarrier()
-        return
       }
-      armReconcile()
-      runBaseline()
     }
-    next.onmessage = event => {
-      if (stopped || connectGeneration !== generation) return
-      const frame = parseMuxFrame(event?.data)
-      if (frame === null) return
-      if (frame.streamId !== 'events') {
-        if (follows.has(frame.streamId)) {
-          if (frame.kind === 'stream-end' || frame.kind === 'stream-error'
-              || (isRecord(frame.value) && frame.value.type === 'error')) settleFollow(frame.streamId, EMPTY_FOLLOW_TAIL)
-          else {
-            const tail = parseFollowTail(frame.value)
-            if (tail.turnEnd !== null) settleFollow(frame.streamId, tail)
-          }
-        }
-        return
-      }
-      if (frame.kind === 'stream-end' || frame.kind === 'stream-error') {
-        // The physical socket can remain open after its $events logical stream
-        // ends. Degrade now, then use the carrier's bounded reconnect backoff.
-        failCarrier()
-        return
-      }
-      if (frame.kind === 'other') return
-      lastEventAt = now()
-      if (frame.kind === 'ready') {
-        const freshGeneration = !socketReady
-        socketReady = true
-        // ready 帧只证明**套接字腿**回来了，不证明 unary 基线还能成功：宽限只由成功基线或
-        // 到期结束（否则一个迟到的 ready 帧就能无限续期「旧基线仍可用」，而 rows 早已停更）。
-        // 旧基线是否仍可用由 baseline() 的结果说话，不由握手说话。
-        // A single ready frame is not a stable connection. Repeated logical
-        // stream failures must retain exponential backoff.
-        armStableReconnectReset()
-        // 新的 $events 代际（首连/换代重连；onopen 与 onclose 都置 socketReady=false）：
-        // emit 型帧无重放 ⇒ 进程内 activation 不再可信，表与行一并清回 unknown。
-        if (freshGeneration) {
-          clearGoalActivations()
-          // $events 无重放：上一代的 hold 永远等不到 cancel（控制面 mux 的
-          // releaseHeldWaterfalls 同义）⇒ 配对表清空，行的待决位交还下一次基线的 wire 真相。
-          pendingWaterfalls.clear()
-          for (const [sessionId, row] of rows) {
-            if (row.pendingKind !== null) rows.set(sessionId, { ...row, pendingKind: null })
-          }
-        }
-        // 握手只证明载波可用；事实基线成功前仍必须让运行时边沿负责完成。
-        emit()
-        return
-      }
-      // 瀑布只观察，不回答：这里没有任何 send。
-      if (frame.kind === 'waterfall') handleWaterfall(frame.event!, frame.eventId!, frame.agentId!)
-      else if (frame.kind === 'cancel') handleCancel(frame.eventId!)
-      else if (frame.kind === 'emit') handleEmit(frame.event, frame.args)
-    }
-    next.onclose = failCarrier
-    next.onerror = () => {
-      if (stopped || connectGeneration !== generation) return
-      // Some carriers never deliver onclose after onerror; fail this generation
-      // now and let a later close be ignored by the generation guard.
-      socketErrors += 1
-      failCarrier()
-    }
+    if (deps.acquireOpening) void deps.acquireOpening(attempt).then(open, failCarrier)
+    else open()
   }
 
   function cancelBaseline(): void {
@@ -2038,7 +2042,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       connect()
     },
     reconcile(): void {
-      if (stopped) return
+      if (stopped || (cancelOpening && socket === null)) return
       // 相位恢复时把兜底节拍也拉回 30s：只补一轮 baseline 不够——隐藏期武装的 5 分钟
       // 自愈 timer 仍在途，不重臂会让恢复后最长再等 5 分钟才回到常态对账。
       armReconcile()
@@ -2080,7 +2084,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       generation += 1
       cancelBaseline()
       if (reconnectTimer !== null) clearTimeout(reconnectTimer)
-      clearConnectDeadline()
+      cancelOpening?.()
       clearReconcile()
       clearStable()
       clearBaselineResample()

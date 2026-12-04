@@ -29,10 +29,12 @@ export interface FrameCoalescer {
   cancel(): void
 }
 
-/** Give already queued UI updates a paint opportunity before starting a heavier task. */
-export function afterNextPaint(run: () => void): () => void {
+/** Give UI updates a paint opportunity before heavier work. Optional history
+ * can require a frame, while navigation deadlines also advance on a timer. */
+export function afterNextPaint(run: () => void, options?: { requireFrame: boolean }): () => void {
   let frame: number | undefined
   let task: ReturnType<typeof setTimeout> | undefined
+  let fallback: ReturnType<typeof setTimeout> | undefined
   const cancel = (): void => {
     clearTimeout(fallback)
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -42,7 +44,7 @@ export function afterNextPaint(run: () => void): () => void {
     cancel()
     run()
   }
-  const fallback = setTimeout(finish, 64)
+  if (!options?.requireFrame || typeof requestAnimationFrame !== 'function') fallback = setTimeout(finish, 64)
   if (typeof requestAnimationFrame === 'function') {
     frame = requestAnimationFrame(() => {
       frame = undefined

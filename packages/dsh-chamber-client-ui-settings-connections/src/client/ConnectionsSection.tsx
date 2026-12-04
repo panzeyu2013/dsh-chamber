@@ -37,10 +37,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 // Managed restart/start readiness: the poll behind each card's success note.
 import { linkReady, pollGatewayReady, fetchRemoteRuntimeStatus, remoteRuntimeControl } from '@dsh-chamber/dsh-chamber-client-core'
 import type {
-  DesktopSshSurface, SshConfigDiscovery, SshConfigHost, SshInstanceSpec, SshLogEntry, SshStatusProjection,
+  DesktopSshSurface, SshConfigDiscovery, SshConfigHost, SshInstanceSpec, SshLogEntry,
 } from '../global.d.ts'
 import type { SettingsConnectionsKey } from '../locales.ts'
 import type { LocalWriterDiagnosisWire } from '@dsh-chamber/dsh-chamber-client-core'
+import { createConnectionRows, loadConnectionSnapshot } from './connection-rows.ts'
 import { writerNotice, writerReasonKey } from './writer-diagnosis.ts'
 import { ConnectionFormModal } from './ConnectionFormModal.tsx'
 import { PluginManageIcon16 } from './ConnectionAuthFields.tsx'
@@ -192,10 +193,11 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
   /** 主机日志默认折叠；首次展开时才拉取（避免无谓 REST 调用）。 */
   const [hostLogsOpen, setHostLogsOpen] = useState(false)
 
-  const [instances, setInstances] = useState<SshInstanceSpec[]>([])
-  const [statuses, setStatuses] = useState<Record<string, SshStatusProjection>>({})
+  const [rows] = useState(createConnectionRows)
+  const { instances, statuses } = useSyncExternalStore(rows.subscribe, rows.getSnapshot)
+  const { setInstances } = rows
   const [rosterError, setRosterError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<Record<string, boolean>>({})
+  const [busy, setBusy] = useState<Record<string, string | undefined>>({})
   const [opError, setOpError] = useState<Record<string, string>>({})
 
   const [editing, setEditing] = useState<SshInstanceSpec | 'new' | null>(null)
@@ -346,75 +348,64 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
   const loadRemote = useCallback(async (): Promise<void> => {
     const bridge = ssh()
     if (bridge === null) return
+    const ticket = rows.beginRead()
     setRosterLoading(true)
     try {
-      const specs = await bridge.instances_get()
-      setInstances(specs)
+      const { instances: specs, status } = await loadConnectionSnapshot(bridge)
+      if (!rows.current(ticket)) return
+      setInstances(specs, status)
       setRosterError(null)
       // 背景刷新只更新投影，不清除行内错误——并发用户操作刚设置的错误不能被背景成功误清。
       for (const spec of specs) {
-        void bridge.status(spec.id)
+        if (!status) void bridge.status(spec.id)
           .then(projection => {
-            if (projection !== null) {
-              setStatuses(prev => ({ ...prev, [spec.id]: projection }))
-            }
+            rows.publish(spec.id, projection)
           })
           .catch((err: unknown) => {
-            setOpError(prev => ({ ...prev, [spec.id]: errorMessage(err) }))
+            if (rows.owns(spec)) setOpError(prev => ({ ...prev, [spec.id]: errorMessage(err) }))
           })
         if (spec.serviceName === null) continue
         void bridge.is_active(spec.id)
           .then(result => {
+            if (!rows.owns(spec)) return
             if ('error' in result) setOpError(prev => ({ ...prev, [spec.id]: result.error }))
             else {
-              setStatuses(prev => ({ ...prev, [spec.id]: result }))
+              rows.publish(spec.id, result)
             }
           })
           .catch((err: unknown) => {
-            setOpError(prev => ({ ...prev, [spec.id]: errorMessage(err) }))
+            if (rows.owns(spec)) setOpError(prev => ({ ...prev, [spec.id]: errorMessage(err) }))
           })
       }
     } catch (err) {
-      setRosterError(errorMessage(err))
+      if (rows.current(ticket)) setRosterError(errorMessage(err))
     } finally {
-      setRosterLoading(false)
+      if (rows.current(ticket)) setRosterLoading(false)
     }
-  }, [])
+  }, [rows, setInstances])
 
-  /** 隧道连接/断开：成功即落投影（phase 徽标随之更新），失败行内红字。 */
-  const runTunnelOp = useCallback(async (id: string, op: 'connect' | 'disconnect'): Promise<void> => {
+  /** Transport and service commands both return the row's ordered projection. */
+  const runConnectionOp = useCallback(async (id: string, op: 'connect' | 'disconnect' | 'start_service' | 'stop_service' | 'restart_service' | 'is_active'): Promise<void> => {
     const bridge = ssh()
-    if (bridge === null) return
-    setBusy(prev => ({ ...prev, [id]: true }))
-    try {
-      const projection = await bridge[op](id)
-      if (projection !== null) setStatuses(prev => ({ ...prev, [id]: projection }))
-      clearOpError(id)
-    } catch (err) {
-      setOpError(prev => ({ ...prev, [id]: errorMessage(err) }))
-    } finally {
-      setBusy(prev => ({ ...prev, [id]: false }))
-    }
-  }, [clearOpError])
-  /** systemd 起停/查询：结果投影合并进 statuses（serviceActive 随卡片显示）。 */
-  const runServiceOp = useCallback(async (id: string, op: 'start_service' | 'stop_service' | 'restart_service' | 'is_active'): Promise<void> => {
-    const bridge = ssh()
-    if (bridge === null) return
-    setBusy(prev => ({ ...prev, [id]: true }))
+    const row = rows.getSnapshot().instances.find(instance => instance.id === id)
+    if (!bridge || !row) return
+    const owner = row.statusOwner ?? row.sourceFingerprint
+    setBusy(prev => ({ ...prev, [id]: owner }))
     try {
       const result = await bridge[op](id)
-      if ('error' in result) {
+      if (!rows.owns(row)) return
+      if (result && 'error' in result) {
         setOpError(prev => ({ ...prev, [id]: result.error }))
         return
       }
-      setStatuses(prev => ({ ...prev, [id]: result }))
+      rows.publish(id, result)
       clearOpError(id)
     } catch (err) {
-      setOpError(prev => ({ ...prev, [id]: errorMessage(err) }))
+      if (rows.owns(row)) setOpError(prev => ({ ...prev, [id]: errorMessage(err) }))
     } finally {
-      setBusy(prev => ({ ...prev, [id]: false }))
+      setBusy(prev => prev[id] === owner ? { ...prev, [id]: undefined } : prev)
     }
-  }, [clearOpError])
+  }, [clearOpError, rows])
 
   /**
    * 受控重启 gateway 托管的 dsh：POST …/chamber/runtime/restart —— 仅 202 接受。409 拒绝按
@@ -433,7 +424,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
     try {
       // 传输 + 202 门 + 就绪轮询只有一份实现（restart-action.ts）：409 走同一族
       // 本地化文案，超时/失败按 outcome 落到本卡结果行；POST 不自带 controller。
-      const outcome = await runManagedRestart(`gateway-${spec.id}`, t)
+      const outcome = await runManagedRestart(`gateway-${spec.id}`, t, { expectedFingerprint: spec.sourceFingerprint })
       if (outcome.kind === 'served') {
         note({ tone: 'ok', text: t('restartManagedDshOk') })
         // 成功刷新卡片状态投影：registry 不变，只重读各实例 phase/service 激活态。
@@ -497,7 +488,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
     try {
       // Budgeted control POST (design 26 §D7): refusals are localized arms and the
       // ceiling states its unknown outcome; the refusal body stays readable.
-      const control = await remoteRuntimeControl(id, 'start', { signal: controller.signal })
+      const control = await remoteRuntimeControl(id, 'start', { expectedFingerprint: spec.sourceFingerprint, signal: controller.signal })
       if (control.kind === 'busy' || control.kind === 'timeout') {
         note({ tone: 'error', text: control.kind === 'busy' ? t('startNotDispatched') : 'start request timed out; unknown runtime state' })
         return
@@ -513,7 +504,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
       }
       // The 202 only accepts the start: the readiness poll decides whether the success note is honest.
       try {
-        await pollGatewayReady(id, { action: 'start' })
+        await pollGatewayReady(id, { action: 'start', expectedFingerprint: spec.sourceFingerprint })
         note({ tone: 'ok', text: t('startManagedDshOk') })
         void loadRemote()
         void probeGatewayRuntime(spec.id)
@@ -641,13 +632,8 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
       // Exact id-addressed main transaction: never send a roster snapshot — a stale
       // read-modify-write could delete a connection added concurrently after this dialog opened.
       const saved = await bridge.delete_connection(pendingDelete.id)
-      setInstances(saved)
+      void loadRemote()
       setPendingDelete(null)
-      setStatuses(prev => {
-        const copy = { ...prev }
-        delete copy[pendingDelete.id]
-        return copy
-      })
       // Loud-failure invariant: delete_connection returns the authoritative current
       // registry — if the deletion did not land, say so instead of a silent no-op.
       if (saved.some(instance => instance.id === pendingDelete.id)) {
@@ -661,7 +647,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
     } finally {
       setDeleting(false)
     }
-  }, [pendingDelete, clearOpError])
+  }, [pendingDelete, clearOpError, loadRemote])
 
   /** Load the ~/.ssh/config host projections (non-secret metadata only; keys/proxies/
    *  credentials never reach the renderer). A missing config is an empty list; a read failure is loud. */
@@ -891,7 +877,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
           password: draft.gatewayPassword,
         },
       )
-      setInstances(result.instances)
+      void loadRemote()
       if (!result.ok) {
         setFormError(result.error)
         // If rollback genuinely failed, turn a newly-created row into an edit target so retry
@@ -910,7 +896,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
     } finally {
       setSaving(false)
     }
-  }, [draft, editing, instances, validate])
+  }, [draft, editing, instances, validate, loadRemote])
 
   // 挂载：装载本地卡 / 注册表；订阅隧道状态推送（实时更新徽标）。主机日志默认折叠、首次
   // 展开懒加载。bridgeUp 触发重跑：preload 的 dshChamber 暴露是异步的，桥出现后重载一次，
@@ -948,9 +934,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
     const bridge = ssh()
     if (bridge === null) return
     const unsubscribe = bridge.onStatusChanged(payload => {
-      setStatuses(prev => ({ ...prev, [payload.id]: payload.status }))
-      // A live status push is authoritative: clear the stale inline error.
-      clearOpError(payload.id)
+      if (rows.publish(payload.id, payload.status)) clearOpError(payload.id)
     })
     // 注册表变更推送：设置页之外的增删改即刻重拉 roster——否则外部编辑要等重挂载才可见。
     const unsubscribeInstances = bridge.onInstancesChanged(() => {
@@ -960,7 +944,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
       unsubscribe()
       unsubscribeInstances()
     }
-  }, [bridgeUp, clearOpError, loadRemote])
+  }, [bridgeUp, clearOpError, loadRemote, rows])
 
   // Poll for the bridge while it is absent (preload exposes it after the async dsh-chamber:info round-trip).
   useEffect(() => {
@@ -1216,7 +1200,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                 const connected = phase === 'ready' || phase === 'degraded'
                 // 链路子态（design 27 §3.3）：传输 ready 但链路 down = 新请求被快速拒绝；徽标/提示按不可用呈现，动作与壳保留。
                 const linkDown = status !== undefined && phase === 'ready' && !linkReady(status)
-                const specBusy = busy[spec.id] === true
+                const specBusy = busy[spec.id] === (spec.statusOwner ?? spec.sourceFingerprint)
                 // Gateway runtime startability: the tunnel phase proves the gateway HOST answers;
                 // the managed dsh's own state comes from the runtime probe (startBusy keeps the button rendered).
                 const runtimeConnectionState = runtimeConnectionById[spec.id]
@@ -1296,7 +1280,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                       t={t}
                       busy={specBusy || phase === 'connecting'}
                       bridge={ssh()}
-                      onTrusted={() => { void runTunnelOp(spec.id, 'connect') }}
+                      onTrusted={() => { void runConnectionOp(spec.id, 'connect') }}
                     />
                     {opError[spec.id] !== undefined ? <p className={css.error} role="alert">{opError[spec.id]}</p> : null}
                     {restartNote !== undefined && restartNote !== null
@@ -1318,7 +1302,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                       className={css.connectButton}
                       icon={connected ? <IconCloseOutlineRegular /> : <IconLinkOutlineRegular />}
                       disabled={specBusy || phase === 'connecting'}
-                      onClick={() => { void runTunnelOp(spec.id, connected ? 'disconnect' : 'connect') }}
+                      onClick={() => { void runConnectionOp(spec.id, connected ? 'disconnect' : 'connect') }}
                     >
                       {connected ? t('disconnect') : phase === 'connecting' ? t('phaseConnecting') : t('connect')}
                     </Button>
@@ -1368,7 +1352,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                         // aria 配对：tip 存在（未配置原因 / gateway 的 systemd 重启说明）即为 aria-label，否则回退可见标签。
                         data-tip={!serviceConfigured ? t('serviceUnconfigured') : spec.kind === 'gateway' ? t('restartServiceTip') : undefined}
                         aria-label={!serviceConfigured ? t('serviceUnconfigured') : spec.kind === 'gateway' ? t('restartServiceTip') : t('restartInstance')}
-                        onClick={() => { void runServiceOp(spec.id, 'restart_service') }}
+                        onClick={() => { void runConnectionOp(spec.id, 'restart_service') }}
                       >
                         {spec.kind === 'gateway' ? t('restartGatewayService') : t('restartInstance')}
                       </Button>
@@ -1404,7 +1388,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                               disabled={!serviceConfigured || specBusy}
                               data-tip={!serviceConfigured ? t('serviceUnconfigured') : serviceActive === true ? t('serviceStop') : t('serviceStart')}
                               aria-label={!serviceConfigured ? t('serviceUnconfigured') : serviceActive === true ? t('serviceStop') : t('serviceStart')}
-                              onClick={() => { void runServiceOp(spec.id, serviceActive === true ? 'stop_service' : 'start_service') }}
+                              onClick={() => { void runConnectionOp(spec.id, serviceActive === true ? 'stop_service' : 'start_service') }}
                             >
                               {serviceActive === true ? <IconStopFillRegular /> : <IconPlayOutlineRegular />}
                             </button>
@@ -1414,7 +1398,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
                               disabled={!serviceConfigured || specBusy}
                               data-tip={t('serviceCheck')}
                               aria-label={`${t('serviceCheck')}: ${spec.label}`}
-                              onClick={() => { void runServiceOp(spec.id, 'is_active') }}
+                              onClick={() => { void runConnectionOp(spec.id, 'is_active') }}
                             >
                               <IconRefreshOutlineRegular />
                             </button>

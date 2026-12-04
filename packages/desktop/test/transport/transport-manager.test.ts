@@ -65,6 +65,8 @@ test('instances persistence round-trips through the atomic-write file', () => {
   assert.deepEqual(onDisk, saved)
   const reopened = createTransportManager({ provider: sshProvider, instancesFile: file, logger: silentLogger })
   assert.deepEqual(reopened.loadInstances(), saved)
+  assert.notEqual(reopened.status('s1')?.order?.owner, manager.status('s1')?.order?.owner, 'a restarted manager rotates transport status ownership')
+  assert.equal(readFileSync(file, 'utf8').includes('statusOwner'), false)
 })
 test('renderer lifecycle proofs are never accepted into or persisted with registry data', () => {
   const dir = tempDir()
@@ -111,13 +113,16 @@ test('same-id re-add starts with fresh status, service projection, and logs', as
   spawnCalls[0].child.simulateExit(0)
   const result = await resultPromise
   assert.equal(result.ok, true)
+  const priorOrder = manager.status('s2')?.order
   assert.equal(manager.status('s2')?.serviceActive, true)
   assert.ok(manager.logs('s2').length > 0)
   assert.equal(manager.appendLog('s2', 'error', 'old incarnation marker'), true)
 
   saveCompleted(manager, [base])
   saveCompleted(manager, [base, { ...EXEC_INSTANCE, label: 're-added' }])
-  assert.deepEqual(manager.status('s2'), {
+  const { order, ...readded } = manager.status('s2')!
+  assert.ok(order && priorOrder && order.owner !== priorOrder.owner && order.revision === 1)
+  assert.deepEqual(readded, {
     kind: 'dsh',
     transport: 'ssh',
     insecureHttp: false,

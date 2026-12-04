@@ -5,10 +5,10 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ApiRequest, ApiResponse } from '@dsh-chamber/control-plane'
+import { createControlPlane, type ApiRequest, type ApiResponse } from '@dsh-chamber/control-plane'
 import { type AuthProvider } from '../../src/auth.ts'
 import { detectLoginLang, renderLoginPage, wantsHtmlLoginResponse } from '../../src/login-page.ts'
 import { FakeRequest, FakeResponse, gatewayRequest } from '../support/utils.ts'
@@ -16,8 +16,25 @@ import { TOKEN, setup, realAuth, runHttp, silentLogger } from '../support/dispat
 
 // ── Proxied dsh frontend CSP ──
 
+async function readShellCsp(dir: string): Promise<string> {
+  const webDistDir = join(dir, 'web')
+  mkdirSync(webDistDir)
+  writeFileSync(join(webDistDir, 'index.html'), '<!doctype html><html><head></head><body></body></html>')
+  const plane = createControlPlane({ port: 0, stateDir: join(dir, 'shell'), webDistDir, logger: silentLogger })
+  try {
+    await plane.start()
+    const response = await fetch(`http://127.0.0.1:${plane.port}/`, { method: 'HEAD' })
+    assert.equal(response.status, 200)
+    const policy = response.headers.get('content-security-policy')
+    assert.ok(policy)
+    return policy
+  } finally {
+    await plane.stop()
+  }
+}
+
 test('the proxied frontend CSP keeps base-uri on self so the upstream <base href="/"> survives', async () => {
-  const { auth, cleanup } = realAuth({ config: { kind: 'token', token: TOKEN } })
+  const { auth, dir, cleanup } = realAuth({ config: { kind: 'token', token: TOKEN } })
   try {
     const { dispatch } = setup(auth)
     const res = await runHttp(dispatch, gatewayRequest('GET', '/', { authorization: `Bearer ${TOKEN}` }))
@@ -39,26 +56,12 @@ test('the proxied frontend CSP keeps base-uri on self so the upstream <base href
       "default-src 'self'; base-uri 'self'; object-src 'none'; frame-src blob:; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:",
     )
 
-    // Cross-package lockstep: the design claims "every other
-    // directive is word-for-word the shell's nonce CSP". The literal above
-    // cannot see that — it only restates the gateway constant. Compare against
-    // the SHELL CSP the control plane actually emits (read from its source, the
-    // same peer-source discipline the other lockstep tests use) and require the
-    // two to differ in exactly `base-uri` and `script-src`.
-    const shellSource = readFileSync(new URL('../../../control-plane/src/index.ts', import.meta.url), 'utf8')
-    const shellCspTemplate: string | undefined = shellSource.match(/`(default-src 'self'; base-uri 'none';[^`]*?)`/)?.[1]
-    assert.ok(shellCspTemplate !== undefined, 'the control-plane shell CSP template must stay greppable')
-    // v2 (design 28 §16.3): the shell's frame-src is built from
-    // ControlPlaneOptions.frameSources via frameSrcDirective(). Normalize that
-    // single dynamic directive for the directive-set lockstep; the gateway keeps
-    // the v1 literal `frame-src blob:` (never widened).
-    assert.match(shellCspTemplate, /\$\{frameSrcDirective\(browserFrameSources\)\}/, 'the shell frame-src must stay resolver-driven')
-    const shellCsp = shellCspTemplate.replace(/\$\{frameSrcDirective\(browserFrameSources\)\}/g, 'frame-src blob:')
+    // Compare the emitted baseline policies with optional desktop frame sources disabled.
     const directives = (value: string): Map<string, string> => new Map(value.split(';').map(part => {
       const [name = '', ...rest] = part.trim().split(/\s+/)
       return [name, rest.join(' ')] as const
     }))
-    const shell = directives(shellCsp.replace(/\$\{cspNonce\}/g, 'NONCE'))
+    const shell = directives(await readShellCsp(dir))
     const gateway = directives(csp)
     assert.deepEqual([...gateway.keys()], [...shell.keys()], 'the directive SETS must match')
     const differing = [...gateway.keys()].filter(name => gateway.get(name) !== shell.get(name))
@@ -66,9 +69,10 @@ test('the proxied frontend CSP keeps base-uri on self so the upstream <base href
       'only the two documented directives may differ from the shell CSP')
     assert.equal(shell.get('base-uri'), "'none'")
     assert.equal(gateway.get('base-uri'), "'self'")
-    // script-src keeps every shell source and trades the per-response nonce for
-    // 'unsafe-inline' in place (the placeholder compares equal on both sides).
-    assert.equal(gateway.get('script-src'), shell.get('script-src')?.replace("'nonce-NONCE'", "'unsafe-inline'"))
+    const shellScripts = shell.get('script-src') ?? ''
+    const nonce = /'nonce-[A-Za-z0-9+/]+=*'/
+    assert.match(shellScripts, nonce)
+    assert.equal(gateway.get('script-src'), shellScripts.replace(nonce, "'unsafe-inline'"))
   } finally { cleanup() }
 })
 

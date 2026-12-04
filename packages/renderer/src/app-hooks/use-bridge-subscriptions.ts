@@ -802,7 +802,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       }
       mountedSources.mark(sourceId)
       const receivedAt = Date.now()
-      snapshotAtRef.current[sourceId] = { receivedAt, watchdogAt: receivedAt }
+      snapshotAtRef.current[sourceId] = receivedAt
       // 成功验证：push 与 unary 提交同权，记水位并撤下呈现。
       factsAtRef.current[sourceId] = receivedAt
       setUnverified(prev => (prev.includes(sourceId) ? prev.filter(id => id !== sourceId) : prev))

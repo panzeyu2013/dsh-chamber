@@ -27,9 +27,9 @@ export interface FakeContext {
   disposeAll(): Promise<void>
 }
 
-export function createFakeContext(connection: unknown): FakeContext {
+export function createFakeContext(connection: unknown, inputs: Record<string, unknown> = {}): FakeContext {
   const fake = {} as FakeContext & Record<string, unknown>
-  const services: Record<string, unknown> = { connection }
+  const services: Record<string, unknown> = { ...inputs, connection }
 
   const provide = (name: string, service: unknown): void => {
     const parts = name.split('.')

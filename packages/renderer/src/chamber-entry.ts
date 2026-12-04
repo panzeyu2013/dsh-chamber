@@ -31,6 +31,7 @@ import {
 import { syncedConfigActivationFor } from './synced-config.ts'
 import { withLocaleOwnership } from './locale-ownership.ts'
 import { isChamberSourceId } from './transport-source.ts'
+import { isRemoteSourceProof, sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { installChamberBrowser, installChamberForward } from './chamber-forward-adapter.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -423,12 +424,14 @@ export function apply(ctx: Context): void {
   if (!isChamberSourceId(chamberInstanceId)) {
     throw new Error(`chamber-entry: unexpected chamberInstanceId ${JSON.stringify(chamberInstanceId)}`)
   }
-  if (typeof chamberBasePath !== 'string' || chamberBasePath !== `/api/i/${chamberInstanceId}`) {
+  const basePath = `/api/i/${chamberInstanceId}`
+  if (chamberBasePath !== basePath && !(chamberInstanceId !== 'local' && isRemoteSourceProof(chamberSourceFingerprint)
+    && chamberBasePath === sourceBoundBasePath(basePath, chamberSourceFingerprint))) {
     throw new Error(`chamber-entry: invalid per-entry chamberBasePath ${JSON.stringify(chamberBasePath)}`)
   }
   const validSourceFingerprint = chamberInstanceId === 'local'
     ? chamberSourceFingerprint === 'local'
-    : typeof chamberSourceFingerprint === 'string' && /^[a-f0-9]{64}$/.test(chamberSourceFingerprint)
+    : isRemoteSourceProof(chamberSourceFingerprint)
   if (!validSourceFingerprint) {
     throw new Error('chamber-entry: invalid per-entry chamberSourceFingerprint')
   }

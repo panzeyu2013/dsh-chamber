@@ -182,9 +182,9 @@ test('A6: the probe budget exhausts into the 30s tail and a late bridge still ta
 
 test('F6 wiring: the roster gate settles only on a successful authoritative roster pull', () => {
   assert.equal(APP.split('rosterGate.settle()').length - 1, 0, 'App delegates the refresh (no settle call)')
-  const pull = ROSTER_COMMIT.indexOf('const instances = await ssh.instances_get()')
+  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? await ssh.instances_get()')
   const settle = ROSTER_COMMIT.indexOf('rosterGate.settle()')
-  const install = ROSTER_COMMIT.indexOf('remotesStore.setInstances(rows)')
+  const install = ROSTER_COMMIT.indexOf('remotesStore.setInstances(rows, snapshot?.status)')
   assert.notEqual(pull, -1, 'the authoritative pull must exist')
   assert.notEqual(settle, -1, 'the settle call must exist')
   assert.notEqual(install, -1, 'the roster install must exist')
@@ -374,7 +374,7 @@ test('F13 wiring: the registry-degraded probe gates the settle, recovers, and wa
   assert.equal(ROSTER_COMMIT.split('await ssh.instances_health()').length - 1, 1, 'one health probe')
   assert.equal(APP.split('await ssh.instances_health()').length - 1, 0, 'the probe lives in the extracted hook')
   const health = ROSTER_COMMIT.indexOf('await ssh.instances_health()')
-  const pull = ROSTER_COMMIT.indexOf('const instances = await ssh.instances_get()')
+  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? await ssh.instances_get()')
   assert.ok(health !== -1 && pull !== -1 && health < pull, 'the health probe must precede the roster pull')
   const healthToPull = ROSTER_COMMIT.slice(health, pull)
   // degraded：不安装 roster、不结算、置 state + warn（按 reason 去重 = 只喊一次）。
@@ -436,8 +436,8 @@ test('V5-A wiring: an incomplete health answer still installs the legal rows and
   const decide = ROSTER_COMMIT.indexOf('const incomplete = health.rosterIncomplete === true')
   const branch = bracedBlockFrom(ROSTER_COMMIT, 'if (incomplete) {')
   const setFlag = ROSTER_COMMIT.indexOf('setRosterIncomplete(incomplete)')
-  const pull = ROSTER_COMMIT.indexOf('const instances = await ssh.instances_get()')
-  const install = ROSTER_COMMIT.indexOf('remotesStore.setInstances(rows)')
+  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? await ssh.instances_get()')
+  const install = ROSTER_COMMIT.indexOf('remotesStore.setInstances(rows, snapshot?.status)')
   assert.ok(probe !== -1 && decide !== -1 && pull !== -1 && install !== -1, 'the incomplete branch and install path must exist')
   assert.ok(decide > probe, 'the incomplete bit is decided from the health probe, before the roster pull')
   assert.ok(setFlag > decide, 'the React state records the health answer')
@@ -496,7 +496,7 @@ test('V5-A wiring: the incomplete bit comes only from the health probe and clear
   // 健康（缺省/完整）应答把位清零：同一分支无条件写入。
   const branch = ROSTER_COMMIT.slice(
     ROSTER_COMMIT.indexOf('const incomplete = health.rosterIncomplete === true'),
-    ROSTER_COMMIT.indexOf('const instances = await ssh.instances_get()'),
+    ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? await ssh.instances_get()'),
   )
   assert.ok(branch.includes('health.rosterIncomplete === true'), 'only an explicit true flips the bit on')
   assert.ok(branch.includes('setRosterIncomplete(incomplete)'), 'the same expression clears it when complete again')

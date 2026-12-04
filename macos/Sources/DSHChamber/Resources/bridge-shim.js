@@ -486,6 +486,7 @@
   var desktopSsh = {
     instances_get: function () { return invoke('desktop_ssh_instances_get', null) },
     instances_health: function () { return invoke('desktop_ssh_instances_health', null) },
+    rosterSnapshot: function () { return invoke('desktop_ssh_roster_snapshot', null) },
     delete_connection: function (id) { return invoke('desktop_ssh_delete_connection', { id: id }) },
     save_connection: function (previousId, input, credentials) {
       return invoke('desktop_ssh_save_connection', { previousId: previousId, input: input, credentials: credentials })
@@ -502,6 +503,11 @@
     // WKWebView may turn an undefined property into NSNull, so the SIDECAR
     // normalizes any non-enumerated value to 'user' (the safe default) instead of
     // trusting the page's hint.
+    recoveryHint: function (id, reason, expectedOwner) {
+      var payload = { id: id, reason: reason }
+      if (expectedOwner !== undefined) payload.expectedOwner = expectedOwner
+      return invoke('desktop_ssh_recovery_hint', payload)
+    },
     reverify: function (id, reason) { return invoke('desktop_ssh_reverify', { id: id, reason: reason }) },
     logs: function (id) { return invoke('desktop_ssh_logs', { id: id }) },
     logs_clear: function (id) { return invoke('desktop_ssh_logs_clear', { id: id }) },

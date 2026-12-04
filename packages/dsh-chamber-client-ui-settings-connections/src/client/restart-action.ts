@@ -7,6 +7,7 @@
  * are plain-node tested). This action owns the transport and the readiness poll, hence it
  * imports fetch/poll — one implementation, one call site.
  */
+import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { REMOTE_RUNTIME_CONTROL_TIMEOUT_MS, pollGatewayReady, type GatewayPollDeps } from '@dsh-chamber/dsh-chamber-client-core'
 import {
   HttpBudgetUnscheduledError, httpBudgetLaneFor, httpBudgetLeaseFor, remainingDispatchBudgetMs, runWithHttpBudget,
@@ -58,6 +59,7 @@ export async function runManagedRestart(
   let result: { status: number; body: unknown }
   let postTimedOut = false
   try {
+    const owner = getInstanceClient(sourceId, deps.expectedFingerprint)
     result = await runWithHttpBudget({
       sourceId,
       kind: 'unary',
@@ -74,7 +76,7 @@ export async function runManagedRestart(
       const timer = setTimeout(() => { postTimedOut = true; controller.abort() },
         remainingDispatchBudgetMs(postTimeoutMs, slot.queuedMs))
       try {
-        const response = await fetchImpl(`/api/i/${sourceId}/chamber/runtime/restart`, {
+        const response = await fetchImpl(`${owner.basePath}/chamber/runtime/restart`, {
           method: 'POST',
           signal: controller.signal,
         })

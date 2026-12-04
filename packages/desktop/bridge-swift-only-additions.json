@@ -208,6 +208,24 @@
       "method": "subscribe",
       "reason": "Route the AppKit File menu action into the painted source's page command.",
       "design": "design 25 §5.13"
+    },
+    {
+      "channel": "desktop_ssh_recovery_hint",
+      "key": "SSH_RECOVERY_HINT",
+      "direction": "invoke",
+      "namespace": "desktopSsh",
+      "method": "recoveryHint",
+      "reason": "The Swift page reports its selected source and online edge to the sidecar recovery queue.",
+      "design": "design 27 §3.1"
+    },
+    {
+      "channel": "desktop_ssh_roster_snapshot",
+      "key": "SSH_ROSTER_SNAPSHOT",
+      "direction": "invoke",
+      "namespace": "desktopSsh",
+      "method": "rosterSnapshot",
+      "reason": "Swift pages restore registry health, source identity and ordered transport statuses in one sidecar read.",
+      "design": "design 27 §3.1"
     }
   ]
 }

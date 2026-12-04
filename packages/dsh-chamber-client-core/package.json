@@ -21,6 +21,7 @@
     "./mux-frame": "./src/mux-frame.ts",
     "./open-intent": "./src/open-intent.ts",
     "./open-outcome": "./src/open-outcome.ts",
+    "./page-recovery": "./src/page-recovery.ts",
     "./page-channel": "./src/page-channel.ts",
     "./painted-source": "./src/painted-source.ts",
     "./pending-click": "./src/pending-click.ts",

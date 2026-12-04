@@ -11,28 +11,64 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { createSourceMuxFacts, openEventsFrame, type MuxSocket } from '../../src/source-mux-facts.ts'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
-const MUX = read('../../src/source-mux-facts.ts')
 const LIFECYCLE = read('../../src/app-hooks/use-session-facts-lifecycle.ts')
 const COMPENSATION = read('../../src/app-hooks/use-visibility-compensation.ts')
 const APP = read('../../src/App.tsx')
 
-test('the mux module arms a phase-gated reconcile with a hidden fallback cadence', () => {
-  assert.match(MUX, /const DEFAULT_HIDDEN_RECONCILE_MS = 300_000/)
-  assert.match(MUX, /import \{ shouldRunBackgroundPhase \} from '\.\/background-phase\.ts'/)
-  assert.match(MUX, /const deferred = typeof document !== 'undefined' && !shouldRunBackgroundPhase\(document\.visibilityState\)/)
-  assert.match(MUX, /\}, deferred \? DEFAULT_HIDDEN_RECONCILE_MS : reconcileIntervalMs\)/,
-    'the armed delay must switch to the hidden fallback while the phase is closed')
-  const arm = /function armReconcile\(\): void \{([\s\S]*?)\n  \}/.exec(MUX)
-  assert.ok(arm !== null, 'armReconcile must exist')
-  assert.match(arm[1], /if \(typeof document !== 'undefined' && !shouldRunBackgroundPhase\(document\.visibilityState\)\) \{\s*armReconcile\(\)\s*return\s*\}/,
-    'a phase-closed firing must re-arm without running the baseline')
-  assert.ok(arm[1].indexOf('armReconcile()') < arm[1].indexOf('runBaseline()'),
-    'the phase-closed branch must precede the baseline call')
-  assert.match(MUX, /reconcile\(\): void \{\n      if \(stopped\) return\n[\s\S]{0,260}armReconcile\(\)\n      runBaseline\(\)/,
-    'the compensation round must re-arm the cadence from the current phase, not only run one baseline')
+test('a return re-arms the live observer cadence after five hidden minutes; a queued observer waits for admission', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const document = { visibilityState: 'hidden' }
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: document })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'document', previous)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  let grant!: () => void
+  let reads = 0
+  const socket: MuxSocket = {
+    send: frame => assert.equal(frame, openEventsFrame()), close() {},
+    onopen: null, onerror: null, onclose: null, onmessage: null,
+  }
+  const facts = createSourceMuxFacts({
+    sourceId: 'dsh-observed', origin: 'http://cp', onSnapshot() {}, openSocket: () => socket,
+    acquireOpening: () => new Promise(resolve => { grant = () => resolve(() => {}) }),
+    fetchImpl: async (_url, init) => {
+      const { rpcId, method } = JSON.parse(String(init?.body))
+      assert.equal(method, 'session/list')
+      reads++
+      return Response.json({ type: 'server-response', rpcId, result: { ok: true, value: { items: [] } } })
+    },
+  })
+  t.after(() => { facts.stop(); t.mock.timers.reset() })
+  const settle = async () => { await new Promise<void>(resolve => setImmediate(resolve)) }
+  facts.start()
+  facts.reconcile()
+  await settle()
+  assert.equal(reads, 0, 'compensation cannot bypass a pending admission')
+  grant()
+  await settle()
+  socket.onopen!()
+  socket.onmessage!({ data: JSON.stringify({ type: 'item', streamId: 'events', value: { type: 'ready', clientId: 'live' } }) })
+  await settle()
+  assert.equal(reads, 1)
+  t.mock.timers.tick(300_000)
+  await settle()
+  assert.equal(reads, 1, 'the hidden fallback checks visibility without running a baseline')
+  document.visibilityState = 'visible'
+  facts.reconcile()
+  await settle()
+  assert.equal(reads, 2, 'the return immediately runs the baseline')
+  t.mock.timers.tick(29_999)
+  await settle()
+  assert.equal(reads, 2)
+  t.mock.timers.tick(1)
+  await settle()
+  assert.equal(reads, 3, 'the return also replaces the five-minute timer with the foreground cadence')
 })
 
 test('the foreground edge has ONE owner (visibility compensation) and the facts hook only registers', () => {

@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "packages/renderer/src/App.tsx",
-      "lines": 1608,
+      "lines": 1589,
       "target": 1600,
       "note": "App is the composition root: state containers + 28 named app-hooks + the view shell. Raised by 4 lines in the 2026-10-27 re-review to restore the missing withdrawSourceRef backfill (a text-locked INV-7 seam). Net 0 at the rebase onto the 0.4.3 line: +3 = the degraded-serviceability port (the isServiceableLocalStatus import and the note at the local link.ready arm, design 02 §3.5) −3 = the boot-effect docblock that no longer describes anything here became a two-line pointer (it moved with its hook). Target 1600 = after retireSources/refreshRemotes move; the JSX shell stays as the recorded boundary. +5 = retireSources 事件侧立即 pruneSourceLedger（同 id 换代不继承上一代 sessionListRefresh*/authoritativeArchiveSet；接线锁在 source-registry-wiring.test.ts）。refreshRemotes 已抽到 app-hooks/use-roster-commit.ts（净 -112 行）。；壳换届窄重挂的 sink 收窄与 boot 推迟集合（deferredBootIds）门（页面首连 effect 删除后净减）；目标 1600 保持不变，待 retireSources/refreshRemotes 后续搬迁；+13 = 2026-11 修复批：retireSources 同拍清 host facts（同 id 换代不显示上一代 dshVersion）与分叉标题预留账本退役；review-justified raise。；+3 = 2026-11 完成未读对齐批：运行中行不呈现完成点，运行中会话集由聚合投影派生（与行尾运行环同一位，facts-only 来源的合并行没有 running；design 06 §4.3；第 2 轮 review PASS 的 review-justified raise）；+24（2026-11-28 渲染性能批：painted layout 发布 + hotOpen 的壳已 settle 门 + 热开显式已读步进 + 相位恢复经 compensation 的 reconcile 注册）；review-justified raise；−89 = 2026-11-30 揭示门抽取（app-hooks/use-view-reveal.ts）与 painted 发布合并；review-justified lower（目标 1600 不变）"
     },
@@ -23,7 +23,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-settings-bridge/src/client/DshRuntimeSection.tsx",
-      "lines": 2181,
+      "lines": 2178,
       "target": 600,
       "note": "gateway + local runtime branches in one file; selection + armed-confirm controller shared"
     },
@@ -55,7 +55,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx",
-      "lines": 1677,
+      "lines": 1661,
       "target": 900,
       "note": "connections page + form flow；+10（P0-3）= hostkey 终态的 HostKeyTrust 面板挂载（指纹 + 信任并连接）；面板本体在 HostKeyTrust.tsx 独立文件，connections 只做一行挂载。−3（R4 简洁化）= STARTABLE_RUNTIME_STATES 移入 runtime-states.ts 叶子（与插件 apply 矩阵 single-source），棘轮重录为 1677。"
     },
@@ -67,7 +67,7 @@
     },
     {
       "path": "packages/desktop/transport-manager.ts",
-      "lines": 1869,
+      "lines": 1774,
       "target": 1300,
       "note": "Transport manager: registry/link-loop/link-health/instance-state extracted (B2); target 1300 assumes the exec channel (~110 lines) moves next. The leftover tunnel lifecycle callbacks form one call graph; the extraction candidate is the host-key attempt path (probe/failHostKey/gate) as a leaf."
     },
@@ -85,7 +85,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-core/src/instance-api.ts",
-      "lines": 1485,
+      "lines": 1449,
       "target": 900,
       "note": "per-instance unary api surface: session projection hints, mutation budgets/READ_ONLY exclusion, after-body classification, and the page unary lease sharing the caller deadline (design 26 §D7 / design 27 §3.5); snapshot-row types live in instance-snapshot-rows.ts."
     },
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/desktop/host-assembly.ts",
-      "lines": 954,
+      "lines": 952,
       "target": 991,
       "note": "Composition root: exit leg, committed registry transition and the status/verified factory (host-transport-subscriptions.ts) are separate; the six shared closure states stay owned here. Target 991; no further extraction planned."
     },
@@ -115,7 +115,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-sidebar/src/client/ServerSection.tsx",
-      "lines": 1327,
+      "lines": 1325,
       "target": 400,
       "note": "sidebar section container (header + browsing region + rows + view options + pin partition); the 2026-09 pin merge added 198 net (view options, pin partition, flat and tree modes). Nearest extraction: the ordering/partition preparation block (394-469) into server-section-order.ts; −3 = the panel-axis mount moved into the source header (ServerSectionPanels deleted; design 06 §4.7); +30 = alpha.3 #6062 attention-watermark window (requiredAttentionIndex + monotonic per-workspace floor, upstream WorkspaceBrowser parity; feature, review-justified raise; recorded with the budget history (git)); +174 = PR2 derived checkout rows (design 11 §4-§5): the derived-row git-flag fallback + family fold/tree anchors, the checkout header (independent fold toggle — branch glyph at rest / chevron on hover —, branch/path title, health hint, 0-session empty state, no kebab/rename), the checkout Git-occupant mount with the source workspace id + display identity, the empty keyboard-reveal cluster, and the in-family checkout drag handlers/markers (+ the shared row-identity threading). Feature, review-justified raise; nearest extraction stays the ordering/partition preparation block, and the checkout header block is the next candidate (server-section-checkout.tsx); −16 = PR3 removed the legacy repo-scope unregistered-worktree mount (the derived checkout row owns that surface now)；−8 = 0 会话 checkout 空态提示退役（design 08 §3.2：行头照旧、行下不再有占位文案）；−11 = 行内 health 徽标退役（用户裁决：上游无 worktree 清单面，健康只留动作门控）；+6（2026-11-28 渲染性能批：section 的 git flags 版本与 search 快照改走 sidebar-painted 的 painted 闸，隐藏壳不再随布局发布/击键重渲；review-justified raise）；−1 = 同批删除随拍退役的 SourceSearchState 类型导入（快照改经 usePaintedExternalStore 后不再被引用）；−5 = loop-1 单一化：git flags 版本闸收进 sidebar-painted.ts 的 usePaintedGitFlagsVersion（本文件删本地快照/三元与随之失效的 import），棘轮重录 1399；−3 = 2026-11-30 hover 门控改由 FLIP 动画器触发（section 不再逐提交扫描行键），棘轮重录 1396；−7 = P1-3 reveal 抽到 use-server-section-reveal.ts，棘轮重录 1389"
     },
@@ -145,13 +145,13 @@
     },
     {
       "path": "packages/desktop/transport-link-loop.ts",
-      "lines": 443,
+      "lines": 390,
       "target": 300,
       "note": "Link-health loop split out of transport-manager: down grace, ready heartbeat + single-flight verify, online wake wave, link failure notifier, bounded reverify ladder, probe deadline; verifyProbe is optional. Target 300 = extract the heartbeat/verify legs."
     },
     {
       "path": "packages/desktop/transport-instance-state.ts",
-      "lines": 82,
+      "lines": 77,
       "target": 68,
       "note": "InstanceState leaf split out of transport-manager: per-instance runtime state including host-key probe/failure facts and UDS socketPath. Target 68."
     },
@@ -169,7 +169,7 @@
     },
     {
       "path": "packages/desktop/host-registry-transition.ts",
-      "lines": 100,
+      "lines": 99,
       "target": 99,
       "note": "Committed registry transition split out of host-assembly (B4-2a). Guards the proof rotation/seed revoke/push seam.；removedIds 改 revoke（清理已提交注册）"
     },
@@ -205,7 +205,7 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-aggregate-refresh.ts",
-      "lines": 629,
+      "lines": 603,
       "target": 658,
       "note": "Aggregate refresh cluster (unary snapshots/bounded waves/edge polling/staleness watchdog). Frozen at its current size (target == lines): these are single-closure hooks with no identified seam; a split needs input-surface reduction first."
     },
@@ -223,19 +223,19 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts",
-      "lines": 374,
+      "lines": 366,
       "target": 270,
       "note": "Session-facts lifecycle cluster (facts sources / shell-less observers / pagehide flush). 本文件仍不注册 focus/blur 监听；返回前台的补臂重步在 use-notifications 的 page-attention 订阅边沿（壳事件 + 页面 focus/blur）——facts/status 仍是主要驱动。；+94（2026-11 渲染 P0 批次4）= A3 调试开关（默认关）：dev-flag 读取器 + 期望态纯规划器 planSessionFactsSources/sessionFactsSpecSignature（把原先两份内联过滤合并成单一 owner）、mounted 表按开关条件订阅（useSyncExternalStore，关时 no-op）、两个 spec/effect 改吃同一份计划；默认路径产出字节不变（feature/调试面，review-justified raise；target 保持 270 作为重构债）；+2（pre-merge P2-1 / D2 事实接入，review-justified raise）= 行刷新提示的 visible 判定改传上游唯一门 shouldRunBackgroundPhase（页面可见 + 壳窗口可见/未遮挡）+ import/注释同步（与 T14 拆分边界重复 import 的一行已去重；默认无壳事实时等价旧行为；target 保持 270）；（2026-11-28 渲染性能批：把 reconcile 面注册给相位恢复的唯一 owner（use-visibility-compensation），不再自建第二套相位边沿）；review-justified raise"
     },
     {
       "path": "packages/desktop/transport-health.ts",
-      "lines": 203,
+      "lines": 198,
       "target": 203,
       "note": "Link-health reducer + probe classification leaf."
     },
     {
       "path": "packages/desktop/transport-provider.ts",
-      "lines": 475,
+      "lines": 473,
       "target": 392,
       "note": "Transport provider contract + spec validation leaf (host-key projection/known_hosts args, stderr classification, bounded stdin seam, UDS contract). Target 392 = move host-key types to their own contract leaf."
     },
@@ -247,7 +247,7 @@
     },
     {
       "path": "packages/desktop/host-key.ts",
-      "lines": 782,
+      "lines": 744,
       "target": 600,
       "note": "App-owned known_hosts + self-proof probe + trust TTL; @revoked/@cert-authority handling. Target 600 = extract the known_hosts parser/serializer leaf once the trust UI stabilizes."
     },
@@ -373,7 +373,7 @@
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3477,
+      "lines": 3458,
       "target": 3272,
       "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first."
     },
@@ -403,9 +403,9 @@
     },
     {
       "path": "packages/desktop/connection-intent.ts",
-      "lines": 317,
+      "lines": 276,
       "target": 317,
-      "note": "意图与票据的唯一归属（手动断开/自动尝试的抑制事实 + 票据三查/stale-row 重规划）；action results are idempotent (ok, retry pending only). Target 317 = current accepted boundary."
+      "note": "本应用会话的手动断开意图归属。内存抑制立即生效，持久化与名册共享一次原子写入。建连准入在实际启动前重读意图。"
     },
     {
       "path": "packages/desktop/roster-change.ts",

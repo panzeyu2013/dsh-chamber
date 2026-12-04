@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import { createTransportManager } from '../../transport-manager.ts'
 import { sshProvider } from '../../ssh-provider.ts'
 import { saveConnectionTransaction, type SaveConnectionTransactionDeps } from '../../connection-save.ts'
+import { readRosterSnapshot, type ProjectedRegistryInstance } from '../../registry-projection.ts'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
 import { registerConnectionHandlers } from '../../shell-ipc-connections.ts'
 import type { ShellIpcCtx } from '../../shell-core.ts'
@@ -70,6 +71,7 @@ function installHealthChannel(manager: ReturnType<typeof createTransportManager>
   } as unknown as ShellIpcCtx
   registerConnectionHandlers(ctx)
   return {
+    snapshot: () => readRosterSnapshot(manager, rows => rows as ProjectedRegistryInstance[]),
     invokeHealth: async (): Promise<HealthProjection> => {
       const handler = handlers.get(IPC_CHANNELS.SSH_INSTANCES_HEALTH)
       assert.notEqual(handler, undefined, 'desktop_ssh_instances_health must be registered')
@@ -92,6 +94,10 @@ test('a healthy registry (missing file or valid array) is not degraded and the h
     { id: 'ok', label: 'fine', kind: 'dsh', transport: 'ssh', host: 'h.example.com', remotePort: 22 },
   ]))
   assert.deepEqual(manager.loadInstances().map(entry => entry.id), ['ok'])
+  const sample = health.snapshot().snapshot!
+  assert.equal(sample.version, 1)
+  assert.equal(sample.instances[0]!.statusOwner, sample.status.ok!.order!.owner)
+  assert.equal(sample.status.ok!.order!.revision, manager.status('ok')!.order!.revision)
   assert.equal(manager.registryDegraded(), false)
   assert.deepEqual(await health.invokeHealth(), { degraded: false, rosterIncomplete: false })
 })

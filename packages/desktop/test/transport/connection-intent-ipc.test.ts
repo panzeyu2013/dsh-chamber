@@ -125,6 +125,8 @@ test('partial roster: explicit disconnect stops the transport, remembers it in m
     assert.ok(h.audits.some(entry => entry.event === 'connection_intent_persist_failed'),
       'the zero-write disconnect is reported on the audit channel')
     // 内部入口经 canAttempt 门：已显式断开的行绝不被自动路径复活。
+    const idle = h.manager.status('s2')!
+    assert.deepEqual(await h.manager.reconcileForeground('s2', idle.order!.owner), idle)
     h.manager.connect('s2')
     assert.equal(h.manager.status('s2')?.phase, 'idle', 'an internal connect can never resurrect an explicitly disconnected row')
     await new Promise(resolve => setTimeout(resolve, 120))

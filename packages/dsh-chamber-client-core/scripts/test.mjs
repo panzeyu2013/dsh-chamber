@@ -65,6 +65,7 @@ const GROUPS = {
   // the shipped page never sets the globals, so the default stays the rAF evidence source.
   'page-schedule': [
     'test/page-schedule-tick-mode.test.ts',
+    'test/page-recovery.test.ts',
   ],
 }
 

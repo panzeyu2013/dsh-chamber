@@ -305,6 +305,9 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 判据 = §1–§6 契约 + §7.3 的 P5b 四条；执行入口见 [gui-acceptance §4.4](../../checklists/acceptance/gui-acceptance-checklist.md)；未跑项按验收清单开账，不以「代码已合」代替。
 
 ## 8. Rejected alternatives（统一模型与 P5b）
+
+- 仅按来源 ID 串联预览、建树、归档和进入会话，用户确认期间重配同名来源会让后续步骤作用于另一个宿主。操作在起点绑定客户端，保留到最后一次宿主调用。正常链路重连保留所属来源的操作记录，来源替换清理该身份的恢复和投影。[Git 操作协调器](../../../packages/dsh-chamber-client-ui-git/src/shared/coordinator.ts)
+
 - **worktree 作为 workspace（旧模型：`workspace.create` + `session.create` + 补偿 saga + 删除时 `workspace.delete`）**：否决。会话/工作区是两个持久化域，创建要补偿、删除要归档前置与 registered 删除；未挂载来源还要回声/位置意图才能看见空工作区；而 workspace-write 的写入边界与池位置无关——链接 checkout 的 Git 目录在任何会话根之外（授权由部署/host 插件给，见 §1.9），旧模型并不能靠把 checkout 放进源根获得可提交性。统一模型把 checkout 降为 Git 事实、会话留在源根，用一条 thin `enter` 完成放置，删掉了 workspace/session 生命周期、rollback、echo 与 registered remove。代价 = 旧池必须清空（§7.4）且池外树不可见；接受。
 - **自研 forge / 自建 restore**：否决。forge 已有 composer 开关、创建卡/hold、restore/ continue、右栏 tab 与 agent `enter_worktree`/`exit_worktree`；自研等于复制一套执行面与会话耦合，还要自己维护 restore 记录。保留 seed 只做仓库级 inventory/删除/enter，UI 交给 forge；代价 = restore 仅 forge record，seed 树无 restore（接受的不对称）。
 - **把 worktree 根继续放在 `$DSH_HOME/worktrees`**：否决。池位置不改变 Git 写入边界（链接 checkout 的 Git 目录都在会话根之外，提交需部署 grant，见 §1.9）；真实理由是旧池无法与 forge 共用、也不在本仓工作树可见范围内。改为 `<repo>/.agents/worktrees` + 自忽略；代价 = 池内目录会出现在仓库工作树中（必须自忽略，不可写就 fail-closed）。

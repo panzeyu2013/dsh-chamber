@@ -29,6 +29,7 @@ import cc from './sidebar-chamber.module.css'
  */
 interface WorkspaceDeleteTarget {
   sourceId: string
+  sourceFingerprint: string
   workspaceId: string
   title: string
   /** The workspace's path is gone: only its registration is deleted. */
@@ -199,7 +200,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
   useEffect(() => {
     if (deleteTarget === null || deletePending || deleteError !== null) return
     const server = servers.find(candidate => candidate.id === deleteTarget.sourceId)
-    if (server === undefined || !server.connected) setDeleteTarget(null)
+    if (server === undefined || !server.connected || server.sourceFingerprint !== deleteTarget.sourceFingerprint) setDeleteTarget(null)
   }, [servers, deleteTarget, deletePending, deleteError])
 
   /**
@@ -222,7 +223,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
   useEffect(() => {
     if (archiveConfirm === null || archiveConfirmPending || archiveConfirmError !== null) return
     const server = servers.find(candidate => candidate.id === archiveConfirm.sourceId)
-    if (server === undefined || !server.connected) setArchiveConfirm(null)
+    if (server === undefined || !server.connected || server.sourceFingerprint !== archiveConfirm.sourceFingerprint) setArchiveConfirm(null)
   }, [servers, archiveConfirm, archiveConfirmPending, archiveConfirmError])
 
   /**
@@ -299,7 +300,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     openLayersRef.current.archivePending = true
     void runActionWithOutcome(`${target.sourceId}/${'session'}/${target.sessionId}/archive`, async () => {
       try {
-        await archiveSessionForSource(target.sourceId, target.sessionId, { stopActivity: true })
+        await archiveSessionForSource(target.sourceId, target.sessionId, { stopActivity: true }, target.sourceFingerprint)
         chamberBridge.requestRefresh(target.sourceId)
       } catch (reason) {
         setArchiveConfirmError(reason instanceof Error ? reason.message : String(reason))
@@ -324,6 +325,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     setDeleteError(null)
     setDeleteTarget({
       sourceId: server.id,
+      sourceFingerprint: server.sourceFingerprint,
       workspaceId,
       title,
       // ORPHANED 工作区（路径已消失）只丢持久注册——描述句会说明，仍在同一确认之后。
@@ -364,7 +366,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
         // 一起发布，属于行自己的来源（绝不是发布壳的来源）。未挂载来源没有可退休该回显的权威基线
         // （`reconcilePendingWorkspaces` 匹配不到），否则 create → delete 会留下带真 id 动作的
         // 幽灵行直到 TTL。
-        await deleteWorkspaceForSource(target.sourceId, target.workspaceId, path)
+        await deleteWorkspaceForSource(target.sourceId, target.workspaceId, path, target.sourceFingerprint)
         chamberBridge.requestRefresh(target.sourceId)
       } catch (reason) {
         // 对话框自己的一份失败文案；重新抛出以保留行级 rowErrors 上报。
@@ -417,7 +419,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
       // 时唯一可信的「该宿主存在此工作区」事实；否则该行要等用户点击服务器才出现（unary 兜底
       // 从 session cwd 派生分组，新工作区还没有；已推送来源的工作区集是冻结的）。App 立即回显，
       // 挂载后的 follow 基线稍后收敛。
-      createWorkspaceForSource(sourceId, path)
+      createWorkspaceForSource(sourceId, path, { expectedFingerprint: browseClient.fingerprint })
         .then(({ workspaceId }) => {
           setAddingWorkspace(null)
           chamberBridge.requestRefresh(sourceId)
@@ -481,7 +483,7 @@ export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, wor
               throw new Error(t('action.instanceUnavailable'))
             }
             try {
-              await renameSession(getInstanceClient(sourceId), sessionId, title)
+              await renameSession(getInstanceClient(sourceId, sourceFingerprint), sessionId, title)
             } catch (error) {
               throw new Error(actionErrorText(error, t))
             }
@@ -506,6 +508,7 @@ export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, wor
           批量恢复与删除；整集删除只能经显式 select-all。仅在选定来源时挂载。 */}
       {archiveManagerServerId !== null && (
         <ArchiveManagerDialog
+          key={servers.find(candidate => candidate.id === archiveManagerServerId)?.sourceFingerprint}
           server={servers.find(candidate => candidate.id === archiveManagerServerId) ?? null}
           t={t}
           onClose={closeArchiveManager}

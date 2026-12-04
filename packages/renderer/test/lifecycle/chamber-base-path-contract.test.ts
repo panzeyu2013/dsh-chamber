@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createChamberContextSetup, shellModule, testSourceFingerprint } from '../support/shell-harness.ts'
+import { migrateLegacySourceSelection } from '../../src/source-selection-storage.ts'
 
 interface Capture {
   facts: Record<string, unknown>
@@ -77,4 +78,37 @@ test('contract v1: malformed or cross-instance prefixes are rejected at the sing
     () => shellModule.createChamberContextSetup('ssh-a', '/api/i/ssh-a', 'not-a-fingerprint'),
     /invalid source fingerprint/,
   )
+})
+
+test('desktop remote contexts bind the proxy and move a legacy selection at most once', t => {
+  const id = 'dsh-pref'
+  const a = 'a'.repeat(64)
+  const b = 'b'.repeat(64)
+  const legacy = 'dsh.sessions.current./api/i/' + id
+  const stored = new Map([[legacy, '{"sessionId":"chosen"}']])
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    dshChamber: { desktopSsh: {} },
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    },
+  } })
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, 'window', old)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
+  const ctx = capture()
+  createChamberContextSetup(id, '/api/i/' + id, a)(ctx.ctx)
+  assert.equal(ctx.facts.chamberBasePath, '/api/i/' + id + '/_source/' + a)
+  migrateLegacySourceSelection(id, a)
+  assert.equal(stored.get(legacy + '/_source/' + a), '{"sessionId":"chosen"}')
+  assert.equal(stored.has(legacy), false)
+  migrateLegacySourceSelection(id, b)
+  assert.equal(stored.has(legacy + '/_source/' + b), false)
+  stored.set(legacy, '{"workspaceId":"retired"}')
+  migrateLegacySourceSelection(id)
+  migrateLegacySourceSelection(id, b)
+  assert.equal(stored.has(legacy + '/_source/' + b), false, 'retirement discards an unclaimed legacy selection')
 })

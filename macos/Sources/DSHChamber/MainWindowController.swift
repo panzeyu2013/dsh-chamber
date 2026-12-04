@@ -103,27 +103,6 @@ struct ShellPhasePlan: Equatable {
     }
 }
 
-/// 可见性派发计划（纯值，单测直测）：把「事实有变化」与「前台相位有变化」分开，
-/// dispatchShellVisibility 只消费本计划：
-///   - changed：事实与最近派发值不同，或 force 穿透去重（didFinish 后页面监听器重装，
-///     JS 事件必须重放；隐藏入口的 .hidden 也必须穿透）；
-///   - phaseChanged：visible/occluded 变化（或首次派发）——只有它驱动 keep-awake 回调
-///     与可见相位定时器；active-only 变化只另行重算看门狗。
-/// design 14 §D1 登记：同相位的 force 只重放 JS/日志/focused 推送，不重跑相位钩子。
-struct ShellVisibilityDispatchPlan: Equatable {
-    let changed: Bool
-    let phaseChanged: Bool
-
-    static func plan(previous: ShellVisibilityFacts?, next: ShellVisibilityFacts,
-                     force: Bool = false) -> ShellVisibilityDispatchPlan {
-        let changed = force || next != previous
-        let phaseChanged = previous == nil
-            || previous?.visible != next.visible
-            || previous?.occluded != next.occluded
-        return ShellVisibilityDispatchPlan(changed: changed, phaseChanged: phaseChanged)
-    }
-}
-
 final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
 
     // MARK: - 常量
@@ -360,6 +339,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// active-only 变化只穿透到页面事件 / focused 推送，不重跑相位钩子
     /// （分域见 ShellVisibilityDispatchPlan）。
     private var lastShellVisibilityFacts: ShellVisibilityFacts?
+    private let visibilityDelivery = ShellVisibilityDelivery()
     /// 前台相位变化回调（AppDelegate 装配期接 keep-awake 可见性腿，D3）。
     /// 参数 = foregroundAllowed（与 renderer 前台相位门同式）；只在相位
     /// （visible/occluded）变化时回调，active-only 变化不触发。
@@ -1626,6 +1606,12 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     private func dispatchShellVisibility(_ facts: ShellVisibilityFacts, force: Bool = false) {
         let plan = ShellVisibilityDispatchPlan.plan(previous: lastShellVisibilityFacts,
                                                     next: facts, force: force)
+        visibilityDelivery.publish(facts, force: force) { [weak self] facts, done in
+            self?.evaluateJS(Self.shellVisibilityScript(facts)) { error in
+                if let error { shellLog("[shell] 页面可见性事实派发失败：\(error.localizedDescription)") }
+                done(error)
+            }
+        }
         guard plan.changed else { return }
         lastShellVisibilityFacts = facts
         if plan.phaseChanged {
@@ -1641,11 +1627,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         shellLog("[shell] 页面可见性事实 visible=\(facts.visible) occluded=\(facts.occluded)"
             + " active=\(facts.active) key=\(windowKey) focused=\(focused)"
             + "（前台相位\(facts.foregroundAllowed ? "允许" : "暂停")）")
-        evaluateJS(Self.shellVisibilityScript(facts)) { error in
-            if let error {
-                shellLog("[shell] 页面可见性事实派发失败：\(error.localizedDescription)")
-            }
-        }
         if facts.visible, webView?.isLoading == false {
             for push in hiddenPageStatePushes.takeDeferred() {
                 emitToPage(event: push.event, payload: push.payload)

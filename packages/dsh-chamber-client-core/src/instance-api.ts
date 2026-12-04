@@ -17,10 +17,11 @@ import {
 import { InstanceRpcError } from './instance-rpc-error.ts'
 import { pollUntil, sleepMs } from './poll.ts'
 import { isRecord, mintRpcId } from './wire-common.ts'
+import { classifyDispatchedFailure, InstanceDomainMissingError, MutationOutcomeUnknownError, NotForwardedError, ResponseLostError } from './instance-call-errors.ts'
 import { InstanceUnavailableError } from './wire-error.ts'
+import { assertSingletonModule } from './singleton.ts'
 import {
-  acquireHttpBudget,
-  HttpBudgetUnscheduledError,
+  acquireHttpBudget, HttpBudgetUnscheduledError,
   httpBudgetLaneFor,
   httpBudgetLeaseFor,
   MAX_LONG_UNARY_LEASE_MS,
@@ -34,7 +35,7 @@ import {
   ARCHIVE_CLEANUP_PURGE_METHOD,
   archiveCleanupEndpoint,
   archiveCleanupPurgeArgs,
-  mutationCallBudgetMs,
+  mutationCallBudgetMs, sourceBoundBasePath,
 } from '@dsh-chamber/dsh-chamber-wire'
 export { basenameOf } from './session-display.ts'
 export { InstanceRpcError } from './instance-rpc-error.ts'
@@ -101,58 +102,7 @@ export function isInstanceUnavailable(err: unknown): err is InstanceUnavailableE
   return err instanceof InstanceUnavailableError
 }
 
-/**
- * The host answered HTTP 404 for a method that should exist once the chamber
- * host domain is mounted: the domain is absent or the runtime tree predates it.
- * NOT raised for the control plane's own unknown-instance 404
- * (`instance_not_found` body code). Lets the UI project the honest
- * "seed/sync then restart dsh" message instead of a generic transport failure.
- */
-export class InstanceDomainMissingError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'InstanceDomainMissingError'
-  }
-}
-
-/** The proxy timed out AFTER the request body was sent: the host may have applied
- *  a mutation even though no response arrived. Callers must not auto-retry. */
-export class MutationOutcomeUnknownError extends Error {
-  readonly code = 'mutation_outcome_unknown'
-  /** Never auto-retry a mutation whose body may already have been applied. */
-  readonly retryable = false
-  constructor(endpoint: string) {
-    super(`mutation outcome unknown for ${endpoint}: request body was sent but no response arrived`)
-    this.name = 'MutationOutcomeUnknownError'
-  }
-}
-
-/**
- * The request body reached the host but its answer was lost, and the endpoint is
- * NOT a non-idempotent mutation: retrying is safe, so callers keep their own
- * recovery wording (the archive purge reports "may still be running").
- */
-export class ResponseLostError extends Error {
-  readonly code = 'response_lost'
-  readonly details: Record<string, unknown>
-  constructor(endpoint: string, details: Record<string, unknown> = {}) {
-    super(`the response to ${endpoint} was lost after the request body reached the host`)
-    this.name = 'ResponseLostError'
-    this.details = details
-  }
-}
-
-/**
- * A transport failure that provably happened BEFORE the host saw the request
- * (proxy budget/exhaustion/refusal codes). A mutation carrying one cannot have
- * applied, so it must never be promoted to "outcome unknown".
- */
-class NotForwardedError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'NotForwardedError'
-  }
-}
+export { InstanceDomainMissingError, MutationOutcomeUnknownError, ResponseLostError } from './instance-call-errors.ts'
 
 /** Default timeout for bounded unary calls; the single home of the 30s bound. */
 const INSTANCE_UNARY_TIMEOUT_MS = 30_000
@@ -177,6 +127,7 @@ const DEFAULT_TIMEOUT_MS = INSTANCE_UNARY_TIMEOUT_MS
 const PROVEN_NOT_FORWARDED_CODES: ReadonlySet<string> = new Set([
   'instance_unavailable',
   'instance_not_found',
+  'instance_replaced',
   'resource_exhausted',
   'body_too_large',
   'request_timeout',
@@ -238,12 +189,22 @@ function resolveOrigin(): string {
  * `/api/i/<id>/api/<endpoint>`.
  */
 class InstanceApiClient {
-  private readonly sourceId: string
-  private readonly basePath: string
+  readonly sourceId: string
+  readonly basePath: string
 
-  constructor(sourceId: string, basePath: string) {
+  readonly fingerprint?: string
+  private readonly lifetime = new AbortController()
+  readonly signal = this.lifetime.signal
+
+  retire(): void {
+    this.lifetime.abort(new DOMException('the selected source was retired', 'AbortError'))
+  }
+
+  constructor(sourceId: string, fingerprint?: string) {
     this.sourceId = sourceId
-    this.basePath = basePath
+    this.fingerprint = fingerprint
+    const basePath = `/api/i/${sourceId}`
+    this.basePath = fingerprint === undefined ? basePath : sourceBoundBasePath(basePath, fingerprint)
   }
 
   /** One new-face unary Remote call (slash endpoint, `{args}` payload, flat result). */
@@ -253,6 +214,8 @@ class InstanceApiClient {
     signal?: AbortSignal,
     options: CallOptions = {},
   ): Promise<UnaryResult<T>> {
+    if (this.signal.aborted) throw new NotForwardedError('the selected source was retired before dispatch')
+    const active = signal ? AbortSignal.any([this.lifetime.signal, signal]) : this.lifetime.signal
     const url = new URL(`${this.basePath}/api/${endpoint}`, resolveOrigin())
     const rpcId = mintRpcId()
     const requestBody = JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload })
@@ -277,17 +240,17 @@ class InstanceApiClient {
         : httpBudgetLeaseFor(timeoutMs),
       queueDeadlineAt: Date.now() + Math.min(timeoutMs, 10_000),
       label: 'instance:' + endpoint,
-      signal,
+      signal: active,
     })
     if (budget.kind === 'unscheduled') {
+      if (this.signal.aborted) throw new NotForwardedError('the selected source was retired before dispatch')
       if (budget.reason === 'aborted') throw new DOMException('aborted', 'AbortError')
       throw new HttpBudgetUnscheduledError(budget.reason, budget.queuedMs)
     }
     try {
+      if (active.aborted) throw new NotForwardedError('the request was cancelled before dispatch')
       options.onDispatched?.(budget.queuedMs)
-      const requestSignal = signal === undefined
-        ? AbortSignal.timeout(timeoutMs)
-        : AbortSignal.any([AbortSignal.timeout(timeoutMs), signal])
+      const requestSignal = AbortSignal.any([AbortSignal.timeout(timeoutMs), active])
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -302,6 +265,7 @@ class InstanceApiClient {
         // wording can be trusted to tell the difference.
         const failurePayload = await readNotFoundBody(response)
         const failureCode = typeof failurePayload?.code === 'string' ? failurePayload.code : null
+        if (response.status === 409 && failureCode === 'instance_replaced') this.retire()
         if (response.status === 503 && failureCode === 'instance_unavailable') {
           const state = typeof failurePayload?.details?.state === 'string' ? failurePayload.details.state : undefined
           throw new InstanceUnavailableError(failurePayload?.error ?? 'the instance is not ready', state)
@@ -339,6 +303,7 @@ class InstanceApiClient {
         rpcId?: unknown
         result?: { ok?: unknown; value?: unknown; error?: { code?: string; message?: string; details?: unknown } }
       } | null
+      this.lifetime.signal.throwIfAborted()
       if (envelope?.type !== 'server-response' || envelope.rpcId !== rpcId) {
         throw new Error(`rpcId mismatch for ${endpoint}: sent ${rpcId}, got ${String(envelope?.rpcId)}`)
       }
@@ -461,20 +426,39 @@ class InstanceApiClient {
   }
 }
 
+assertSingletonModule('instance-api')
 const clients = new Map<string, InstanceApiClient>()
 
-export function getInstanceClient(instanceId: string): InstanceApiClient {
+/** Bind once per logical source. Dial retries and credential refreshes preserve the same client. */
+export function bindInstanceClient(instanceId: string, fingerprint: string): void {
+  const current = clients.get(instanceId)
+  if (instanceId === 'local' || current?.fingerprint === fingerprint && !current.signal.aborted) return
+  const client = new InstanceApiClient(instanceId, fingerprint)
+  releaseInstanceClient(instanceId)
+  clients.set(instanceId, client)
+}
+
+export function getInstanceClient(instanceId: string, expectedFingerprint?: string): InstanceApiClient {
   let client = clients.get(instanceId)
   if (client === undefined) {
-    client = new InstanceApiClient(instanceId, `/api/i/${instanceId}`)
+    if (instanceId !== 'local' && (globalThis as { dshChamber?: { desktopSsh?: unknown } }).dshChamber?.desktopSsh) {
+      throw new InstanceUnavailableError('the selected source has no current identity')
+    }
+    client = new InstanceApiClient(instanceId)
     clients.set(instanceId, client)
   }
+  if (expectedFingerprint !== undefined && client.fingerprint !== undefined && expectedFingerprint !== client.fingerprint) {
+    throw new NotForwardedError('the selected source was replaced')
+  }
+  client.signal.throwIfAborted()
   return client
 }
 
 /** Drop the cached unary client when its registry source is removed. */
 export function releaseInstanceClient(instanceId: string): void {
+  const client = clients.get(instanceId)
   clients.delete(instanceId)
+  client?.retire()
 }
 
 /**
@@ -510,7 +494,7 @@ function wrapWireError(err: unknown): Error {
     return err
   }
   // Budget refusals carry provenance: never hide them behind the unreachable prefix.
-  if (err instanceof HttpBudgetUnscheduledError) return err
+  if (err instanceof HttpBudgetUnscheduledError || err instanceof NotForwardedError) return err
   if (err instanceof MutationOutcomeUnknownError) return err
   if (err instanceof ResponseLostError) return err
   if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
@@ -537,26 +521,6 @@ function isNoResponseError(error: unknown): boolean {
   if (error instanceof ResponseLostError) return true
   return error instanceof Error && error.name === 'TypeError'
     && NO_RESPONSE_MESSAGE_PATTERN.test(error.message)
-}
-
-/**
- * Classify a failure raised AFTER the page budget granted its slot.
- *
- * BLACKLIST-shaped on purpose: for a non-idempotent mutation, any failure we did
- * not positively classify is "outcome unknown". Browser fetch errors have no
- * stable vocabulary (Chromium "Failed to fetch", WebKit "Load failed", undici
- * "terminated"/"fetch failed"), so a message match would silently misclassify a
- * real mutation on whichever runtime the reviewer did not test. A deliberate
- * caller abort stays an abort, and the decided classes pass through untouched.
- */
-function classifyDispatchedFailure(error: unknown, endpoint: string, mutation: boolean, signal: AbortSignal | undefined): unknown {
-  if (!mutation || signal?.aborted === true) return error
-  if (error instanceof MutationOutcomeUnknownError || error instanceof ResponseLostError
-    || error instanceof InstanceUnavailableError || error instanceof InstanceDomainMissingError
-    || error instanceof NotForwardedError) {
-    return error
-  }
-  return new MutationOutcomeUnknownError(endpoint)
 }
 
 /** One directory row of a listing (DirectoryEntry shape, dsh-host-directory-picker/types). */

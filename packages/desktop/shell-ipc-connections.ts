@@ -3,6 +3,7 @@
  * order and error semantics live here; shared state/helpers arrive via ShellIpcCtx,
  * assembly-side deps via ctx.deps.ctx.
  */
+import { readRosterHealth, withStatusOwners } from './registry-projection.ts'
 import type { ShellIpcCtx } from './shell-ipc-ctx.ts'
 import type { ConnectionCredentialMutations } from './connection-save.ts'
 import type { TransportInstanceInput, TransportInstanceSpec } from './transport-provider.ts'
@@ -26,9 +27,6 @@ export function registerConnectionHandlers(ctx: ShellIpcCtx): void {
   // 包装）。事务/canonicalize/凭据写入口为纯模块直接 import。凭据 write-only：读侧只判
   // 存在性（!== null），值绝不进入载荷/日志。装配依赖经 ctx：sm / audit /
   // gatewaySessions / publishRegistryTransition。
-  // V5-A：装配侧注入的是完整 createTransportManager，但共享 ShellAssemblyCtx Pick
-  // 只扩到 loadFailure——roster 两个只读诊断经结构面读取，不加宽 Pick。
-  const rosterHealth = sm as unknown as Pick<TransportManager, 'registryIncomplete' | 'loadDroppedCount'>
   // B（v2 §P2-B / O4）：显式连接/断开的「意图 + 传输」组合在本层，manager 只保留 canAttempt 内部门。
   // 装配侧注入完整 createTransportManager；共享 ShellAssemblyCtx Pick 未加宽——结构面读取同 V5-A 先例。
   const intentSurface = sm as unknown as Pick<TransportManager, 'connectionIntents' | 'setManualDisconnectIntent'>
@@ -37,8 +35,11 @@ export function registerConnectionHandlers(ctx: ShellIpcCtx): void {
     audit({ ts: new Date().toISOString(), event, sourceId: id, ...(spec === undefined ? {} : { kind: spec.kind, transport: spec.transport }), detail })
   }
   /** A degraded/incomplete registry must never delete in-memory source proofs (disk stays authoritative until rebuild). */
-  const projectForIpc = (instances: TransportInstanceSpec[]) =>
-    projectInstances(instances, { retainMissing: sm.loadFailure() !== null || rosterHealth.registryIncomplete() })
+  const projectRows = (instances: TransportInstanceSpec[]) =>
+    projectInstances(instances, { retainMissing: sm.loadFailure() !== null || sm.registryIncomplete() })
+  const projectForIpc = (instances: TransportInstanceSpec[]) => withStatusOwners(
+    projectRows(instances), sm,
+  )
   // The direct-endpoint session origin is NOT re-derived here: it is the same
   // construction verifyUp uses (gateway-provider.gatewaySessionOriginFor), and the
   // session manager keys it by scheme + scope, so an invalidation can never miss
@@ -58,18 +59,7 @@ export function registerConnectionHandlers(ctx: ShellIpcCtx): void {
   // empty roster that must NOT settle the renderer's authoritative-roster
   // gate, and a row-dropping load answers a PARTIAL roster whose legal rows
   // still install while durable pruning stays vetoed (V5-A).
-  deps.ipc.handle(IPC_CHANNELS.SSH_INSTANCES_HEALTH, () => {
-    const reason = sm.loadFailure();
-    const rosterIncomplete = rosterHealth.registryIncomplete();
-    return {
-      degraded: reason !== null,
-      ...(reason === null ? {} : { reason }),
-      rosterIncomplete,
-      // Present only alongside the incomplete bit: the count has no meaning
-      // for a complete or a failed (degraded) load.
-      ...(rosterIncomplete ? { droppedCount: rosterHealth.loadDroppedCount() } : {}),
-    };
-  });
+  deps.ipc.handle(IPC_CHANNELS.SSH_INSTANCES_HEALTH, () => readRosterHealth(sm));
   /**
    * Main-owned ADD/EDIT transaction for registry metadata plus every applicable
    * write-only credential dimension: the renderer sends only NEW values, old values
@@ -389,7 +379,7 @@ export function registerConnectionHandlers(ctx: ShellIpcCtx): void {
         auditIntent(id, 'connection_intent_persist_failed', `clear: ${cleared.error}`)
       }
     }
-    return sm.connect(id);
+    return sm.connect(id, 'user');
   });
   deps.ipc.handle(IPC_CHANNELS.SSH_DISCONNECT, (payload: unknown) => {
     const { id } = payload as { id: string };
@@ -481,7 +471,7 @@ export function registerConnectionHandlers(ctx: ShellIpcCtx): void {
     const spec = sshSpecFor(record.id)
     if (spec === null) return { ok: false as const, error: 'unknown ssh instance' }
     try {
-      return { ok: true as const, hostKey: await hostKeyGuard().probe(spec) }
+      return { ok: true as const, hostKey: await sm.probeHostKey(spec.id) }
     } catch (error) {
       return { ok: false as const, error: describeError(error) }
     }

@@ -1,4 +1,3 @@
-import type { PushedSnapshotTime } from './host/source-ledger.ts'
 import type { InstanceAggregate, InstanceSnapshot, SessionRow } from '@dsh-chamber/dsh-chamber-client-core'
 
 /**
@@ -130,31 +129,17 @@ export function shouldRebaselineFallbackView(opts: {
     && (opts.lastReconnectAt === undefined || opts.now - opts.lastReconnectAt >= opts.reconnectBackoffMs)
 }
 
-/**
- * Watchdog reconnect threshold per source transport.
- *
- * The watchdog cannot distinguish a FROZEN push channel from a healthy-but-quiet
- * one (mounted producers push only on content changes), and every reconnect
- * costs one baseline replay, so the threshold follows how much INDEPENDENT
- * liveness coverage each transport already has:
- * - `http`: only the control plane's 30s WS ping and ~10min OS TCP keepalive, so
- *   an app-level freeze can stay invisible for minutes — 120s.
- * - `ssh`: the tunnel already has the 30s WS ping, the host mux's 2s/2-miss
- *   heartbeat and ServerAliveInterval=30 × CountMax=3, so 5min is a last resort.
- * - `local` / unknown: null (local is authoritative; unknown is fail-closed).
- */
-export const AGGREGATE_RECONNECT_HTTP_STALE_MS = 120_000
-/** Last-resort app-level freeze heal for tunnel sources (see above). */
-export const AGGREGATE_RECONNECT_SSH_STALE_MS = 300_000
-
-/**
- * The reconnect threshold for one source's transport, or null when this arm must
- * not touch it (local / unknown). `transport` is an untrusted shape.
- */
-export function reconnectStalenessMsForTransport(transport: unknown): number | null {
-  if (transport === 'http') return AGGREGATE_RECONNECT_HTTP_STALE_MS
-  if (transport === 'ssh') return AGGREGATE_RECONNECT_SSH_STALE_MS
-  return null
+/** Only positive host evidence can repair the mounted list. The independent
+ * unary list has no authoritative workspace, archive or pin projection. */
+export function repairMissingSessionRows(service: unknown, rows: readonly SessionRow[]): Promise<void> | undefined {
+  const sessions = service as {
+    list?: { getSnapshot?(): { phase?: string; byId?: Record<string, unknown> } }
+    refresh?(): Promise<void>
+  } | undefined
+  const list = sessions?.list?.getSnapshot?.()
+  if (list?.phase !== 'ready' || !list.byId || typeof sessions?.refresh !== 'function') return
+  const byId = list.byId
+  if (rows.some(row => !Object.hasOwn(byId, row.sessionId))) return sessions.refresh()
 }
 
 /**
@@ -417,38 +402,14 @@ export async function drainAggregateWaves(
 }
 
 /** Staleness predicate for the aggregate watchdog: stale when a source never
- *  pushed or its last push is older than the threshold — recency is the only
- *  liveness signal, since the unary client exposes no connection state. */
+ *  pushed or its last push is older than the threshold. This only schedules
+ *  an authoritative read; a healthy source can be silent indefinitely. */
 export function isSnapshotStale(
   lastSnapshotAt: number | undefined,
   now: number,
   stalenessMs: number,
 ): boolean {
   return lastSnapshotAt === undefined || now - lastSnapshotAt > stalenessMs
-}
-
-/**
- * Reconnect predicate for the staleness watchdog: a MOUNTED source whose push
- * channel went silent gets a lightweight reconnect so the ctx's own reconnect
- * chain re-establishes the workspace follow (a half-open direct-http upstream
- * leg fires no 'error'/'close', so nothing else triggers it). Unmounted sources
- * are excluded (no shell owns their connection), `lastReconnectAt` backoff
- * bounds repeats, and the unary pull keeps running regardless — the reconnect is
- * additional, never a replacement. `mounted` is CALLER-DEFINED: "pushed at least
- * one snapshot this generation" (a channel dead from first boot never pushes and
- * is covered by the unary fallback).
- */
-export function shouldReconnectStaleMounted(opts: {
-  mounted: boolean
-  lastSnapshotAt: number | undefined
-  lastReconnectAt: number | undefined
-  now: number
-  stalenessMs: number
-  reconnectBackoffMs: number
-}): boolean {
-  return opts.mounted === true
-    && isSnapshotStale(opts.lastSnapshotAt, opts.now, opts.stalenessMs)
-    && (opts.lastReconnectAt === undefined || opts.now - opts.lastReconnectAt >= opts.reconnectBackoffMs)
 }
 
 /** Whether an aggregate pull still owns its commit: mutation pulls use a
@@ -468,7 +429,7 @@ export function refreshPullStillCurrent(opts: {
  *  outside React state so a removal invalidates an old unary result synchronously. */
 export interface AggregateLifecycleState {
   failuresBySource: Record<string, number>
-  snapshotAtBySource: Record<string, PushedSnapshotTime>
+  snapshotAtBySource: Record<string, number>
   readySources: Set<string>
 }
 

@@ -6,6 +6,7 @@ import {
   isAgentNotReady, isAmbiguousGitRpcFailure, isDeterministicGitRejection, isGitHostNotLoaded, isOldHostFallback,
 } from '../../src/shared/git-api.ts'
 import type { PreviewCreateResult } from '../../src/shared/types.ts'
+import { bindInstanceClient, getInstanceClient, releaseInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { NOT_DISPATCHED_CODE } from '../../src/shared/not-dispatched.ts'
 import { removeFailureCopyKey } from '../../src/shared/remove-notes.ts'
 import { en, zh } from '../../src/locales.ts'
@@ -289,7 +290,7 @@ test('the git transport is the shared carrier: no self-made fetch envelope remai
   assert.doesNotMatch(code, /client-request/, 'the client-request envelope belongs to the carrier')
   assert.doesNotMatch(code, /AbortSignal\.timeout/, 'the timeout budget belongs to the carrier')
   assert.doesNotMatch(code, /rpcId/, 'rpcId correlation belongs to the carrier')
-  assert.match(code, /getInstanceClient\(sourceId\)\.callUnary\(/, 'the shared carrier is the only transport')
+  assert.match(code, /client\.callUnary\(/, 'the shared carrier is the only transport')
   assert.match(code, /timeoutMs: RPC_TIMEOUT_MS/, 'the 60s budget must be handed to the carrier')
   assert.match(code, /notFoundAsDomainMissing: true/, 'the 404 domain discrimination must be requested')
 })
@@ -367,4 +368,24 @@ test('branch-candidate decoding rejects control characters in a ref name', () =>
     () => decodeBranchesValue(raw, { sourceWorkspaceId: 'ws-1' }),
     (error: unknown) => error instanceof GitWorktreeRpcError && error.code === 'invalid-domain-value',
   )
+})
+
+test('a captured checkout client cannot enter a replacement source after an asynchronous preflight', async () => {
+  const id = 'dsh-checkout-proof'
+  bindInstanceClient(id, 'a'.repeat(64))
+  const selected = getInstanceClient(id)
+  let calls = 0
+  try {
+    await withFetch(async (_url, init) => {
+      calls++
+      return carrierEnvelope(String(init?.body), { ok: true, value: { ok: true, value: { repos: [], errors: [] } } })
+    }, async () => {
+      await gitWorktreeApi.snapshot(selected)
+      bindInstanceClient(id, 'b'.repeat(64))
+      await assert.rejects(gitWorktreeApi.enter(selected, { sessionId: 'published', path: '/repo/worktree' }))
+      assert.equal(calls, 1)
+    })
+  } finally {
+    releaseInstanceClient(id)
+  }
 })

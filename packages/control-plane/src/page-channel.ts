@@ -125,6 +125,7 @@ export interface PageChannelHealthSnapshot {
 /** 一个实例定址到的上游目标；与 InstanceProxy.resolveTargetFor 的返回形状同构。 */
 export interface PageChannelTarget {
   baseUrl: string
+  sourceFingerprint?: string
   /** 该目标所属传输的注册 id（'dsh:<id>' / 'gateway:<id>'；`local` 从不注册，
    *  所以缺省）。它正是 InstanceProxy.revokeTransportTraffic 收到的同一个字符串，
    *  通道用它把「传输被替换」的通知落到自己的订阅上。 */
@@ -697,7 +698,7 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
   }
 
   /** 打开一条 SSE 上游订阅（sessionFacts：gateway 能力面）。 */
-  function openSseUpstream(sub: SubscriptionState, instanceId: string): void {
+  function openSseUpstream(sub: SubscriptionState, instanceId: string, expectedFingerprint?: string): void {
     // sessionFacts 是 gateway 能力面：非 gateway 实例根本没有 /chamber 命名空间，
     // 与实例代理 targetsChamberNamespace 的判定同一语义（capability_not_found）。
     if (sub.family === 'sessionFacts' && parseInstanceId(instanceId) !== 'gateway') {
@@ -707,6 +708,10 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     const target = deps.resolveTargetFor(instanceId)
     if (target === null) {
       failSubscription(sub, 'instance_unavailable', 'no transport is available for this instance')
+      return
+    }
+    if (expectedFingerprint !== undefined && target.sourceFingerprint !== expectedFingerprint) {
+      failSubscription(sub, 'instance_replaced', 'the selected source was replaced')
       return
     }
     if (target.health === 'down') {
@@ -887,7 +892,7 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
   }
 
   /** 注册一条订阅并打开它的上游；同 id 重复 subscribe 用新订阅覆盖旧订阅。 */
-  function openSubscription(state: PageSocketState, id: string, family: PageChannelFamily, instanceId: string | undefined): void {
+  function openSubscription(state: PageSocketState, id: string, family: PageChannelFamily, instanceId: string | undefined, sourceFingerprint?: string): void {
     if (state.closed) return
     const previous = state.subscriptions.get(id)
     if (previous !== undefined) teardownSubscription(previous)
@@ -913,7 +918,7 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       + (instanceId === undefined ? '' : ' instanceId=' + instanceId))
     try {
       if (family === 'health') startHealthProducer(sub)
-      else openSseUpstream(sub, instanceId ?? '')
+      else openSseUpstream(sub, instanceId ?? '', sourceFingerprint)
     } catch (error) {
       // 一条订阅的启动异常绝不能波及同 socket 的别的订阅。
       failSubscription(sub, 'upstream_failed', `subscription setup failed: ${errorMessage(error)}`)
@@ -933,7 +938,8 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     }
     if (message.type === 'subscribe') {
       openSubscription(state, message.id, message.family,
-        message.family === 'health' ? undefined : message.instanceId)
+        message.family === 'health' ? undefined : message.instanceId,
+        message.family === 'health' ? undefined : message.sourceFingerprint)
       return
     }
     if (message.type === 'unsubscribe') {

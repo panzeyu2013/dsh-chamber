@@ -269,6 +269,10 @@ const handlers: { readonly [method: string]: MethodHandler | undefined } = {
   'dsh-chamber:info': infoHandler,
   'desktop_ssh_instances_get': instancesGetHandler,
   'desktop_ssh_instances_health': instancesHealthHandler,
+  'desktop_ssh_roster_snapshot': () => ({
+    degraded: false, rosterIncomplete: false,
+    snapshot: { version: 1, instances: instancesGetHandler(), status: {} },
+  }),
   'desktop_ssh_connect': connectHandler,
   'desktop_ssh_disconnect': disconnectHandler,
   'desktop_ssh_status': statusHandler,

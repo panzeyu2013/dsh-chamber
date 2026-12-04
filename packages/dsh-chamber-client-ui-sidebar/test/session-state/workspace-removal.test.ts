@@ -264,7 +264,7 @@ test('wiring: the intent is published before the wire, withdrawn on failure, app
   const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\s+/g, ' ')
   const funnel = read('../../../dsh-chamber-client-core/src/workspace-mutations.ts')
   const intentAt = funnel.indexOf('chamberBridge.reportWorkspaceRemoving({')
-  const deleteWire = funnel.indexOf('await deleteWorkspace(getInstanceClient(sourceId), workspaceId)')
+  const deleteWire = funnel.indexOf('await deleteWorkspace(client, workspaceId)')
   const failedAt = funnel.indexOf('chamberBridge.reportWorkspaceRemovingFailed({')
   const removedAt = funnel.indexOf('chamberBridge.reportWorkspaceRemoved({ sourceId, workspaceId, path })')
   assert.notEqual(intentAt, -1, 'the delete funnel publishes the intent (every delete site is covered)')

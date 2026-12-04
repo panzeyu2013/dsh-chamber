@@ -30,6 +30,7 @@ import {
   type HostLogLine,
   type HostLogsResponse,
 } from '@dsh-chamber/dsh-chamber-client-core'
+import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { classifyGatewayReadFence } from './managed-restart.ts'
 import type {
   GatewayPluginSyncIpcResult, LocalPluginManifest, RemotePluginManifest,
@@ -118,7 +119,7 @@ export const cp = {
     if (typeof limit === 'number' && Number.isFinite(limit)) params.push(`limit=${limit}`)
     if (typeof offset === 'number' && Number.isFinite(offset)) params.push(`offset=${offset}`)
     const query = params.length === 0 ? '' : `?${params.join('&')}`
-    return request(`/api/i/gateway-${id}/api/host/logs${query}`)
+    return request(`${getInstanceClient('gateway-' + id).basePath}/api/host/logs${query}`)
   },
 }
 
@@ -219,7 +220,7 @@ export function seedHostGraph(id: string): Promise<SshSeedHostGraphResult> {
  *  bad item): a broken projection must surface as the read error, never be read as an empty
  *  cache, crash the derivation or render a non-string version. */
 export async function gatewayChamberSeedCache(id: string): Promise<ChamberSeedCacheProjection> {
-  const body: unknown = await request(`/api/i/gateway-${id}/chamber/plugins`)
+  const body: unknown = await request(`${getInstanceClient('gateway-' + id).basePath}/chamber/plugins`)
   if (body === null || typeof body !== 'object' || !Array.isArray((body as { items?: unknown }).items)) {
     throw new TypeError('gateway chamber seed cache: malformed response (missing items array)')
   }
@@ -271,7 +272,7 @@ export async function gatewayInstalled(
   id: string,
   options: { signal?: AbortSignal } = {},
 ): Promise<GatewayInstalledProjection> {
-  const path = `/api/i/gateway-${id}/chamber/plugins/installed`
+  const path = getInstanceClient('gateway-' + id).basePath + '/chamber/plugins/installed'
   const signal = options.signal
   // Re-read through a call: the abort state changes across the backoff await; an inline read would be narrowed to a constant.
   const readAborted = (): boolean => signal?.aborted === true

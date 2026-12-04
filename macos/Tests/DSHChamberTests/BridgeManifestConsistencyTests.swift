@@ -24,7 +24,7 @@ final class BridgeManifestConsistencyTests: XCTestCase {
     func testCountsInvokeAndPush() {
         // 当前仓库事实（与 bridge-manifest.json 的 counts 及
         // bridge-manifest.test.ts ③ 同一批数字）；通道增删须同步更新。
-        XCTAssertEqual(BridgeManifest.invokeChannels.count, 75)
+        XCTAssertEqual(BridgeManifest.invokeChannels.count, 77)
         XCTAssertEqual(BridgeManifest.pushChannels.count, 15)
     }
 
@@ -38,7 +38,7 @@ final class BridgeManifestConsistencyTests: XCTestCase {
 
     func testInvokeDirectionSamples() {
         // 抽样：main 侧 handle 注册事实的代表（桥面/连接管理/运行时三族）。
-        for channel in ["dsh-chamber:info", "desktop_ssh_instances_get", "desktop_ssh_connect"] {
+        for channel in ["dsh-chamber:info", "desktop_ssh_instances_get", "desktop_ssh_connect", "desktop_ssh_recovery_hint", "desktop_ssh_roster_snapshot"] {
             XCTAssertTrue(
                 BridgeManifest.invokeChannels.contains(channel),
                 "通道 \(channel) 应属 invoke 面（main 侧 handle 注册）"

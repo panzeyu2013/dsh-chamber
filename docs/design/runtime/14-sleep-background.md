@@ -13,7 +13,7 @@
 | 托盘 | 打包态防御式最小托盘/状态项：tooltip + 「显示窗口/退出」，无状态投影、无设置 | Swift `AppDelegate.swift`（`statusItem`）；Electron 归档面 `electron/main.ts`（`maybeCreateTray`） |
 | 退出清理所有权 | 退出链 single-flight 完整 dispose 插件同步/本地插件子进程、传输层、控制面与 runtime 工作 | `sidecar-entry.ts` / `host-exit.ts`（两 flavor 共享退出链）；Electron 归档面 `will-quit` |
 
-**结论**：进程拓扑与断链自愈已存在，本设计的全部内容都是**窗口生命周期与设置面**（关窗不杀进程、唤醒即时重连、防休眠 / 登录自启 / 退出确认）——`hide` 窗口后没有任何东西需要额外保活。
+**结论**：进程拓扑与断链自愈已存在，本设计的全部内容都是**窗口生命周期与设置面**（关窗不杀进程、唤醒后复检连接、防休眠 / 登录自启 / 退出确认）——`hide` 窗口后没有任何东西需要额外保活。
 
 ## 2. 设计决策
 
@@ -26,7 +26,7 @@
 - **前置门控：hide-to-tray 仅在恢复入口可用时生效**：托盘/状态项缺失（图标资源缺失 → Electron 归档面 `maybeCreateTray` 跳过 / Swift `statusItem` 构造跳过）时，非 darwin 回退现状（关窗即退出，仍受 D2 确认保护）——**绝不允许窗口被隐藏后无任何恢复入口**。macOS 无托盘也安全（Dock 图标常驻可恢复，`recoveryAvailable` 恒 true，hide 是系统惯例）。
 - **隐藏窗口不消耗前台算力（行为契约）**：隐藏期 renderer 不得继续推进前台动画/发布——前台相位门 `packages/renderer/src/background-phase.ts#shouldRunBackgroundPhase` 必须生效。归档的 Electron 腿（`createMainWindow` webPreferences 不设置 `backgroundThrottling: false`）在 Electron 43.4.0 / Chromium 150 / M5 Pro 120 Hz 上的实测对照（**归档参考**）：
   - 关闭节流的真实后果是 Electron **永久抑制隐藏态**（`disable_hidden_ = !backgroundThrottling_`，`shell/browser/api/electron_api_web_contents.cc`）：窗口隐藏后 rAF 仍 120/s、帧照画照交换、`document.visibilityState` 恒 `'visible'`、`visibilitychange` 0 次。于是 `packages/renderer/src/background-phase.ts#shouldRunBackgroundPhase` 的前台相位门控在Electron 上 **从不生效**，隐藏期 renderer CPU 最高 28.1%（上游常驻动画 19.0% + 发布 19.4%）。
-  - 恢复默认节流后同一测量台：隐藏期 rAF 0、CSS 动画暂停、`visibilitychange` 恢复，renderer CPU 0.0–0.1%；**网络流不受影响**（该轮实测的载体是页面 SSE；design 26 §D6 之后长活流走页面通道 WS，同为网络流、结论不变）（隐藏 9s 收 9/9 条、`maxGap` 1005ms、0 错误），唤醒即时重连走唤醒事件（Swift：`didWakeNotification` → `__host.systemResume`；Electron 归档面 `powerMonitor.on('resume')`）→ `dsh-chamber:system-resume` 的推送（非计时器，不受节流影响）。被节流的只有<1s 定时器（100ms→1Hz；1s 保持 1Hz），3s/15s/30s/60s/120s 各档看门狗节奏不变。
+  - 恢复默认节流后同一测量台：隐藏期 rAF 0、CSS 动画暂停、`visibilitychange` 恢复，renderer CPU 0.0–0.1%；**网络流不受影响**（该轮实测的载体是页面 SSE；design 26 §D6 之后长活流走页面通道 WS，同为网络流、结论不变）（隐藏 9s 收 9/9 条、`maxGap` 1005ms、0 错误），唤醒后的连接复检走宿主事件（Swift：`didWakeNotification` → `__host.systemResume`；Electron 归档面 `powerMonitor.on('resume')`）→ `dsh-chamber:system-resume` 的推送（非计时器，不受节流影响）。被节流的只有<1s 定时器（100ms→1Hz；1s 保持 1Hz），3s/15s/30s/60s/120s 各档看门狗节奏不变。
   - **Swift 腿**：实机取证确认窗口隐藏时（未区分最小化与其他 Space）WebContent 仍 24–25% CPU 且 `document.visibilityState` 仍为 `visible`（WebKit 不把「不在可见 Space / 完全遮挡」映射到页面可见性）⇒ 宿主在可见性变化时向页面派发 `dsh-chamber:shell-visibility` 事件（`detail = {visible, occluded, active}`，覆盖 orderOut/最小化/Cmd+H/失去 key/遮挡与另一可见 Space/恢复/导航重放；`active = NSApp.isActive`、`occluded = visible && !window.occlusionState.contains(.visible)`；同值去重、失败 loud 不阻断、didFinish 首次注入并每次导航重放；旧壳缺 `active` 的回退见下条）；页面 `shell-visibility.ts` 归一后供 `background-phase.ts#shouldRunBackgroundPhase = document.visibilityState === 'visible' && isShellVisible()`（无事件默认可见，浏览器直开/SSR 保持旧行为），相位消费方统一经该门判定、不在消费方另开第二判断（`InstanceView` 的 1Hz 会话健康采样、`session-facts-source` 的静默对账、`use-shell-retry` 的图返回探针、**每源 mux 的 30s 基线对账**——隐藏/遮挡期只留 5 分钟自愈兜底，恢复边沿对每个观察者立即 `reconcile()` 补偿一轮——同经该门，见 §7「隐藏期不采样、不重臂」）；恢复补偿订阅同一事件的 visible 边沿（visible 且未遮挡）并与页面 visibilitychange 共用一轮去重（250ms），隐藏态没有页面事件也不会漏掉「恢复后补偿一轮」。**边界**：相位门同时停掉壳侧两个常驻定时器——6.7Hz 拖拽板轮询（停表，遮挡只停表、隐藏才清 drag 快照）与 1Hz 渲染看门狗（停表并 reset 证据），映射 = `ShellPhasePlan`，落点与取舍见 [design 25 §5.7](../desktop/25-macos-swift-native-shell.md)；边沿是主事实通道：可见边沿后 250ms 补读一次、停表期每 30s 低频补读兜底（同值命中派发去重，不成环），漏接的可见通知最多 30s 自愈。不断 vendor 会话流，隐藏壳的 WS/React 仍跑（design 06 §4.2 的隐藏壳降载裁决）。**验收**：手工清单归 §5；验收程序归 `docs/checklists/`。
   - **纯 CSS 动画的相位投影**。相位门关闭时用 `document.getAnimations()` 找到现存的 CSS 动画及其伪元素的宿主，只对这些宿主标记暂停。隐藏期间捕获新到的 `animationstart`，按同一规则暂停。恢复可见只移除本次写入的标记，保留动画原有的 CSS 播放状态。缺少 `getAnimations` 的引擎沿用文档根属性回退。Swift WKWebView 在两个 SSH 测试来源和约 45,000 个 DOM 节点下，同机各 6 次模拟遮挡恢复，恢复事件到下一次帧回调由 80–97 ms 降至 0–2 ms。 [相位投影](../../../packages/renderer/src/phase-attribute.ts)
   - **Rejected alternatives（CSS 动画暂停）**。用根节点属性批量开关后代规则，会在恢复时让 WebKit 重新计算已挂载会话与侧栏的样式。用 Web Animations API 逐个 `pause()` / `play()` 会接管动画作者的播放状态。按插件维护静态名单会漏掉动态加载的动画。
@@ -111,19 +111,19 @@
 | 移动/触屏档靠客户端加宽超时兜底 | 根因在宿主 `session/follow` 无期限，客户端加宽只把等待拉长；服务端流级期限为主、共享客户端半边为辅，两层各自 fail-closed + flavor parity |
 | 为让门禁变绿而放宽既有安全/parity/golden 断言 | 门禁是契约不是目标；红必须先给出修复或具名豁免+退役条件 |
 
-- 唤醒事件（**Swift**：`NSWorkspace.didWakeNotification` → `__host.systemResume` 入站，`MainWindowController.swift` / `sidecar-entry.ts`；Electron 归档面 `powerMonitor.on('resume')`）→ 向主窗口 push `dsh-chamber:system-resume`→ renderer chamber App 层分发 → ① 当前实例（N-ctx 单页 N 壳 = N 个来源，每来源一个连接代（per-source mux）；local/dsh 直连来源另有 facts 观察者 socket，页面级 page-channel 单条共享——均属 per-source 必要成本，不是重复扇出）连接 runtime 立即重连（dsh-client-connection 原生 reconnect 兜底，事件只消除心跳等待延迟）；② transport-manager 对 `phase=degraded/error` 的实例立即触发一轮 retry（替代等慢速重探），sleep 断掉的隧道秒级恢复。
+- Swift 壳通过 `NSWorkspace.didWakeNotification` 向 sidecar 报告唤醒。sidecar 复检 ready 传输，按已有重试策略恢复 degraded/error 实例，并向页面推送 `dsh-chamber:system-resume`。每个已启动的远端连接复核自己的浏览器网络状态。
 - 无窗口常驻期间（托盘态）resume 事件由宿主 core 持有（`shell-core.ts` 的 held/push 状态机），窗口恢复时一次性补发。
 - **为什么还需要连接活性机制**：连接泵只在 close/error 时重连，而睡眠/网络切换后半开 TCP 可以**静默死亡**——不触发任何事件 → 前端"已连接但失明"（POST 照常成功、事件永不抵达，UI 停在运行态）。下列两组机制互补，且都不依赖某个 OS 事件必然触发：
-  1. **渲染侧活性触发器**由 `attachLivenessTriggers` 安装。网络恢复（`online`）和系统唤醒（`system-resume`）触发控制器的 `reconnect()`。两者共享 10s 去抖窗口（`DEFAULT_MIN_RESTART_INTERVAL_MS`，与默认 `backoffMaxMs` 相同）。系统唤醒可以在浏览器仍报告离线时强制一次有界尝试，以覆盖页面冻结期间错过的 `online`。网络仍离线时，远端控制器回到挂起状态。本地 loopback 的控制器独立于浏览器网络状态。SSH 和 HTTP 来源的就绪期限为 45s，5s 发出告警，本地分别为 15s 和 3s。建立新连接代后，`handleConnected` 刷新会话列表并重新同步状态。
+  1. **按来源恢复页面连接**。Swift 托管的远端来源从 sidecar 获取传输状态，页面只为可转发的来源安排握手。WebView 的网络提示不会撤销健康连接。首连、断线重试及看门狗触发的重建共用页面级的握手名额。SSH、HTTP 的连接代就绪期限为 45s，5s 告警。本地 loopback 使用独立路径，就绪期限 15s，3s 告警。新代通过 `handleConnected` 同步宿主事实。[连接与证据顺序](../control-plane/27-network-io-resilience.md)
 
-     窗口单独恢复可见时，页面隐藏满 30s 且浏览器在线才调用 `retryIfWaiting()` 提前执行正在退避的重试。已建立的连接代、在途握手和阅读位置得以保留。随后到达的系统唤醒事件仍可立即重连。聚合看门狗按快照实际到达时间补拉事实，按窗口可见且未遮挡期间累计的推送静默时间判断 HTTP（120s）或 SSH（300s）来源是否需要重连。后台收到的推送从下一次可见时开始累计静默。
+     选中来源改变、应用重新获得注意力及系统唤醒时，页面读取当前来源的最新状态。已失效的后台任务不能占用新选择的优先级。窗口维护按可见且未遮挡的相位恢复，在一次绘制机会后补事实与预热。聚合推送静默只到期触发有界的会话列表读取。宿主列出已就绪的官方列表缺少的会话时，仅刷新该来源的官方列表。
 
-     **Rejected alternatives**。按窗口离开时长重建全部来源，会同时重开会话历史和工作区订阅，并在读者开始滚动时重设阅读位置。把事实时间戳也向后平移会掩盖后台缺失的事实更新。
+     **Rejected alternatives**。逐来源消费浏览器 `offline` 会同时撤销多条仍然健康的本机代理连接，遗漏 `online` 还会使页面继续等待。单独限制 sidecar 的并发不能约束 WebContent 中的握手、基线回放与正文回填。把后台留存期间全部计入推送静默，会在切回时误触发健康连接重建。
   2. **控制面代理 WS 心跳，仅下游（浏览器）腿**（`control-plane/src/ws-frames.ts`+ `ws-heartbeat.ts`，RFC 6455 §5.5.2/§5.5.3）：splice 建立后向浏览器周期发免掩码 ping（浏览器按 RFC 自动 pong，透明不上抛 app），`PongScanner`被动扫描浏览器 data 流（不消费字节、不动 pipe）；**参数对齐 `ws` README官方心跳示例（30s 间隔、一个周期未答即断）**→ tearDown → 浏览器 WS close→ 泵重连重基线（检出 ~30s）。**上游（宿主）腿刻意无心跳**：远程断隧由SSH keepalive（`ServerAliveInterval=30 × CountMax=3` ≈90s，ssh-provider已配）覆盖，本地宿主死亡/重启由 socket error/close 覆盖，宿主自身发送失败即关——代理侧上游 ping 只会与 SSH keepalive 抢跑成"半开隧道上反复重连"的抖动环（严格容忍）或比它更晚（宽松容忍=无用）。
 
-     **直连腿例外（S2）**：direct-http(s) 目标（非 loopback 上游，无 ssh keepalive 覆盖）经 instance-proxy 启用 OS 级 TCP keepalive（`tcpKeepAliveMsForUpstream`，初始空闲 30s；探测间隔/次数走 OS 默认→ 半开发现约 ~10min 级，非 30s 裁决；现实快愈者 = renderer staleness看门狗的 120s 轻量 reconnect，见 design 27 §3.5/§6）。**宿主侧心跳事实**：`/api/remote.mux` 宿主侧每`websocketHeartbeatIntervalMs`（默认 2s）ping 下游、2 次未答 terminate（~6s；`MAX_MISSED_HEARTBEATS = 2` **硬编码不可配**，仅间隔可配且有上界——pinned vendor `api/gateway/src/stream-server.ts` 与 `api/gateway/src/index.ts`的 Config schema）——控制面 30s 浏览器腿心跳对 mux 已是睡眠/唤醒场景的冗余兜底；无心跳的只读下行流是 0.1.1 的 events.mux/events.host（本心跳的原始动机，那两个下行流在上游已删除，见 03 §3.1）。30s 三重合（TCP keepalive初始空闲 / WS_PING / ServerAlive）同值属巧合、理由各异，勿合并。
+     **直连腿例外（S2）**：direct-http(s) 目标（非 loopback 上游，无 ssh keepalive 覆盖）经 instance-proxy 启用 OS 级 TCP keepalive（`tcpKeepAliveMsForUpstream`，初始空闲 30s；探测间隔/次数走 OS 默认→ 半开发现约 ~10min 级，非 30s 裁决；实际故障由宿主心跳、传输探针或流失败触发恢复，见 design 27 §3.5/§6）。**宿主侧心跳事实**：`/api/remote.mux` 宿主侧每`websocketHeartbeatIntervalMs`（默认 2s）ping 下游、2 次未答 terminate（~6s；`MAX_MISSED_HEARTBEATS = 2` **硬编码不可配**，仅间隔可配且有上界——pinned vendor `api/gateway/src/stream-server.ts` 与 `api/gateway/src/index.ts`的 Config schema）——控制面 30s 浏览器腿心跳对 mux 已是睡眠/唤醒场景的冗余兜底；无心跳的只读下行流是 0.1.1 的 events.mux/events.host（本心跳的原始动机，那两个下行流在上游已删除，见 03 §3.1）。30s 三重合（TCP keepalive初始空闲 / WS_PING / ServerAlive）同值属巧合、理由各异，勿合并。
 
-- **载体本地性（离线门例外）**：浏览器网络门只约束**网络载体**。页面的载体类别是 entry Context 事实（`chamberTransport`：`local` = 本机托管实例；`ssh`/`http` = 远程来源），不是页面 origin——chamber 壳把每个来源都服务在同源 loopback 上，用 origin 判本地会把远程来源误判成本地。本地 loopback 载体**不安装** navigator.onLine 门（不读 `online`/`offline`、首次尝试照常发出、永不因离线停泊；`system-resume` 旁路对两类载体一致），远程载体保留上游的停车/恢复语义；事实缺省/未知一律按网络载体（行为逐字不变）。实现面 = `packages/dsh-client-connection/src/client/index.ts#installConnection` 的载体参数与网络门安装条件（载体只从 Context 事实读取，绝不从页面 origin/`isLoopback` 反推）。
+- **载体由每个 entry 的 Context 标识**。托管远端通过 `chamberRecovery` 接收来源专属的传输状态与握手资格。本机托管实例直接使用 loopback，独立运行的上游 Web 客户端继续按浏览器网络提示停泊和恢复。所有 Chamber 来源在页面上共用 loopback origin，无法由 URL 推断传输类别。
 - **Rejected alternatives（载体本地性判定）**：① 按页面 origin/hostname 判本地——控制面把每个来源都服务在同源 loopback，全部来源都会被判成本地；② 解析 `basePath` 字符串（`/api/i/local`）——多一处路径语法解析且随路由形态漂移，而 entry Context 已有 `chamberTransport` 事实；③ 本地也挂离线门——loopback 不依赖网络，纯损失一次首连。故选 Context 载体类别事实。
 
 - **拆链取证日志**：`proxy-forward.ts` 的 WS splice 拆链必写一行有界日志`WebSocket stream <id> closed (<cause>, <ms>ms)`（cause 为无括号 token：`browser|upstream close|error`，或代理自身心跳的`heartbeat lost after N unanswered ping(s)`——整行可被`closed \(([^)]*), (\d+)ms\)` 解析）。代理自身心跳以外的拆链若没有日志，**实例侧** 2s 心跳判死在 gateway 侧完全无痕——该日志让「实例判死」与「客户端主动重连」在 journal 中可区分，是 design 17 §8 / design 27 §6 连接稳定性取证的第一手证据来源；行为（拆链顺序/计数/销毁）与之无关，且 logger 抛异常不会锁死拆链。**归因边界**：cause 记录的是「先观察到哪条腿结束」——代理**主动**撤销（`closeAllStreams`/revoke）也会记成 `upstream close`，故该行不可单独用于判定"实例侧判死"。
@@ -243,7 +243,7 @@
 |---|---|
 | `packages/desktop/chamber-settings.ts`（两 flavor 共享） | `chamber-settings.json` store + 纯决策：关窗 hide/quit（`shouldHideToTray` / `decideWindowClose`，恢复入口门控）、退出风险（`computeQuitRisk`）、`launchAtLoginReconcileDecision`、keep-awake；`dsh-chamber:settings-get/set` IPC + 变更 push |
 | 壳与宿主（现行 Swift / 归档 Electron） | **Swift**：`AppDelegate.swift` / `MainWindowController.swift`（关窗 hide-to-tray + Dock 恢复、托盘、退出确认 `NSAlert` + 更新安装豁免/单飞、`didWakeNotification` → `__host.systemResume`）、`QuitCoordinator.swift`（退出单飞）、`SwiftEdgeHostLegs.swift`（keep-awake）、`SMAppService` 登录自启；**Electron 归档面**：`electron/main.ts`（关窗分支、`powerMonitor` resume、`powerSaveBlocker`、退出确认、`will-quit` single-flight）+ `electron/preload.cts`（`settings` 面 + `systemResume` 订阅；归档参考） |
-| `packages/renderer` | App 层订阅 system-resume → 分发实例重连 + transport 即时重探；**D4 升级 ladder 的宿主与呈现**：30s tick 请求 producer 对账；`planLadder` + `sessionAuthorityEscalationLadder`（阈值读 `tables.json` 的 `ladders.authority`）决定 reconnect / notice；共享 per-source 重连账本；notice 横幅 + 忽略集合 |
+| `packages/renderer` | 分发系统唤醒供远端连接复核离线等待，回前台后唤醒屏上来源的在线退避；**D4 升级 ladder 的宿主与呈现**：30s tick 请求 producer 对账；`planLadder` + `sessionAuthorityEscalationLadder`（阈值读 `tables.json` 的 `ladders.authority`）决定 reconnect / notice；共享 per-source 重连账本；notice 横幅 + 忽略集合 |
 | `packages/dsh-chamber-client-ui-sidebar` | **D4 的执行端**：`packages/dsh-chamber-client-core/src/session-fact-reconcile.ts`（唯一 I/O：官方 store 读、独立 unary 读、tier-3 写回、probe ladder 单飞、有界动作 ring）；producer 订阅 App 的 tick 通道并驱动它，快照经 `InstanceRuntimeReport.sessionAuthority` 回流（05 §3） |
 | `packages/dsh-chamber-client-ui-open-in` | **D4 对话流健康臂的座席宿主**：`src/client/session-stream-health.ts`（纯决策）+ `session-stream-health-probe.ts`（经 `binding(id)` 的具象 `Session.resync()`、`retainedBy.mainView` 呈现判定与面形状，全部 fail-closed）+ `SessionStreamHealthChip.tsx`、`session-stream-health-seat.ts`（注册进 `conversation.session.header.actions`，list/session 作用域）；error 臂自动执行具象 resync；chip 只报告提示，不含任何用户控件（手动出口退役） |
 | settings-bridge 壳 | 「通用」视图（见设计 15：固定入口 `__general` 平铺） |
@@ -269,6 +269,10 @@
 - `docs/progress/TODO.md` 与 owning design 的「已知限制」段；
 
 ## 7. 观察者对账与页面恢复
+
+Swift 立即按最新窗口状态切换原生相位。对应的文档可见性事件由 WKWebView 求值成功后确认。前台投递失败时只补发当前修订，后续窗口事件及导航重放会废弃此前的补发。这样后台返回后，恢复调度和可见性订阅能读到同一份前台状态。[文档可见性投递](../../../macos/Sources/DSHChamber/ShellVisibilityDelivery.swift)
+
+官方事件连接代结束时取消在途 waterfall。每次调用拥有自己的插件上下文，回调结束时释放，退役连接代的回答会被丢弃。新代握手独立于旧回调是否遵守取消。**Rejected alternatives**。等待所有插件 Promise 再重建会让一个未完成的交互阻塞同来源所有会话。强制销毁正在被插件使用的上下文也会破坏调用生命周期。[远端事件交付](../../../packages/dsh-api-gateway/src/client/remote-events.ts)
 
 无壳 `$events` 观察者把 socket 握手与可信基线分开。每次基线携带连接代际、请求序号和事件修订号；旧请求不能覆盖新状态，取样期间收到状态事件必须重新对账。`session/list` 只有完整 `items` 数组且每行的 `sessionId`、布尔 `running`、host `updatedAt` 均合法才是可信基线；任何坏行使整份基线失败，不能把缺字段当 `running=false` 或空列表。此契约同样用于控制面 mux 和 gateway 轮询。除静默重连外，低频独立对账找回单条丢失的 status。`session/follow` 读尾绑定会话运行轮次，重跑后旧读尾作废；没有 `turn/end` 时保留待分类状态并在后续基线重试。
 

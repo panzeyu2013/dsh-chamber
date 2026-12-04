@@ -29,6 +29,7 @@ export interface WorkspaceCreationPlacement {
 }
 
 export interface WorkspaceCreationOptions extends WorkspaceCreationPlacement {
+  expectedFingerprint?: string
   /** 该次创建**意图**写入的标题（Git adopt 会把宿主标题改成分支名）：回声行生来
    *  就是最终标签；缺省 = 账本的路径 basename；权威 follow 基线始终压过两者。 */
   title?: string
@@ -50,10 +51,12 @@ export async function createWorkspaceForSource(
   // 顺序是契约：意图必须在 create 之前落到 App，权威 push 一到就能把行按在锚点后。创建失败
   // 由失败侧作废（reportWorkspacePlacementFailed）；该路径永远不会成为投影里的真实行，意图最多
   // 是空操作，TTL 只是"一个信号都没到"的兜底。
+  const client = getInstanceClient(sourceId, options.expectedFingerprint)
   if (options.afterWorkspaceId !== undefined) {
     chamberBridge.reportWorkspacePlacement({ sourceId, path, afterWorkspaceId: options.afterWorkspaceId })
   }
-  const created = await createWorkspace(getInstanceClient(sourceId), path)
+  const created = await createWorkspace(client, path)
+  client.signal.throwIfAborted()
   if (options.beforePublish !== undefined) {
     try {
       options.beforePublish(created)
@@ -83,14 +86,17 @@ export async function deleteWorkspaceForSource(
   sourceId: string,
   workspaceId: string,
   path = '',
+  expectedFingerprint?: string,
 ): Promise<void> {
+  const client = getInstanceClient(sourceId, expectedFingerprint)
   chamberBridge.reportWorkspaceRemoving({ sourceId, workspaceId })
   try {
-    await deleteWorkspace(getInstanceClient(sourceId), workspaceId)
+    await deleteWorkspace(client, workspaceId)
   } catch (error) {
-    chamberBridge.reportWorkspaceRemovingFailed({ sourceId, workspaceId })
+    if (!client.signal.aborted) chamberBridge.reportWorkspaceRemovingFailed({ sourceId, workspaceId })
     throw error
   }
+  client.signal.throwIfAborted()
   chamberBridge.reportWorkspaceRemoved({ sourceId, workspaceId, path })
 }
 
@@ -99,7 +105,10 @@ export async function renameWorkspaceForSource(
   sourceId: string,
   workspaceId: string,
   title: string,
+  expectedFingerprint?: string,
 ): Promise<void> {
-  await renameWorkspace(getInstanceClient(sourceId), workspaceId, title)
+  const client = getInstanceClient(sourceId, expectedFingerprint)
+  await renameWorkspace(client, workspaceId, title)
+  client.signal.throwIfAborted()
   chamberBridge.reportWorkspaceRenamed({ sourceId, workspaceId, title })
 }

@@ -1,283 +1,84 @@
-/**
- * node:test for the chamber liveness-triggers patch
- * (packages/dsh-client-connection/src/client/liveness-triggers.ts) — the
- * sleep/wake recovery triggers: window events (system-resume / online)
- * reconnect immediately, a long hidden span expedites an existing retry,
- * short alt-tabs never reconnect, offline triggers are ignored, and the detach
- * removes every listener.
- */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { setImmediate } from 'node:timers/promises'
+import { ConnectionController } from '../../src/client/connection.ts'
+import { SYSTEM_RESUME_EVENT, watchBrowserNetwork } from '../../src/client/liveness-triggers.ts'
 
-import { attachLivenessTriggers, DEFAULT_HIDDEN_RECONNECT_THRESHOLD_MS, DEFAULT_MIN_RESTART_INTERVAL_MS } from '../../src/client/liveness-triggers.ts'
-
-type TriggerOptions = Parameters<typeof attachLivenessTriggers>[2]
-
-/** Minimal EventTarget stub recording listeners per type. */
-function stubTarget(): {
-  emit(type: string): void
-  listeners: Map<string, Array<() => void>>
-  addEventListener(type: string, listener: () => void): void
-  removeEventListener(type: string, listener: () => void): void
-} {
-  const listeners = new Map<string, Array<() => void>>()
-  return {
-    listeners,
-    addEventListener(type, listener) {
-      const list = listeners.get(type) ?? []
-      list.push(listener)
-      listeners.set(type, list)
-    },
-    removeEventListener(type, listener) {
-      const list = listeners.get(type)
-      if (list === undefined) return
-      const next = list.filter(candidate => candidate !== listener)
-      if (next.length === 0) listeners.delete(type)
-      else listeners.set(type, next)
-    },
-    emit(type) {
-      for (const listener of [...(listeners.get(type) ?? [])]) listener()
-    },
-  }
-}
-
-function stubDocument(initial: 'visible' | 'hidden' = 'visible') {
-  const target = stubTarget()
-  let visibilityState = initial
-  return {
-    ...target,
-    get visibilityState() { return visibilityState },
-    setVisibility(state: 'visible' | 'hidden') {
-      visibilityState = state
-      target.emit('visibilitychange')
-    },
-  }
-}
-
-/**
- * Attach the triggers to a fresh stub window (and optional stub document),
- * recording every restart. Tests that drive the clock inject now themselves.
- */
-function harness(options: Omit<TriggerOptions, 'restart' | 'retryIfWaiting'> = {}, doc?: ReturnType<typeof stubDocument>) {
-  const win = stubTarget()
-  const restarts: string[] = []
-  const detach = attachLivenessTriggers(win as never, doc as never, {
-    restart: () => { restarts.push('restart') },
-    retryIfWaiting: () => { restarts.push('retryIfWaiting') },
-    ...options,
-  })
-  return { win, restarts, detach }
-}
-
-// ── window event triggers ─────────────────────────────────────────────────
-
-test('liveness: each window event fires the shared restart (past the min interval)', () => {
-  let clock = 0
-  const { win, restarts, detach } = harness({ windowEvents: ['dsh-chamber:system-resume', 'online'], now: () => clock })
-  win.emit('online')
-  assert.equal(restarts.length, 1)
-  clock = DEFAULT_MIN_RESTART_INTERVAL_MS + 1 // resume arrives later (real wake)
-  win.emit('dsh-chamber:system-resume')
-  assert.equal(restarts.length, 2)
-  detach()
-})
-
-test('liveness: overlapping triggers within the min interval collapse into one restart', () => {
-  let clock = 0
-  const { win, restarts, detach } = harness({ windowEvents: ['online'], now: () => clock })
-  // `online` flapping (or resume + online on one wake): a burst must restart once.
-  win.emit('online')
-  win.emit('online')
-  win.emit('online')
-  assert.equal(restarts.length, 1)
-  // After the min interval the next trigger restarts again.
-  clock = DEFAULT_MIN_RESTART_INTERVAL_MS + 1
-  win.emit('online')
-  assert.equal(restarts.length, 2)
-  detach()
-})
-
-test('liveness: detach removes window listeners (no further restarts)', () => {
-  const { win, restarts, detach } = harness({ windowEvents: ['online'] })
-  detach()
-  win.emit('online')
-  assert.equal(restarts.length, 0)
-})
-
-// ── visibilitychange: long hidden span → expedite a waiting retry ────────────────
-
-test('liveness: an ordinary return only expedites a waiting retry and cannot swallow an OS wake', () => {
-  let clock = 0
-  const doc = stubDocument('visible')
-  const { win, restarts, detach } = harness({ now: () => clock, windowEvents: ['system-resume'] }, doc)
-  // hide, stay hidden past the default threshold, then return
-  doc.setVisibility('hidden')
-  clock = DEFAULT_HIDDEN_RECONNECT_THRESHOLD_MS + 1
-  doc.setVisibility('visible')
-  doc.setVisibility('visible')
-  assert.deepEqual(restarts, ['retryIfWaiting'])
-  win.emit('system-resume')
-  assert.deepEqual(restarts, ['retryIfWaiting', 'restart'])
-  detach()
-})
-
-test('liveness: a short hidden span never restarts', () => {
-  let clock = 0
-  const doc = stubDocument('visible')
-  const { restarts, detach } = harness({ now: () => clock }, doc)
-  doc.setVisibility('hidden')
-  clock = DEFAULT_HIDDEN_RECONNECT_THRESHOLD_MS - 1
-  doc.setVisibility('visible')
-  assert.equal(restarts.length, 0)
-  detach()
-})
-
-test('liveness: the waiting retry is expedited at the exact hidden threshold', () => {
-  let clock = 0
-  const doc = stubDocument('visible')
-  const { restarts, detach } = harness({ hiddenReconnectThresholdMs: 5_000, now: () => clock }, doc)
-  doc.setVisibility('hidden')
-  clock = 5_000
-  doc.setVisibility('visible')
-  assert.deepEqual(restarts, ['retryIfWaiting'])
-  detach()
-})
-
-test('liveness: becoming visible without a prior hidden span never restarts', () => {
-  let clock = 0
-  const doc = stubDocument('visible')
-  const { restarts, detach } = harness({ now: () => clock }, doc)
-  // No hidden transition: a stray visible event (initial page) is a no-op.
-  clock = 1_000_000
-  doc.setVisibility('visible')
-  assert.equal(restarts.length, 0)
-  detach()
-})
-
-test('liveness: a hidden span resets on each hide transition (re-hide before threshold)', () => {
-  let clock = 0
-  const doc = stubDocument('visible')
-  const { restarts, detach } = harness({ hiddenReconnectThresholdMs: 10_000, now: () => clock }, doc)
-  doc.setVisibility('hidden') // t=0
-  clock = 8_000
-  doc.setVisibility('visible') // within threshold; the next hide starts a new observation
-  assert.equal(restarts.length, 0)
-  doc.setVisibility('hidden') // re-hide resets the clock
-  clock = 20_000
-  doc.setVisibility('visible')
-  assert.deepEqual(restarts, ['retryIfWaiting'])
-  detach()
-})
-
-test('liveness: detach removes the visibilitychange listener', () => {
-  let clock = 0
-  const doc = stubDocument('visible')
-  const { restarts, detach } = harness({ now: () => clock }, doc)
-  detach()
-  doc.setVisibility('hidden')
-  clock = DEFAULT_HIDDEN_RECONNECT_THRESHOLD_MS + 1
-  doc.setVisibility('visible')
-  assert.equal(restarts.length, 0)
-})
-
-// ── non-browser guards ────────────────────────────────────────────────────
-
-test('liveness: undefined window/document is a safe no-op', () => {
-  let restarts = 0
-  const detach = attachLivenessTriggers(undefined, undefined, {
-    retryIfWaiting: () => assert.fail('no document'),
-    restart: () => { restarts += 1 },
-    windowEvents: ['online'],
-  })
-  detach()
-  detach() // idempotent
-  assert.equal(restarts, 0)
-})
-
-// ── the debounce value is pinned to the vendored recovery default ─────────
-
-test('liveness: DEFAULT_MIN_RESTART_INTERVAL_MS equals the vendored recovery backoffMaxMs default', () => {
-  // The chamber value must track the upstream recovery schema's own slowest
-  // retry step; nothing else pins the literal, so a vendor bump would
-  // otherwise drift silently (upstream-touchpoints §4 contract-mirror row).
-  assert.equal(DEFAULT_MIN_RESTART_INTERVAL_MS, 10_000)
-  const vendor = readFileSync(new URL('../../../../vendor/harness-checkout/packages/client/connection/src/recovery-config.ts', import.meta.url), 'utf8')
-  const match = vendor.match(/backoffMaxMs:[\s\S]*?\.default\(([0-9_]+)\)/)
-  assert.ok(match !== null, 'the vendored recovery-config must declare a backoffMaxMs default')
-  assert.equal(Number(match[1]!.replaceAll('_', '')), DEFAULT_MIN_RESTART_INTERVAL_MS)
-})
-
-// ── offline gate (the native recovery control owns offline) ────────────────
-
-test('liveness: an offline browser ignores every trigger', () => {
-  let clock = 0
-  const doc = stubDocument()
-  const { win, restarts } = harness({ windowEvents: ['online'], isOnline: () => false, now: () => clock }, doc)
-  win.emit('online')
-  doc.setVisibility('hidden')
-  clock = DEFAULT_HIDDEN_RECONNECT_THRESHOLD_MS + 1
-  doc.setVisibility('visible')
-  assert.deepEqual(restarts, [], 'the controller\u2019s own setNetworkAvailable(false) covers offline')
-})
-
-test('liveness: the network gate is re-read per trigger, so a restored link reconnects', () => {
-  let clock = 0
-  let online = false
-  const { win, restarts } = harness({ windowEvents: ['online'], isOnline: () => online, now: () => clock })
-  win.emit('online')
-  assert.deepEqual(restarts, [], 'offline event is ignored')
-  online = true
-  clock += 1
-  win.emit('online')
-  assert.deepEqual(restarts, ['restart'], 'the restored link reconnects on the next trigger')
-})
-
-test('liveness: an always-fire event bypasses the offline gate but still honours the debounce', () => {
-  let clock = 0
-  const { win, restarts } = harness({
-    windowEvents: ['system-resume', 'online'],
-    alwaysFireEvents: ['system-resume'],
-    isOnline: () => false,
-    now: () => clock,
-  })
-  // An OS wake is the one moment the browser's offline flag is least
-  // trustworthy (a page frozen across suspend/resume can miss `online`).
-  win.emit('system-resume')
-  assert.deepEqual(restarts, ['restart'], 'the wake event forces one bounded attempt')
-  // The forced event still shares the debounce with every other trigger.
-  clock += DEFAULT_MIN_RESTART_INTERVAL_MS - 1
-  win.emit('system-resume')
-  assert.deepEqual(restarts, ['restart'], 'a second wake inside the debounce window collapses')
-  clock += 1
-  win.emit('system-resume')
-  assert.deepEqual(restarts, ['restart', 'restart'])
-  // A non-always-fire event stays gated while offline.
-  win.emit('online')
-  assert.deepEqual(restarts, ['restart', 'restart'])
-})
-
-test('liveness: an always-fire event list is empty by default (no bypass without opting in)', () => {
-  const { win, restarts } = harness({ windowEvents: ['system-resume'], isOnline: () => false })
-  win.emit('system-resume')
-  assert.deepEqual(restarts, [], 'without alwaysFireEvents the offline gate still applies')
-})
-
-test('liveness: without an explicit gate the browser navigator.onLine decides', () => {
-  const win = stubTarget()
-  const restarts: string[] = []
-  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-  Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true })
+test('duplicate wakes share one jittered offline probe, a failure parks again, and online preserves a handshake', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(Math, 'random', () => 0.5)
+  const browser = Object.assign(new EventTarget(), { navigator: { onLine: false } })
+  let attempts = 0
+  let generationSignal: AbortSignal | undefined
+  const states: string[] = []
+  const controller = new ConnectionController(async (signal, ready) => {
+    attempts++
+    if (attempts === 1) throw new Error('link is still down')
+    generationSignal = signal
+    await setImmediate()
+    ready({ home: '/' })
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+  }, { onStateChange: state => { states.push(state) } }, { backoffBaseMs: 1000, backoffMaxMs: 1000 })
+  const detach = watchBrowserNetwork(controller, browser)
+  const wake = (): void => { browser.dispatchEvent(new Event(SYSTEM_RESUME_EVENT)) }
   try {
-    attachLivenessTriggers(win as never, undefined, {
-      retryIfWaiting: () => assert.fail('no document'),
-      restart: () => { restarts.push('restart') },
-      windowEvents: ['online'],
-    })
-    win.emit('online')
-    assert.deepEqual(restarts, [], 'navigator.onLine === false blocks the reconnect')
+    controller.start()
+    wake()
+    wake()
+    await setImmediate()
+    t.mock.timers.tick(749)
+    wake()
+    await setImmediate()
+    assert.equal(attempts, 0, 'wake leaves the existing jitter in charge')
+    t.mock.timers.tick(1)
+    await setImmediate()
+    assert.deepEqual(states, ['disconnected', 'connecting', 'disconnected'])
+    t.mock.timers.tick(30_000)
+    await setImmediate()
+    assert.equal(attempts, 1, 'a failed probe stays parked until new evidence arrives')
+    wake()
+    await setImmediate()
+    t.mock.timers.tick(750)
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.ok(generationSignal)
+    browser.navigator.onLine = true
+    browser.dispatchEvent(new Event('online'))
+    wake()
+    await setImmediate()
+    await setImmediate()
+    assert.equal(generationSignal.aborted, false)
+    assert.equal(attempts, 2)
+    assert.equal(states.at(-1), 'connected')
   } finally {
-    if (previousNavigator === undefined) delete (globalThis as Record<string, unknown>).navigator
-    else Object.defineProperty(globalThis, 'navigator', previousNavigator)
+    detach()
+    controller.stop()
   }
+})
+
+test('a verified route during a failing offline handshake is consumed exactly once', async () => {
+  let fail!: () => void
+  const attempts: AbortSignal[] = []
+  const controller = new ConnectionController(async (signal) => {
+    attempts.push(signal)
+    await new Promise<void>(resolve => { fail = resolve })
+  }, {}, { backoffBaseMs: 1, backoffMaxMs: 1 })
+  try {
+    controller.setNetworkAvailable(false)
+    controller.start()
+    assert.equal(controller.retryIfWaiting('transport-ready'), true)
+    await setImmediate()
+    assert.equal(attempts.length, 1)
+    assert.equal(controller.retryIfWaiting(), false)
+    assert.equal(controller.retryIfWaiting('transport-ready'), true)
+    assert.equal(controller.retryIfWaiting('transport-ready'), false)
+    assert.equal(attempts[0]?.aborted, false)
+    fail()
+    await setImmediate()
+    assert.equal(attempts.length, 2)
+    fail()
+    await setImmediate()
+    assert.equal(attempts.length, 2)
+    assert.equal(controller.retryIfWaiting(), false)
+  } finally { controller.stop() }
 })

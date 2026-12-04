@@ -90,11 +90,13 @@ test('④ vm 执行 stub：manifest 形状 + assert 正/负例', () => {
     push: string[]
     counts: { invoke: number; push: number; total: number }
   }
-  assert.ok(Array.isArray(manifest.invoke) && manifest.invoke.length === 75)
+  assert.ok(Array.isArray(manifest.invoke) && manifest.invoke.length === 77)
   assert.ok(Array.isArray(manifest.push) && manifest.push.length === 15)
-  assert.equal(manifest.counts.total, 90)
+  assert.equal(manifest.counts.total, 92)
   // 正例
   vm.runInContext('__dshChamberAssertMethod("dsh-chamber:info")', context)
+  vm.runInContext('__dshChamberAssertMethod("desktop_ssh_roster_snapshot")', context)
+  vm.runInContext('__dshChamberAssertMethod("desktop_ssh_recovery_hint")', context)
   vm.runInContext('__dshChamberAssertEvent("dsh-chamber:settings-changed")', context)
   // 通知设置恢复入口通道（design 19 §4）：stub 必须登记，否则 shim 调用被拒。
   vm.runInContext('__dshChamberAssertMethod("dsh-chamber:open-notification-settings")', context)

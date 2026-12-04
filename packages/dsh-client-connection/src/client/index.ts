@@ -4,7 +4,7 @@
  *
  * chamber patch: the per-entry Context's `chamberBasePath` (never a page global)
  * is read here and reaches the generic RPC carrier as its `/api/i/<id>` prefix;
- * liveness triggers drive native `reconnect()`. `SYSTEM_RESUME_EVENT` is the
+ * managed remote contexts receive the page's handshake admission port. `SYSTEM_RESUME_EVENT` is the
  * canonical wake-event value (the renderer spells the literal; both sides
  * drift-check it). The per-entry carrier class is a Context fact too: a `local`
  * carrier does not consume the browser network state, so its loop makes the
@@ -15,6 +15,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import {
   ConnectionController,
+  type ChamberRecoveryPort,
   type ConnectionRecoveryConfig,
   type ConnectionGeneration,
   type ConnectionGenerationSource,
@@ -24,7 +25,7 @@ import {
 import { createWebConnectionRpc, type RpcFetch, type RpcStreamOpen } from './rpc.ts'
 import { assembleConnectionCarriers } from './carrier-assembly.ts'
 import { resolveInstanceBasePath } from '../api-path.ts'
-import { attachLivenessTriggers } from './liveness-triggers.ts'
+import { watchBrowserNetwork } from './liveness-triggers.ts'
 import { isLoopbackHostname } from '../loopback-hostname.ts'
 import type { ClientConnectionRpc } from '../rpc.ts'
 import { resolveConnectionConfig } from '../recovery-config.ts'
@@ -62,6 +63,7 @@ export {
 // Connection loop types are public through ConnectionHandle.start; the
 // controller remains package-internal.
 export type {
+  ChamberRecoveryPort,
   ConnectionRecoveryConfig,
   ConnectionGeneration,
   ConnectionGenerationSource,
@@ -81,9 +83,7 @@ export {
   type ConnectionRecoveryOverrides,
 } from './recovery-policy.ts'
 
-/** chamber patch: window event dispatched on OS wake-from-sleep; the canonical
- *  VALUE, which the renderer spells as a literal (both sides drift-checked). */
-export const SYSTEM_RESUME_EVENT = 'dsh-chamber:system-resume'
+export { SYSTEM_RESUME_EVENT } from './liveness-triggers.ts'
 
 /** Observable identity and Host facts for the active connection generation. */
 export interface ConnectionGenerationState {
@@ -162,6 +162,8 @@ export interface ConnectionLocation {
 
 /** Instance-local inputs for installing a Connection service. */
 export interface ConnectionInstallOptions {
+  /** Shared Chamber page handshake admission for a managed remote Context. */
+  readonly chamberRecovery?: ChamberRecoveryPort
   /** Forwarded-event participation; omission selects answer for a page and none otherwise. */
   readonly interactions?: ConnectionInteractions
   /** Explicit physical carrier; omit for the browser HTTP + WebSocket carrier. */
@@ -218,8 +220,8 @@ export interface ConnectionHandle {
   openWebSocket(path: string): ConnectionWebSocket
   /** Reset retry progression and replace the current attempt immediately. */
   reconnect(): void
-  /** Resume a pending online retry after this source's transport recovers. */
-  retryIfWaiting(): boolean
+  /** A source-specific transport proof can also release the offline wait. */
+  retryIfWaiting(reason?: 'foreground' | 'transport-ready'): boolean
   /**
    * Register the sole source defining Host generations. The source reports
    * ready only after its incremental listeners are attached.
@@ -247,28 +249,7 @@ interface ConnectionOwner {
   readonly token: object
   readonly source: ConnectionGenerationSource
   readonly controller: ConnectionController
-  readonly stopNetworkWatch: () => void
-}
-
-interface BrowserNetworkTarget {
-  readonly navigator?: { readonly onLine?: boolean }
-  addEventListener(type: 'online' | 'offline', listener: () => void): void
-  removeEventListener(type: 'online' | 'offline', listener: () => void): void
-}
-
-function watchBrowserNetwork(controller: ConnectionController): () => void {
-  const browser = (globalThis as { readonly window?: BrowserNetworkTarget }).window
-  const initiallyAvailable = browser?.navigator?.onLine
-  if (browser === undefined || initiallyAvailable === undefined) return () => {}
-  const online = (): void => { controller.setNetworkAvailable(true) }
-  const offline = (): void => { controller.setNetworkAvailable(false) }
-  controller.setNetworkAvailable(initiallyAvailable)
-  browser.addEventListener('online', online)
-  browser.addEventListener('offline', offline)
-  return () => {
-    browser.removeEventListener('online', online)
-    browser.removeEventListener('offline', offline)
-  }
+  readonly detach: () => void
 }
 
 /** chamber patch: read the per-entry base path bound on the entry Context. */
@@ -287,7 +268,7 @@ function chamberBasePathOf(ctx: Context): string | undefined {
  */
 function chamberCarrierOf(ctx: Context): 'local' | 'remote' | undefined {
   const transport = typeof ctx.get === 'function'
-    ? ctx.get('chamberTransport')
+    ? ctx.get('chamberTransport', false)
     : (ctx as { readonly chamberTransport?: unknown }).chamberTransport
   if (transport === 'local') return 'local'
   if (transport === 'ssh' || transport === 'http') return 'remote'
@@ -307,6 +288,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   // chamber patch: the carrier class decides whether the browser network gate is
   // installed at start(); omission keeps upstream's browser-gated loop.
   const carrier = options.carrier ?? 'remote'
+  const admission = carrier === 'remote' ? options.chamberRecovery : undefined
   // chamber patch: the per-entry prefix fans into the generic RPC carrier; an
   // explicit decoded carrier keeps upstream's precedence.
   const rpc = transport?.rpc ?? assembleConnectionCarriers(
@@ -350,7 +332,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   const releaseOwner = (current: ConnectionOwner): void => {
     if (owner !== current) return
     owner = undefined
-    current.stopNetworkWatch()
+    current.detach()
     current.controller.stop()
     publishGeneration(undefined)
     publishState(undefined)
@@ -381,8 +363,8 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
     reconnect() {
       owner?.controller.reconnect()
     },
-    retryIfWaiting() {
-      return owner?.controller.retryIfWaiting() ?? false
+    retryIfWaiting(reason) {
+      return owner?.controller.retryIfWaiting(reason) ?? false
     },
     registerGenerationSource(source) {
       if (generationSource !== undefined) {
@@ -418,46 +400,27 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
           publishState(state)
           sinks.onStateChange?.(state)
         },
-      }, { ...recovery, ...config })
-      // chamber patch: the browser network gate belongs to a network carrier only.
-      // A local loopback carrier makes its first attempt while the browser reports
-      // offline and must never park on `offline`; with no watcher there is no
-      // setNetworkAvailable(false), so the stock parking branch stays unreachable.
+      }, { ...recovery, ...config }, admission)
       const current = {
         token,
         source,
         controller,
-        stopNetworkWatch: carrier === 'local' ? () => {} : watchBrowserNetwork(controller),
+        detach: (): void => {},
       }
       owner = current
-      // OS wake and online can replace the generation. Window visibility alone
-      // can expedite a parked retry without replaying every open session.
-      const detachTriggers = attachLivenessTriggers(
-        typeof window === 'undefined' ? undefined : window,
-        typeof document === 'undefined' ? undefined : document,
-        {
-          retryIfWaiting: () => { controller.retryIfWaiting() },
-          restart: () => {
-            // A stopped loop must not be resurrected by a stale trigger (the source disposer releases the owner).
-            if (!ownsGeneration()) return
-            try {
-              controller.reconnect()
-            } catch (error) {
-              console.warn('[web-runtime] liveness reconnect failed:', error)
-            }
-          },
-          windowEvents: [SYSTEM_RESUME_EVENT, 'online'],
-          // An OS wake bypasses the offline gate: a frozen page can miss `online`
-          // while the link is back; reconnect() forces one bounded attempt.
-          alwaysFireEvents: [SYSTEM_RESUME_EVENT],
-        },
-      )
-      controller.start()
+      if (admission) {
+        current.detach = admission.attach({
+          recoveryPhase: () => controller.recoveryPhase(),
+          retryIfWaiting: reason => controller.retryIfWaiting(reason),
+          cancelOpening: () => { controller.cancelOpening() },
+          stop: () => { releaseOwner(current) },
+        })
+      } else if (carrier === 'remote') {
+        current.detach = watchBrowserNetwork(controller)
+      }
+      if (ownsGeneration()) controller.start()
       return {
-        stop: () => {
-          detachTriggers()
-          releaseOwner(current)
-        },
+        stop: () => { releaseOwner(current) },
       }
     },
   }
@@ -478,7 +441,13 @@ export function apply(ctx: Context, config: SyncedConfig<ConnectionConfig>): voi
   // (the retired `__DSH_CONNECTION_RECOVERY__` page global is gone upstream).
   const basePath = chamberBasePathOf(ctx)
   const carrier = chamberCarrierOf(ctx)
+  const port: unknown = carrier === 'remote'
+    ? (typeof ctx.get === 'function' ? ctx.get('chamberRecovery', false) : (ctx as { chamberRecovery?: unknown }).chamberRecovery)
+    : undefined
+  const admission = port && typeof port === 'object' && 'attach' in port && typeof port.attach === 'function'
+    && 'acquire' in port && typeof port.acquire === 'function' ? port as ChamberRecoveryPort : undefined
   installConnection(ctx, {
+    ...(admission === undefined ? {} : { chamberRecovery: admission }),
     ...(transport === undefined ? {} : { transport }),
     recovery: resolveConnectionConfig(config.recovery.get()),
     ...(pageLocation === undefined ? {} : { location: pageLocation }),

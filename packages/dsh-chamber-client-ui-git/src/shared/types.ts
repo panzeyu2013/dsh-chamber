@@ -210,6 +210,7 @@ export type GitRecovery =
 
 export interface GitSourceState {
   sourceId: string
+  sourceFingerprint?: string
   connected: boolean
   status: 'idle' | 'loading' | 'ready' | 'error'
   snapshot?: GitWorktreeSnapshot

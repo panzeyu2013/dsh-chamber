@@ -863,7 +863,8 @@ function schedulerHarness(code, { appendPublication = 'animation-frame' } = {}) 
   frames.length = 0
   const emit = () => {
     revision += 1
-    eventWindow = { revision, change: { kind: 'append', entries: [{}] }, hasMore: false }
+    const entry = { event: { seq: revision } }
+    eventWindow = { revision, entries: [...eventWindow.entries, entry], change: { kind: 'append', entries: [entry] }, hasMore: false }
     listener()
   }
   const drive = () => {
@@ -3932,7 +3933,7 @@ function stagedHarness(code, options = {}) {
     rebuildRegistry: (loaded, nextHasMore) => { calls.push({ kind: 'rebuild', entries: loaded, hasMore: nextHasMore }); hooks.onRebuild?.(loaded); return 'none' },
     replaceWindow: (loaded, nextHasMore) => { calls.push({ kind: 'replace', entries: loaded, hasMore: nextHasMore }); return 'none' },
     prepend: (loaded, nextHasMore) => { calls.push({ kind: 'prepend', entries: loaded, hasMore: nextHasMore }); hooks.onPrepend?.(loaded); return 'none' },
-    append: () => 'none',
+    append: event => { hooks.onAppend?.(event); return 'none' },
     settleAssistant: () => 'none',
   }
   let revision = 0
@@ -3945,15 +3946,15 @@ function stagedHarness(code, options = {}) {
     getSnapshot: () => retained,
     subscribe: (callback) => { retentionListeners.add(callback); return () => { retentionListeners.delete(callback) } },
   }
-  const binding = new BoundConversation(feed, assembler, retention)
+  const binding = new BoundConversation(feed, assembler, retention, options.scheduleHistoryFill)
   /** Drive one window change through the binding's real subscription. */
   const emit = (change, entries = window.entries, nextHasMore = window.hasMore) => {
     revision += 1
     window = { revision, change, entries, hasMore: nextHasMore }
     feedListener?.()
   }
-  const dropFollow = () => {
-    retained = false
+  const setRetained = (next) => {
+    retained = next
     for (const listener of [...retentionListeners]) listener()
   }
   const runNext = () => {
@@ -3976,7 +3977,7 @@ function stagedHarness(code, options = {}) {
     }
   }
   return {
-    binding, calls, errors, emit, dropFollow, runAll, runNext, paint,
+    binding, calls, errors, emit, dropFollow: () => setRetained(false), setRetained, runAll, runNext, paint,
     pending: () => timers.size, pendingFrames: () => frames.size,
     nextDelay: () => timers.values().next().value?.delay,
   }
@@ -4029,8 +4030,9 @@ test('the observed staged window settles even when the last slice has no view pu
   assert.equal(pending(), false)
   assert.equal(harness.pending(), 0)
 
-  harness.emit({ kind: 'replace' }, stagedEntries(8))
-  assert.equal(pending(), true)
+  harness.dropFollow()
+  harness.setRetained(true)
+  assert.equal(pending(), true, 'a fresh presentation can stage the retained feed')
   harness.dropFollow()
   assert.equal(pending(), false)
   assert.equal(harness.pending(), 0)
@@ -4077,22 +4079,91 @@ test('an older staged slice runs in a task after a paint opportunity, with progr
   assert.equal(harness.pending(), 0)
 })
 
-test('replacing the window cancels a queued after-paint slice and losing follow cancels its successor', () => {
+test('parking an older history fill preserves the visible tail and live events and cancels a stale generation', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const queued = new Set()
+  const live = []
+  const entries = stagedEntries(8)
+  const harness = stagedHarness(code, {
+    initialEntries: entries,
+    queueFrames: true,
+    scheduleHistoryFill: run => { queued.add(run); return () => queued.delete(run) },
+    hooks: { onAppend: event => live.push(event) },
+  })
+  harness.binding.start()
+  assert.equal(queued.size, 1)
+  assert.equal(harness.pending() + harness.pendingFrames(), 0, 'no independent per-binding wakeup')
+  const tail = harness.calls.at(-1)
+  assert.deepEqual(tail.entries.at(-1), entries.at(-1))
+  const incoming = { event: { type: 'step/start', seq: 100 } }
+  harness.emit({ kind: 'append', entries: [incoming] }, [...entries, incoming])
+  assert.deepEqual(live, [incoming])
+  assert.equal(harness.calls.length, 1)
+  const oldStep = [...queued][0]
+  const replacement = stagedEntries(9)
+  harness.emit({ kind: 'replace' }, replacement, false)
+  assert.equal(queued.size, 0)
+  oldStep()
+  assert.deepEqual(harness.calls.at(-1), { kind: 'replace', entries: replacement, hasMore: false })
+  harness.dropFollow()
+  harness.setRetained(true)
+  assert.equal(queued.size, 1)
+  harness.binding.dispose()
+  assert.equal(queued.size, 0)
+})
+
+test('opening a parked long transcript reads only the visible tail payloads and sizes each older slice on demand', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(500, 28_000)
+  const visited = new Set()
+  for (const { event } of entries) {
+    const data = event.data
+    Object.defineProperty(event, 'data', { get() { visited.add(event.seq); return data } })
+  }
+  const harness = stagedHarness(code, { initialEntries: entries, queueFrames: true })
+  harness.binding.start()
+  const tail = harness.calls[0].entries
+  assert.equal(tail.length, 4)
+  assert.deepEqual([...visited].sort((a, b) => a - b), tail.map(({ event }) => event.seq))
+  visited.clear()
+  harness.runNext()
+  const older = harness.calls[1].entries
+  assert.equal(older.length, 2)
+  assert.ok(visited.size > 0 && [...visited].every(seq => older.some(({ event }) => event.seq === seq)))
+  harness.binding.dispose()
+})
+
+test('settled transient rows in parked history cannot return during backfill', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(8)
+  const transient = { type: 'transient', event: { type: 'assistant/live-chunk', seq: entries[1].event.seq + 0.5, data: { attemptId: 'old' } } }
+  const opened = [...entries.slice(0, 2), transient, ...entries.slice(2)]
+  const harness = stagedHarness(code, { initialEntries: opened, queueFrames: true })
+  harness.binding.start()
+  harness.emit({ kind: 'settle-assistant', attemptId: 'old' }, entries)
+  harness.runAll()
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map(({ event }) => event.seq))
+})
+
+test('a warm replacement cancels the queued slice and a later release cancels a new cold fill', () => {
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const harness = stagedHarness(patched.code, { initialEntries: stagedEntries(8), queueFrames: true })
   harness.binding.start()
   harness.paint()
   assert.equal(harness.nextDelay(), 0)
-
   const replacement = stagedEntries(9).map(({ event }) => ({ event: { ...event, seq: event.seq + 500 } }))
   harness.emit({ kind: 'replace' }, replacement, false)
-  assert.equal(harness.nextDelay(), 80, 'the old task was cleared before the new fallback was queued')
+  assert.equal(harness.pending(), 0)
+  assert.equal(harness.pendingFrames(), 0)
+  assert.deepEqual(harness.calls.at(-1), { kind: 'replace', entries: replacement, hasMore: false })
+
+  harness.dropFollow()
+  harness.setRetained(true)
   harness.paint()
   harness.runNext()
   const prepended = harness.calls.filter(({ kind }) => kind === 'prepend')
   assert.equal(prepended.length, 1)
   assert.ok(prepended[0].entries.every(({ event }) => event.seq >= 500))
-
   harness.dropFollow()
   assert.equal(harness.pending(), 0)
   assert.equal(harness.pendingFrames(), 0)
@@ -4230,6 +4301,21 @@ test('a cold open stages the replace that carries the loaded window (executed pa
   assert.ok(tail.entries.length < entries.length, 'the first replace carries only the tail')
   assert.deepEqual(reconstructedSeqs(harness.calls), entries.map((entry) => entry.event.seq),
     'the cold-open path must publish the same window exactly once and in order')
+})
+
+test('a reconnect replaces a retained transcript in one publication, including during the initial fill', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  for (const settled of [false, true]) {
+    const harness = stagedHarness(patched.code, { initialEntries: entries })
+    harness.binding.start()
+    if (settled) harness.runAll()
+    const before = harness.calls.length
+    const replacement = stagedEntries(13)
+    harness.emit({ kind: 'replace' }, replacement, false)
+    harness.runAll()
+    assert.deepEqual(harness.calls.slice(before), [{ kind: 'replace', entries: replacement, hasMore: false }])
+  }
 })
 
 test('a window replacement during staging cancels the older chunks (executed patched body)', () => {

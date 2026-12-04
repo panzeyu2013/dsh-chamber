@@ -163,7 +163,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
    * 仍在行内时卸载表单：Chromium 不发 blur、React 也不为被移除的 target 合成 onBlur，悬留
    * 的键会让该行的操作簇常驻。重命名一结束就清（design 08 §3.2）。
    */
-  const inlineRenameActive = renaming !== null && renaming.sourceId === server.id
+  const inlineRenameActive = renaming?.sourceId === server.id && renaming.sourceFingerprint === server.sourceFingerprint
   const prevInlineRenameActive = useRef(false)
   useEffect(() => {
     if (prevInlineRenameActive.current && !inlineRenameActive) setKeyboardFocusKey(null)
@@ -650,9 +650,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           // hosts the edit form in place (no added list row); the flag
                           // gates form embedding, drag-off, double-click re-entry,
                           // HoverCard off while typing and .workspaceRenaming.
-                          const renamingThisWorkspace = renaming !== null
-                            && renaming.sourceId === server.id
-                            && renaming.kind === 'workspace' && renaming.id === workspace.id
+                          const renamingThisWorkspace = inlineRenameActive && renaming.id === workspace.id
                           // Derived (worktree) workspaces drop the kebab and rename (only
                           // delete + new-session remain) and seed the icon accent. A derived
                           // checkout row carries its own flag (the flags store publishes real
@@ -775,7 +773,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           const menuOpener = `${menuPrefix}:${workspace.id}`
                           const menuOpen = rowMenuOpener === menuOpener
                           const armWorkspaceRename = (title = workspace.title): void => {
-                            setRenaming({ sourceId: server.id, kind: 'workspace', id: workspace.id, value: title })
+                            setRenaming({ sourceId: server.id, sourceFingerprint: server.sourceFingerprint, kind: 'workspace', id: workspace.id, value: title })
                           }
                           const workspaceMenu = checkout || workspace.ungrouped || workspace.synthetic
                             || isWorktree || renamingThisWorkspace ? undefined : sidebarRowMenu(menuOpener, server, menuServer => {

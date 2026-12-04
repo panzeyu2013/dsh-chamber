@@ -12,6 +12,10 @@
 
 用交互探针记录 `queueMs`、`sidebarSelectedMs`、`targetViewMs`、`transcriptMs`、`composerReadyMs`、`frameP95` 和 `frameMax`。后一次点击替代的样本保留 `superseded` 标记。每段用实际刷新率对齐页面、进程和录屏，正常前台的侧栏选中以两帧内为目标。探针结束后关闭 Inspector，重走交互确认绘制和键入。 [探针、时间点与回底归因](../../../.agents/skills/chamber-perf-debug/references/interaction.md)
 
+在两个独立 SSH 来源的长对话间交替选中 A、B。打开右栏 Markdown 预览，将预览和正文停在中段，记录两个滚动位置。隐藏窗口三分钟以上，同时中断两条路由。切回后先用触控板滚动预览，再接通路由。检查恢复前预览已经移动，正文锚点保持，返回期间的原生截图仍有内容。另在断线时输入草稿，两条路由恢复后核对草稿，并再次实际键入。分别测试有网络恢复通知、只有窗口激活、两者之间错开的情形；再用两条健康路由对照，浏览器的离线提示不能拆掉健康代。
+
+记录测试端实际接通的时间、两来源首次拨号与官方代就绪的顺序、当前会话首个可操作时间。页面端采集 `dsh:recovery:conversation-operable` 的起点证据和 `dsh:return:*` 的交互样本。原生输入、滚动位移与截图分别证明编辑、滚动和绘制。[计时契约](../../design/control-plane/27-network-io-resilience.md)
+
 ## 2. 同工况对照
 
 固定设备、系统、显示器刷新率、低电量模式、供电、窗口相位、会话体量、冷热状态与链路。热路径按 A/B/B/A 交错，冷路径恢复相同的起始状态。各记录单项热点、完整交互与基线波动。跨来源异步回归要覆盖快切、旧回调迟到、空会话和失败回落。 [跨来源揭示](../../design/control-plane/05-connection-manager.md) · [vendor 补丁的准入与对照](../../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写)

@@ -29,9 +29,6 @@ export interface InstanceState {
   /** Stderr-classified host-key failure of the current attempt (terminal; the settle
    *  path runs the self-proof probe before failTerminal so the UI gets fingerprints). */
   hostKeyFailed: boolean
-  /** In-flight self-proof probe guard: the exit handler and the ready loop may both
-   *  observe hostKeyFailed; only one ssh probe may run per attempt. */
-  hostKeyProbing: boolean
   /** Last non-secret host-key probe projection for this attempt (null = not probed). */
   hostKey: HostKeyProjection | null
   serviceActive: boolean | null
@@ -63,13 +60,11 @@ export interface InstanceState {
   /** Epoch-ms of the last link event (ready edge or health transition): the
    *  heartbeat picks the tight watch cadence while it is fresh. */
   lastLinkEventAt: number
-  /** A forced probe arrived while verifyInFlight; run one more after it settles. */
-  pendingForcedProbe: boolean
-  /** One in-flight ready-state re-verification per instance (single-flight:
-   *  the periodic heartbeat and a user-initiated reverify never overlap). */
+  /** Single-flight across the heartbeat and on-demand probes. */
   verifyInFlight: boolean
-  /** Epoch-ms of the last completed ready-state re-verification (0 = none);
-   *  the user-initiated quiet window reads it. */
+  /** Latest successful forced verification sent to the page. */
+  recoveryVerifiedAt?: number
+  /** Last completed verification; user requests observe a quiet window. */
   lastVerifyAt: number
   /** A local -L bind race (ExitOnForwardFailure). Re-allocated without burning a retry. */
   portBindFailed: boolean

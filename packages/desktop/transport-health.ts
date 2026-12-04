@@ -1,19 +1,5 @@
-/**
- * Transport link health (desktop probe policy).
- *
- * This is intentionally a PURE reducer: the desktop transport manager owns timers,
- * child processes and HTTP probes, while this module owns only the decision that
- * follows one probe observation. Keeping it pure makes the single-failure ->
- * suspect, second-network-failure -> down transition testable without fake sockets.
- *
- * Ownership: these thresholds are DESKTOP-ONLY (one consumer: the transport
- * manager). They deliberately do not live in dsh-stream-state: that package is a
- * pure stream-lifecycle table set with its own Swift mirror, and the transport
- * link has no page-side consumer — adding a second consumer would widen the build
- * graph and the parity surface for no shared fact. Two independent reasons: no
- * second consumer, and no wish to grow the packaged main-process import graph.
- */
-
+/** The sidecar owns link health. This pure reducer classifies independent samples;
+ *  the transport manager owns provider I/O, timers and teardown. */
 export const LINK_POLICY = {
   /** Default probe budget for a provider that does not declare its own
    *  `verifyUpBudgetMs` (a single HTTP identity exchange). A provider whose
@@ -79,7 +65,8 @@ export type ProbeFailureClass = 'network' | 'server' | 'auth' | 'protocol'
 /** The health slice the transport manager stores per instance. */
 export interface LinkHealthState {
   readonly health: LinkHealth
-  /** Consecutive NETWORK-level failures. Reachable answers reset this count. */
+  /** Timestamp of the most recent independently counted failure. */
+  readonly sampledFailureAt?: number
   readonly consecutiveNetworkFailures: number
   readonly reason: string | null
 }
@@ -168,6 +155,13 @@ export function reduceLinkHealth(
     // A clock the reducer cannot reason about never authorizes DOWN: the next
     // probe may still prove the path alive. This mirrors the stream tables'
     // conservative time discipline.
+    const last = previous.sampledFailureAt
+    if (last !== undefined && (!Number.isFinite(event.at) || event.at - last < policy.suspectProbeIntervalMs)) {
+      const rollback = Number.isFinite(event.at) && event.at < last
+      const elapsed = Number.isFinite(event.at) && !rollback ? event.at - last : 0
+      return { state: rollback ? { ...previous, sampledFailureAt: event.at } : previous, becameHealthy: false,
+        becameDown: false, nextProbeDelayMs: Math.max(1, policy.suspectProbeIntervalMs - elapsed) }
+    }
     const countable = Number.isFinite(event.at)
     const failures = countable
       ? previous.consecutiveNetworkFailures + 1
@@ -178,6 +172,7 @@ export function reduceLinkHealth(
       state: {
         health,
         consecutiveNetworkFailures: failures,
+        ...(countable ? { sampledFailureAt: event.at } : {}),
         reason,
       },
       becameHealthy: false,

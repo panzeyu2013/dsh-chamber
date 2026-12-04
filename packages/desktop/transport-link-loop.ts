@@ -1,18 +1,16 @@
-/**
- * Link-health loop: the down->reconnect grace, the ready-state heartbeat and its
- * single-flight verification, the online wake wave, the link-failure notifier and the
- * bounded reverify ladder. Split out of transport-manager.ts (B2-2b).
- *
- * The module owns exactly two pieces of state (the reverify generation and its
- * timers, cancelled together through cancelReverify); everything else arrives as a
- * dependency, and every per-instance timer still lives on InstanceState.
- */
+/** Per-source heartbeat and failure checks share identity verification. Wake
+ * waves stagger admission, and the manager bounds actual provider work. */
 import { type TransportInstanceSpec, type TransportProbeEndpoint, type TransportProvider, type TransportStatusProjection, type TransportVerifyResult } from './transport-provider.ts'
 import { classifyProbeFailure, reduceLinkHealth, type LinkHealthReduction, type LinkPolicy, type ProbeFailureClass } from './transport-health.ts'
 import { describeError as describeTransportError } from './describe-error.ts'
 import type { InstanceState } from './transport-instance-state.ts'
+import { withProbeDeadline } from './transport-probe-deadline.ts'
+import { ReadyProbeRequests, type VerifyReason } from './transport-ready-probes.ts'
+import type { RecoveryAdmission } from './transport-recovery-admission.ts'
 
 export interface LinkLoopDeps {
+  emitStatus: (id: string, state: InstanceState) => void
+  admission: RecoveryAdmission
   states: Map<string, InstanceState>
   instances: Map<string, TransportInstanceSpec>
   linkPolicy: LinkPolicy
@@ -52,8 +50,7 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     readyVerifyIntervalMs, readyVerifyMinIntervalMs, status, linkBusy, explicitReadyVerifyInterval,
   } = deps
   const { applyLinkHealth, clearDownGrace, probeBudgetFor, readyProbeEndpoint } = linkHealth
-  let reverifyGeneration = 0
-  const reverifyTimers = new Set<ReturnType<typeof setTimeout>>()
+  const reverifyTimers = new Map<string, { state: InstanceState; epoch: number; timer: ReturnType<typeof setTimeout> }>()
   /** Keep phase ready (and in-flight work alive) for a bounded grace after down.
    *  EVERY down edge restarts the window (a link that recovered to `suspect` and
    *  fell back to down got its first window cut short otherwise). New requests and
@@ -120,32 +117,10 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       : 0
     const timer = setTimeout(() => {
       state.readyProbeTimer = null
-      void verifyReadyTransport(id, state, 'periodic')
+      void requestVerify(id, state, 'periodic')
     }, Math.max(1, effectiveDelay + jitter))
     timer.unref?.()
     state.readyProbeTimer = timer
-  }
-
-  /** Provider verifyUp promises are contractually bounded; this is the manager's
-   *  last-resort deadline so a buggy/never-settling verifier cannot freeze the
-   *  heartbeat with verifyInFlight=true forever. */
-  async function withProbeDeadline<T>(operation: Promise<T>, timeoutMs: number, onTimeout?: () => void): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const deadline = new Promise<T>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        // Cancel the underlying operation first: a probed gateway must not finish a
-        // session rotation after its deadline (and a disconnected transport must not
-        // keep a request alive at all).
-        onTimeout?.()
-        reject(new Error('probe deadline exceeded'))
-      }, timeoutMs)
-      timer.unref?.()
-    })
-    try {
-      return await Promise.race([operation, deadline])
-    } finally {
-      if (timer !== undefined) clearTimeout(timer)
-    }
   }
 
   /**
@@ -158,26 +133,27 @@ export function createLinkLoop(deps: LinkLoopDeps) {
    * scheduleReconnect). A transition or registry change while in flight drops the
    * result.
    */
+  const requests = new ReadyProbeRequests()
+  function requestVerify(id: string, state: InstanceState, reason: VerifyReason): Promise<void> {
+    if (isDisposed() || !isCurrentState(id, state) || state.phase !== 'ready') return Promise.resolve()
+    return requests.request(id, state, reason, readyVerifyMinIntervalMs, deps.admission,
+      (source, publish) => verifyReadyTransport(id, state, source, publish),
+      at => {
+        if (at <= (state.recoveryVerifiedAt ?? 0)) return
+        state.recoveryVerifiedAt = at
+        deps.emitStatus(id, state)
+      })
+  }
+
   async function verifyReadyTransport(
-    id: string,
-    state: InstanceState,
-    source: 'periodic' | 'user' | 'resume' | 'online' | 'failure',
+    id: string, state: InstanceState, source: VerifyReason, publish: () => boolean,
   ): Promise<void> {
     if (isDisposed() || !isCurrentState(id, state) || state.phase !== 'ready') return
-    if (state.verifyInFlight) {
-      // A forced wake/online probe must not be lost behind the periodic heartbeat.
-      if (source !== 'periodic') state.pendingForcedProbe = true
-      // The timer that just fired is CONSUMED. Without a re-arm, an in-flight probe
-      // of an older incarnation (or one that outlives its window) becomes the last
-      // tick: the heartbeat chain dies until some other event fires.
-      if (state.readyProbeTimer === null) armReadyVerify(id, state)
-      return
-    }
     // ONLY user reverifies are quiet-windowed. Resume/online must be able to force
     // the first probe after a network change; otherwise a ready-but-half-open
     // tunnel waits for the next heartbeat tick.
     if (source === 'user' && state.lastVerifyAt !== 0
-      && Date.now() - state.lastVerifyAt < readyVerifyMinIntervalMs) return
+      && Date.now() - state.lastVerifyAt < readyVerifyMinIntervalMs) { armReadyVerify(id, state); return }
     const spec = instances.get(id)
     if (spec === undefined) return
     const providerForSpec = resolveProvider(spec)
@@ -210,13 +186,6 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     } finally {
       state.verifyInFlight = false
       if (state.probeAbort === probeAbort) state.probeAbort = null
-      if (state.pendingForcedProbe) {
-        state.pendingForcedProbe = false
-        queueMicrotask(() => {
-          if (isDisposed() || !isCurrentState(id, state) || state.phase !== 'ready') return
-          void verifyReadyTransport(id, state, 'resume')
-        })
-      }
     }
     // The machine may have moved while in flight — drop the stale result.
     if (isDisposed() || !isCurrentState(id, state) || state.phase !== 'ready' || epoch !== state.tunnelEpoch) return
@@ -227,7 +196,14 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     const completedAt = Date.now()
     state.lastVerifyAt = completedAt
     if (verification.ok) {
+      const before = state.link
+      requests.proved(state, completedAt)
+      const forced = publish()
+      if (forced) state.recoveryVerifiedAt = Math.max(completedAt, (state.recoveryVerifiedAt ?? 0) + 1)
       applyLinkHealth(id, state, { kind: 'probe-ok', at: completedAt })
+      // A parked WebView also needs a fresh proof when the sidecar never went down.
+      // The health reducer already published a changed health/reason.
+      if (forced && before.health === state.link.health && before.reason === state.link.reason) deps.emitStatus(id, state)
       clearDownGrace(state)
       // An on-demand verification can consume the periodic tick via single-flight.
       if (state.readyProbeTimer === null) armReadyVerify(id, state)
@@ -242,6 +218,7 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       }
       return
     }
+    requests.invalidateProof(state)
     const reason = verification.detail ?? 'the endpoint is not a dsh instance'
     // Providers should set failureKind explicitly. For older/custom providers the
     // fallback reads the verdict AND the status inside `detail` ("HTTP 404"), so it
@@ -307,51 +284,45 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     armReadyVerify(id, state, reduction.nextProbeDelayMs ?? undefined)
   }
 
-  /**
-   * One `online` wake wave. The page reports the browser event per instance, so
-   * without coalescing a wake fires N probes in the same tick; the manager owns
-   * the same 120ms stagger `reverifyAll` uses.
-   */
   const pendingOnlineReverify = new Set<string>()
-  const onlineReverifyTimers = new Set<ReturnType<typeof setTimeout>>()
   let onlineWaveTimer: ReturnType<typeof setTimeout> | null = null
+
+  function scheduleWave(ids: Iterable<string>, source: 'resume' | 'online'): void {
+    let slot = 0
+    for (const id of deps.admission.ordered(ids)) {
+      const state = states.get(id)
+      if (state?.phase !== 'ready') continue
+      const delay = slot++ * WAKE_STAGGER_MS
+      const pending = reverifyTimers.get(id)
+      const epoch = state.tunnelEpoch
+      if (delay === 0) {
+        clearTimeout(pending?.timer)
+        reverifyTimers.delete(id)
+        void requestVerify(id, state, source)
+      } else if (pending?.state !== state || pending.epoch !== epoch) {
+        clearTimeout(pending?.timer)
+        const timer = setTimeout(() => {
+          reverifyTimers.delete(id)
+          if (!isDisposed() && isCurrentState(id, state) && state.tunnelEpoch === epoch) void requestVerify(id, state, source)
+        }, delay)
+        timer.unref?.()
+        reverifyTimers.set(id, { state, epoch, timer })
+      }
+    }
+  }
 
   function flushOnlineWave(): void {
     onlineWaveTimer = null
-    const ids = [...pendingOnlineReverify]
+    scheduleWave(pendingOnlineReverify, 'online')
     pendingOnlineReverify.clear()
-    let slot = 0
-    for (const id of ids) {
-      const delay = slot === 0 ? 0 : slot * WAKE_STAGGER_MS
-      slot += 1
-      if (delay === 0) {
-        const current = states.get(id)
-        if (current !== undefined) void verifyReadyTransport(id, current, 'online')
-        continue
-      }
-      const timer = setTimeout(() => {
-        onlineReverifyTimers.delete(timer)
-        if (isDisposed()) return
-        const current = states.get(id)
-        if (current === undefined || current.phase !== 'ready') return
-        void verifyReadyTransport(id, current, 'online')
-      }, delay)
-      timer.unref?.()
-      onlineReverifyTimers.add(timer)
-    }
   }
 
   function cancelOnlineWave(): void {
     pendingOnlineReverify.clear()
-    if (onlineWaveTimer !== null) {
-      clearTimeout(onlineWaveTimer)
-      onlineWaveTimer = null
-    }
-    for (const timer of onlineReverifyTimers) clearTimeout(timer)
-    onlineReverifyTimers.clear()
+    if (onlineWaveTimer !== null) clearTimeout(onlineWaveTimer)
+    onlineWaveTimer = null
   }
 
-  /** Epoch-ms of the last failure-driven forced probe per instance (debounce). */
   const lastFailureProbeAt = new Map<string, number>()
 
   /**
@@ -380,7 +351,7 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     if (!Number.isFinite(now)) return
     if (now - (lastFailureProbeAt.get(id) ?? 0) < linkPolicy.failureProbeMinIntervalMs) return
     lastFailureProbeAt.set(id, now)
-    void verifyReadyTransport(id, state, 'failure')
+    void requestVerify(id, state, 'failure')
   }
 
   /** Public on-demand ready-state re-verification (desktop_ssh_reverify): one
@@ -397,47 +368,23 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       }
       return status(id)
     }
-    void verifyReadyTransport(id, state, reason)
+    void requestVerify(id, state, reason)
     return status(id)
   }
 
   /** Re-probe every READY remote after an OS/network wake. Suspect/down included;
    *  a healthy link is also probed so a ready-but-half-open tunnel cannot wait
    *  for the next heartbeat tick. Error/degraded instances are handled by connect(). */
-  function reverifyAll(): void {
-    const generation = ++reverifyGeneration
-    for (const timer of reverifyTimers) clearTimeout(timer)
-    reverifyTimers.clear()
-    let slot = 0
-    for (const id of instances.keys()) {
-      const state = states.get(id)
-      if (state === undefined || state.phase !== 'ready') continue
-      const delay = slot === 0 ? 0 : slot * WAKE_STAGGER_MS
-      slot += 1
-      if (delay === 0) {
-        void verifyReadyTransport(id, state, 'resume')
-        continue
-      }
-      const timer = setTimeout(() => {
-        reverifyTimers.delete(timer)
-        if (generation !== reverifyGeneration) return
-        const current = states.get(id)
-        if (current === undefined || current !== state || current.phase !== 'ready') return
-        void verifyReadyTransport(id, state, 'resume')
-      }, delay)
-      timer.unref?.()
-      reverifyTimers.add(timer)
-    }
-  }
+  function reverifyAll(): void { scheduleWave(instances.keys(), 'resume') }
 
   function cancelReverify(): void {
-    reverifyGeneration += 1
-    for (const timer of reverifyTimers) clearTimeout(timer)
+    for (const { timer } of reverifyTimers.values()) clearTimeout(timer)
     reverifyTimers.clear()
   }
 
   return {
     armDownGrace, heartbeatCadence, armReadyVerify, flushOnlineWave, cancelOnlineWave,
-    notifyLinkFailure, reverify, reverifyAll, cancelReverify, lastFailureProbeAt, withProbeDeadline,
+    verifyForeground: (id: string, state: InstanceState) => requestVerify(id, state, 'foreground'),
+    notifyLinkFailure, reverify, reverifyAll, cancelReverify, lastFailureProbeAt,
   }
 }

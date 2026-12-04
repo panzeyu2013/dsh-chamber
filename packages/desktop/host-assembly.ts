@@ -19,18 +19,19 @@ import path from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { ChamberSettings } from './chamber-settings.ts'
 import { writeSettingsFile, writeSettingsFileAsync } from './chamber-settings.ts'
-import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, ownsNotificationSource, proxyTransport, readDshVersion, resolveActiveRuntime, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
+import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, notificationSourceProofs, ownsNotificationSource, proxyTransport, readDshVersion, resolveActiveRuntime, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
 import { initializeNotificationSourceRegistry } from './notification-source-proof-store.ts'
 import {createTransportManager, type TransportManager} from './transport-manager.ts'
 import { createHostExit } from './host-exit.ts'
 import { createRegistryTransition } from './host-registry-transition.ts'
 import { operationalFingerprint } from './roster-change.ts'
 import { createTransportSubscriptions } from './host-transport-subscriptions.ts'
-import { cancelHostAttemptTimers, reconnectStaleTransports, runHostAttempts, type HostAttemptDeps, type HostAttemptOptions } from './transport-reconnect.ts'
+import { reconnectStaleTransports, runHostAttempts, type HostAttemptDeps, type HostAttemptOptions } from './transport-reconnect.ts'
 import type { TransportInstanceSpec } from './transport-provider.ts'
 import { configureSshPasswordStore, probeChamberHostLive, sshProvider } from './ssh-provider.ts'
 import { cleanupStaleAskpassHelpers } from './ssh-askpass.ts'
 import { sweepSshOrphans } from './ssh-orphan.ts'
+import { RecoveryAdmission } from './transport-recovery-admission.ts'
 import { createHostKeyGuard, defaultUserKnownHostsPath, knownHostsPathFor } from './host-key.ts'
 import { configureSshSocketNamespace } from './ssh-socket.ts'
 import { configureGatewaySecretStore, configureGatewaySessionProvider, gatewayProvider, getGatewayPassword, getGatewayToken, type SecretCryptoAdapter } from './gateway-provider.ts'
@@ -141,9 +142,9 @@ export interface HostAssembly {
     localRunning: boolean
     updateDownloadReady: boolean
   }
-  /** OS 唤醒 → 重探陈旧 transport（判据在 transport-reconnect 单源）。 */
+  setRecoveryFocus(id: string | null): void
   reconnectStaleTransports(): void
-  /** 宿主统一尝试调度器（startup/added/wake；ticket 三查 + 错峰；永不 reject）。 */
+  /** 宿主统一尝试调度器（startup/added/wake；按事实提交建连意图；永不 reject）。 */
   runHostAttempts(options: HostAttemptOptions): Promise<void>
   /** OS 唤醒/网络恢复 → 对 READY 远端强制一次复验（含 ready-but-half-open）。 */
   reverifyAllTransports(): void
@@ -322,9 +323,11 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   const { append: audit, flush: flushAudit } = createDesktopAuditLog(auditLogFilePath(runtimeBaseDir), swift)
   const persistSettings = swift ? writeSettingsFileAsync : writeSettingsFile
 
-  // Transport manager：provider 缺省 = sshProvider（条目按 transport 解析）；providers
-  // 按 TRANSPORT 注册 {ssh, http}；instancesFile = <userData>/ssh-instances.json。
+  let registrationEpoch: ActiveRegistrationRegistry['currentRecordGen'] | undefined
+  const verificationAdmission = new RecoveryAdmission(4)
   const created = createTransportManager({
+    verificationAdmission,
+    registrationEpoch: id => registrationEpoch?.(id),
     provider: sshProvider,
     providers: { ssh: sshProvider, http: gatewayProvider },
     hostKey: hostKeyGuard,
@@ -333,25 +336,18 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     // B：连接意图（行内 dshChamber 元数据）+ 内部尝试门 + 权威新增行对账钩子（added 波次）。
     connectionIntent: {
       appSessionId: deps.appSessionId ?? null,
-      // Defer past the save transaction: the registry save runs the added hook synchronously
-      // inside commitSave, while the same transaction still has to invalidate old sessions and
-      // publish the committed roster. Starting an added row's verifyUp in that window races
-      // the session invalidation; one microtask lands after the synchronous transaction and
-      // its publish.
+      // Start only after the save has invalidated old sessions and published the committed roster.
       onInstancesAdded: ids => {
         queueMicrotask(() => { void runHostAttempts(hostAttemptDeps(), { kind: 'added', ids }) })
       },
     },
-    canAttempt: id => transportManager === null || !transportManager.connectionIntents().suppressed.has(id),
+    canAttempt: id => !deps.isQuitting() && (transportManager === null || !transportManager.connectionIntents().suppressed.has(id)),
     logger: {
       log: (...args) => console.log('[transport-manager]', ...args),
       warn: (...args) => console.warn('[transport-manager]', ...args),
       error: (...args) => console.error('[transport-manager]', ...args),
     },
-    // Our own bulk upload owns the tunnel's single TCP: the probe reads that fact
-    // from the proxy so congestion can never be booked as link death. The manager
-    // speaks RAW instance ids; the plane speaks connectionIds — the conversion is
-    // the tested one in transport-identity.ts, never an ad-hoc guess.
+    // Proxy bulk uploads can congest a healthy tunnel. The adapter translates raw ids to proxy ids.
     options: {
       linkBusy: linkBusyAdapter(
         () => sm.listInstances(),
@@ -384,9 +380,12 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // 记录（五元组 + 认证头）是代理与手动同步的唯一真相；旧的两个 Map 镜像退役。
   const activeRegistration = createActiveRegistrationRegistry({
     plane, live: createRegistrationLiveFacts(sm, proxyTransport),
+    sourceFingerprint: spec => notificationSourceProofs.proofFor(spec),
+    onRegistered: id => sm.publishRegistration(id),
     tokenFor: getGatewayToken, passwordFor: getGatewayPassword, sessions: gatewaySessions,
     warn: message => console.warn(`${logTag} ${message}`),
   })
+  registrationEpoch = activeRegistration.currentRecordGen
   /** Bound the auth-fail -> disconnect/connect TOCTOU retry: a second ready edge
    *  before the first reconnect settles must not hammer the gateway. */
   const AUTH_RECOVERY_MIN_INTERVAL_MS = 5_000
@@ -394,6 +393,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // 为纯 Node 缺省）；ready 注册 arm / 离开 ready disarm / onVerified 重注册接线在下方，
   // register 腿 = 唯一提交入口 activeRegistration.commit（隧道 Host authority + 认证头锁步）。
   const sessionRefresh = createGatewaySessionRefresh({
+    admission: verificationAdmission,
     sessionManager: gatewaySessions,
     targetFor: activeRegistration.renewalTarget,
     passwordFor: getGatewayPassword,
@@ -863,14 +863,14 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     })
   }
 
-  /** 宿主尝试调度器的事实面：startup/added/wake 三来源共用（ticket 三查在 transport-reconnect 单源）。 */
+  /** 宿主尝试调度器的事实面：startup/added/wake 三来源共用。 */
   function hostAttemptDeps(): HostAttemptDeps {
     return {
       listInstances: () => sm.listInstances(),
       status: id => sm.status(id),
       connect: id => { sm.connect(id) },
       connectionIntents: () => sm.connectionIntents(),
-      getAttemptFacts: id => sm.getAttemptFacts(id),
+      recoveryFocus: () => sm.recoveryFocus(),
       isQuitting: deps.isQuitting,
       planeBound: () => boundPlane,
       log: (level, message) => { (level === 'warn' ? console.warn : console.log)(`${logTag} ${message}`) },
@@ -933,17 +933,15 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     bindPlane,
     runStartupTail,
     dispose: async () => {
-      cancelHostAttemptTimers()
       try { await dispose() } finally { await flushAudit() }
     },
     quitFacts,
-    // 唤醒使用本装配的传输管理器与退出门。
+    setRecoveryFocus: id => transportManager?.setRecoveryFocus(id),
     reconnectStaleTransports: () => reconnectStaleTransports(
       transportManager,
       deps.isQuitting,
       (message, error) => console.warn(message, error),
       logTag,
-      { staggerMs: 120 },
     ),
     runHostAttempts: (options: HostAttemptOptions) => runHostAttempts(hostAttemptDeps(), options),
     reverifyAllTransports: () => {

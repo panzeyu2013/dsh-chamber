@@ -15,6 +15,7 @@
  * fields the server projects.
  */
 
+import { getInstanceClient } from './instance-api.ts'
 import { pollUntil, sleepMs } from './poll.ts'
 import { isRecord } from './wire-common.ts'
 import {
@@ -33,6 +34,7 @@ import { GATEWAY_RUNTIME_STATUS_KIND } from '@dsh-chamber/dsh-chamber-wire/runti
 export { GATEWAY_RUNTIME_STATUS_KIND }
 
 export interface GatewayRuntimeApiDeps {
+  expectedFingerprint?: string
   fetchImpl?: typeof fetch
   sleepMs?: (ms: number) => Promise<void>
   pollIntervalMs?: number
@@ -542,11 +544,11 @@ async function request(
   return result
 }
 
-function runtimePath(chamberInstanceId: string, suffix: string): string {
+function runtimePath(chamberInstanceId: string, suffix: string, expectedFingerprint?: string): string {
   if (!GATEWAY_SOURCE_ID.test(chamberInstanceId)) {
     throw new Error(`Invalid gateway chamber instance id ${JSON.stringify(chamberInstanceId)}`)
   }
-  return `/api/i/${chamberInstanceId}/chamber/runtime/${suffix}`
+  return `${getInstanceClient(chamberInstanceId, expectedFingerprint).basePath}/chamber/runtime/${suffix}`
 }
 
 /** Status probes are short by contract: the panel polls them every 20s. */
@@ -554,11 +556,11 @@ export const REMOTE_STATUS_PROBE_TIMEOUT_MS = 10_000
 
 export async function fetchRemoteRuntimeStatus(
   chamberInstanceId: string,
-  deps: { fetchImpl?: typeof fetch; signal?: AbortSignal; timeoutMs?: number; queueDeadlineAt?: number } = {},
+  deps: { expectedFingerprint?: string; fetchImpl?: typeof fetch; signal?: AbortSignal; timeoutMs?: number; queueDeadlineAt?: number } = {},
 ): Promise<RemoteRuntimeStatus> {
   const { status, body } = await request(
     deps.fetchImpl ?? fetch,
-    runtimePath(chamberInstanceId, 'status'),
+    runtimePath(chamberInstanceId, 'status', deps.expectedFingerprint),
     {
       method: 'GET',
       timeoutMs: deps.timeoutMs ?? REMOTE_STATUS_PROBE_TIMEOUT_MS,
@@ -576,6 +578,7 @@ export async function fetchRemoteRuntimeStatus(
 export const REMOTE_RUNTIME_CONTROL_TIMEOUT_MS = 30_000
 
 export interface RemoteRuntimeControlDeps {
+  expectedFingerprint?: string
   fetchImpl?: typeof fetch
   /** Caller cancellation (panel/card unmount); the queue wait stays cancellable. */
   signal?: AbortSignal
@@ -609,7 +612,7 @@ export async function remoteRuntimeControl(
   try {
     // An invalid instance id is a failed arm, not a throw: every caller treats the
     // four arms uniformly and never has to guard this one separately.
-    url = runtimePath(chamberInstanceId, action)
+    url = runtimePath(chamberInstanceId, action, deps.expectedFingerprint)
   } catch (error) {
     return { kind: 'failed', error }
   }
@@ -657,11 +660,11 @@ export async function remoteRuntimeControl(
 
 export async function fetchRemoteRuntimeVersions(
   chamberInstanceId: string,
-  deps: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+  deps: { expectedFingerprint?: string; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<RemoteVersions> {
   const { status, body } = await request(
     deps.fetchImpl ?? fetch,
-    runtimePath(chamberInstanceId, 'versions'),
+    runtimePath(chamberInstanceId, 'versions', deps.expectedFingerprint),
     { method: 'GET', ...(deps.signal !== undefined ? { signal: deps.signal } : {}) },
   )
   if (status === 200) return parseRemoteVersions(body)
@@ -703,7 +706,7 @@ function actionSuffix(action: RemoteRuntimeAction): string {
 export async function remoteRuntimeAction(
   chamberInstanceId: string,
   action: RemoteRuntimeAction,
-  deps: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+  deps: { expectedFingerprint?: string; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<RemoteRuntimeActionResult> {
   const body = action.kind === 'select' || action.kind === 'rollback' || action.kind === 'cleanup-version'
     ? { version: action.version }
@@ -712,7 +715,7 @@ export async function remoteRuntimeAction(
       : undefined
   const { status, body: payload } = await request(
     deps.fetchImpl ?? fetch,
-    runtimePath(chamberInstanceId, actionSuffix(action)),
+    runtimePath(chamberInstanceId, actionSuffix(action), deps.expectedFingerprint),
     { method: 'POST', ...(body !== undefined ? { body } : {}), ...(deps.signal !== undefined ? { signal: deps.signal } : {}) },
   )
   if (status === 200 || status === 202) return { accepted: true, status }
@@ -723,11 +726,11 @@ export async function remoteRuntimeAction(
 export async function remoteRuntimeSetRegistry(
   chamberInstanceId: string,
   origin: string,
-  deps: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+  deps: { expectedFingerprint?: string; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<{ origin: string }> {
   const { status, body } = await request(
     deps.fetchImpl ?? fetch,
-    runtimePath(chamberInstanceId, 'registry'),
+    runtimePath(chamberInstanceId, 'registry', deps.expectedFingerprint),
     { method: 'PUT', body: { origin }, ...(deps.signal !== undefined ? { signal: deps.signal } : {}) },
   )
   if (status === 200) {
@@ -842,6 +845,7 @@ export async function pollRemoteRuntimeUntilSettled(
 ): Promise<RemoteRuntimeStatus> {
   const fetchImpl = deps.fetchImpl ?? fetch
   const sleep = deps.sleepMs ?? sleepMs
+  const expectedFingerprint = getInstanceClient(chamberInstanceId, deps.expectedFingerprint).fingerprint
   const pollIntervalMs = deps.pollIntervalMs ?? REMOTE_STATUS_POLL_INTERVAL_MS
   const timeoutMs = deps.timeoutMs ?? REMOTE_STATUS_POLL_TIMEOUT_MS
   const deadline = Date.now() + timeoutMs
@@ -877,7 +881,7 @@ export async function pollRemoteRuntimeUntilSettled(
       intervalMs: pollIntervalMs,
       deadline,
       sleep: wait,
-      probe: () => fetchRemoteRuntimeStatus(chamberInstanceId, { fetchImpl, signal: controller.signal }),
+      probe: () => fetchRemoteRuntimeStatus(chamberInstanceId, { expectedFingerprint, fetchImpl, signal: controller.signal }),
       classify: (status) => {
         if (status.phase === 'installing' || status.phase === 'applying' || status.restart === 'running') {
           return { kind: 'retry' }

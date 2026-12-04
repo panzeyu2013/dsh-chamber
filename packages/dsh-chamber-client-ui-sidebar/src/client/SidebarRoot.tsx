@@ -490,7 +490,7 @@ export function SidebarRoot({
             <SidebarGhostTickContext.Provider value={ghostTick}>
             <SidebarSectionContext.Provider value={ctxValue}>
             {orderedServers.map((server) => (
-              <ServerSection key={server.id} server={server} />
+              <ServerSection key={`${server.id}:${server.sourceFingerprint}`} server={server} />
             ))}
 
             {servers.every((server) => !server.connected) && (

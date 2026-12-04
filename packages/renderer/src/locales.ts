@@ -155,6 +155,8 @@ export const zh = {
   /** L3 source-list separator: CJK enumeration comma (en uses ', '). */
   'sessionStall.separator': '、',
   /** L3 recovery actions; dismiss hides this continuous stall only (re-armed when it breaks). */
+  'sourceAuth.rejected': '“{source}”拒绝了会话连接的认证。',
+  'sourceAuth.retry': '重试认证',
   'sessionStall.reconnect': '重新连接',
   'sessionStall.reload': '重新加载应用页面',
   'sessionStall.dismiss': '忽略',
@@ -214,6 +216,8 @@ export const en: Record<FrameKey, string> = {
   'notification.awaitingApproval': 'The agent requests your approval',
   'sessionStall.text': 'Cannot confirm the session state of {sources}: the connection may be stalled.',
   'sessionStall.separator': ', ',
+  'sourceAuth.rejected': '{source} rejected authentication for the session connection.',
+  'sourceAuth.retry': 'Retry authentication',
   'sessionStall.reconnect': 'Reconnect',
   'sessionStall.reload': 'Reload the app page',
   'sessionStall.dismiss': 'Dismiss',

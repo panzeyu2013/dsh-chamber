@@ -165,6 +165,7 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
     './open-intent',
     './open-outcome',
     './page-channel',
+    './page-recovery',
     './painted-source',
     './pending-click',
     './pin-partition',

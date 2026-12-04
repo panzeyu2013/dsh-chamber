@@ -218,11 +218,11 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
   assert.doesNotMatch(coordinator, /createWorkspaceForSource|insertWorkspaceBefore|renameWorkspaceForSource/)
   assert.doesNotMatch(coordinator, /rollbackCreate|runAdoptSessionSaga|reportWorkspacePlacementFailed/)
   // The create saga sends only the correlated host create.
-  assert.match(coordinator, /hostCreate: input => gitWorktreeApi\.create\(sourceId, input, preview\), isAmbiguousHostFailure: isAmbiguousGitRpcFailure,/)
+  assert.match(coordinator, /hostCreate: input => gitWorktreeApi\.create\(client, input, preview\), isAmbiguousHostFailure: isAmbiguousGitRpcFailure,/)
   // The checkout session is rooted in the SOURCE (main) workspace, then entered.
   assert.match(coordinator, /const \{ workspaceId \} = main;? const session = await resolveCheckoutSession/)
-  assert.match(coordinator, /createSessionForSource\(sourceId, workspaceId, \{ \.\.\.identity, origin: 'user', workingDirectory: path \}\)/)
-  assert.match(coordinator, /gitWorktreeApi\.enter\(sourceId, \{ sessionId, path \}\)/)
+  assert.match(coordinator, /createSessionForSource\(sourceId, workspaceId, \{ \.\.\.identity, origin: 'user', workingDirectory: path \}, client\.fingerprint\)/)
+  assert.match(coordinator, /gitWorktreeApi\.enter\(client, \{ sessionId, path \}\)/)
   // Exactly one labelled session-creation site remains (the sidebar ledger lock).
   assert.equal((coordinator.match(/origin: 'user'/gu) ?? []).length, 1,
     'the checkout session creation is the only user-labelled session site left')
@@ -238,9 +238,9 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
   assert.match(coordinator, /chamberBridge\.requestSessionListRefresh\(sourceId, 'enter'\)/)
   assert.doesNotMatch(coordinator, /requestSessionListRefresh\(sourceId\)/,
     'the enter arm always carries its reason; the reason-less tick path lives in the App')
-  assert.match(coordinator, /readDirectory: sessionId => readSessionWorkingDirectory\(getInstanceClient\(sourceId\), sessionId\)/)
+  assert.match(coordinator, /readDirectory: sessionId => readSessionWorkingDirectory\(client, sessionId\)/)
   assert.match(coordinator, /if \(!session\.needsEnter\) \{ requestOpenSession\(sourceId, session\.sessionId\) finishMutation\(sourceId\) return session\.sessionId \}/)
-  assert.match(coordinator, /created = session\.sessionId requestOpenSession\(sourceId, created\) await enterCheckout\(sourceId, created, path\)/)
+  assert.match(coordinator, /created = session\.sessionId requestOpenSession\(sourceId, created\) await enterCheckout\(client, created, path\)/)
   assert.doesNotMatch(coordinator, /requestOpenSession\(sourceId, candidate\)/)
   // The fail-closed decision lives in one probe (checkout-new-session.ts): the
   // archive gate is read BEFORE the unary read (unknown => NO read at all) and a
@@ -253,13 +253,13 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
   // Coordinator wiring: the probe reads THIS source's session list, and the
   // reuse lookup stays AFTER the forced fresh git refresh (a pre-refresh probe
   // would accept stale worktree facts).
-  assert.match(coordinator, /getServers: \(\) => chamberBridge\.getServers\(\), readSessions: id => fetchInstanceSnapshot\(getInstanceClient\(id\)\)\.then\(snapshot => snapshot\.sessions\)/)
+  assert.match(coordinator, /getServers: \(\) => chamberBridge\.getServers\(\), readSessions: \(\) => fetchInstanceSnapshot\(client\)\.then\(snapshot => snapshot\.sessions\)/)
   const createBody = coordinator.slice(
     coordinator.indexOf('export async function createSessionHere('),
     coordinator.indexOf('type RemoveRecoveryInput'),
   )
   const refreshAt = createBody.indexOf('refreshSource(sourceId, true)')
-  const probeAt = createBody.indexOf('reusableCheckoutBlankSession(sourceId, path, main.path)')
+  const probeAt = createBody.indexOf('reusableCheckoutBlankSession(client, path, main.path)')
   assert.ok(refreshAt >= 0 && probeAt >= 0 && refreshAt < probeAt,
     'the reuse lookup must stay after the forced fresh git refresh')
   assert.ok(probeAt > createBody.indexOf('canTargetSession(known)'),
@@ -275,5 +275,5 @@ test('wiring lock: removal is the path-based host leg with the bounded refusal r
   // The path-based recovery keeps the bounded pre-mutation refusal rule.
   assert.match(coordinator, /recoveryAfterSagaFailure\(error, previousRecovery\)/)
   assert.match(coordinator, /runRemoveSaga\(\{/)
-  assert.match(coordinator, /hostRemove: \(\) => gitWorktreeApi\.remove\(sourceId, input, target\.path\)/)
+  assert.match(coordinator, /hostRemove: \(\) => gitWorktreeApi\.remove\(client, input, target\.path\)/)
 })

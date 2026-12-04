@@ -104,7 +104,7 @@ test('ConnectionsSection: a ready-but-down card gets the bad tone and the shared
     'the hint is announced (role=status) exactly when no action hint owns the copy')
   // Behavior stays: the disconnect action and every already-mounted shell/snapshot survive.
   assert.match(connectionsSource,
-    /onClick=\{\(\) => \{ void runTunnelOp\(spec\.id, connected \? 'disconnect' : 'connect'\) \}\}/,
+    /onClick=\{\(\) => \{ void runConnectionOp\(spec\.id, connected \? 'disconnect' : 'connect'\) \}\}/,
     'the tunnel action gate stays phase-based (no clear/unmount on link down)')
 })
 

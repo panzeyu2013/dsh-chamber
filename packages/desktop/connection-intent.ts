@@ -1,6 +1,6 @@
 /**
- * connection-intent.ts —— 连接意图（"本应用会话里被用户手动断开过"）的行内宿主元数据，
- * 以及排队尝试执行前的唯一授权判定。设计：v2 §P2-B（B 切片 §3.2.2–§3.2.5）。
+ * connection-intent.ts —— 连接意图（"本应用会话里被用户手动断开过"）的行内宿主元数据。
+ * 设计：v2 §P2-B（B 切片 §3.2.2–§3.2.5）。
  *
  * 事实模型（每条都是不变量，测试钉住）：
  * - 意图与行在**同一次整文件原子写**里：`ssh-instances.json` 的行对象带命名空间键
@@ -273,45 +273,4 @@ export function createIntentStore(deps: IntentStoreDeps): IntentStore {
       }
     },
   }
-}
-
-/** 排队/延迟尝试的票据：执行前必须仍「同一行身份 + 同一传输代 + 未被意图抑制 + 未退出」。 */
-export interface AttemptTicket {
-  readonly id: string
-  /** InstanceState 对象身份（同 id 删行/重加换对象；null = 调用方无该事实，跳过该查）。 */
-  readonly state: object | null
-  /** 传输代（每次 start/disconnect +1；null = 无该事实）。 */
-  readonly tunnelEpoch: number | null
-}
-
-export type AttemptAuthorization = 'authorized' | 'stale-row' | 'stale-transport' | 'suppressed' | 'quitting'
-
-export interface AttemptAuthorizationDeps {
-  readonly isQuitting: () => boolean
-  readonly stateOf: (id: string) => object | null
-  readonly tunnelEpochOf: (id: string) => number | null
-  /** 当前本会话抑制集（执行时重读，不用排队时的快照）。 */
-  readonly suppressed: ReadonlySet<string>
-}
-
-/**
- * 队列票据的权威复查（唯一实现；唤醒/启动/新增三条波次共用）。顺序即优先级：
- * quitting → 行身份（InstanceState 对象身份）→ 传输代 → 意图抑制。跨行编辑
- * （label 等展示字段）不改变任何判据；行身份换代 = 删行/重加或机制/参数改址。
- */
-export function attemptStillAuthorized(
-  ticket: AttemptTicket,
-  deps: AttemptAuthorizationDeps,
-): AttemptAuthorization {
-  if (deps.isQuitting()) return 'quitting'
-  if (ticket.state !== null) {
-    const state = deps.stateOf(ticket.id)
-    if (state === null || state !== ticket.state) return 'stale-row'
-  }
-  if (ticket.tunnelEpoch !== null) {
-    const epoch = deps.tunnelEpochOf(ticket.id)
-    if (epoch !== null && epoch !== ticket.tunnelEpoch) return 'stale-transport'
-  }
-  if (deps.suppressed.has(ticket.id)) return 'suppressed'
-  return 'authorized'
 }

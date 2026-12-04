@@ -10,12 +10,14 @@
  * a start BEGINS from connectionState 'stopped', which the restart table treats
  * as terminal, and a start failure must never be reported as "restart failed".
  */
+import { getInstanceClient } from './instance-api.ts'
 import { pollUntil, sleepMs } from './poll.ts'
 import { HttpBudgetUnscheduledError, httpBudgetLaneFor, runWithHttpBudget } from './http-budget.ts'
 
 export type GatewayRuntimeAction = 'restart' | 'start'
 
 export interface GatewayPollDeps {
+  expectedFingerprint?: string
   fetchImpl?: typeof fetch
   sleepMs?: (ms: number) => Promise<void>
   timeoutMs?: number
@@ -29,6 +31,7 @@ const TERMINAL_CONNECTION_STATES = new Set(['error', 'restart-exhausted'])
 
 export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayPollDeps = {}): Promise<void> {
   const fetchImpl = deps.fetchImpl ?? fetch
+  const owner = getInstanceClient(chamberInstanceId, deps.expectedFingerprint)
   const sleep = deps.sleepMs ?? sleepMs
   const timeoutMs = deps.timeoutMs ?? 120_000
   const intervalMs = deps.pollIntervalMs ?? 1_000
@@ -52,6 +55,7 @@ export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayP
       return { kind: 'retry' }
     },
     probe: async (): Promise<Round> => {
+      if (owner.signal.aborted) throw failure('the selected source was replaced')
       const remaining = Math.max(1, deadline - Date.now())
       const controller = new AbortController()
       const abortTimer = setTimeout(() => controller.abort(), remaining)
@@ -68,7 +72,7 @@ export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayP
             signal: controller.signal,
             label: 'gateway-runtime-poll',
           }, async () => {
-            const response = await fetchImpl(`/api/i/${chamberInstanceId}/chamber/runtime/status`, {
+            const response = await fetchImpl(`${owner.basePath}/chamber/runtime/status`, {
               credentials: 'same-origin',
               signal: controller.signal,
             })
@@ -96,7 +100,7 @@ export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayP
         if (raceTimer !== undefined) clearTimeout(raceTimer)
       }
       if (result.status !== 200) {
-        return result.status === 401 || result.status === 403 || result.status === 404
+        return result.status === 401 || result.status === 403 || result.status === 404 || result.status === 409 && (result.payload as { code?: unknown } | null)?.code === 'instance_replaced'
           ? { kind: 'config-error', status: result.status }
           : { kind: 'transient' }
       }
