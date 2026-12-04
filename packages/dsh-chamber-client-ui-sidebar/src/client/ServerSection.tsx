@@ -2,7 +2,7 @@
  * Chamber sidebar per-source section: ONE server's subtree of the multi-source
  * session list — source header (dot/spinner + hover status, server fold, sort
  * menu, git alert, add-workspace, search capsule with results), workspace
- * groups and session rows with in-source drag ordering and ghost rows.
+ * groups and session rows with in-source drag ordering.
  * Cross-cutting state/actions come through useSidebarSection(): the shell owns
  * every store/effect/commit below and provides ONE context value per render.
  * This file owns the per-section structure — the shared-search mirror, capsule
@@ -15,7 +15,7 @@ import clsx from 'clsx'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
   IconBranchOutlineRegular, IconChevronRightOutlineRegular,
-  IconFolderCloseRegular, IconFolderOpenOutlineRegular, IconNewChatOutlineRegular, IconTrashOutlineRegular, Tooltip, isBehindModal,
+  IconFolderCloseRegular, IconFolderOpenOutlineRegular, IconTrashOutlineRegular, isBehindModal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { RowHoverCard } from './RowHoverCard.tsx'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
@@ -37,7 +37,7 @@ import {
   checkoutFamilyMainOf, checkoutPathOf, checkoutRowFacts, isCheckoutRow, isRealWorkspaceRow, workspaceFlagOf,
 } from './checkout-row.ts'
 import {
-  sessionRowDisclosure, sessionRowWindow, sessionRowWindowMotionKey,
+  sessionRowDisclosure, sessionRowWindow,
   SESSION_ROWS_VISIBLE_FIRST,
 } from '@dsh-chamber/dsh-chamber-client-core/session-row-window'
 import { useSidebarSection, workspaceDropEnv } from './sidebar-context.ts'
@@ -46,15 +46,11 @@ import { ServerSectionSearchCapsule, ServerSectionSearchResults } from './Server
 import { useServerSectionReveal } from './use-server-section-reveal.ts'
 import { useServerSectionOrder } from './server-section-order.ts'
 import { useServerSectionAttention } from './server-section-attention.ts'
-import { ServerSectionSessionRows, WorkspaceDragRow } from './ServerSectionRows.tsx'
-// Row motion is upstream's own animator, ported verbatim into ./rows (the vendor
-// file is an `export class`, so registry C16's vendor-source pass-through — which
-// only admits a relative import of an `export function` — cannot register it).
-// The port's constants and body are locked against the pinned source by
-// test/session-rows/animated-rows.test.ts.
+import { collectSessionRowErrors, ServerSectionSessionRows, WorkspaceDragRow } from './ServerSectionRows.tsx'
 import { AnimatedRowsMotion } from './rows/animated-rows-motion.tsx'
+import { useBlankRowEntrance } from './rows/blank-row-entrance.ts'
 import { useHoverMotionGate } from './use-hover-motion-gate.ts'
-import { ServerSectionRenameForm } from './server-section-controls.tsx'
+import { ServerSectionNewSessionButton, ServerSectionRenameForm } from './server-section-controls.tsx'
 import { ROW_CARD_OPEN_DELAY_MS, createdLabel, dragOverState, hasCreationFact, projectionHasSession, projectionToLocalSearchSnapshot, rowHalf } from './server-section-model.ts'
 import cc from './sidebar-chamber.module.css'
 
@@ -66,7 +62,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     useShortcuts,
     renderWorkspaceGit,
     viewPrefs,
-    toggleWorkspaceFold,
+    setWorkspaceFold,
     sessionOrderOverride,
     workspaceOrderOverride,
     sessionDrag,
@@ -89,14 +85,12 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     renderFactorySlot,
     renaming,
     setRenaming,
-    onNewSession,
     onDeleteWorkspace,
     setArchivedFilter,
     notices,
   } = useSidebarSection()
   const { getTriggerProps } = useContextMenu()
   const menuPrefix = useId()
-  // 工作区行的 New Session 键帽/aria 来自页面快捷键目录（上游 ProjectRowItem 同款选择）。
   const newSessionShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.new'))
   // 归档筛选三态（per-source 视图选项）：搜索腿、only 空态与行集都由它决定。
   // **降级出处门**：归档集未知（archiveSetKnown !== true）时按 default 渲染、存储值保留
@@ -135,6 +129,10 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
    */
   const sectionRef = useRef<HTMLElement | null>(null)
   const gateRowMotion = useHoverMotionGate(sectionRef)
+  const currentId = server.id === chamberInstanceId ? server.runtime?.current : undefined
+  const motionReady = painted && server.aggregateReady === true
+    && workspaceDrag === null && sessionDrag === null && checkoutDrag === null && serverDrag === null
+  const enteringKey = useBlankRowEntrance(server, currentId, motionReady, sectionRef, gateRowMotion)
   /**
    * 键盘焦点揭示态（design 08 §3.2）：键盘揭示**只能**落在 JS 驱动的
    * `.rowActionsVisible` 类上——与 kebab 展开同一个类、同一条揭示路径，簇里的按钮才
@@ -194,7 +192,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   }, [])
 
   // 会话行渲染窗口的"已展开"标记：每工作区一个本地浏览态布尔（不持久化、不跨 ctx 同步）。
-  const [sessionRowsExpanded, setSessionRowsExpanded] = useState<Record<string, boolean>>({})
+  const [sessionDisclosure, setSessionDisclosure] = useState<{ expanded: Record<string, boolean>; revision: number }>({
+    expanded: {}, revision: 0,
+  })
 
   const dismissEmptySearch = painted && wide && search?.expanded === true && search.query === ''
   useEffect(() => {
@@ -264,10 +264,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                   server.aggregateReady === true,
                 )
               }
-              // Current-session highlight is channel-based (no store subscription)
-              // and single-selection: only the source owning THIS visible ctx
-              // renders it — one global selection marker.
-              const currentId = server.id === chamberInstanceId ? server.runtime?.current : undefined
               // Server-level fold hides the ENTIRE workspace list; per-workspace
               // folds are untouched (see toggleSourceFold), so expand restores them.
               const sourceFolded = viewPrefs.sourceFolded?.[server.id] === true
@@ -278,7 +274,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
               // suffix, and no other key family ends in '/open'.
               const serverOpenFailures: { sessionId: string; message: string }[] = []
               // 空错误账本直接留下空数组：绝大多数渲染没有任何行失败，不扫描全表。
-              if (Object.keys(rowErrors).length > 0) {
+              const hasRowErrors = Object.keys(rowErrors).length > 0
+              if (hasRowErrors) {
                 const openErrorPrefix = `${server.id}/session/`
                 for (const [key, message] of Object.entries(rowErrors)) {
                   if (!key.startsWith(openErrorPrefix) || !key.endsWith('/open')) continue
@@ -288,12 +285,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                   })
                 }
               }
-              // The ghost predicate is hoisted so the header count reuses the SAME
-              // rule: a ghost is a blank "New Session" row that stopped being current
-              // (invisible layout slot during BLANK_GHOST_GRACE_MS). The count must
-              // not drift from what the rows render.
-              const isGhostSession = (session: ChamberServerWorkspace['sessions'][number]): boolean =>
-                session.blank === true && session.id !== currentId
               const { orderedWorkspaces, orderBy, sessionsOf, flatWorkspace, flatSessions } = useServerSectionOrder(
                 server, viewPrefs, workspaceOrderOverride[server.id], sessionOrderOverride, flatGroupBy,
               )
@@ -304,8 +295,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
               // (external deletion) the stale fold pref must not lock derived rows
               // hidden with no expand control. Rows carry no destructive in-flight
               // state (git saga surfaces at source level, rowErrors restore on expand).
-              // Computed ONCE here because BOTH consumers must agree on the row set:
-              // the walk below renders it, and the motion resetKey describes it.
               const visibleOrderedWorkspaces = (() => {
                 const liveWorkspaceIds = new Set(server.workspaces.map(row => row.id))
                 return orderedWorkspaces.filter(workspace => {
@@ -389,6 +378,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
               const rowKeys: string[] = (flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0)
                 ? ['empty']
                 : []
+              const blankKeys: string[] = []
+              const addWorkspaceError = rowErrors[`${server.id}/add-workspace`]
               return (
               <section
                 ref={sectionRef}
@@ -517,47 +508,13 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                       // branch replaces with its own named tree (upstream: caller props).
                       role="tree" label={t('section.sessions')}
                       rowKeys={rowKeys}
+                      blankKeys={blankKeys}
+                      enteringKey={enteringKey}
                       // A hidden/revealing list settles its rows without FLIP measurement.
                       // A drag in flight moves rows by hand, not by data.
-                      ready={painted && server.aggregateReady === true && workspaceDrag === null && sessionDrag === null}
-                      // View keys only: the order, the per-group session disclosure,
-                      // and the auto window of groups it actually CLAMPS
-                      // (sessionRowWindowMotionKey — a >visibleFirst group whose
-                      // window grows around the current session is a view
-                      // replacement and must settle instead of gliding; an
-                      // unclamped group contributes nothing, so data churn never
-                      // resigns the list). Neither the current id nor a per-group
-                      // row count may enter: a new session row becomes visible
-                      // exactly when it becomes current, and keying that commit
-                      // cancels the "+" entrance animation (design 06 §7).
-                      resetKey={JSON.stringify([orderBy, groupByMode, archivedFilter, sessionRowsExpanded, sessionRowWindowMotionKey(
-                        // 与 walk 同源：键描述的行集就是渲染行集。flat 用**平铺账号**一个分量
-                        // （分组列表在 flat 下根本不渲染），其余模式用 visibleOrderedWorkspaces。
-                        // 折叠的组再滤一层：per-workspace 折叠只渲染组头、不渲染任何会话行，它的窗口
-                        // 分量对视图毫无影响，却会因当前行移走而翻键、取消别处的入场动画。
-                        flatGroupBy
-                          ? [{
-                            workspaceId: FLAT_ACCOUNT_KEY,
-                            total: flatSessions.length,
-                            currentIndex: currentId === undefined
-                              ? -1
-                              : flatSessions.findIndex(session => session.id === currentId),
-                            expanded: sessionRowsExpanded[flatAccountKey(server.id)] === true,
-                          }]
-                          : visibleOrderedWorkspaces
-                          .filter(workspace => viewPrefs.folded[`${server.id}/${workspace.id}`] !== true)
-                          .map(workspace => {
-                          const sessions = sessionsOf(workspace)
-                          return {
-                            workspaceId: workspace.id,
-                            total: sessions.length,
-                            currentIndex: currentId === undefined
-                              ? -1
-                              : sessions.findIndex(session => session.id === currentId),
-                            expanded: sessionRowsExpanded[`${server.id}/${workspace.id}`] === true,
-                          }
-                        }),
-                      )])}
+                      ready={motionReady}
+                      // As upstream, automatic window changes are animated row updates.
+                      resetKey={JSON.stringify([orderBy, groupByMode, archivedFilter, sessionDisclosure.revision])}
                     >
                       <>
                         {workspaceDropAtListStart && firstDropRow !== undefined
@@ -566,7 +523,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                         )}
                         {(() => {
                           // flat：整个来源是一条平铺列表（伪账号替换分组列表，标题/表头不渲染）。
-                          return browseWorkspaces.map(workspace => {
+                          const groups = browseWorkspaces.map(workspace => {
                           const workspaceKey = `${server.id}/${workspace.id}`
                           // 树模式下的缩进层级（0 = 顶级；家族优先的结果已折进 parents）。
                           const treeDepth = treeDepths?.get(workspace.id) ?? 0
@@ -609,15 +566,16 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           // flat 直接用已对账+已分区的 flatSessions，不再走 sessionsOf（否则同一
                           // 账号在本渲染里被 reconcile+partition 第二遍，见性能修订）。
                           const sessions = flatAccount ? flatSessions : sessionsOf(workspace)
-                          // 窗口只限制渲染，当前会话始终可见。
-                          const rowsExpanded = sessionRowsExpanded[accountStateKey] === true
-                          const currentSessionIndex = currentId === undefined
-                            ? -1
-                            : sessions.findIndex(row => row.id === currentId)
+                          // The upstream window counts regular sessions. Its leading current blank is extra.
+                          const leadingBlank = sessions[0]?.blank === true ? 1 : 0
+                          const total = sessions.length - leadingBlank
+                          const rowsExpanded = sessionDisclosure.expanded[accountStateKey] === true
+                          const currentSessionIndex = currentId === undefined ? -1
+                            : sessions.findIndex(row => row.id === currentId) - leadingBlank
                           // Keep search reveals and bounded attention beyond the default window visible.
                           const revealIndex = revealSessionId === undefined
                             ? -1
-                            : sessions.findIndex(session => session.id === revealSessionId)
+                            : sessions.findIndex(session => session.id === revealSessionId) - leadingBlank
                           const requiredAttentionIndex = Math.max(revealIndex, windowAttention.get(workspace.id) ?? -1)
                           const previousAttentionFloor = sessionAttentionFloorRef.current[accountStateKey] ?? -1
                           const attentionFloor = Math.max(previousAttentionFloor, requiredAttentionIndex)
@@ -627,7 +585,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                             }
                           }
                           const sessionWindow = sessionRowWindow({
-                            total: sessions.length,
+                            total,
                             currentIndex: currentSessionIndex,
                             expanded: rowsExpanded,
                             visibleFirst: SESSION_ROWS_VISIBLE_FIRST,
@@ -635,22 +593,17 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           })
                           const visibleSessions = sessionWindow.hiddenCount === 0
                             ? sessions
-                            : sessions.slice(0, sessionWindow.renderCount)
+                            : sessions.slice(0, leadingBlank + sessionWindow.renderCount)
                           // Like upstream, disclosure compares the current window with
                           // the live baseline. Past reveals never raise the collapse target.
                           const disclosureWindow = sessionRowDisclosure({
-                            total: sessions.length,
+                            total,
                             currentIndex: currentSessionIndex,
                             attentionIndex: requiredAttentionIndex,
                             visibleFirst: SESSION_ROWS_VISIBLE_FIRST,
                           })
-                          const showDisclosure = disclosureWindow.hiddenCount > 0 && sessions
-                            .some((session, index) => index >= disclosureWindow.renderCount && !isGhostSession(session))
-                          // The overflow label counts only sessions outside the window, excluding blank ghosts.
-                          const hiddenVisibleCount = sessionWindow.hiddenCount === 0 ? 0
-                            : sessions.reduce((count, session, index) => (
-                              index >= sessionWindow.renderCount && !isGhostSession(session) ? count + 1 : count
-                            ), 0)
+                          const showDisclosure = disclosureWindow.hiddenCount > 0
+                          const hiddenVisibleCount = sessionWindow.hiddenCount
                           const allRowsVisible = hiddenVisibleCount === 0
                           const marker = workspaceDragMarker(workspace) ?? checkoutDragMarker(workspace)
                           // 会话拖拽的**放置**身份：一个账号可以渲染成两行（源行 + 它的
@@ -670,22 +623,23 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           // Session open failures whose row the fold/window gate hides
                           // are hoisted below the header (a failure survives a
                           // mid-flight fold); visible rows render the error inline.
-                          const hoistedOpenErrors = sessions.filter(session =>
+                          const hoistedOpenErrors = !hasRowErrors ? [] : sessions.filter(session =>
                             rowErrors[openErrorKey(server.id, session.id)] !== undefined
                             && (folded || !visibleSessions.some(visible => visible.id === session.id)))
-                          // Motion contract (vendor AnimatedRows): keys are pushed in
-                          // the SAME order the rows render (the zero-workspace seed 'empty'
-                          // is the one exception: it only feeds membership/array equality). Ghost rows are keyed even
-                          // when the row component drops an expired one — a stale key
-                          // never clones a live row, a missing key would.
-                          // flat 伪账号不渲染 workspace 表头，也就不该占一个 rowKeys 位
-                          // （AnimatedRows 的 rowKeys↔data-row-key 契约）。
+                          const sessionErrors = !folded && hasRowErrors ? collectSessionRowErrors(server.id, visibleSessions, rowErrors) : undefined
+                          // AnimatedRows keys follow the same DOM order, including each error banner.
                           if (!flatAccount) rowKeys.push(`workspace:${workspace.id}`)
                           if (workspaceError !== undefined) rowKeys.push(`error:workspace:${workspace.id}`)
                           if (workspaceDragError !== undefined) rowKeys.push(`error:workspace-drag:${workspace.id}`)
                           for (const session of hoistedOpenErrors) rowKeys.push(`error:open:${session.id}`)
                           if (!folded) {
-                            for (const session of visibleSessions) rowKeys.push(`session:${session.id}`)
+                            for (const session of visibleSessions) {
+                              rowKeys.push(`session:${session.id}`)
+                              if (session.blank === true) blankKeys.push(`session:${session.id}`)
+                              const error = sessionErrors?.get(session.id)
+                              if (error?.drag !== undefined) rowKeys.push(`error:session-drag:${session.id}`)
+                              if (error?.action !== undefined) rowKeys.push(`error:session-action:${session.id}`)
+                            }
                             if (showDisclosure) rowKeys.push(`more:${workspace.id}`)
                           }
                           const menuOpener = `${menuPrefix}:${workspace.id}`
@@ -714,7 +668,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           const toggleFold = (): void => {
                             if (suppressClickRef.current) return
                             clearPendingClick()
-                            toggleWorkspaceFold(server.id, workspace.id)
+                            setWorkspaceFold(server.id, workspace.id, !folded)
                           }
                           const workspaceHeader = (
                             <WorkspaceDragRow
@@ -1020,33 +974,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                         size: 'row',
                                         opener: menuOpener,
                                       })}
-                                      {/* Upstream ProjectRowItem: the per-workspace New Session
-                                          control is the new-chat glyph in a bottom-aligned tooltip that
-                                          carries the effective `session.new` keycap; the tooltip label is
-                                          upstream's own `actions.newSession` key. */}
-                                      <Tooltip
-                                        label={t('actions.newSession')}
-                                        shortcutKeys={newSessionShortcut?.keys}
-                                        side="bottom"
-                                        align="end"
-                                        delayMs={500}
-                                      >
-                                        <button
-                                          type="button"
-                                          className={cc.actionIcon}
-                                          // The row name rides the accessible name — a bare
-                                          // "新建会话" repeated per row tells AT nothing.
-                                          aria-keyshortcuts={newSessionShortcut?.aria}
-                                          aria-label={t('action.newSession.aria', { name: workspace.title })}
-                                          onClick={() => {
-                                            if (suppressClickRef.current) return
-                                            clearPendingClick()
-                                            onNewSession(server.id, workspace.id)
-                                          }}
-                                        >
-                                          <IconNewChatOutlineRegular />
-                                        </button>
-                                      </Tooltip>
+                                      <ServerSectionNewSessionButton sourceId={server.id} workspace={workspace} shortcut={newSessionShortcut} />
                                     </span>
                                   )}
                                 </>
@@ -1169,7 +1097,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                 revealFocus={revealFocus}
                                 sessionMarker={sessionMarker}
                                 activeSessionDrag={activeSessionDrag}
-                                isGhostSession={isGhostSession}
+                                errors={sessionErrors}
                                 flat={flatAccount}
                                 // 拖动提交的 account（源 workspace id）与放置身份（本行 id）：
                                 // 一个账号可渲染成两行，锚点空间与 no-op 门都按行判定。
@@ -1185,7 +1113,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                   aria-expanded={allRowsVisible}
                                   onClick={() => {
                                     if (allRowsVisible) delete sessionAttentionFloorRef.current[accountStateKey]
-                                    setSessionRowsExpanded(prev => ({ ...prev, [accountStateKey]: !allRowsVisible }))
+                                    setSessionDisclosure(prev => ({
+                                      expanded: { ...prev.expanded, [accountStateKey]: !allRowsVisible }, revision: prev.revision + 1,
+                                    }))
                                   }}
                                 >
                                   {allRowsVisible
@@ -1199,6 +1129,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           </Fragment>
                           )
                           })
+                          if (addWorkspaceError !== undefined) rowKeys.push('error:workspace-add')
+                          return groups
                         })()}
                         {(flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0) && (
                           // 空态键在**渲染行数**上（上游同规则）：flat 模式下工作区可能都在、
@@ -1222,8 +1154,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                               : t('list.noWorkspaces')}
                           </div>
                         )}
-                        {query === '' && rowErrors[`${server.id}/add-workspace`] !== undefined && (
-                          <div className={cc.rowError} role="alert">{rowErrors[`${server.id}/add-workspace`]}</div>
+                        {addWorkspaceError !== undefined && (
+                          <div className={cc.rowError} role="alert" data-row-key="error:workspace-add">{addWorkspaceError}</div>
                         )}
                       </>
                     </AnimatedRowsMotion>

@@ -218,7 +218,7 @@ chamberBridge = {
 - 屏上来源发布。App 在 `useLayoutEffect` 中用 `paintedView` 同步主题、语言与侧栏订阅，切换等待期间保留屏上来源的全局样式。
 - 状态合并发布：控制面 `/health`（页面级通道 `/api/page-channel` 的 `health` 订阅推送，design 26）+ `/api/connections`（30s）+ desktopSsh status 推送（onStatusChanged）+已挂载 ctx 的完整快照上报；仅无完整生产者的 ready 来源 30s unary 兜底 →`chamberBridge.publish`；另在每个 not-ready → ready 连接代边沿执行一次 unary，收敛生产者同内容去重后的聚合空窗。拉取失败的来源带 `aggregateError` 文本发布。每行同时携带当前权威 `sourceFingerprint`；共享发布签名必须纳入该字段，使“同 id、其余投影不变”的 replacement 仍会通知来源所有者。
 - App 按来源对象身份缓存发布签名片段，内容变化时提交不可变投影。每来源按独立输入复用来源条目、工作区行和合并后的运行时单元格。仅 current 改变时复用运行时单元格，替换报告头。工作区与归档行由列表结构、成员顺序、空白会话、筛选、Git 分组和回声账本决定。 [发布签名](../../../packages/dsh-chamber-client-core/src/projection-signature-cache.ts) · [来源投影](../../../packages/renderer/src/host/servers.ts)
-- 成员宽限按来源记录当前有效的会话集合，空白占位宽限触发本来源重算，事实权威衰减进入来源缓存键。下一次投影只使这些输入发生变化的来源失效，来源退役回收缓存。侧栏订阅粒度见 [06 §2.6](../client/06-sidebar-enhancements.md#26-侧栏投影与会话行订阅)。
+- 成员宽限按来源记录当前有效的会话集合，事实权威衰减进入来源缓存键。下一次投影只使这些输入发生变化的来源失效，来源退役回收缓存。侧栏订阅粒度见 [06 §2.6](../client/06-sidebar-enhancements.md#26-侧栏投影与会话行订阅)。
 - 订阅 `onOpenSession` → 激活对应来源视图 + `openInstanceSession`（§4）；每次尝试 settle 后经 `reportOpenSessionOutcome` 回报所有侧边栏 shell（成功清残留失败文本；失败携带 §4 终态报告文案，行内呈现见 §2.2）。
 - 订阅 `onActivateSource` → 仅切换活动来源视图（不打开会话）。
 - 订阅 `onRefresh` → 每个 live 来源无条件执行一次即时 mutation-pull（与§2.3 同规：mounted 来源 host-store 推送为主、requestRefresh 即时 unary pull 双通道并行，不是 mounted no-op）。

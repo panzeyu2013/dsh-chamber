@@ -221,7 +221,7 @@ export interface SidebarSectionContextValue {
   panelMore: PanelMoreControls | undefined
 
   viewPrefs: ChamberSidebarViewPrefs
-  toggleWorkspaceFold: (serverId: string, workspaceId: string) => void
+  setWorkspaceFold: (serverId: string, workspaceId: string, collapsed: boolean) => void
   toggleSourceFold: (serverId: string) => void
   setOrderBy: (server: ChamberServerAggregate, mode: SessionOrderBy) => void
   /** 视图选项另外两轴（per-source，design 06 §3.4）：分组与归档筛选。 */
@@ -250,12 +250,6 @@ export interface SidebarSectionContextValue {
   workspaceDropCommitted: MutableRefObject<boolean>
   checkoutDropCommitted: MutableRefObject<boolean>
   serverDropCommitted: MutableRefObject<boolean>
-  /** GHOST 槽的到期时刻表（sourceId:sessionId → deadline，稳定 ref）。到期版本走独立的
-   *  {@link SidebarGhostTickContext}：tick 不进这份 ctxValue，否则每次到期都会换掉整份值，
-   *  让每个消费主 ctx 的行组件（SessionRow）一起重渲染。 */
-  ghostExpiry: MutableRefObject<Map<string, number>>
-  armBlankGhostForClick: () => void
-
   rowErrors: Readonly<Record<string, string>>
   useContextMenu: SidebarRootComponentProps['useContextMenu']
   rowMenuOpener: string | null
@@ -277,7 +271,7 @@ export interface SidebarSectionContextValue {
   openWorkspaceBrowser: (sourceId: string) => void
 
   openSession: (serverId: string, sessionId: string) => void
-  onNewSession: (sourceId: string, workspaceId: string) => void
+  onNewSession: (sourceId: string, workspaceId: string) => Promise<void> | undefined
   onArchiveSession: (server: ChamberServerAggregate, sessionId: string, displayTitle: string) => void
   /** `currentlyPinned` 是点击那一刻行的置顶事实（true = 该退出 unpin），不是目标方向。 */
   onPinSession: (server: ChamberServerAggregate, sessionId: string, currentlyPinned: boolean) => void
@@ -304,7 +298,7 @@ export const SidebarSectionContext = createContext<SidebarSectionContextValue | 
 // session rows through context. Changes to their visible props still reconcile.
 const rowContextKeys = [
   't', 'onRenameSession', 'sessionDrag', 'workspaceDrag', 'serverDrag', 'setSessionDrag',
-  'commitSessionDrag', 'suppressClickRef', 'sessionDropCommitted', 'armBlankGhostForClick', 'openSession',
+  'commitSessionDrag', 'suppressClickRef', 'sessionDropCommitted', 'openSession',
   'onForkSession', 'onArchiveSession', 'onUnarchiveSession', 'onPinSession', 'showNotice', 'useContextMenu',
   'rowMenuOpener', 'workspaceT', 'renderFactorySlot', 'renderSessionSeat', 'chamberInstanceId', 'onMarkSessionRead',
 ] as const satisfies readonly (keyof SidebarSectionContextValue)[]
@@ -325,18 +319,6 @@ export function useSidebarRow(): SidebarRowContextValue {
   const value = useContext(SidebarRowContext)
   if (value === undefined) throw new Error('useSidebarRow outside SidebarRowContext')
   return value
-}
-
-/**
- * GHOST 到期版本（纯版本号，独立 context）。为什么不放进主 ctxValue：到期 tick 换新
- * ctxValue 会让每一个消费主 ctx 的行组件重渲染；独立通道让重渲染止于会话行表
- * （ServerSectionRows 订阅），行本身靠 memo 命中。值只在到期时变化（一次切换至多一次）。
- */
-export const SidebarGhostTickContext = createContext(0)
-
-/** 订阅 ghost 到期版本（只有会话行表需要；值本身只是版本号）。 */
-export function useSidebarGhostTick(): number {
-  return useContext(SidebarGhostTickContext)
 }
 
 /** Read the shell-provided cross-cutting state (throw = misuse outside the tree). */

@@ -153,7 +153,7 @@ test('the local-search snapshot rebuilds archivedSessionIds so the only leg can 
 test('blank rows follow the upstream order: non-current blanks hidden everywhere, archived current blank is a tombstone', () => {
   const rows = [workspace('w1', 'Work', ['b1', 'b2', 's1'])]
   const sessions = [session('b1', 10, { blank: true }), session('b2', 20, { blank: true }), session('s1', 30)]
-  // 非当前、非 ghost 的 blank 行在任何三态都不渲染（上游 blank 先于筛选）。
+  // 非当前的 blank 行在任何三态都不渲染（上游 blank 先于筛选）。
   for (const filter of ['default', 'show', 'only'] as const) {
     const ids = derive(rows, sessions, filter, { current: 'b1' }).flatMap(w => w.sessions.map(s => s.id))
     assert.equal(ids.includes('b2'), false, `a non-current blank is hidden under ${filter}`)

@@ -234,8 +234,6 @@ export const GROUPS = {
     'test/visual-lock/new-session-row.test.ts',
     // 行动效两批之间的最小间隔，以及委托上游前的预算门。
     'test/session-rows/row-motion-budget.test.ts',
-    // blank-row GHOST 本地过期时钟：重臂/旧 timer 迟到/到期三态。
-    'test/session-rows/ghost-expiry.test.ts',
     // 浏览树的行键、可访问名和动画门控。
     'test/session-rows/animated-rows.test.ts',
     // 行位移期间的指针门控（design 06 §7）：纯判定行为测 + 机器/接线/样式条款漂移锁。

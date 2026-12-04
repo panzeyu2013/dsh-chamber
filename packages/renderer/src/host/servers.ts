@@ -8,7 +8,6 @@
 import {
   deriveArchivedSessions,
   deriveServerWorkspaces,
-  hasLiveBlankGhost,
   linkHealthOf,
   linkReady,
   managedRuntimeDown,
@@ -66,8 +65,7 @@ interface RuntimeProjection {
  * 按来源投影缓存（性能 A1）：`key` 覆盖该来源 server 条目的全部输入（对象按身份、标量按值）；
  * `workspaceProjection` 另带一条只覆盖工作区行集与归档元数据的键，让运行时/连接提示的变化复用它。
  * 各 store 都是 identity-preserving（同内容不换对象），因此身份相等即内容相等；原地突变由不可变性契约禁止。
- * 时变输入只作用于自己的来源。缓存键包含当前有效的成员宽限和事实权威裁决，
- * 空白占位宽限期间跳过该来源的工作区缓存。
+ * 时变输入只作用于自己的来源。缓存键包含当前有效的成员宽限和事实权威裁决。
  */
 export interface ServerProjectionCacheEntry {
   readonly key: readonly unknown[]
@@ -334,10 +332,9 @@ export function deriveServers(
       && (aggregate.sessions.find(session => session.sessionId === current)?.blank
         ?? sessionEcho[id]?.some(session => session.sessionId === current && session.blank))
     const blankCurrent = currentIsBlank ? current : undefined
-    const ghostLive = hasLiveBlankGhost(id, now)
     const membershipGrace = workspaceMembershipGraceKey(id, now)
     const workspaceKey: readonly unknown[] = [
-      sourceFingerprint, aggregate ?? null, repoLayoutSignature, archivedFilter, blankCurrent, ghostLive,
+      sourceFingerprint, aggregate ?? null, repoLayoutSignature, archivedFilter, blankCurrent,
       workspaceEcho[id], sessionEcho[id], sessionArchive[id], workspacePlacements?.[id], workspaceRemovals?.[id],
     ]
     // Freshness can change the projected authority even when the producer report
@@ -359,7 +356,7 @@ export function deriveServers(
     // 的真实尾部"；尾部的连续 pending 段向前走到它为止，只摘它之后沉下来的那部分——
     // 见 workspace-removal.ts 与 ServerProjectionCacheEntry.tailWorkspaceId）。
     const cachedEntry = cache?.entries.get(id)
-    if (!ghostLive && cachedEntry?.membershipGrace === membershipGrace
+    if (cachedEntry?.membershipGrace === membershipGrace
       && sameProjectionInputs(cachedEntry.key, cacheKey)) {
       servers.push(cachedEntry.server)
       return
@@ -373,7 +370,7 @@ export function deriveServers(
       const removalsPending = workspaceRemovals?.[id] !== undefined
       const key = removalsPending ? [...workspaceKey, previousTailWorkspaceId] : workspaceKey
       const prior = cachedEntry?.workspaceProjection
-      if (!ghostLive && prior?.membershipGrace === membershipGrace && sameProjectionInputs(prior.key, key)) {
+      if (prior?.membershipGrace === membershipGrace && sameProjectionInputs(prior.key, key)) {
         workspaceProjection = prior
       } else {
         const workspaces = deriveServerWorkspaces(
@@ -474,7 +471,7 @@ export function deriveServers(
       membershipGrace: workspaceProjection?.membershipGrace ?? membershipGrace,
       server: entry,
       runtimeProjection,
-      ...(workspaceProjection === undefined || ghostLive ? {} : { workspaceProjection }),
+      ...(workspaceProjection === undefined ? {} : { workspaceProjection }),
       ...(projectedTailWorkspaceId === undefined ? {} : { tailWorkspaceId: projectedTailWorkspaceId }),
     })
     servers.push(entry)

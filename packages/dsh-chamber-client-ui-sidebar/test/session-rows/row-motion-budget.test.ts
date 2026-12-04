@@ -48,6 +48,9 @@ test('the shell delegates to upstream after checking the motion budget', () => {
   const superAt = MOTION.indexOf('super.getSnapshotBeforeUpdate(previous)')
   assert.ok(checkAt !== -1 && superAt !== -1 && checkAt < superAt,
     '预算判定必须先于 super')
+  assert.match(MOTION, /const blankRemoved = previous\.blankKeys\?\.some\(key => !rowKeys\.includes\(key\)\) === true/u)
+  assert.match(MOTION, /if \(!blankRemoved && !shouldAnimateRowMotion\(this\.motionStartedAt, now\)\) return null/u,
+    'a blank leaving immediately after creation still delegates to the upstream exit')
   assert.match(MOTION, /if \(snapshot !== null\) this\.motionStartedAt = now/u,
     '只有真正启动 FLIP 才记录起始时刻')
   assert.match(MOTION, /performance\.now\(\)/u)
@@ -59,7 +62,7 @@ test('the browse tree renders the budgeted shell and keeps every caller gate', (
   assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,800}?rowKeys=\{rowKeys\}/u)
   assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,800}?role="tree" label=\{t\('section\.sessions'\)\}/u,
     'tree semantics / 可访问名仍由调用方 pin 住')
-  assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,900}?ready=\{painted && server\.aggregateReady === true/u,
+  assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,900}?ready=\{motionReady\}/u,
     '拖拽在飞 / 数据未就绪时动效仍整体停用')
   assert.equal(SECTION.split('</AnimatedRowsMotion>').length - 1, 1, '恰好一处关闭标签')
 })

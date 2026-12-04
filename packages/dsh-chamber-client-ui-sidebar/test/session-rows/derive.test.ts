@@ -1,7 +1,6 @@
 /**
  * derive.ts unit tests: reconnect-baseline snapshot projection, cwd-derived
- * workspace membership, blank/subagent visibility, the blank-ghost /
- * membership / fork first-observation graces, plus the consolidated projection
+ * workspace membership, blank/subagent visibility, membership and fork first-observation graces, plus the consolidated projection
  * contracts (facts merge, ordering, labels/reuse, search/archive and the
  * publish signatures).
  *
@@ -16,10 +15,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import {
-  armBlankGhost,
   advanceRunIdentities,
   basenameOf,
-  BLANK_GHOST_GRACE_MS,
   deriveArchivedSessions,
   deriveLocalSearchMatches,
   deriveServerWorkspaces,
@@ -49,7 +46,6 @@ import {
   MEMBERSHIP_GRACE_MS,
   retainMembershipGraceSources,
   UNGROUPED_WORKSPACE_ID,
-  __resetBlankGhostsForTests,
   __resetMembershipGracesForTests,
 } from '../../../dsh-chamber-client-core/src/derive.ts'
 import type { InstanceRuntimeReport } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
@@ -284,112 +280,21 @@ test('a non-current blank session stays hidden even when another blank session i
   assert.deepEqual(result[0].sessions, [{ id: 'b2', title: '', displayTitle: 'b2', running: false, updatedAt: 2, blank: true }])
 })
 
-// ---- blank-row ghost slot (double-click mis-target guard) ----
-
-test('a departed blank session keeps its layout slot (ghost) while the grace is live', () => {
-  __resetBlankGhostsForTests()
-  // The sidebar arms the ghost SYNCHRONOUSLY at the transition click (t=1000)
-  // — the click that opens real session `a` while blank `b` is current. The
-  // App re-derives a moment later with current='a'; within the grace the
-  // departed blank row STAYS in the projection (a non-interactive ghost) so
-  // every row below keeps its position inside the 350ms double-click window.
-  armBlankGhost('srv-a', 'b', 1000)
-  const result = deriveOf(
-    [workspace('w1', 'Work', ['a', 'b'])],
-    [session('a', 1), session('b', 2, { blank: true })],
-    { current: 'a', now: 1000 + BLANK_GHOST_GRACE_MS - 1 },
-  )
-  assert.deepEqual(result[0].sessions, [
-    { id: 'a', title: '', displayTitle: 'a', running: false, updatedAt: 1 },
-    { id: 'b', title: '', displayTitle: 'b', running: false, updatedAt: 2, blank: true },
-  ])
+test('a grouped blank leaves on the same projection that selects a regular session', () => {
+  const workspaces = [workspace('w1', 'Work', ['a', 'blank'])]
+  const sessions = [session('a', 1), session('blank', 2, { blank: true })]
+  const now = 1_000
+  assert.deepEqual(deriveOf(workspaces, sessions, { current: 'blank', now })[0].sessions.map(row => row.id), ['a', 'blank'])
+  assert.deepEqual(deriveOf(workspaces, sessions, { current: 'a', now })[0].sessions.map(row => row.id), ['a'])
 })
 
-test('the ghost grace expires at BLANK_GHOST_GRACE_MS: the departed blank row then hides', () => {
-  __resetBlankGhostsForTests()
-  armBlankGhost('srv-a', 'b', 1000)
-  // Boundary is exclusive (expiry > now): exactly BLANK_GHOST_GRACE_MS later
-  // the ghost is gone and the list may shift — safely after the window.
-  const result = deriveOf(
-    [workspace('w1', 'Work', ['a', 'b'])],
-    [session('a', 1), session('b', 2, { blank: true })],
-    { current: 'a', now: 1000 + BLANK_GHOST_GRACE_MS },
-  )
-  assert.deepEqual(result[0].sessions, [{ id: 'a', title: '', displayTitle: 'a', running: false, updatedAt: 1 }])
-})
-
-test('a departed blank row hides immediately when no ghost was armed (pre-grace behavior)', () => {
-  __resetBlankGhostsForTests()
-  const result = deriveOf(
-    [workspace('w1', 'Work', ['a', 'b'])],
-    [session('a', 1), session('b', 2, { blank: true })],
-    { current: 'a' },
-  )
-  assert.deepEqual(result[0].sessions, [{ id: 'a', title: '', displayTitle: 'a', running: false, updatedAt: 1 }])
-})
-
-test('the ghost also holds a departed blank stray in the ungrouped bucket', () => {
-  __resetBlankGhostsForTests()
-  armBlankGhost('srv-a', 'blank', 1000)
-  const result = deriveOf(
-    [workspace('w1', 'Work', ['a'])],
-    [session('a', 1), session('blank', 300, { blank: true })],
-    { current: 'a', now: 1200 },
-  )
-  assert.equal(result.length, 2)
-  assert.deepEqual(result[1].sessions, [{ id: 'blank', title: '', displayTitle: 'blank', running: false, updatedAt: 300, blank: true }])
-})
-
-test('arming the ghost never surfaces a NON-blank session (the map only affects blank rows)', () => {
-  __resetBlankGhostsForTests()
-  armBlankGhost('srv-a', 'a', 1000) // `a` is a real session — the arm must be ignored
-  const result = deriveOf(
-    [workspace('w1', 'Work', ['a', 'b'])],
-    [session('a', 1), session('b', 2, { blank: true })],
-    { current: 'b', now: 1200 },
-  )
-  // Real sessions are always visible regardless of the map; the current blank
-  // stays visible through the currentness rule.
-  assert.deepEqual(result[0].sessions, [
-    { id: 'a', title: '', displayTitle: 'a', running: false, updatedAt: 1 },
-    { id: 'b', title: '', displayTitle: 'b', running: false, updatedAt: 2, blank: true },
-  ])
-})
-
-test('a refreshed arm extends the ghost (a later real transition wins over an earlier stale arm)', () => {
-  __resetBlankGhostsForTests()
-  // A click on the blank row itself armed a stale ghost at t=1000 (expires
-  // t=1450); the real transition click at t=2000 re-arms with a fresh expiry.
-  armBlankGhost('srv-a', 'b', 1000)
-  armBlankGhost('srv-a', 'b', 2000)
-  const result = deriveOf(
-    [workspace('w1', 'Work', ['a', 'b'])],
-    [session('a', 1), session('b', 2, { blank: true })],
-    { current: 'a', now: 2100 },
-  )
-  assert.deepEqual(result[0].sessions, [
-    { id: 'a', title: '', displayTitle: 'a', running: false, updatedAt: 1 },
-    { id: 'b', title: '', displayTitle: 'b', running: false, updatedAt: 2, blank: true },
-  ])
-})
-
-test('the ghost grace is SOURCE-scoped — a cloned UUID on another source never shares it (L2)', () => {
-  __resetBlankGhostsForTests()
-  // Source A arms the ghost for its clone row; source B's derive (same UUID,
-  // different source) must NOT see the grace — its departed blank row hides.
-  armBlankGhost('srv-a', 'clone-uuid', 1000)
-  const resultB = deriveOf(
-    [workspace('w1', 'Work', ['clone-uuid'])],
-    [session('clone-uuid', 2, { blank: true })],
-    { now: 1200, sourceId: 'srv-b' },
-  )
-  assert.deepEqual(resultB[0].sessions, [], 'source B must not inherit source A\'s ghost grace')
-  const resultA = deriveOf(
-    [workspace('w1', 'Work', ['clone-uuid'])],
-    [session('clone-uuid', 2, { blank: true })],
-    { now: 1200 },
-  )
-  assert.deepEqual(resultA[0].sessions, [{ id: 'clone-uuid', title: '', displayTitle: 'clone-uuid', running: false, updatedAt: 2, blank: true }])
+test('an ungrouped blank leaves with its empty group as soon as the selection changes', () => {
+  const workspaces = [workspace('w1', 'Work', ['a'])]
+  const sessions = [session('a', 1), session('blank', 2, { blank: true })]
+  const now = 1_000
+  const selected = deriveOf(workspaces, sessions, { current: 'blank', now })
+  assert.deepEqual(selected[1].sessions.map(row => row.id), ['blank'])
+  assert.deepEqual(deriveOf(workspaces, sessions, { current: 'a', now }).map(group => group.id), ['w1'])
 })
 
 // ---- membership grace (create + bounded first-observation fork grace) ----

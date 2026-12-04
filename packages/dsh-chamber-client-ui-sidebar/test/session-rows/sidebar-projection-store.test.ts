@@ -107,14 +107,10 @@ test('a row subscriber error cannot prevent another changed row from updating', 
   assert.equal(calls, 1)
 })
 
-test('only attention seats that can extend the default window enter the layout subscription', () => {
+test('the leading blank does not shift regular attention seats out of the default window', () => {
   const sessions = Array.from({ length: 270 }, (_, index) => ({
     id: String(index), title: '', displayTitle: String(index),
   }))
   assert.deepEqual(windowAttentionCandidates(sessions), [])
-  const withGhosts = sessions.map((session, index) => ({ ...session, blank: index < 205 }))
-  const candidates = windowAttentionCandidates(withGhosts)
-  assert.equal(candidates.length, 50)
-  assert.deepEqual(candidates[0], { sessionId: '205', index: 205 })
-  assert.deepEqual(candidates.at(-1), { sessionId: '254', index: 254 })
+  assert.deepEqual(windowAttentionCandidates([{ id: 'blank', title: '', displayTitle: '', blank: true }, ...sessions]), [])
 })

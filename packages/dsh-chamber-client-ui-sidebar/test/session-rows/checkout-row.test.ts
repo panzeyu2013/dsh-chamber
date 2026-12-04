@@ -186,7 +186,7 @@ test('the checkout row renders as an action seat row, never as a workspace row',
   // The header folds like the old worktree row; the state key is the row's own.
   assert.ok(SECTION.includes('aria-expanded={!folded}'))
   assert.ok(SECTION.includes('const folded = viewPrefs.folded[accountStateKey] === true'))
-  assert.ok(SECTION.includes("toggleWorkspaceFold(server.id, workspace.id)"), 'the fold toggle is shared')
+  assert.ok(SECTION.includes('setWorkspaceFold(server.id, workspace.id, !folded)'), 'the fold toggle is shared')
   assert.ok(SECTION.includes('data-checkout-row={checkout ? \'\' : undefined}'))
   // The Git occupant is the only action surface: it mounts with the SOURCE
   // workspace id plus the display identity, and the host-workspace mount is off.

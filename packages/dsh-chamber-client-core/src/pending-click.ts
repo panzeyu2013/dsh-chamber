@@ -14,8 +14,7 @@ import { assertSingletonModule } from './singleton.ts'
 assertSingletonModule('pending-click')
 
 /**
- * Time to match a second title click after a shell switch. The short fallback
- * stays inside the 450ms blank-row ghost grace in the shell that armed it.
+ * Time to match a second click on the same title after a shell switch.
  */
 export const DOUBLE_CLICK_WINDOW_MS = 350
 

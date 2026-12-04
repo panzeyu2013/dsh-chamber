@@ -44,9 +44,8 @@ test('row scrolls nearest, focuses only on keyboard, then acknowledges', () => {
   assert.match(ROWS, /if \(!reveal\) return/)
   assert.match(ROWS, /row\.scrollIntoView\(\{ block: 'nearest' \}\)/)
   assert.match(ROWS, /if \(revealFocus\) row\.focus\(\{ preventScroll: true \}\)/)
-  assert.equal((ROWS.match(/acknowledgeSearchReveal\(sourceId, session\.id\)/g) ?? []).length, 2,
-    'ghost and normal paths both acknowledge')
-  assert.match(ROWS, /tabIndex: ghost \? -1 : 0/)
+  assert.match(ROWS, /acknowledgeSearchReveal\(sourceId, session\.id\)/)
+  assert.match(ROWS, /tabIndex: 0/)
 })
 
 test('open failure clears the pending reveal', () => {
@@ -54,6 +53,7 @@ test('open failure clears the pending reveal', () => {
 })
 
 test('the section exposes the reveal to the row window and rows', () => {
+  assert.match(SECTION, /const revealIndex = revealSessionId === undefined\s+\? -1\s+: sessions\.findIndex\(session => session\.id === revealSessionId\) - leadingBlank/)
   assert.match(SECTION, /const requiredAttentionIndex = Math\.max\(revealIndex, windowAttention\.get\(workspace\.id\) \?\? -1\)/)
   assert.match(SECTION, /revealSessionId=\{revealSessionId\}/)
   assert.match(SECTION, /revealFocus=\{revealFocus\}/)

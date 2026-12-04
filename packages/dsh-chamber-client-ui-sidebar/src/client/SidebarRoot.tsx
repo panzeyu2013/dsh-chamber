@@ -24,7 +24,7 @@ import { SessionTodoArea } from './SessionTodoArea.tsx'
 import { ServerSection } from './ServerSection.tsx'
 import { sourceHeaderActivatable, sourceHeaderTitle } from './server-section-model.ts'
 import {
-  SidebarGhostTickContext, SidebarRowContext, SidebarSectionContext, sourceAccentStyle,
+  SidebarRowContext, SidebarSectionContext, sourceAccentStyle,
   useSidebarRowContextValue, type SidebarSectionContextValue,
 } from './sidebar-context.ts'
 import { SidebarPaintedContext } from './sidebar-painted.ts'
@@ -35,7 +35,6 @@ import { useSidebarProjection } from './sidebar-root-projection.ts'
 import { useSidebarActions } from './sidebar-root-actions.ts'
 import { useSidebarNotices } from './sidebar-root-notices.ts'
 import { useSidebarDrags } from './sidebar-root-drag.ts'
-import { useSidebarGhost } from './sidebar-root-ghost.ts'
 import { useSidebarClickGuard } from './sidebar-root-click-guard.ts'
 import { useSidebarOpenOutcomes } from './sidebar-root-open-outcomes.ts'
 import { useSidebarMenus } from './sidebar-root-menus.ts'
@@ -145,7 +144,7 @@ export function SidebarRoot({
   ) => ReactNode
   // 跨切面状态由各主题 hook 持有；每个 hook 无条件按固定顺序调用，effect 顺序稳定。
   const {
-    servers, viewPrefs, painted, orderedServers, toggleWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
+    servers, viewPrefs, painted, orderedServers, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
     sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
   } = useSidebarProjection(chamberInstanceId)
   const { wide, column, lastWideWidth, pointerInside, setPointerInside, cancelLinger, armLinger } =
@@ -185,7 +184,6 @@ export function SidebarRoot({
     servers, viewPrefs, sessionOrderOverride, setSessionOrderOverride,
     workspaceOrderOverride, setWorkspaceOrderOverride, runAction,
   })
-  const { ghostExpiry, ghostTick, armBlankGhostForClick } = useSidebarGhost({ servers, chamberInstanceId })
   useSidebarClickGuard()
   const { clearOpenRowError } = useSidebarOpenOutcomes({ setRowErrors })
   const {
@@ -233,7 +231,7 @@ export function SidebarRoot({
   // sidebar-context.ts 的注释）仍逐项进依赖数组：漏一项会让 section/行读到过期值，
   // 多一项会让 memo 白算。
   const actions = useStableHandlers({
-    toggleWorkspaceFold,
+    setWorkspaceFold,
     toggleSourceFold,
     setOrderBy,
     setGroupBy,
@@ -242,7 +240,6 @@ export function SidebarRoot({
     commitWorkspaceDrag,
     commitCheckoutDrag,
     commitServerDrag,
-    armBlankGhostForClick,
     onRenameSession,
     commitRename,
     onOpenArchiveManager,
@@ -290,8 +287,6 @@ export function SidebarRoot({
     workspaceDropCommitted,
     checkoutDropCommitted,
     serverDropCommitted,
-    ghostExpiry,
-    // ghost 到期版本不进这份值：它走 SidebarGhostTickContext，只让会话行表重算到期门。
     rowErrors,
     useContextMenu,
     rowMenuOpener,
@@ -312,7 +307,7 @@ export function SidebarRoot({
     checkoutDrag, setCheckoutDrag, serverDrag, setServerDrag,
     suppressClickRef,
     dragPressOnButtonRef, sessionDropCommitted, workspaceDropCommitted, checkoutDropCommitted, serverDropCommitted,
-    ghostExpiry, rowErrors, useContextMenu, rowMenuOpener, workspaceT, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
+    rowErrors, useContextMenu, rowMenuOpener, workspaceT, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
     openSession, notices, showNotice,
   ])
   const rowContext = useSidebarRowContextValue(ctxValue)
@@ -491,7 +486,6 @@ export function SidebarRoot({
         {/* chamber（scroll sync）：滚动容器带 data-chamber-sidebar-scroll、每行带
             data-chamber-row，供 renderer 的 sidebar-scroll-sync 在 N-ctx 切换时锚定/恢复滚动位置。 */}
           <div className={cc.chamberList} data-chamber-sidebar-scroll="">
-            <SidebarGhostTickContext.Provider value={ghostTick}>
             <SidebarSectionContext.Provider value={ctxValue}>
             <SidebarRowContext.Provider value={rowContext}>
             {orderedServers.map((server) => (
@@ -503,7 +497,6 @@ export function SidebarRoot({
             )}
             </SidebarRowContext.Provider>
             </SidebarSectionContext.Provider>
-            </SidebarGhostTickContext.Provider>
           </div>
           </SidebarPaintedContext.Provider>
           </>

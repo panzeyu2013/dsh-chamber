@@ -44,7 +44,7 @@ test('the session row renders the upstream archive hover button inside the actio
   const cluster = ROWS.indexOf(CLUSTER)
   const button = ROWS.indexOf(`<Tooltip label={t(session.archived === true ? 'actions.unarchive' : 'actions.archive')} side="bottom" align="end" delayMs={500}>`)
   const kebab = ROWS.indexOf(MENU_BUTTON)
-  assert.match(ROWS, /const rowMenu = ghost \|\| session\.blank === true \? undefined : sidebarRowMenu/u)
+  assert.match(ROWS, /const rowMenu = session\.blank === true \? undefined : sidebarRowMenu/u)
   assert.ok(gate !== -1 && cluster > gate, 'the action cluster stays inside the blank-row gate')
   assert.ok(button > cluster, 'the archive button lives in the row action cluster (hover reveal), not beside it')
   assert.ok(kebab > cluster && kebab < button,
@@ -168,7 +168,7 @@ test('the pin surfaces are the upstream forms: menu order 100 first, hover butto
   assert.equal((ROWS.match(/onPinSession\(/gu) ?? []).length, 2,
     'exactly two pin exits: the hover button and the kebab menu item')
   // 失败可见性：pin 键必须挂在行错误白名单链上（否则失败静默）。
-  assert.ok(ROWS.includes('rowErrors[`${server.id}/session/${session.id}/pin`]'))
+  assert.ok(ROWS.includes('rowErrors[`${sourceId}/session/${id}/pin`]'))
   // 优先级也要锁**顺序**：只查在场的话，把 pin 键挪到 fork 之后仍全绿（更陈旧的失败会遮住新的）。
   const chainFrom = ROWS.indexOf('const sessionActionError = ')
   const chainTo = ROWS.indexOf('openErrorKey(', chainFrom)
@@ -221,7 +221,7 @@ test('the archived row is the upstream form: grayed, unopenable, unpinnable, arc
   // 行形态：置灰类 + 不可打开 aria + 不可拖 + 点击就地提示 + 状态槽留空。
   assert.ok(ROWS.includes('session.archived === true && cc.sessionArchived'))
   assert.ok(ROWS.includes("aria-description={session.archived === true ? t('toast.archivedNotOpenable') : undefined}"))
-  assert.ok(ROWS.includes('draggable={!ghost && !synthetic && session.archived !== true && session.blank !== true}'),
+  assert.ok(ROWS.includes('draggable={!synthetic && session.archived !== true && session.blank !== true}'),
     'archived rows are undroppable sources, and blank (provisional) rows are excluded like upstream')
   assert.ok(ROWS.includes('showNotice(sourceId)'))
   assert.ok(ROWS.includes('{session.archived === true ? null : status.dot}'))

@@ -4,14 +4,24 @@
  */
 
 import { useRef } from 'react'
-import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { chamberBridge, createChannel, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { archiveSessionForSource, createSessionForSource, forkSessionForSource, pinSessionForSource, sessionCreateStarted, unarchiveSessionForSource, unpinSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
+import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import { rememberCrossSourceBlankEntrance } from './rows/blank-row-entrance.ts'
 import { classifyArchiveFailure, type SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
+import { usePaintedExternalStore } from './sidebar-painted.ts'
 import { markSessionForSource } from './session-status-marks.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
 
 /** A pending claim can be adopted by a newer click, including from another source shell. */
 const pendingSessions = new Map<string, { navigation: AbortSignal }>()
+const pendingSessionsChanged = createChannel<[]>(() => '[chamber] workspace session create subscriber threw')
+const newSessionKey = (sourceId: string, workspaceId: string) => `${sourceId}/workspace/${workspaceId}/new`
+
+export function useSidebarWorkspaceSessionPending(sourceId: string, workspaceId: string): boolean {
+  const key = newSessionKey(sourceId, workspaceId)
+  return usePaintedExternalStore(pendingSessionsChanged.subscribe, () => pendingSessions.has(key))
+}
 
 export function startSidebarWorkspaceSession(
   sourceId: string,
@@ -20,7 +30,7 @@ export function startSidebarWorkspaceSession(
   runAction: RunAction,
 ): Promise<void> | undefined {
   if (navigation.aborted) return
-  const key = `${sourceId}/workspace/${workspaceId}/new`
+  const key = newSessionKey(sourceId, workspaceId)
   const existing = pendingSessions.get(key)
   if (existing !== undefined) {
     existing.navigation = navigation
@@ -28,6 +38,7 @@ export function startSidebarWorkspaceSession(
   }
   const pending = { navigation }
   pendingSessions.set(key, pending)
+  pendingSessionsChanged.emit()
   return runAction(key, async () => {
     const server = chamberBridge.getServers().find(candidate => candidate.id === sourceId)
     const reusable = server?.workspaces
@@ -40,8 +51,15 @@ export function startSidebarWorkspaceSession(
     const sessionId = await creating
     if (sessionId === reusable) chamberBridge.requestSessionListRefresh(sourceId, 'create', sessionId)
     chamberBridge.requestRefresh(sourceId, 'session-create')
-    if (!pending.navigation.aborted) chamberBridge.requestOpenSession(sourceId, sessionId)
-  }).finally(() => { pendingSessions.delete(key) })
+    if (!pending.navigation.aborted) {
+      const fromSource = getPaintedSource()
+      chamberBridge.requestOpenSession(sourceId, sessionId)
+      rememberCrossSourceBlankEntrance(fromSource, sourceId, sessionId)
+    }
+  }).finally(() => {
+    pendingSessions.delete(key)
+    pendingSessionsChanged.emit()
+  })
 }
 
 export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation }: {
@@ -72,9 +90,8 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginS
     })
   }
 
-  const onNewSession = (sourceId: string, workspaceId: string, navigation = beginSessionNavigation()): void => {
-    void startSidebarWorkspaceSession(sourceId, workspaceId, navigation, runAction)
-  }
+  const onNewSession = (sourceId: string, workspaceId: string, navigation = beginSessionNavigation()): Promise<void> | undefined =>
+    startSidebarWorkspaceSession(sourceId, workspaceId, navigation, runAction)
 
   // 归档两段式，对齐上游 workspace UI：首调只发 workspace/archiveSession
   // { sessionId }。安静会话一次成功（无确认、宿主直接归档）；宿主因仍有活跃

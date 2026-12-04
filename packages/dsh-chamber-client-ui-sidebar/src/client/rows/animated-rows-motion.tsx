@@ -9,18 +9,26 @@ import { shouldAnimateRowMotion } from './motion-budget.ts'
 
 type AnimatedRowsSnapshot = ReturnType<AnimatedRows['getSnapshotBeforeUpdate']>
 
-/**
- * 两次动画起始批之间至少间隔 ROW_MOTION_MIN_INTERVAL_MS。
- */
+interface AnimatedRowsMotionProps extends AnimatedRowsProps {
+  onMotion?: () => void
+  enteringKey?: string | undefined
+  blankKeys?: readonly string[]
+}
+
 export class AnimatedRowsMotion extends AnimatedRows {
-  declare readonly props: AnimatedRowsProps & { onMotion?: () => void }
+  declare readonly props: AnimatedRowsMotionProps
 
   /** 上一轮真正启动 FLIP 的时刻（performance.now()；-Infinity = 尚未启动过）。 */
   private motionStartedAt = Number.NEGATIVE_INFINITY
 
-  override getSnapshotBeforeUpdate(previous: AnimatedRowsProps): AnimatedRowsSnapshot {
+  override getSnapshotBeforeUpdate(previous: AnimatedRowsMotionProps): AnimatedRowsSnapshot {
+    // The incoming blank's height animation already moves every following row.
+    const { enteringKey, rowKeys } = this.props
+    if (enteringKey !== undefined && rowKeys.includes(enteringKey) && !previous.rowKeys.includes(enteringKey)) return null
     const now = performance.now()
-    if (!shouldAnimateRowMotion(this.motionStartedAt, now)) return null
+    // Clicking away immediately after creation still gets the upstream exit.
+    const blankRemoved = previous.blankKeys?.some(key => !rowKeys.includes(key)) === true
+    if (!blankRemoved && !shouldAnimateRowMotion(this.motionStartedAt, now)) return null
     const snapshot = super.getSnapshotBeforeUpdate(previous)
     if (snapshot !== null) this.motionStartedAt = now
     return snapshot

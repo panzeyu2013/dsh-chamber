@@ -6,8 +6,7 @@
  * workspaces keep wire membership order, and stray sessions trail in one
  * synthetic ungrouped bucket.
  * Deliberate mutable exceptions, single-instance via assertSingletonModule:
- * the create membership grace and the fork first-observation grace (the
- * blank-row ghost grace lives in blank-ghost.ts and is read through sessionVisible).
+ * the create membership grace and the fork first-observation grace.
  * All only ever SUPPRESS a row placement; derives stay deterministic for a
  * given (snapshot, current, now) plus the grace maps.
  */
@@ -28,11 +27,9 @@ import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './i
 // and the ONE session-row builder, the leaf owns placement/identity.
 import { checkoutWorkspaceOf, planCheckoutPlacements } from './checkout-placement.ts'
 import type { RepoGitLayout } from './workspace-git-flags.ts'
-import { isLiveBlankGhost } from './blank-ghost.ts'
 import { forkMembershipGraceActive, membershipGraceActive, retainForkMembershipCandidates } from './membership-grace.ts'
 
 export { basenameOf, sessionDisplayTitle } from './session-display.ts'
-export { BLANK_GHOST_GRACE_MS, __resetBlankGhostsForTests, armBlankGhost, hasLiveBlankGhost } from './blank-ghost.ts'
 export { MEMBERSHIP_GRACE_MS, __resetMembershipGracesForTests, armMembershipGrace, retainMembershipGraceSources, workspaceMembershipGraceKey } from './membership-grace.ts'
 export type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 
@@ -1120,36 +1117,18 @@ export function serversProjectionSignature(servers: readonly ChamberServerAggreg
 }
 
 /**
- * Navigation visibility. Subagent-origin rows are always hidden. Blank rows
- * follow the official order (upstream tree.ts): a non-current, non-ghost blank
- * is hidden in EVERY filter state; the ghost-slot exception — a blank row that
- * stopped being current within BLANK_GHOST_GRACE_MS — stays visible
- * (non-interactively) so the list cannot shift inside the double-click-to-rename
- * window. Archived membership follows the three-state `archivedFilter`
- * (default hides, show/only admit), including the archive tombstone of a
- * just-archived current blank; a blank row that IS archived is therefore
- * hidden under `default` and shown under show/only. Only the ACTIVE source
- * passes a current session id, so no other source's provisional blank row
- * ever enters the projection.
+ * Match upstream tree.ts: only the current blank can be listed, and its
+ * archive membership still follows the selected filter. Only the painted
+ * source passes a current session id.
  */
 function sessionVisible(
-  serverId: string,
   session: { sessionId: string; blank: boolean; origin?: 'subagent' | 'side' },
   currentSessionId: string | undefined,
   archived: ReadonlySet<string>,
-  now: number,
   archivedFilter: ArchivedFilter = 'default',
 ): boolean {
   if (isHiddenSessionOrigin(session.origin)) return false
-  // blank 先于三态判（上游 tree.ts 245-252 的次序）：非当前、非 ghost 的 blank 行在任何
-  // 筛选下都不渲染；当前 blank 与 ghost 宽限行继续参与三态——归档墓碑仍能藏住它的回声
-  // blank 行（session-echo 集成契约：default 隐藏、show/only 显示）。
-  if (session.blank) {
-    const isCurrent = session.sessionId === currentSessionId
-    const isGhost = isLiveBlankGhost(serverId, session.sessionId, now)
-    if (!isCurrent && !isGhost) return false
-    return archivedRowAdmitted(archivedFilter, archived.has(session.sessionId))
-  }
+  if (session.blank && session.sessionId !== currentSessionId) return false
   return archivedRowAdmitted(archivedFilter, archived.has(session.sessionId))
 }
 
@@ -1560,8 +1539,7 @@ function sessionProjectionRow(
  * `serverId` scopes the membership-grace lookup (grace entries are
  * source-keyed — host session ids mint from per-process counters and could
  * collide). `currentSessionId` is the source's current session, which is what
- * makes a blank row surface. `now` is the derive clock: ghost-slot and
- * membership graces are measured against it, so an injected `now` makes the
+ * makes a blank row surface. Membership graces use the injected `now`, so it makes the
  * derive deterministic. Fork children of workspace-accounted parents get a
  * bounded first-observation grace and surface ungrouped if membership never
  * lands. Archived rows follow `archivedFilter` (upstream ArchivedFilter): hidden
@@ -1612,7 +1590,7 @@ export function deriveServerWorkspaces(
   const visibleSessionRow = (sessionId: string): ChamberServerWorkspace['sessions'][number] | undefined => {
     const session = sessionsById.get(sessionId)
     if (session === undefined) return undefined
-    if (!sessionVisible(serverId, session, currentSessionId, archivedIds, now, archivedFilter)) return undefined
+    if (!sessionVisible(session, currentSessionId, archivedIds, archivedFilter)) return undefined
     return sessionProjectionRow(session, archivedIds, pinnedIds, pinSetKnown)
   }
   const workspaces: ChamberServerWorkspace[] = []
@@ -1625,7 +1603,7 @@ export function deriveServerWorkspaces(
       const session = sessionsById.get(sessionId)
       if (session === undefined) continue
       accounted.add(sessionId)
-      if (!sessionVisible(serverId, session, currentSessionId, archivedIds, now, archivedFilter)) continue
+      if (!sessionVisible(session, currentSessionId, archivedIds, archivedFilter)) continue
       hasVisibleMember = true
       // Placed sessions render in their checkout row, not here. The host
       // `sessionIds` are NOT rewritten (I3).
@@ -1676,7 +1654,7 @@ export function deriveServerWorkspaces(
     if (accounted.has(session.sessionId)) return false
     // 与上面的 workspace 成员分支同一过滤参数：漏掉它会让未分组归档行在 show/only
     // 下永不出现（上游 tree.ts 的 ungrouped 分支同样传 filter，review 修正）。
-    if (!sessionVisible(serverId, session, currentSessionId, archivedIds, now, archivedFilter)) return false
+    if (!sessionVisible(session, currentSessionId, archivedIds, archivedFilter)) return false
 
     // Fork responses can arrive after the host's session-added frame, so the UI
     // cannot pre-arm a child-id grace: arm it on first observation instead,

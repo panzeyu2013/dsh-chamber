@@ -1,7 +1,7 @@
 /* Read-only WKWebView probe. Paste into Web Inspector and call
  * __perfProbe.arm('switch', 8000, { refreshHz: 120, sessionClicks: true }).
  * Session clicks capture timing only. Report and dispose can also be called manually.
- * The expensive ghost scan is opt-in ({ ghosts: true }). */
+ * Sampling blank-row exit copies is opt-in ({ blankExit: true }). */
 (() => {
   if (window.__perfProbe) return window.__perfProbe;
   const qsa = Document.prototype.querySelectorAll;
@@ -19,8 +19,8 @@
   let writeCount = 0;
   let writeMs = 0;
   let writeBytes = 0;
-  let ghostSeenAt = null;
-  let ghostGoneAt = null;
+  let blankExitSeenAt = null;
+  let blankExitGoneAt = null;
   const paintedView = '.instance-view:not(.instance-hidden,.instance-pending)';
 
   Document.prototype.querySelectorAll = function (selector, ...rest) {
@@ -70,10 +70,10 @@
   const loop = (time) => {
     if (armAt === null) return;
     frames.push(time);
-    if (options.ghosts === true) {
-      const present = document.querySelector('[data-chamber-ghost]') !== null;
-      if (present && ghostSeenAt === null) ghostSeenAt = time;
-      if (!present && ghostSeenAt !== null && ghostGoneAt === null) ghostGoneAt = time;
+    if (options.blankExit === true) {
+      const present = document.querySelector(paintedView)?.querySelector('[data-chamber-blank][inert]') != null;
+      if (present && blankExitSeenAt === null) blankExitSeenAt = time;
+      if (!present && blankExitSeenAt !== null && blankExitGoneAt === null) blankExitGoneAt = time;
     }
     if (pending !== null) {
       const view = document.querySelector(paintedView);
@@ -107,7 +107,7 @@
     clicks = [];
     pending = null;
     qsaCount = qsaMs = writeCount = writeMs = writeBytes = 0;
-    ghostSeenAt = ghostGoneAt = null;
+    blankExitSeenAt = blankExitGoneAt = null;
     raf = requestAnimationFrame(loop);
     if (autoReportMs > 0) reportTimer = setTimeout(report, autoReportMs);
   };
@@ -130,8 +130,8 @@
       framesOver50: gaps.filter(gap => gap >= 50).length,
       qsaCalls: qsaCount, qsaTotalMs: qsaMs,
       storageWrites: writeCount, storageTotalMs: writeMs, storageBytes: writeBytes,
-      ghostSeenAtMs: ghostSeenAt === null ? null : ghostSeenAt - armAt,
-      ghostGoneAtMs: ghostGoneAt === null ? null : ghostGoneAt - armAt,
+      blankExitSeenAtMs: blankExitSeenAt === null ? null : blankExitSeenAt - armAt,
+      blankExitGoneAtMs: blankExitGoneAt === null ? null : blankExitGoneAt - armAt,
       chamberRowsInDocument: qsa.call(document, '[data-chamber-row]').length,
       instanceShells: qsa.call(document, '.instance-view[data-instance]').length,
       renderCounters: window.__dshChamberRenderCounters?.() ?? null,

@@ -35,12 +35,13 @@ export function useSidebarProjection(chamberInstanceId?: string) {
   const viewPrefs = usePaintedExternalStore(subscribeViewPrefs, getViewPrefs, painted)
   usePaintedGitFlagsVersion(painted)
 
-  const toggleWorkspaceFold = (serverId: string, workspaceId: string): void => {
+  const setWorkspaceFold = (serverId: string, workspaceId: string, collapsed: boolean): void => {
     const key = `${serverId}/${workspaceId}`
     updateViewPrefs((prev) => {
+      if ((prev.folded[key] === true) === collapsed) return prev
       const folded = { ...prev.folded }
-      if (folded[key] === true) delete folded[key]
-      else folded[key] = true
+      if (collapsed) folded[key] = true
+      else delete folded[key]
       return { ...prev, folded }
     })
   }
@@ -290,7 +291,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
     }
   }, [servers, viewPrefs])
   return {
-    servers, viewPrefs, painted, orderedServers, toggleWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
+    servers, viewPrefs, painted, orderedServers, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
     sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
   }
 }

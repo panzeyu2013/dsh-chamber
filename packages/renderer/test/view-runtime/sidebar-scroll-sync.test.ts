@@ -61,12 +61,12 @@ interface FakeView {
   querySelector(selector: string): FakeContainer | null
 }
 
-function makeRow(id: string | null, top: number, height = 40, ghost = false): FakeRow {
+function makeRow(id: string | null, top: number, height = 40, inert = false): FakeRow {
   return {
     dataset: {
       ...(id === null ? {} : { chamberRow: id }),
-      ...(ghost ? { chamberGhost: '' } : {}),
     },
+    inert,
     matches(selector: string): boolean {
       return selector === ROW_SELECTOR && this.dataset.chamberRow !== undefined && this.inert !== true
     },
@@ -442,11 +442,10 @@ test('hidden documents fall back to the timer cadence (rAF never fires)', (t) =>
   assert.equal(container.scrollTop, 570)
 })
 
-test('capture picks the topmost visible row and skips ghosts', (t) => {
+test('capture picks the topmost live row', (t) => {
   installFakeDom(t)
-  // Ghost row (only the arming shell renders it) must never be an anchor.
   const container = makeContainer([
-    makeRow('ghost', 100, 40, true),
+    makeRow('exiting', 100, 40, true),
     makeRow('a', 140),
     makeRow('b', 200),
   ], true)
@@ -476,7 +475,7 @@ test('deep capture uses the row hit at the viewport edge without a prefix geomet
   assert.deepEqual(getSidebarScrollAnchor('x'), { id: 'anchor', offset: -12, scrollTop: 1512 })
 })
 
-test('a deep gap uses logarithmic geometry reads and skips the first ghost', (t) => {
+test('a deep gap uses logarithmic geometry reads past an inert exit row', (t) => {
   installFakeDom(t)
   let rectReads = 0
   const rows = Array.from({ length: 1024 }, (_, index) => {

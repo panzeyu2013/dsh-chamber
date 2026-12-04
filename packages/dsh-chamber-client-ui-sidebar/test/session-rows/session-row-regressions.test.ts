@@ -39,7 +39,7 @@ test('flat updated account uses the NUL sentinel (never the colliding __flat__ k
 test('flat pseudo-account view state is namespaced apart from a real __flat__ workspace', () => {
   assert.ok(SECTION.includes('const accountStateKey = flatAccount ? flatAccountKey(server.id) : workspaceKey'))
   assert.ok(SECTION.includes('viewPrefs.folded[accountStateKey] === true'))
-  assert.ok(SECTION.includes('sessionRowsExpanded[accountStateKey] === true'))
+  assert.ok(SECTION.includes('sessionDisclosure.expanded[accountStateKey] === true'))
   assert.ok(SECTION.includes('[accountStateKey]: !allRowsVisible'))
 })
 

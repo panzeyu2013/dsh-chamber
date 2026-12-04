@@ -7,8 +7,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  BLANK_GHOST_GRACE_MS,
-  armBlankGhost,
   cachedServersProjectionSignature,
   countChangedProjectionSources,
   createChamberProjectionSignatureCache,
@@ -22,7 +20,7 @@ import {
   type WorkspacePlacementLedger,
   type WorkspaceRemovalLedger,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import { __resetBlankGhostsForTests, __resetMembershipGracesForTests, armMembershipGrace } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { __resetMembershipGracesForTests, armMembershipGrace } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { createServerProjectionCache, deriveServers, type ServerProjectionCache } from '../../src/host/servers.ts'
 import { sourceIdForInstance } from '../../src/transport-source.ts'
 import type { HealthResponse } from '../../src/api.ts'
@@ -294,28 +292,24 @@ test('runtime cells survive a current change and invalidate on channel, overlay 
   assert.equal(stale?.sessions.s1.subagentActivity, 'unknown')
 })
 
-test('blank selection and a short-lived ghost invalidate only their source roster', (t) => {
+test('a blank row leaves with the selection and only invalidates its source roster', () => {
   const f = fixture()
   const local = aggregate('Local')
   if (local.state !== 'ok') throw new Error('fixture roster unavailable')
   f.aggregates.local = { ...local, sessions: [{ ...local.sessions[0], blank: true }] }
   const runtime = { local: { current: 's1', reportedAt: 0, sessions: {} } }
   const cache = createServerProjectionCache()
-  let now = 10_000
-  t.mock.method(Date, 'now', () => now)
-  t.after(__resetBlankGhostsForTests)
   const selected = deriveWithFacts(f, runtime, {}, cache)
-  const switched = deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)
+  const otherSession = deriveWithFacts(f, { local: { ...runtime.local, current: 's2' } }, {}, cache)
   assert.equal(selected[0].workspaces[0].sessions[0]?.id, 's1')
-  assert.equal(switched[0].workspaces[0].sessions.length, 0)
-  assert.equal(switched[1], selected[1])
+  assert.equal(otherSession[0].workspaces[0].sessions.length, 0)
+  assert.equal(otherSession[1], selected[1])
 
-  armBlankGhost('local', 's1', now)
-  const ghosted = deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)
-  assert.equal(ghosted[0].workspaces[0].sessions[0]?.id, 's1')
-  assert.equal(ghosted[1], selected[1])
-  now += BLANK_GHOST_GRACE_MS
-  assert.equal(deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)[0].workspaces[0].sessions.length, 0)
+  const restored = deriveWithFacts(f, runtime, {}, cache)
+  assert.equal(restored[0].workspaces[0].sessions[0]?.id, 's1')
+  const switched = deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)
+  assert.equal(switched[0].workspaces[0].sessions.length, 0)
+  assert.equal(switched[1], restored[1])
 })
 
 test('projection cache: the placement ledger is a cache-key component', () => {

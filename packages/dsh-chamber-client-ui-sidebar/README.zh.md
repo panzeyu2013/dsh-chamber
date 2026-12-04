@@ -50,8 +50,8 @@ chamber 自研侧边栏插件（设计 05 §2）：拷贝官方 ui-sidebar 外�
   又真的被投影**期间进入列表（以 "New Session" 呈现）——该来源还有指向
   **别的**会话的在途 open 时投影门整体不投影 `current`
   （`projectableCurrent`，05 §2.2.1），运行时 boot 期间自选的 blank 会话
-  因此不入列表；失去 current 的 blank 行另有 450ms ghost 宽限期保住占位
-  （06 §2.2 / 05 §2.1）；subagent 来源的子会话不进入导航列表
+  因此不入列表。空白行在当前会话改变时移出列表，沿用上游的行位移动效
+  （06 §2.2）。导航列表排除 subagent 来源的子会话
   （`packages/dsh-chamber-client-core/src/derive.ts`）。
 - 已连接来源的聚合拉取失败时，以错误文本代替 workspace 列表呈现——绝不
   冒充"无工作区"；未连接来源只显示分组头 + 状态提示；全部来源断开时显示

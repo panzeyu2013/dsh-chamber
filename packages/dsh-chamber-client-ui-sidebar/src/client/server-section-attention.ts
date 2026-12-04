@@ -12,13 +12,11 @@ const skipSubscription = () => () => {}
 
 /** Only slots beyond the default window can affect disclosure or row mounting. */
 export function windowAttentionCandidates(sessions: readonly ChamberServerWorkspace['sessions'][number][]): Candidate[] {
-  if (sessions.length <= SESSION_ROWS_VISIBLE_FIRST) return []
+  const leadingBlank = sessions[0]?.blank === true ? 1 : 0
+  const end = Math.min(sessions.length - leadingBlank, SESSION_ROWS_ATTENTION_AUTO_MAX)
   const candidates: Candidate[] = []
-  let seen = 0
-  for (const [index, session] of sessions.entries()) {
-    if (session.blank === true) continue
-    if (index >= SESSION_ROWS_VISIBLE_FIRST) candidates.push({ sessionId: session.id, index })
-    if (++seen === SESSION_ROWS_ATTENTION_AUTO_MAX) break
+  for (let index = SESSION_ROWS_VISIBLE_FIRST; index < end; index += 1) {
+    candidates.push({ sessionId: sessions[index + leadingBlank]!.id, index })
   }
   return candidates
 }

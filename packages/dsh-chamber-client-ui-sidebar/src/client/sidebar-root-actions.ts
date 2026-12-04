@@ -2,6 +2,7 @@
  *  surface shared by every row action; runActionWithOutcome also reports the outcome. */
 
 import { useState } from 'react'
+import { withoutOpenError as withoutRowError } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { actionErrorText } from './action-error-copy.ts'
 import type { SidebarKey } from './locales.ts'
 
@@ -21,11 +22,7 @@ export function useSidebarActions(t: (key: SidebarKey) => string) {
    *  resolves whether the action settled WITHOUT error — the workspace-delete confirm
    *  needs that to close its pending Modal; runAction keeps its settle-promise contract. */
   const runActionWithOutcome = (key: string, action: () => Promise<void>): Promise<boolean> => {
-    setRowErrors((prev) => {
-      const next = { ...prev }
-      delete next[key]
-      return next
-    })
+    setRowErrors(prev => withoutRowError(prev, key))
     return action().then(
       () => true,
       (reason: unknown) => {

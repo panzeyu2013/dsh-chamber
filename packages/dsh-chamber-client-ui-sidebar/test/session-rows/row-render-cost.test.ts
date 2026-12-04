@@ -96,7 +96,7 @@ test('empty query and empty rowErrors short-circuit at the call site', () => {
     'the projection snapshot is built only inside the non-empty-query branch')
   assert.match(SECTION, /\{merged !== undefined \? \(/)
   // 空 rowErrors：先判空再扫全表（rowErrors 是 shell 级账本，绝大多数渲染为空）。
-  const emptyAt = SECTION.indexOf('if (Object.keys(rowErrors).length > 0) {')
+  const emptyAt = SECTION.indexOf('if (hasRowErrors) {')
   const scanAt = SECTION.indexOf('for (const [key, message] of Object.entries(rowErrors))')
   assert.ok(emptyAt !== -1 && scanAt > emptyAt, 'the row-error scan is guarded by the empty check')
   // 无行可见性判定走谓词（浏览路径不再预先建集合）。

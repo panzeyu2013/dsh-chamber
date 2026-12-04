@@ -62,10 +62,9 @@ The shell declares and renders the three holes the alpha.2 official
   and that current is ACTUALLY projected — while this source has an open intent
   for a DIFFERENT session the projection gate withholds `current` altogether
   (`projectableCurrent`, 05 §2.2.1), so the blank session the runtime
-  self-selects mid-boot never enters the list; a blank row that lost current
-  keeps its slot for the 450 ms ghost grace (06 §2.2 / 05 §2.1);
-  subagent-origin sessions never surface in the navigation list
-  (`packages/dsh-chamber-client-core/src/derive.ts`).
+  self-selects mid-boot stays out of the list. A blank row leaves when the
+  selection changes and uses upstream row motion (06 §2.2). The navigation
+  list excludes subagent-origin sessions (`packages/dsh-chamber-client-core/src/derive.ts`).
 - A connected source whose snapshot failed shows the error text instead
   of the workspace list — never masquerading as "no workspaces". Disconnected
   sources render header + status icon only (dot/spinner, phase on

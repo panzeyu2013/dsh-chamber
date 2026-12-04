@@ -9,7 +9,7 @@
  * A painted sidebar records its anchor as it scrolls and lays out. Restore
  * transfers that snapshot during the target's layout and refines once the row
  * can be measured. Input and newer selections cancel a pending restore.
- * Ghost rows are never anchors.
+ * Only live rows can anchor the scroll position.
  *
  */
 
@@ -92,8 +92,6 @@ function firstRowAtEdge(rows: ArrayLike<HTMLElement>, visibleTop: number): numbe
 type MeasuredRow = Pick<SidebarScrollAnchor, 'id' | 'offset'>
 
 function measureRowAtEdge(row: HTMLElement, visibleTop: number): MeasuredRow | undefined {
-  // Ghosts have full geometry but only the arming shell renders them.
-  if (row.dataset.chamberGhost !== undefined) return undefined
   const rect = row.getBoundingClientRect()
   if (rect.bottom >= visibleTop) return { id: row.dataset.chamberRow ?? null, offset: rect.top - visibleTop }
 }
@@ -145,7 +143,7 @@ function measureSidebarScrollAnchor(container: HTMLElement): SidebarScrollAnchor
     const x = containerRect.left + containerRect.width * 0.7
     const y = Math.max(0, visibleTop) + 1
     const row = document.elementFromPoint(x, y)?.closest<HTMLElement>(ROW_SELECTOR)
-    if (row != null && container.contains(row) && row.dataset.chamberGhost === undefined) {
+    if (row != null && container.contains(row)) {
       const rect = row.getBoundingClientRect()
       if (rect.top <= visibleTop && rect.bottom > visibleTop) {
         return { id: row.dataset.chamberRow ?? null, offset: rect.top - visibleTop, scrollTop }
@@ -347,7 +345,7 @@ export function restoreSidebarScroll(instanceId: string, anchor: SidebarScrollAn
       return
     }
     const row = findRow(container, anchor.id)
-    if (row === null || row.dataset.chamberGhost !== undefined) {
+    if (row === null) {
       retry(false)
       return
     }

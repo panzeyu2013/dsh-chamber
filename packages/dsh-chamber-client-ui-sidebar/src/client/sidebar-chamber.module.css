@@ -1040,19 +1040,6 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* Ghost slot (design 06 §2.2): a blank "new session" row
-   that just stopped being the source's current session keeps its layout slot
-   for BLANK_GHOST_GRACE_MS so the list cannot shift inside the 350ms
-   double-click-to-rename window (click2 would otherwise hit the row that was
-   BELOW the target and open a different session). visibility:hidden preserves
-   the fixed 26px row box but renders nothing and is not pointer-targetable —
-   the row is a pure layout placeholder, non-interactive, excluded from the
-   a11y tree; the component also stops rendering it once the local grace
-   clock passes, so the invisible gap cannot linger until the next poll. */
-.sessionGhost {
-  visibility: hidden;
-}
-
 .sessionTitle {
   flex: 1;
   /* 13/18: official rows run 14px, but chamber multi-source density is a

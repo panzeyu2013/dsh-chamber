@@ -23,8 +23,7 @@ import { findConnectedSidebarSource, sidebarRowMenu } from './sidebar-row-menu.t
 import { sessionHoverStatuses } from './session-hover-status.ts'
 import { ROW_CARD_OPEN_DELAY_MS, dragOverState, findProjectedRow, rowHalf } from './server-section-model.ts'
 import { sessionRowPresentation } from './server-section-session-state.tsx'
-import { useSidebarGhostTick, useSidebarRow, useSidebarSection } from './sidebar-context.ts'
-import { ghostSlotKey } from './ghost-expiry.ts'
+import { useSidebarRow } from './sidebar-context.ts'
 import cc from './sidebar-chamber.module.css'
 
 export interface ServerSectionSessionRowsProps {
@@ -34,7 +33,7 @@ export interface ServerSectionSessionRowsProps {
   currentId: string | undefined
   sessionMarker: (sessionId: string) => 'before' | 'after' | null
   activeSessionDrag: boolean
-  isGhostSession: (session: ChamberServerWorkspace['sessions'][number]) => boolean
+  errors: ReadonlyMap<string, SessionRowErrors> | undefined
   /** P1-3: the own/painted shell's pending search reveal target. */
   revealSessionId?: string
   /** True only for keyboard/AT activation of the search result. */
@@ -51,12 +50,35 @@ export interface ServerSectionSessionRowsProps {
 
 type SidebarSession = ChamberServerWorkspace['sessions'][number]
 
+interface SessionRowErrors {
+  drag: string | undefined
+  action: string | undefined
+}
+
+/** The browse tree and its animator share the row error membership. */
+export function collectSessionRowErrors(
+  sourceId: string, sessions: readonly SidebarSession[], rowErrors: Readonly<Record<string, string>>,
+): ReadonlyMap<string, SessionRowErrors> {
+  const errors = new Map<string, SessionRowErrors>()
+  for (const { id } of sessions) {
+    const sessionDragError = rowErrors[`${sourceId}/session-drag/${id}`]
+    const sessionActionError = rowErrors[`${sourceId}/session/${id}/archive`]
+      ?? rowErrors[`${sourceId}/session/${id}/unarchive`]
+      ?? rowErrors[`${sourceId}/session/${id}/pin`]
+      ?? rowErrors[`${sourceId}/session/${id}/fork`]
+      ?? rowErrors[openErrorKey(sourceId, id)]
+    if (sessionDragError !== undefined || sessionActionError !== undefined) {
+      errors.set(id, { drag: sessionDragError, action: sessionActionError })
+    }
+  }
+  return errors
+}
+
 interface SessionRowProps extends SidebarSession {
   sourceId: string
   sourceFingerprint: string
   sourceStale: boolean
   current: boolean
-  ghost: boolean
   marker: 'before' | 'after' | null
   activeSessionDrag: boolean
   sessionDragError: string | undefined
@@ -81,7 +103,7 @@ interface SessionRowProps extends SidebarSession {
 }
 
 const SessionRow = memo(function SessionRow({
-  sourceId, sourceFingerprint, sourceStale, current, ghost, marker, activeSessionDrag,
+  sourceId, sourceFingerprint, sourceStale, current, marker, activeSessionDrag,
   sessionDragError, sessionActionError, accountKey, placementId, checkoutPath, synthetic, ungrouped,
   flat, reveal, revealFocus, ...session
 }: SessionRowProps) {
@@ -95,7 +117,6 @@ const SessionRow = memo(function SessionRow({
     commitSessionDrag,
     suppressClickRef,
     sessionDropCommitted,
-    armBlankGhostForClick,
     openSession,
     onForkSession,
     onArchiveSession,
@@ -118,7 +139,7 @@ const SessionRow = memo(function SessionRow({
   const selected = usePaintedExternalStore(subscribeSelection, () => {
     const target = getSessionSelection()
     if (target === undefined) return current
-    return !ghost && sourceId === target.sourceId && sourceFingerprint === target.sourceFingerprint
+    return sourceId === target.sourceId && sourceFingerprint === target.sourceFingerprint
       && session.id === target.sessionId
   })
   const rowRef = useRef<HTMLDivElement | null>(null)
@@ -134,21 +155,15 @@ const SessionRow = memo(function SessionRow({
   const titleRef = useRef<HTMLSpanElement | null>(null)
   const marquee = useHoverMarquee(titleRef, { hold: menuOpenRow })
   const dragPreview = useRowDragPreview(cc.rowDragPreview)
-  // Search reveal: scroll the target row, focus it only for keyboard/AT
-  // activation, then acknowledge. Ghost rows cannot be a search target; ack
-  // defensively so a stale reveal never pins the window.
+  // Search reveal focuses the row only for keyboard or assistive technology activation.
   useEffect(() => {
     if (!reveal) return
     const row = rowRef.current
     if (row === null) return
-    if (ghost) {
-      acknowledgeSearchReveal(sourceId, session.id)
-      return
-    }
     row.scrollIntoView({ block: 'nearest' })
     if (revealFocus) row.focus({ preventScroll: true })
     acknowledgeSearchReveal(sourceId, session.id)
-  }, [reveal, revealFocus, ghost, sourceId, session.id])
+  }, [reveal, revealFocus, sourceId, session.id])
   // 上游 SessionId 菜单项的动作：复制完整会话 id，成功/失败各一条瞬态提示（design 06 §3.4）。
   const copySessionId = async (sourceId: string, sessionId: string): Promise<void> => {
     const copied = await writeClipboard(sessionId)
@@ -163,14 +178,14 @@ const SessionRow = memo(function SessionRow({
     return unit === 'now' ? t('time.now') : t('time.ago', { t: t(`time.${unit}`, { n }) })
   }
 
-  const canRename = !ghost && session.blank !== true
+  const canRename = session.blank !== true
   const requestRename = (target: SidebarSession): void => {
     clearPendingClick()
     disarmRename()
     const source = liveSource()
     if (source !== undefined) onRenameSession(source, target.id, target.title)
   }
-  const rowMenu = ghost || session.blank === true ? undefined : sidebarRowMenu(menuOpener, { id: sourceId, sourceFingerprint }, menuServer => {
+  const rowMenu = session.blank === true ? undefined : sidebarRowMenu(menuOpener, { id: sourceId, sourceFingerprint }, menuServer => {
     const menuSession = findProjectedRow(menuServer, session.id)?.session
     if (menuSession === undefined || menuSession.blank === true) return []
     const archived = menuSession.archived === true
@@ -225,7 +240,6 @@ const SessionRow = memo(function SessionRow({
       showNotice(sourceId)
       return
     }
-    armBlankGhostForClick()
     openSession(sourceId, session.id)
   }
   const sessionKey = `${sourceId}/session/${session.id}`
@@ -236,7 +250,6 @@ const SessionRow = memo(function SessionRow({
       id={menuOpener}
       className={clsx(
         cc.sessionRow,
-        ghost && cc.sessionGhost,
         selected && cc.sessionActive,
         menuOpenRow && cc.sessionMenuOpen,
         session.archived === true && cc.sessionArchived,
@@ -246,7 +259,7 @@ const SessionRow = memo(function SessionRow({
       role="treeitem"
       aria-selected={selected}
       {...getTriggerProps(rowMenu, {
-        tabIndex: ghost ? -1 : 0,
+        tabIndex: 0,
         onContextMenu(event) {
           clearPendingClick()
           disarmRename()
@@ -262,7 +275,7 @@ const SessionRow = memo(function SessionRow({
             if (menuKey) event.preventDefault()
             return
           }
-          if (ghost || event.defaultPrevented || event.target !== event.currentTarget
+          if (event.defaultPrevented || event.target !== event.currentTarget
             || (event.key !== 'Enter' && event.key !== ' ')
             || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
           event.preventDefault()
@@ -283,13 +296,13 @@ const SessionRow = memo(function SessionRow({
       // Vendor motion contract (AnimatedRows): the key is the row's identity in
       // DOM order, shared with the parent's rowKeys walk.
       data-row-key={`session:${session.id}`}
-      data-chamber-ghost={ghost ? '' : undefined}
+      data-chamber-blank={session.blank === true ? '' : undefined}
       // 合成的 cwd 派生分组仅用于显示：其中的会话行既不能拖也不能放
       // （wire 提交会在宿主上以 workspace/not-found 失败）。
       // 归档行是一个不可拖的落点（上游 draggable 同样排除 archived）；blank（暂存新会话）行
       // 同样不可拖（上游 Rows.tsx: draggable = ... && !row.blank）。
-      draggable={!ghost && !synthetic && session.archived !== true && session.blank !== true}
-      onDragStart={ghost || synthetic || session.archived === true || session.blank === true
+      draggable={!synthetic && session.archived !== true && session.blank !== true}
+      onDragStart={synthetic || session.archived === true || session.blank === true
         ? undefined
         : (event) => {
           // Upstream Rows.tsx drag contract (alpha.1): the row id also rides the shared
@@ -358,7 +371,7 @@ const SessionRow = memo(function SessionRow({
           else commitSessionDrag(source, sessionDrag, { id: session.id, half })
         }}
       onClick={(event) => {
-        if (event.button !== 0 || event.defaultPrevented || suppressClickRef.current || ghost || menuOpenRow || isBehindModal(event.currentTarget)
+        if (event.button !== 0 || event.defaultPrevented || suppressClickRef.current || menuOpenRow || isBehindModal(event.currentTarget)
           || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
         const titleClick = canRename && event.detail > 0 && titleRef.current?.contains(event.target)
         if (titleClick && sourceId === chamberInstanceId
@@ -555,44 +568,23 @@ const SessionRow = memo(function SessionRow({
           copiedLabel={t('hover.copied')}
       />
       {sessionDragError !== undefined && (
-        <div className={clsx(cc.rowError, cc.sessionNested)} role="alert">{sessionDragError}</div>
+        <div className={clsx(cc.rowError, cc.sessionNested)} role="alert" data-row-key={`error:session-drag:${session.id}`}>{sessionDragError}</div>
       )}
       {sessionActionError !== undefined && (
-        <div className={clsx(cc.rowError, cc.sessionNested)} role="alert">{sessionActionError}</div>
+        <div className={clsx(cc.rowError, cc.sessionNested)} role="alert" data-row-key={`error:session-action:${session.id}`}>{sessionActionError}</div>
       )}
     </Fragment>
   )
 })
 
 export function ServerSectionSessionRows({
-  server, workspace, sessions, currentId, sessionMarker, activeSessionDrag, isGhostSession, flat,
+  server, workspace, sessions, currentId, sessionMarker, activeSessionDrag, errors, flat,
   dragAccountKey, dragPlacementId, dragCheckoutPath, revealSessionId, revealFocus,
 }: ServerSectionSessionRowsProps) {
-  const { rowErrors, ghostExpiry } = useSidebarSection()
-  // 订阅 ghost 到期版本（独立 context）：到期只重算本行表，不会换主 ctxValue、不会重渲行组件。
-  useSidebarGhostTick()
-  const ghostSlot = (sessionId: string): string => ghostSlotKey(server.id, sessionId)
-  // 空账本不查表：绝大多数渲染没有任何行失败（提到 map 外：一次，而不是每行一次）。
-  const hasRowErrors = Object.keys(rowErrors).length > 0
   return (
     <>
       {sessions.map((session) => {
-        const sessionDragError = hasRowErrors ? rowErrors[`${server.id}/session-drag/${session.id}`] : undefined
-        const sessionActionError = !hasRowErrors ? undefined
-          : rowErrors[`${server.id}/session/${session.id}/archive`]
-            ?? rowErrors[`${server.id}/session/${session.id}/unarchive`]
-            ?? rowErrors[`${server.id}/session/${session.id}/pin`]
-            ?? rowErrors[`${server.id}/session/${session.id}/fork`]
-            // 打开失败落在同一槽位（低优先级——同一行的
-            // archive/pin/fork 失败优先，且每行只显示这一条），key 与写入方共享。
-            ?? rowErrors[openErrorKey(server.id, session.id)]
-        // 空白行在不再 current 后仍被投影 = GHOST：App 按
-        // BLANK_GHOST_GRACE_MS 保留它，使列表在双击窗口内不位移。
-        // 本地过期在渲染侧兜底：宽限过后即使 App 还没重派生也丢弃该
-        // 不可见占位（下次发布起从投影消失；两种情况都不显示陈旧行）。
-        const ghost = isGhostSession(session)
-        const ghostLive = ghost && (ghostExpiry.current.get(ghostSlot(session.id)) ?? 0) > Date.now()
-        if (ghost && !ghostLive) return null
+        const error = errors?.get(session.id)
         return (
           <SessionRow
             key={session.id}
@@ -601,11 +593,10 @@ export function ServerSectionSessionRows({
             sourceFingerprint={server.sourceFingerprint}
             sourceStale={server.runtime?.stale === true}
             current={session.id === currentId}
-            ghost={ghost}
             marker={sessionMarker(session.id)}
             activeSessionDrag={activeSessionDrag}
-            sessionDragError={sessionDragError}
-            sessionActionError={sessionActionError}
+            sessionDragError={error?.drag}
+            sessionActionError={error?.action}
             accountKey={dragAccountKey}
             placementId={dragPlacementId}
             {...(dragCheckoutPath === undefined ? {} : { checkoutPath: dragCheckoutPath })}
