@@ -111,13 +111,22 @@ interface RawResponse {
   body: Buffer
 }
 
-/** Raw HTTP request over a socket: byte-exact headers + body (no undici). */
-function rawRequest(port: number, method: string, path: string, requestHeaders: Record<string, string> = {}): Promise<RawResponse> {
+/**
+ * Raw HTTP request over a socket: byte-exact headers + body (no undici).
+ * `hostHeader` replaces the default `127.0.0.1:<port>` Host line: a duplicate
+ * Host header would be ignored by Node (first value wins), so the callers that
+ * model the packaged shell MUST replace it, not append another one.
+ */
+function rawRequest(
+  port: number, method: string, path: string,
+  requestHeaders: Record<string, string> = {},
+  hostHeader: string = `127.0.0.1:${port}`,
+): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, '127.0.0.1')
     let response = Buffer.alloc(0)
     socket.on('connect', () => {
-      const lines = [`${method} ${path} HTTP/1.1`, `Host: 127.0.0.1:${port}`, 'Connection: close']
+      const lines = [`${method} ${path} HTTP/1.1`, `Host: ${hostHeader}`, 'Connection: close']
       for (const [name, value] of Object.entries(requestHeaders)) lines.push(`${name}: ${value}`)
       socket.write(lines.join('\r\n') + '\r\n\r\n')
     })
@@ -805,20 +814,39 @@ test('createControlPlane 安全模式 env 缺省读点：DSH_CHAMBER_SAFE_MODE=1
   }
 })
 
-test('the Swift shell permits only the fixed sandboxed HTML preview endpoint', async () => {
+test('the Swift shell permits only the fixed sandboxed HTML preview endpoint for its own origin', async () => {
   const holder = await makeStaticPlane({ htmlDocumentPreview: true })
   const port = holder.plane.port!
   try {
     const shell = await rawRequest(port, 'GET', '/')
     const directives = shell.headers['content-security-policy']!.split('; ')
-    assert.ok(directives.includes(`frame-src blob: ${holder.base}${HTML_PREVIEW_PATH}`))
+    assert.ok(directives.includes(`frame-src blob: http://127.0.0.1:${port}${HTML_PREVIEW_PATH}`))
     assert.ok(directives.includes("frame-ancestors 'none'"))
     assert.doesNotMatch(directives.find(value => value.startsWith('script-src '))!, /unsafe-inline/)
     assert.equal(shell.headers['x-frame-options'], 'DENY')
     assert.ok(shell.body.includes(`<meta name="${HTML_PREVIEW_META}" content="${HTML_PREVIEW_PATH}">`))
 
+    // The packaged Swift shell is served at localhost, so the frame source must
+    // follow the request Host (not the 127.0.0.1 listener): this is the exact
+    // regression the old bind-host reconstruction shipped.
+    const localShell = await rawRequest(port, 'GET', '/', {}, `localhost:${port}`)
+    const localDirectives = localShell.headers['content-security-policy']!.split('; ')
+    assert.ok(localDirectives.includes(`frame-src blob: http://localhost:${port}${HTML_PREVIEW_PATH}`))
+    assert.ok(!localDirectives.some(value => value.startsWith('frame-src ') && value.includes('127.0.0.1')))
+
+    // URL parsing canonicalises the host; the source follows the page origin.
+    const upperShell = await rawRequest(port, 'GET', '/', {}, `LOCALHOST:${port}`)
+    const upperDirectives = upperShell.headers['content-security-policy']!.split('; ')
+    assert.ok(upperDirectives.includes(`frame-src blob: http://localhost:${port}${HTML_PREVIEW_PATH}`))
+
+    // A non-loopback Host gets no preview source at all (fail-closed).
+    const foreignShell = await rawRequest(port, 'GET', '/', {}, `attacker.example:${port}`)
+    const foreignDirectives = foreignShell.headers['content-security-policy']!.split('; ')
+    assert.ok(foreignDirectives.includes('frame-src blob:'))
+
     const preview = await rawRequest(port, 'GET', HTML_PREVIEW_PATH)
     assert.equal(preview.status, 200)
+    assert.equal((await rawRequest(port, 'GET', HTML_PREVIEW_PATH, {}, `localhost:${port}`)).status, 200)
     assert.equal(preview.headers['content-type'], 'text/html; charset=utf-8')
     assert.equal(preview.headers['cache-control'], 'no-store')
     assert.equal(preview.headers['referrer-policy'], 'no-referrer')

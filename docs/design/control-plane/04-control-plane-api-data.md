@@ -187,7 +187,7 @@ upgrade：/api/page-channel      精确路径匹配，不属于 /api/i/* 面
 
 ## 5. 前端服务契约
 
-Swift sidecar 在环回监听器上服务[固定 HTML 文档预览页](../client/09-client-plugin-runtime-loading.md#html-document-preview)。该地址接收精确路径的 GET/HEAD，返回固定文档和专用 CSP。
+Swift sidecar 在环回监听器上服务[固定 HTML 文档预览页](../client/09-client-plugin-runtime-loading.md#html-document-preview)。该地址接收精确路径的 GET/HEAD，返回固定文档和专用 CSP。**页面响应的 `frame-src` 预览源必须由该请求的 loopback Host authority + `HTML_PREVIEW_PATH` 派生；监听 bind 地址/端口、启动 flavor 不参与；畸形/非 loopback Host 不声明该源（fail-closed）。**
 
 - **静态服务**：控制面在 `/` 匿名服务 dsh 官方前端构建产物（`dist/`）——index.html、assets（`/assets/chamber-*.js` 等）、`/manifest.json`；仅 GET/HEAD 可服务：SPA 回退（未知路径 → index.html）只对文档导航生效（`Sec-Fetch-Dest` 为 document/iframe/frame/embed/object，或缺该头时 `Accept` 含 `text/html`），非 GET/HEAD 在路径解析前统一 405 JSON（`allow: GET, HEAD`），非文档导航的未知 GET/HEAD 答 404 JSON，缺资产仍 404。**Rejected alternatives（静态层方法语义）**：非 GET/HEAD 回 404 JSON（语义不如 405 准确、偏离上游）；未知 GET/HEAD 一律回 SPA 回退（插件 GET/EventSource 宿主路由会被 200 HTML 掩盖）；静态层加 route-miss 计数/连接页投影（无消费者，成本大于收益）。
 - **`__DSH_BOOT__` 启动图清单**：构建链产出 `dist/manifest.json`（renderer 的 gen-boot-manifest.mjs），控制面在响应 index.html 时注入 `window.__DSH_BOOT__`（与 dsh-client-modules 的 parseBootManifest 契约一致，vendor `dsh-client-modules/src/client/manifest.ts` 为权威）：

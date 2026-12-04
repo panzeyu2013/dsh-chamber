@@ -23,6 +23,35 @@ export function isLoopbackHostname(hostname: string): boolean {
   return LOOPBACK_HOSTNAMES.has(hostname)
 }
 
+/**
+ * The request's own canonical loopback origin, derived from its Host authority.
+ *
+ * This is the ONE place that turns a browser-visible Host into an origin: the
+ * API's CORS/Host fence and the fixed HTML preview's frame-src source both
+ * consume it, so a bound listener address can never be mistaken for the page
+ * origin. The exact membership test stays private; 127/8 and IPv4-mapped
+ * spellings are rejected here by design.
+ *
+ * @param hostHeader - the raw `Host` request header (untrusted; any type).
+ * @returns the canonical http://host[:port] origin, or undefined when the
+ *   authority is absent, malformed, non-loopback, or not canonically written.
+ */
+export function loopbackRequestOrigin(hostHeader: unknown): string | undefined {
+  if (typeof hostHeader !== 'string') return undefined
+  let authority: URL
+  try {
+    authority = new URL(`http://${hostHeader}`)
+  } catch {
+    return undefined
+  }
+  if (!isLoopbackHostname(authority.hostname)) return undefined
+  if (authority.username !== '' || authority.password !== '' || authority.pathname !== '/'
+    || authority.search !== '' || authority.hash !== '' || authority.host !== hostHeader.toLowerCase()) {
+    return undefined
+  }
+  return authority.origin
+}
+
 /** True when an upstream base URL points at the loopback interface — the
  *  local instance and every ssh-tunnel local leg. Loopback cannot die
  *  half-open and tunnels are covered by ssh keepalive, so these legs keep the

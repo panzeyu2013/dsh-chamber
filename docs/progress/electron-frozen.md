@@ -57,7 +57,7 @@
 | 上游 `apps/desktop-host` 的 native 鉴权/发布脚本漂移（本代 pin 的 `authentication.ts`、`desktop-publisher`） | 只登记，不并入冻结面 | 冻结只覆盖本仓 Electron 入口/边沿；上游 desktop-host 的 native 面不在本仓复刻范围。上游本代漂移登记于本表（不另设进度登记；Swift 腿按自身 A 桥面维护）；不因登记而“顺手同步”冻结文件 |
 | `packages/control-plane` / `packages/renderer` / `packages/dsh-chamber-*` / `packages/dsh-runtime` / `packages/gateway` / `packages/cli` / `macos/` | 现行包 | 与 Electron 无关的出货面 |
 
-**冻结面例外（CSP）**：归档 `packages/desktop/electron/main.ts` 仍向控制面传 v2 `frameSources` 扩展源集（`blob:` + loopback/alias host + 裸 `http:`/`https:`），保留 Electron 界面的 iframe 期行为；`ControlPlaneOptions.frameSources` 的校验面为它保留。Swift sidecar、gateway、cli 均不传（`frame-src blob:`，SH-7 判据见 design 28 §5）。该扩展只存在于归档文件，不随出货、不构成 Swift 腿的回退面。
+**冻结面例外（CSP）**：归档 `packages/desktop/electron/main.ts` 仍向控制面传 v2 `frameSources` 扩展源集（`blob:` + loopback/alias host + 裸 `http:`/`https:`），保留 Electron 界面的 iframe 期行为；`ControlPlaneOptions.frameSources` 的校验面为它保留。Swift sidecar 不传 `frameSources`；基础 `frame-src blob:`，启用 HTML 文档预览时追加本页 origin 的固定预览源。gateway/cli 保持基础 `blob:`（SH-7 判据见 design 28 §5）。该扩展只存在于归档文件，不随出货、不构成 Swift 腿的回退面。
 
 **A 桥通道计数**：以生成物 `packages/desktop/bridge-manifest.json` 的 `counts` 为单源（改动通道时同批重生成三件：manifest / `BridgeManifest.swift` / `chamber-bridge.stub.js`）；本文不复述数字。
 

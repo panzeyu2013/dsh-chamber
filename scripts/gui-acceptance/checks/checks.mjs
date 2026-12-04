@@ -930,11 +930,21 @@ export const BROWSER_FRAME_CSP_SOURCES = Object.freeze([
 export const BROWSER_FRAME_CSP_MAX_BYTES = 8_192
 
 /**
- * The v3 desktop short `frame-src` claim (design 28 §5「CSP」): the
- * control-plane default, document previews only. Every deployment (desktop,
- * gateway, cli, standalone) carries exactly this now — SH-7 demands it verbatim.
+ * The v3 base `frame-src` claim (design 28 §5「CSP」): `blob:` for document
+ * previews. gateway/cli/standalone carry exactly this; a Swift shell that
+ * serves the fixed sandboxed HTML preview appends exactly one more source —
+ * that request origin's preview URL (see {@link browserFrameCspVerdict}).
  */
 export const BROWSER_FRAME_CSP_V1 = Object.freeze(['blob:'])
+
+/**
+ * The fixed HTML preview meta/path, mirrored from
+ * packages/dsh-chamber-wire/src/html-preview.ts for this plain-MJS acceptance
+ * layer. checks.test.mjs locks both literals to that wire source; a drift there
+ * turns SH-7 red instead of letting the shell meta and CSP drift together.
+ */
+export const HTML_PREVIEW_META = 'dsh-chamber-html-preview'
+export const HTML_PREVIEW_PATH = '/_chamber/document-preview.html'
 
 /** Whether a frame URL points at one of this app's own per-source aliases. */
 export function isAliasFrameUrl(value) {
@@ -1424,12 +1434,14 @@ function cspDirectives(header) {
 /**
  * SH-7's verdict: the shell's CSP `frame-src` contract (design 28 §5「CSP」v3).
  *
- * ONE LEGITIMATE SHAPE (v3): the shell carries the control-plane default short
- * claim `frame-src blob:` byte-for-byte (document previews only). The embedded
- * browser is the Swift native guest carrier — a TOP-LEVEL WKWebView document,
- * not an iframe — so no startup point passes `ControlPlaneOptions.frameSources`
- * any more and `frame-src` must not be widened (design 28 §5, ADR-0004;
- * acceptance `remote-browser-acceptance.md` §E2 step 15).
+ * TWO LEGITIMATE SHAPES (v3): the base claim `frame-src blob:` (gateway/CLI/
+ * standalone) or that base plus exactly ONE source: the fixed sandboxed HTML
+ * preview URL on the requesting page's own origin (the Swift shell). The bind address is not a page origin — a
+ * 127.0.0.1 source on a localhost page is the shipped regression and FAILs.
+ * The embedded browser is the Swift native guest carrier — a TOP-LEVEL WKWebView
+ * document, not an iframe — so no startup point passes
+ * `ControlPlaneOptions.frameSources` any more and `frame-src` must not be
+ * widened (design 28 §5, ADR-0004; acceptance `remote-browser-acceptance.md` §E2).
  *
  * The RETIRED v2 extended set (blob: + loopback/alias hosts + bare http:/https:,
  * {@link BROWSER_FRAME_CSP_SOURCES}) MUST FAIL: its reappearance means a startup
@@ -1437,13 +1449,25 @@ function cspDirectives(header) {
  * `'self'`/`*`/`data:`/any other host, partial lists, a weakened
  * `frame-ancestors`, a missing directive and an oversized header are FAIL too.
  * @param contentSecurityPolicy - the shell response header (or undefined).
+ * @param expectedPreviewUrl - the exact preview URL for this request origin, or
+ *   null when the shell did not advertise the fixed preview carrier.
+ * @param metaPath - the path the shell meta advertised, or null when absent.
+ *   A present value must equal {@link HTML_PREVIEW_PATH}: the meta and the CSP
+ *   cannot satisfy the check by drifting together.
  * @returns `{ ok, shape, evidence }` (`ok === null` stays reserved for INFO
  *   legs; SH-7 itself now always decides PASS/FAIL).
  */
-export function browserFrameCspVerdict(contentSecurityPolicy) {
+export function browserFrameCspVerdict(contentSecurityPolicy, expectedPreviewUrl = null, metaPath = null) {
   const header = typeof contentSecurityPolicy === 'string' ? contentSecurityPolicy : ''
   if (header.trim() === '') {
     return { ok: false, shape: 'missing', evidence: '响应没有 Content-Security-Policy 头（SH-2 同样会红）' }
+  }
+  if (typeof metaPath === 'string' && metaPath !== HTML_PREVIEW_PATH) {
+    return {
+      ok: false,
+      shape: 'drift',
+      evidence: '壳 meta 的预览路径 ' + JSON.stringify(metaPath) + ' 不等于 wire 固定路径 ' + JSON.stringify(HTML_PREVIEW_PATH) + '；预览开关与 CSP 不能联手漂移（design 09 §4）',
+    }
   }
   const directives = cspDirectives(header)
   const frame = directives.get('frame-src')
@@ -1462,7 +1486,8 @@ export function browserFrameCspVerdict(contentSecurityPolicy) {
       evidence: '应用自身的 frame-ancestors 合同被改弱（期望恰为 ' + JSON.stringify("'none'") + '，实际 ' + JSON.stringify(ancestors ?? null) + '）',
     }
   }
-  const expected = BROWSER_FRAME_CSP_V1
+  const preview = typeof expectedPreviewUrl === 'string' && expectedPreviewUrl !== '' ? expectedPreviewUrl : null
+  const expected = preview === null ? BROWSER_FRAME_CSP_V1 : [...BROWSER_FRAME_CSP_V1, preview]
   const forbidden = frame.filter(token => ["'self'", '*', 'data:'].includes(token))
   if (forbidden.length > 0) {
     return {
@@ -1483,7 +1508,9 @@ export function browserFrameCspVerdict(contentSecurityPolicy) {
     return {
       ok: true,
       shape: 'v3',
-      evidence: 'frame-src 精确等于 v3 短头（仅 blob:，头长 ' + String(header.length) + 'B ≤ ' + String(BROWSER_FRAME_CSP_MAX_BYTES) + "B），frame-ancestors 'none'；内嵌浏览器 = native guest 载体（顶层文档，不受 frame-src 约束），启动点不再传 frameSources（design 28 §5 CSP）",
+      evidence: preview === null
+        ? 'frame-src 精确等于 v3 短头（仅 blob:，头长 ' + String(header.length) + 'B ≤ ' + String(BROWSER_FRAME_CSP_MAX_BYTES) + "B），frame-ancestors 'none'；内嵌浏览器 = native guest 载体（顶层文档，不受 frame-src 约束），启动点不再传 frameSources（design 28 §5 CSP）"
+        : 'frame-src 精确等于 v3 基础源 blob: + 本页 origin 的固定预览源（' + preview + '；头长 ' + String(header.length) + 'B ≤ ' + String(BROWSER_FRAME_CSP_MAX_BYTES) + "B），frame-ancestors 'none'；预览源跟随请求 origin，不用监听 bind 地址重建（design 28 §5 / design 09 §4）",
     }
   }
   const missing = expected.filter(token => !frame.includes(token))
@@ -1491,8 +1518,33 @@ export function browserFrameCspVerdict(contentSecurityPolicy) {
   return {
     ok: false,
     shape: 'drift',
-    evidence: 'frame-src 与 v3 短头（仅 blob:）不符（' + String(frame.length) + ' 源）：缺 ' + (missing.slice(0, 2).join(' ') || '（无）') + '；多 ' + (extra.slice(0, 4).join(' ') || '（无）') + (extra.length > 4 ? ' …' : '') + ' —— v2 扩展源集（loopback/alias/裸 http:/https:）在 v3 属回归 FAIL：iframe 已退役，启动点不得再传 frameSources（design 28 §5 CSP）',
+    evidence: 'frame-src 与 v3 合同不符（允许 ' + expected.join(' ') + '；' + String(frame.length) + ' 源）：缺 ' + (missing.slice(0, 2).join(' ') || '（无）') + '；多 ' + (extra.slice(0, 4).join(' ') || '（无）') + (extra.length > 4 ? ' …' : '') + ' —— v2 扩展源集（loopback/alias/裸 http:/https:）、任意额外 host 或本页 origin 之外的预览源在 v3 属回归 FAIL；预览已声明却缺本页 origin 源、或未声明却出现预览源同样 FAIL（design 28 §5 CSP / design 09 §4）',
   }
+}
+
+/**
+ * Derive the expected HTML preview frame source from the shell document's meta
+ * and the origin the acceptance probe actually used. The expected URL is built
+ * from {@link HTML_PREVIEW_PATH}, NOT from the meta content: the meta is only
+ * the carrier-enabled marker, and its path is returned separately so the
+ * verdict can reject a meta/CSP pair that drifted together. A missing meta
+ * means the shell did not advertise the carrier (both fields null).
+ *
+ * @param shellBody - the shell document body (untrusted; any type).
+ * @param planeOrigin - the origin the probe fetched the shell from.
+ * @returns {{ expectedPreviewUrl: string|null, metaPath: string|null }}.
+ */
+export function previewFrameSourceFromShell(shellBody, planeOrigin) {
+  if (typeof shellBody !== 'string') return { expectedPreviewUrl: null, metaPath: null }
+  const meta = new RegExp('<meta name="' + HTML_PREVIEW_META + '" content="([^"]*)">', 'u').exec(shellBody)
+  if (meta === null) return { expectedPreviewUrl: null, metaPath: null }
+  let expectedPreviewUrl
+  try {
+    expectedPreviewUrl = new URL(HTML_PREVIEW_PATH, planeOrigin).href
+  } catch {
+    expectedPreviewUrl = HTML_PREVIEW_PATH
+  }
+  return { expectedPreviewUrl, metaPath: meta[1] }
 }
 
 /**

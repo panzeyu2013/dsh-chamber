@@ -20,7 +20,7 @@
  */
 
 import type { InstanceProxy } from './instance-proxy.ts'
-import { isLoopbackHostname } from './loopback.ts'
+import { loopbackRequestOrigin } from './loopback.ts'
 import { DSH_WRITER_QUIESCENCE_UNKNOWN_CODE } from './spawn-dsh.ts'
 import type { Logger } from './types.ts'
 
@@ -158,18 +158,8 @@ function corsFor(req: ApiRequest, allowlist: string[]) {
   // Bind the browser-visible authority to this loopback service as well as the initiator
   // Origin. A DNS-rebound page is same-origin to the browser and may omit Origin on reads,
   // but its Host still names the attacker's domain and cannot be forged by page script.
-  const host = req.headers.host
-  if (typeof host !== 'string') return { allowed: false }
-  let requestOrigin: string
-  try {
-    const authority = new URL(`http://${host}`)
-    if (!isLoopbackHostname(authority.hostname)) return { allowed: false }
-    if (authority.username !== '' || authority.password !== '' || authority.pathname !== '/'
-      || authority.search !== '' || authority.hash !== '' || authority.host !== host.toLowerCase()) return { allowed: false }
-    requestOrigin = authority.origin
-  } catch {
-    return { allowed: false }
-  }
+  const requestOrigin = loopbackRequestOrigin(req.headers.host)
+  if (requestOrigin === undefined) return { allowed: false }
   const origin = req.headers.origin
   if (origin === undefined) return { allowed: true }
   // A single Origin value in practice; a malformed multi-value header is treated as disallowed.

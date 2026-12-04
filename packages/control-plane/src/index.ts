@@ -34,7 +34,7 @@ import {
 import { createPageChannel } from './page-channel.ts'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
 import { HTML_PREVIEW_PATH } from '@dsh-chamber/dsh-chamber-wire/html-preview'
-import { serveHtmlDocumentPreview } from './html-preview.ts'
+import { documentPreviewFrameSource, serveHtmlDocumentPreview } from './html-preview.ts'
 import { ensureInstanceId } from './instance-id.ts'
 import { resolveBrowserFrameSources } from './browser-frame-sources.ts'
 import { applyBrowserResponseHeaders } from './browser-response-headers.ts'
@@ -858,7 +858,6 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // anonymous like every other surface, disabled when webDistDir is unset.
   const htmlDocumentPreview = options.htmlDocumentPreview === true && webDistDir !== undefined
     && (host === '127.0.0.1' || host === '::1')
-  const loopbackAuthority = host === '::1' ? '[::1]' : host
   const staticServing = webDistDir === undefined
     ? null
     : createStaticServing({ webDistDir, logger, safeMode, htmlDocumentPreview })
@@ -971,8 +970,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
           const httpLimits: HttpServerLimits = { ...HTTP_SERVER_LIMITS, expectContinueMaxBytes: MAX_REQUEST_BODY_BYTES, ...options.httpLimits }
           candidate = createLimitedServer((req, res) => {
-            const previewSource = htmlDocumentPreview && serverPort !== null
-              ? `http://${loopbackAuthority}:${serverPort}${HTML_PREVIEW_PATH}`
+            const previewSource = htmlDocumentPreview
+              ? documentPreviewFrameSource(req.headers.host)
               : undefined
             applyBrowserResponseHeaders(res, browserFrameSources, previewSource)
             let url: URL

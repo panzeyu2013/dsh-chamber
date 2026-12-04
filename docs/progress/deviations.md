@@ -116,7 +116,7 @@
 - 登录自启的替代路径：若`SMAppService`在ad-hoc/未签名分发下失败，launchd LaunchAgent是已知可行替代（无移植实机证据）；Electron read-back补齐（P-20 resolved），只剩打包态实机观察（§4）。
 - 打印/页内查找：两端皆无（`electron.d.ts:9653`无print/find role；macos grep printOperation/find = 0）；任一端将来加入口时Swift必须实现`printOperation(with:)`，否则成新缺口。
 - 许可文本随包：两端都不随任何顶层许可/第三方声明（Electron mac打包显式删LICENSE/LICENSES.chromium.html：`electronMac.js:219-221`；Swift只解bin/node：`build-sidecar.mjs`；THIRD_PARTY_NOTICES.md只在release校验）——共同缺口，需单独立项。
-- CSP frame-src（v3 裁定）：Swift 桌面壳回退 `frame-src blob:`（HTML 文档预览），`frame-ancestors 'none'` / XFO / COOP-Corp 不变；`ControlPlaneOptions.frameSources` 不再由 Swift sidecar 启动点传（gateway / cli 维持 v1 最窄面；冻结 Electron 入口仍保留 v2 扩展，见 [electron-frozen.md](./electron-frozen.md) §3）。guest 是顶层文档，XFO / `frame-ancestors` 不再适用于右栏。判据 = design 28 §5「CSP」+ SH-7 桌面 CSP 短头断言。
+- CSP frame-src（v3 裁定）：Swift 桌面壳基础 `frame-src blob:`，启用 HTML 文档预览时追加本页 origin 的固定预览源（`/_chamber/document-preview.html`），`frame-ancestors 'none'` / XFO / COOP-Corp 不变；`ControlPlaneOptions.frameSources` 不再由 Swift sidecar 启动点传（gateway / cli 维持 v1 最窄面；冻结 Electron 入口仍保留 v2 扩展，见 [electron-frozen.md](./electron-frozen.md) §3）。guest 是顶层文档，XFO / `frame-ancestors` 不再适用于右栏。判据 = design 28 §5「CSP」+ SH-7 桌面 CSP 合同断言。
 - test-windows 腿的 Windows 用户路径缺口由 `docs/progress/TODO.md` B§2 冻结指针承载（原文见 git 历史），不并入本表。
 
 ## 6. 可达性优先：纪律与盘点

@@ -14,6 +14,7 @@ import path from 'node:path'
 import {
   browserFrameCspVerdict, createRecorder, deriveSourceIds, hasSecurityHeaders,
   isHonestError, isInstanceIndex, isShellIndex, isWriterQuiescent, leakedFileContent, parseBaseHref,
+  previewFrameSourceFromShell,
   parseInstanceAssets, parsePluginLoaderUrls, parseShellAssets, renderMarkdown, resolveDeclaredUrl,
   safeJson, summarizeNetFailures, writerEvidence,
 } from './checks.mjs'
@@ -220,13 +221,19 @@ export async function runLiveAcceptance({
     !leakedFileContent(traversalEncoded.body) && !leakedFileContent(traversalRaw.body),
     `encoded=${traversalEncoded.status} raw=${traversalRaw.status}`)
 
-  // v3 CSP narrowing (design 28 §5「CSP」, ADR-0004): the shell frontend document's
-  // frame-src must be the default short claim (`blob:` only — document previews).
-  // SH-2 only checks default-src 'self', so a regression widening or a narrowed
-  // frame-src would not turn it red — this leg is why SH-7 exists. SH-7 is decided
-  // (PASS/FAIL), so --require-embed (a no-op for --live in v3) is not applied here.
-  const frameContract = browserFrameCspVerdict(shell.headers['content-security-policy'])
-  rec.add('SH-7', '壳 CSP frame-src 合同（v3 短头 blob:；扩展源集=FAIL）', frameContract.ok, frameContract.evidence)
+  // v3 CSP contract (design 28 §5「CSP」, design 09 §4): base frame-src is
+  // `blob:`. A shell that advertises the fixed HTML preview carrier (the meta
+  // injected into its document) must append exactly THIS request origin's
+  // preview URL. The expected path is the wire constant; the meta is only the
+  // carrier-enabled marker and its path must equal that constant. The plane
+  // origin is the Host this probe used, so a bind-host-derived source (the
+  // packaged localhost/127 regression) turns SH-7 red here. SH-2 only checks
+  // default-src 'self', so a widening/narrowing would not turn it red — this
+  // leg is why SH-7 exists. SH-7 is decided (PASS/FAIL), so --require-embed (a
+  // no-op for --live in v3) is not applied here.
+  const preview = previewFrameSourceFromShell(shell.body, planeOrigin)
+  const frameContract = browserFrameCspVerdict(shell.headers['content-security-policy'], preview.expectedPreviewUrl, preview.metaPath)
+  rec.add('SH-7', '壳 CSP frame-src 合同（blob: 或 blob:+本页 origin 精确预览源）', frameContract.ok, frameContract.evidence)
 
   // ---------------------------------------------------------------- instance proxy
   // Every /api/i/* and /api/host/logs probe needs a READY managed instance: while

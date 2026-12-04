@@ -11,7 +11,11 @@ const SECURITY_HEADERS = {
   'x-frame-options': 'DENY',
 }
 
-/** The baseline HTTP response policy shared by static, API and proxy surfaces. */
+/**
+ * The baseline HTTP response policy shared by static, API and proxy surfaces.
+ * `htmlPreviewUrl` must already be derived from the same request's Host (the
+ * page's own origin); this layer never rebuilds it from listener configuration.
+ */
 export function applyBrowserResponseHeaders(
   res: ApiResponse, frameSources: readonly string[], htmlPreviewUrl?: string,
 ): void {
