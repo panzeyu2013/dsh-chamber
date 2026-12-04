@@ -43,6 +43,7 @@ import {
   foreignPnpmNativePackages,
   formatPlan,
   materialize,
+  mirrorDownloadUrl,
   nodeArchiveName,
   nodeBinaryRelative,
   parseArgs,
@@ -53,6 +54,7 @@ import {
   pnpmDirectoryRelative,
   pythonArchiveName,
   pythonArchiveUrl,
+  resolveMirrors,
   resolvePnpmSource,
   resolveTarget,
   safeEntryPath,
@@ -331,6 +333,42 @@ test('① 锁：未出货目标 / 坏摘要 / 空清单一律拒绝', () => {
   assert.throws(() => parseLock('[1]'), /必须是对象/u)
 })
 
+test('① 下载镜像：默认官方源，本地测试显式开启，可逐项覆盖，且只改写官方 host', () => {
+  // 默认必须是官方源：不设开关时永远是 null（CI 标记也不改变默认）。
+  assert.equal(resolveMirrors({}), null)
+  assert.equal(resolveMirrors({ CI: 'true' }), null)
+  // 本地测试显式开启国内三项默认镜像。
+  const domestic = resolveMirrors({ DSH_PAYLOAD_MIRRORS: '1' })
+  assert.deepEqual(domestic, {
+    pypi: 'https://pypi.tuna.tsinghua.edu.cn',
+    node: 'https://npmmirror.com/mirrors/node',
+    github: 'https://gh-proxy.com/',
+  })
+  // 只设单项覆盖：仅该项走镜像，其余保持官方。
+  assert.deepEqual(resolveMirrors({ DSH_PAYLOAD_PYPI_MIRROR: 'https://mirror.example/pypi' }), {
+    pypi: 'https://mirror.example/pypi', node: null, github: null,
+  })
+  assert.equal(
+    resolveMirrors({ DSH_PAYLOAD_MIRRORS: '1', DSH_PAYLOAD_PYPI_MIRROR: '', DSH_PAYLOAD_NODE_MIRROR: '', DSH_PAYLOAD_GITHUB_MIRROR: '' }),
+    null,
+  )
+
+  assert.equal(
+    mirrorDownloadUrl('https://files.pythonhosted.org/packages/a/b/w.whl?x=1', domestic),
+    'https://pypi.tuna.tsinghua.edu.cn/packages/a/b/w.whl?x=1',
+  )
+  assert.equal(
+    mirrorDownloadUrl('https://nodejs.org/dist/v1/node-v1-darwin-arm64.tar.gz', domestic),
+    'https://npmmirror.com/mirrors/node/v1/node-v1-darwin-arm64.tar.gz',
+  )
+  const githubUrl = pythonArchiveUrl(LOCK, 'mac-arm64')
+  assert.equal(mirrorDownloadUrl(githubUrl, domestic), 'https://gh-proxy.com/' + githubUrl)
+  // 未知 host / 非官方路径原样返回：镜像不得改写别家 URL。
+  assert.equal(mirrorDownloadUrl('https://example.com/packages/w.whl', domestic), 'https://example.com/packages/w.whl')
+  assert.equal(mirrorDownloadUrl('https://nodejs.org/other/x.tar.gz', domestic), 'https://nodejs.org/other/x.tar.gz')
+  assert.equal(mirrorDownloadUrl(githubUrl, null), githubUrl)
+})
+
 test('① 目标解析与 URL 派生（上游同式）', () => {
   assert.equal(resolveTarget(LOCK, 'darwin', 'arm64'), 'mac-arm64')
   // x64 暂时移除：darwin/x64 没有登记目标，必须响亮拒绝（不是回退 arm64）。
@@ -347,6 +385,26 @@ test('① 目标解析与 URL 派生（上游同式）', () => {
     'https://github.com/astral-sh/python-build-standalone/releases/download/20260901/'
       + 'cpython-3.12.14%2B20260901-aarch64-apple-darwin-install_only_stripped.tar.gz',
   )
+})
+
+test('④ 镜像：下载走镜像 URL，字节仍按锁的 sha256 校验', async () => {
+  await withTempDir(async (dir) => {
+    const body = Buffer.from('mirrored-wheel-bytes')
+    const entry = {
+      kind: 'wheel', archive: 'demo.whl', url: 'https://files.pythonhosted.org/packages/demo.whl', sha256: sha256Hex(body),
+    }
+    const seen = []
+    const result = await fetchVerifiedArchive(entry, {
+      cacheDir: dir,
+      mirrors: resolveMirrors({ DSH_PAYLOAD_MIRRORS: '1' }),
+      fetchImpl: async (url) => {
+        seen.push(url)
+        return { ok: true, status: 200, arrayBuffer: async () => body }
+      },
+    })
+    assert.deepEqual(seen, ['https://pypi.tuna.tsinghua.edu.cn/packages/demo.whl'])
+    assert.equal(sha256Hex(result.bytes), entry.sha256)
+  })
 })
 
 test('① 计划：条目来自锁，node 可选；pnpm 版本进入 components 与 payloadDigest', () => {

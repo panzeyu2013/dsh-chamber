@@ -64,6 +64,8 @@ swift run --package-path macos DSHChamber
 
 本机桌面构建依次准备 Web、宿主包与 dsh 运行时，准备载荷，最后装配 sidecar 和 Swift .app。载荷脚本按宿主平台与架构选择锁定目标。 [构建入口](../package.json) · [打包闭包](./checklists/release/packaging-closure-checklist.md)
 
+载荷下载默认用官方源。本地测试需要加速时显式设置 `DSH_PAYLOAD_MIRRORS=1`，走国内镜像（PyPI 轮子→清华 TUNA、node 归档→npmmirror、GitHub 归档→gh-proxy），`DSH_PAYLOAD_PYPI_MIRROR` / `DSH_PAYLOAD_NODE_MIRROR` / `DSH_PAYLOAD_GITHUB_MIRROR` 可逐项覆盖。镜像只改写下载地址，构件仍按锁的 sha256 逐件校验；CI 与发布腿不设置这些变量。 [载荷脚本](../packages/desktop/scripts/prepare-python-payload.mjs)
+
 ```bash
 pnpm run build:desktop
 node packages/desktop/scripts/prepare-python-payload.mjs --with-node --with-pnpm

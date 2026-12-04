@@ -25,6 +25,11 @@
  * 证据）；真实下载只在本脚本被显式调用时发生（发布腿 / 显式构建腿），默认构建链不触发。
  * 依赖纪律：只用 node 内置（crypto/fs/zlib + 全局 fetch）——因此 tar.gz 与 zip 的解包
  * 是本文件内的最小实现（见 readTarGz / readZip）。
+ * 下载镜像：**默认官方源**。镜像只用于本地测试，必须显式开启：DSH_PAYLOAD_MIRRORS=1
+ * 走国内默认镜像（PyPI 轮子→清华 TUNA、node 归档→npmmirror、GitHub 归档→gh-proxy），
+ * DSH_PAYLOAD_PYPI_MIRROR / DSH_PAYLOAD_NODE_MIRROR / DSH_PAYLOAD_GITHUB_MIRROR 可逐项
+ * 覆盖（空串=关闭该项）。镜像只改写 URL，字节仍按锁的 sha256 逐件校验（镜像换字节=失败）；
+ * CI 与发布腿不设置这些变量，始终用官方源。
  *
  * CLI：
  *   node scripts/prepare-python-payload.mjs --dry-run [--target mac-arm64]
@@ -188,6 +193,61 @@ export function nodeDistUrl(lock, target) {
   return 'https://nodejs.org/dist/v' + lock.nodeVersion + '/' + nodeArchiveName(lock, target)
 }
 
+/** 本地构建的默认镜像（官方 host → 国内镜像前缀）。 */
+export const DEFAULT_MIRRORS = {
+  pypi: 'https://pypi.tuna.tsinghua.edu.cn',
+  node: 'https://npmmirror.com/mirrors/node',
+  github: 'https://gh-proxy.com/',
+}
+
+const OFFICIAL_MIRROR_HOSTS = {
+  pypi: 'files.pythonhosted.org',
+  node: 'nodejs.org',
+  github: 'github.com',
+}
+
+/**
+ * 解析本次下载使用的镜像。**默认 null（官方源）**；镜像只用于本地测试，必须显式开启：
+ * DSH_PAYLOAD_MIRRORS=1 打开国内三项默认镜像；DSH_PAYLOAD_*_MIRROR 逐项覆盖（只设覆盖项时
+ * 仅该项走镜像，空串=该项关闭）。CI 与发布腿不设置这些变量，始终用官方源。
+ * @param env - 默认 process.env（测试注入）。
+ */
+export function resolveMirrors(env = process.env) {
+  const enabled = env.DSH_PAYLOAD_MIRRORS === '1' || env.DSH_PAYLOAD_MIRRORS === 'true'
+  const pick = (name, fallback) => {
+    const value = env[name]
+    if (value === undefined) return enabled ? fallback : null
+    return value === '' ? null : value
+  }
+  const mirrors = {
+    pypi: pick('DSH_PAYLOAD_PYPI_MIRROR', DEFAULT_MIRRORS.pypi),
+    node: pick('DSH_PAYLOAD_NODE_MIRROR', DEFAULT_MIRRORS.node),
+    github: pick('DSH_PAYLOAD_GITHUB_MIRROR', DEFAULT_MIRRORS.github),
+  }
+  return mirrors.pypi === null && mirrors.node === null && mirrors.github === null ? null : mirrors
+}
+
+/**
+ * 官方构件 URL → 镜像 URL。只按 host 精确匹配（未知来源原样返回，镜像不得改写别家 URL）；
+ * sha256 校验与缓存键仍是锁里的摘要，故镜像只影响传输路径。
+ * @param url - 锁/派生出的官方 URL。
+ * @param mirrors - resolveMirrors 的结果（null = 官方源）。
+ */
+export function mirrorDownloadUrl(url, mirrors) {
+  if (mirrors === null || mirrors === undefined) return url
+  const parsed = new URL(url)
+  if (mirrors.pypi && parsed.hostname === OFFICIAL_MIRROR_HOSTS.pypi) {
+    return mirrors.pypi.replace(/\/+$/u, '') + parsed.pathname + parsed.search
+  }
+  if (mirrors.node && parsed.hostname === OFFICIAL_MIRROR_HOSTS.node && parsed.pathname.startsWith('/dist/')) {
+    return mirrors.node.replace(/\/+$/u, '') + parsed.pathname.slice('/dist'.length) + parsed.search
+  }
+  if (mirrors.github && parsed.hostname === OFFICIAL_MIRROR_HOSTS.github) {
+    return mirrors.github.replace(/\/+$/u, '/') + url
+  }
+  return url
+}
+
 /** site-packages 的相对路径（dry-run 打印与落位共用）。 */
 export function sitePackagesRelative(lock) {
   const [major, minor] = lock.pythonVersion.split('.')
@@ -347,6 +407,8 @@ export async function fetchVerifiedArchive(entry, options = {}) {
   const cacheDir = options.cacheDir ?? DEFAULT_CACHE_DIR
   const fetchImpl = options.fetchImpl ?? fetch
   const log = options.log ?? (() => {})
+  const mirrors = options.mirrors ?? null
+  const downloadUrl = mirrorDownloadUrl(entry.url, mirrors)
   const cached = path.join(cacheDir, entry.sha256)
   options.signal?.throwIfAborted()
   try {
@@ -360,10 +422,11 @@ export async function fetchVerifiedArchive(entry, options = {}) {
     if (error?.code !== 'ENOENT') throw error
   }
   if (typeof fetchImpl !== 'function') throw new Error('当前运行时没有 fetch——下载需要 node >= 18 的全局 fetch')
-  log('[python-payload] 下载 ' + entry.archive + ' ← ' + entry.url)
-  const response = await fetchImpl(entry.url, { signal: options.signal })
+  log('[python-payload] 下载 ' + entry.archive + ' ← ' + downloadUrl
+    + (downloadUrl === entry.url ? '' : '（镜像；官方 ' + entry.url + '）'))
+  const response = await fetchImpl(downloadUrl, { signal: options.signal })
   if (response === null || typeof response !== 'object' || response.ok !== true) {
-    throw new Error('下载失败 ' + entry.archive + '：HTTP ' + String(response?.status ?? '?') + '（' + entry.url + '）')
+    throw new Error('下载失败 ' + entry.archive + '：HTTP ' + String(response?.status ?? '?') + '（' + downloadUrl + '）')
   }
   const bytes = Buffer.from(await response.arrayBuffer())
   options.signal?.throwIfAborted()
@@ -965,6 +1028,7 @@ export function verifyPayload(dir) {
  * @param options.outDir - 落位目录（先在同级 staging 组装，最后整体替换）。
  * @param options.dryRun - true = 只算计划，不联网、不写盘。
  * @param options.fetchImpl - 注入的 fetch（测试用；dry-run 下保证零调用）。
+ * @param options.mirrors - 下载镜像（resolveMirrors 的结果；null/缺省 = 官方源）。
  * @param options.pnpm - 已解析的 pnpm 源 { source, version }（非 null 时隐含 includeNode）。
  * @returns {{ dryRun: boolean, plan: object, manifest?: object, files?: number }}
  */
@@ -991,7 +1055,9 @@ export async function materialize(options) {
   try {
     for (let offset = 0; offset < plan.entries.length; offset += ARCHIVE_DOWNLOAD_CONCURRENCY) {
       const entries = plan.entries.slice(offset, offset + ARCHIVE_DOWNLOAD_CONCURRENCY)
-      const archives = await fetchArchiveBatch(entries, { cacheDir, fetchImpl: options.fetchImpl, log })
+      const archives = await fetchArchiveBatch(entries, {
+        cacheDir, fetchImpl: options.fetchImpl, log, mirrors: options.mirrors ?? null,
+      })
       // Keep extraction in lock order even if a wheel finishes before its interpreter.
       for (const [index, entry] of entries.entries()) {
         const { bytes } = archives[index]
@@ -1033,6 +1099,8 @@ const USAGE = [
   '  node scripts/prepare-python-payload.mjs --dry-run [--target mac-arm64] [--with-node] [--with-pnpm]',
   '  node scripts/prepare-python-payload.mjs [--target <t>] [--out <dir>] [--cache <dir>] [--with-node] [--with-pnpm] [--pnpm-source <dir>]',
   '  node scripts/prepare-python-payload.mjs --verify <dir>',
+  '镜像：默认官方源；本地测试用 DSH_PAYLOAD_MIRRORS=1 打开（TUNA / npmmirror / gh-proxy），',
+  '      DSH_PAYLOAD_*_MIRROR 逐项覆盖（空串=关闭该项）。',
 ].join('\n')
 
 /** 解析 CLI 参数（未知参数 = 失败；--dry-run 不写盘不联网；--with-pnpm 隐含 --with-node）。 */
@@ -1069,6 +1137,7 @@ export function parseArgs(argv) {
 
 /** dry-run 的计划打印（发布腿日志的证据面）。 */
 export function formatPlan(plan, options = {}) {
+  const mirrors = options.mirrors ?? null
   const lines = [
     '[python-payload] target: ' + plan.target + '（' + plan.platform + '/' + plan.arch + '）',
     '[python-payload] components: ' + JSON.stringify(plan.components),
@@ -1082,8 +1151,9 @@ export function formatPlan(plan, options = {}) {
         + '（dependencies/pnpm，按 ' + plan.platform + '/' + plan.arch + ' prune 外平台原生包）',
   ]
   for (const entry of plan.entries) {
+    const url = mirrorDownloadUrl(entry.url, mirrors)
     lines.push('[python-payload]   [' + entry.kind + '] ' + entry.archive + ' sha256=' + entry.sha256.slice(0, 12)
-      + '… ← ' + entry.url)
+      + '… ← ' + url + (url === entry.url ? '' : '（镜像）'))
   }
   if (options.outDir !== undefined) lines.push('[python-payload] out: ' + options.outDir)
   return lines
@@ -1112,8 +1182,13 @@ async function main() {
   }
   const target = options.target ?? resolveTarget(lock)
   const pnpm = options.withPnpm ? resolvePnpmSource({ source: options.pnpmSource }) : null
+  const mirrors = resolveMirrors(process.env)
   const plan = payloadPlan(lock, target, { includeNode: options.withNode, pnpm })
-  for (const line of formatPlan(plan, { outDir: options.outDir ?? DEFAULT_OUT_DIR })) console.log(line)
+  console.log(mirrors === null
+    ? '[python-payload] 下载源：官方（镜像关闭）'
+    : '[python-payload] 下载源：镜像 ' + [mirrors.pypi, mirrors.node, mirrors.github]
+      .filter((value) => value !== null && value !== undefined).join(' / '))
+  for (const line of formatPlan(plan, { outDir: options.outDir ?? DEFAULT_OUT_DIR, mirrors })) console.log(line)
   if (options.dryRun) {
     console.log('[python-payload] dry-run：锁/布局校验通过；未联网、未写盘')
     return 0
@@ -1125,6 +1200,7 @@ async function main() {
     cacheDir: options.cacheDir ?? DEFAULT_CACHE_DIR,
     includeNode: options.withNode,
     pnpm,
+    mirrors,
     log: (line) => { console.log(line) },
   })
   return 0

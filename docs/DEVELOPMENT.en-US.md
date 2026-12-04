@@ -64,6 +64,8 @@ swift run --package-path macos DSHChamber
 
 For a local desktop build, prepare the Web assets, host packages, and dsh runtime, then prepare the payload and assemble the sidecar and Swift .app. The payload script selects a locked target based on the host platform and architecture. [Build commands](../package.json) · [Packaging closure](./checklists/release/packaging-closure-checklist.md)
 
+Payload downloads default to the official sources. For faster local testing, set `DSH_PAYLOAD_MIRRORS=1` to use domestic mirrors (PyPI wheels → Tsinghua TUNA, node archives → npmmirror, GitHub archives → gh-proxy); `DSH_PAYLOAD_PYPI_MIRROR` / `DSH_PAYLOAD_NODE_MIRROR` / `DSH_PAYLOAD_GITHUB_MIRROR` override them per source. Mirrors only rewrite the download URL; artifacts are still verified against the lock's sha256, and CI and release legs do not set these variables. [Payload script](../packages/desktop/scripts/prepare-python-payload.mjs)
+
 ```bash
 pnpm run build:desktop
 node packages/desktop/scripts/prepare-python-payload.mjs --with-node --with-pnpm
