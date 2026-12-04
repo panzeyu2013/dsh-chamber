@@ -14,7 +14,7 @@ interface ParseJob<Tree> {
   subscribers: Set<Subscriber<Tree>>
 }
 
-interface WorkerRun<Tree> {
+interface WorkerRun {
   worker: Worker
   ready: boolean
 }
@@ -41,7 +41,7 @@ const PARSE_TIMEOUT_MS = 5_000
 /** A page shares one parser. Only pure results outlive their subscribers. */
 export class SettledMarkdownQueue<Tree> {
   private readonly jobs = new Map<string, ParseJob<Tree>>()
-  private worker: WorkerRun<Tree> | undefined
+  private worker: WorkerRun | undefined
   private running: ParseJob<Tree> | undefined
   private parked: { job: ParseJob<Tree>; tree: Tree | undefined } | undefined
   private deadline: Deadline | undefined
@@ -165,7 +165,7 @@ export class SettledMarkdownQueue<Tree> {
   private start(): void {
     try {
       const worker = this.options.startWorker()
-      const current: WorkerRun<Tree> = { worker, ready: false }
+      const current: WorkerRun = { worker, ready: false }
       this.worker = current
       worker.addEventListener('message', ({ data }: MessageEvent<ParseReply<Tree>>) => {
         if (this.worker !== current || data === null || typeof data !== 'object') return
@@ -196,7 +196,7 @@ export class SettledMarkdownQueue<Tree> {
     this.changed()
   }
 
-  private workerFailed(worker: WorkerRun<Tree>): void {
+  private workerFailed(worker: WorkerRun): void {
     if (this.worker !== worker) return
     const failed = this.running
     this.retireWorker()

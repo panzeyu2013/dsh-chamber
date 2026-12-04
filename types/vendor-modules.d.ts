@@ -545,6 +545,15 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx' {
 }
 
 // Chamber client-plugin registration faces (designs 05/06/08/16/28).
+// The settled-markdown Worker's parse entry, imported by DEEP SOURCE PATH so the
+// worker shares the pinned settled grammar (design 09 §3.6). Chamber code treats
+// the tree as opaque; the patched vendor renderer is its only consumer.
+declare module '@deepseek-ai/dsh-client-ui-primitives/src/client/markdown/parse.ts' {
+  /** mdast root produced by the settled (GFM + math) grammar. */
+  export interface MarkdownTree { type: string; [key: string]: unknown }
+  export function parseGfmWithMath(text: string): MarkdownTree
+}
+
 declare module '@dsh-chamber/dsh-chamber-client-ui-sidebar/client' {
   export const inject: string[]; export function apply(ctx: any): void
   /** Owner share of the per-workspace Git occupant (declared by the Git plugin). */

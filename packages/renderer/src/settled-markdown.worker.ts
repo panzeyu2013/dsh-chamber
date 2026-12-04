@@ -1,4 +1,4 @@
-import { parseGfmWithMath } from '@deepseek-ai/dsh-client-ui-primitives/client/markdown/parse'
+import { parseGfmWithMath } from '@deepseek-ai/dsh-client-ui-primitives/src/client/markdown/parse.ts'
 
 self.addEventListener('message', ({ data }: MessageEvent<{ id: number; text: string }>) => {
   const { id, text } = data
