@@ -644,7 +644,6 @@ export default function InstanceView({
   const switchAction = selection !== undefined && selection.signal === sessionSwitchAction?.signal
     ? sessionSwitchAction : undefined
   const showOpenRecovery = selection === undefined || (selection.sourceId === instanceId && selection.sessionId === currentSessionId)
-
   return (
     <div className={shellHeld ? `${viewClass} instance-veil-held` : viewClass} data-instance={instanceId}
       data-keep-hidden-layout={!active && shell.booted && keepHiddenLayout === true ? '' : undefined}>

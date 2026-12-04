@@ -43,6 +43,7 @@ import { resolveVendorSource, vendorTypePaths } from './vendor-source-resolution
 // The composite transforms only what its graph imports; the patch registry asserts
 // every patched package is covered here before the build can fail on a dead patch.
 import { CHAMBER_COVERED_IDS } from '../src/chamber-covered.ts'
+import { MARKDOWN_PLAIN_TEXT, SettledMarkdownQueue } from '../src/settled-markdown-queue.ts'
 
 // esbuild is resolved through the renderer's vite tree (the build scripts do
 // the same) so the patched TypeScript bodies can be evaluated as JS.
@@ -96,6 +97,7 @@ const FILES = {
   conversationContent: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx',
   conversationMainPanel: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
   conversationInputBar: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
+  modelSelect: VENDOR + 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx',
   markdownText: VENDOR + 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDom: VENDOR + 'dsh-client-shortcuts/src/client/dom.ts',
   shortcutsIndex: VENDOR + 'dsh-client-shortcuts/src/client/index.ts',
@@ -141,6 +143,7 @@ const IDS = {
   conversationContentReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx',
   conversationMainPanelReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/ConversationMainPanel.tsx',
   conversationInputBarReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx',
+  modelSelectReal: '/x/vendor/harness-checkout/packages/client/ui-model-selection/src/client/ModelSelect.tsx',
   markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
   shortcutsDomReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/dom.ts',
   shortcutsIndexReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/index.ts',
@@ -243,6 +246,85 @@ function evaluateSlice(code, { from, to, loader = 'ts', params = {}, binding, tr
   const names = Object.keys(params)
   return new Function(...names, js + NL + 'return ' + binding)(...names.map((name) => params[name]))
 }
+
+test('composer layout batches reads and uses expanded model demand without unfolding the live row', () => {
+  const source = readFileSync(new URL('../src/composer-control-layout.ts', import.meta.url), 'utf8')
+  const frames = new Map()
+  const observed = new Set()
+  let frameId = 0
+  let measure
+  let invalidate
+  let isCompact = false
+  let width = 315
+  let sizeReads = 0
+  const writes = []
+  const box = value => ({ getBoundingClientRect: () => { sizeReads += 1; return { width: value() } } })
+  const labels = box(() => 104)
+  const glyph = box(() => 16)
+  const model = { ...box(() => isCompact ? 40 : 128), querySelector: key => key === ':scope > svg' ? glyph : labels }
+  const leading = box(() => 100)
+  const trailing = box(() => isCompact ? 132 : 220)
+  const row = {
+    ...box(() => width),
+    children: [leading, trailing],
+    querySelector: () => model,
+    hasAttribute: () => isCompact,
+    toggleAttribute: (_name, next) => { writes.push(next); isCompact = next },
+    ownerDocument: { fonts: { addEventListener: () => {}, removeEventListener: () => {} } },
+  }
+  const observe = evaluateSlice(source, {
+    from: 'const COMPACT =',
+    params: {
+      requestAnimationFrame: callback => { frames.set(++frameId, callback); return frameId },
+      cancelAnimationFrame: id => frames.delete(id),
+      getComputedStyle: target => target === row
+        ? { paddingLeft: '8', paddingRight: '8', columnGap: '12' }
+        : { maxWidth: '360' },
+      ResizeObserver: class {
+        constructor(callback) { measure = callback }
+        observe(target) { observed.add(target) }
+        unobserve(target) { observed.delete(target) }
+        disconnect() { observed.clear() }
+      },
+      MutationObserver: class {
+        constructor(callback) { invalidate = callback }
+        observe() {}
+        disconnect() {}
+      },
+    },
+    binding: 'observeControlRow',
+  })
+  const flushFrame = () => {
+    const callbacks = [...frames.values()]
+    frames.clear()
+    callbacks.forEach(callback => callback())
+  }
+  const dispose = observe(row)
+  measure()
+  assert.deepEqual(writes, [], 'observer layout reading cannot toggle the live row')
+  flushFrame()
+  assert.deepEqual(writes, [true])
+  measure()
+  assert.equal(frames.size, 0, 'compact width still yields the same expanded demand')
+  width = 370
+  invalidate()
+  invalidate()
+  assert.equal(frames.size, 1, 'multiple mutations request one refreshed delivery')
+  const readsBeforeRefresh = sizeReads
+  flushFrame()
+  assert.equal(sizeReads, readsBeforeRefresh, 'the invalidation frame does not force layout')
+  assert.deepEqual(writes, [true])
+  measure()
+  flushFrame()
+  assert.deepEqual(writes, [true, false])
+  row.children = [trailing]
+  measure()
+  assert.equal(observed.has(leading), false, 'removed controls release their observation')
+  invalidate()
+  dispose()
+  assert.equal(frames.size, 0)
+  assert.equal(observed.size, 0)
+})
 
 test('a hidden source unmounts its composer input activity while keeping the composer', () => {
   const upstream = readFileSync(FILES.conversationInputBar, 'utf8')
@@ -935,11 +1017,13 @@ test('immediate publications bypass the scheduler and cancel the pending frame (
  * tolerance) and the settle decides whether the tail is re-pinned.
  */
 function readingHarness(code, { movedByReader, top, floor, animation, canObserveOpening = false,
-  savedPosition = null, initialized = true, anchorAvailable = () => true }) {
+  savedPosition = null, initialized = true, anchorAvailable = () => true, pendingMarkdown = () => false,
+  viewportOverride }) {
   const metrics = { top, floor, height: 500 }
   const calls = { scrollToBottom: 0, openingObservations: 0, restored: [], saved: [], states: [] }
   const landingMeasurements = []
-  let sampleTimer = null
+  const timers = new Map()
+  let lastTimer = 1
   const scroll = { metrics, movedByReader }
   const follow = {
     following: true,
@@ -962,10 +1046,12 @@ function readingHarness(code, { movedByReader, top, floor, animation, canObserve
       calls.openingObservations += 1
       return canObserveOpening
     },
-    restore: (position, allowFallback = true) => {
+    setOpeningMarkdown: () => {},
+    restore: (position, historyStaged = false) => {
       calls.restored.push(position)
+      if (pendingMarkdown()) return null
       if (anchorAvailable()) return { metrics, turn: 1, position }
-      return allowFallback ? { metrics: { ...metrics, top: metrics.floor }, turn: null, position: null } : null
+      return historyStaged ? null : { metrics: { ...metrics, top: metrics.floor }, turn: null, position: null }
     },
     interruptFollow: () => { follow.animating = false },
     scrollToBottom: (_follow, _behavior, measured) => {
@@ -977,6 +1063,7 @@ function readingHarness(code, { movedByReader, top, floor, animation, canObserve
     acknowledge: () => {},
     latestTurn: 1,
     readVisibleTurn: () => 1,
+    ...viewportOverride,
   }
   const store = { read: () => savedPosition, save: position => calls.saved.push(position) }
   const ChatReading = evaluateSlice(code, {
@@ -986,58 +1073,89 @@ function readingHarness(code, { movedByReader, top, floor, animation, canObserve
     params: {
       ...animation,
       SCROLL_SAMPLE_INTERVAL_MS: 500,
+      READER_INTENT_MS: 50,
       window: {
-        setTimeout: (callback) => { sampleTimer = callback; return 1 },
-        clearTimeout: () => { sampleTimer = null },
+        setTimeout: (callback) => { const id = ++lastTimer; timers.set(id, callback); return id },
+        clearTimeout: (id) => { timers.delete(id) },
       },
     },
   })
   const reading = new ChatReading(viewport, store, { initialized, followingTail: savedPosition === null }, (state) => { calls.states.push(state) }, follow)
   reading.sampleTimer = 1
-  return { reading, calls, scroll, landingMeasurements, expireSample: () => sampleTimer() }
+  const expireSample = () => {
+    const id = timers.has(reading.sampleTimer) ? reading.sampleTimer : timers.keys().next().value
+    const callback = timers.get(id)
+    timers.delete(id)
+    callback()
+  }
+  return { reading, calls, scroll, landingMeasurements, expireSample }
 }
 
-test('a remount with loaded history can land at the tail on the first size delivery', () => {
+function openingHarness(code, reading, input) {
+  const content = { current: { input, applied: null, opened: false } }
+  let events
+  let pendingFrame
+  let observations = 0
+  const processContent = evaluateSlice(code, {
+    from: '  const cancelOpeningFrame = useCallback',
+    to: '  useLayoutEffect(() => {\n    const previous = content.current.input',
+    binding: 'processContent',
+    params: {
+      content, reading, useCallback: callback => callback, useLayoutEffect: callback => callback(),
+      cancelPendingFollow: () => {},
+      afterNextPaint: callback => {
+        pendingFrame = callback
+        return () => { if (pendingFrame === callback) pendingFrame = undefined }
+      },
+      viewport: {
+        connect: value => { events = value }, motion: { foldActive: () => false },
+        requestOpeningObservation: () => { observations += 1 },
+      },
+      navigation: {
+        reset: () => {}, contentCommitted: () => false, reconcile: () => {},
+        readerSampled: () => {}, requestHistoryCheck: () => {},
+      },
+    },
+  })
+  return { processContent, content, events, observations: () => observations, paint: () => pendingFrame?.() }
+}
+
+test('cold opens and warm remounts reuse geometry after the commit', () => {
   const source = readFileSync(FILES.reading, 'utf8')
   const { code } = applyVendorPatches(IDS.readingReal, source)
-  const make = (options) => {
-    const harness = readingHarness(code, { top: 1400, floor: 1400, movedByReader: false, initialized: false, ...options })
-    harness.reading.cancelPending()
-    return harness
+  const scrollCode = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8')).code
+  for (const fixture of ['cold', 'remount', 'paint fallback', 'input superseded']) {
+    const { reading, scroll, calls, landingMeasurements } = readingHarness(code,
+      { top: 1400, floor: 1400, movedByReader: false, initialized: false })
+    reading.cancelPending()
+    const input = { isOpen: fixture !== 'cold', historyStaged: false, order: ['tail'], steeringId: null, submissionId: null }
+    const harness = openingHarness(scrollCode, reading, input)
+    harness.processContent()
+    if (fixture === 'cold') {
+      harness.content.current.input = { ...input, isOpen: true }
+      harness.processContent()
+    }
+    assert.equal(harness.observations(), 1)
+    assert.equal(calls.scrollToBottom, 0, 'the React commit must not read and write the viewport')
+    assert.equal(harness.content.current.opened, false)
+    if (fixture === 'input superseded') {
+      harness.events.intent({ direction: -1 })
+      scroll.metrics.top -= 120
+      scroll.movedByReader = true
+      harness.events.scroll(scroll)
+      assert.equal(harness.content.current.opened, true)
+      harness.paint()
+      assert.equal(calls.scrollToBottom, 0, 'an old paint callback cannot take the scrollport back')
+      continue
+    }
+    if (fixture === 'paint fallback') harness.paint()
+    else harness.events.resize()
+    assert.equal(harness.content.current.opened, true)
+    harness.paint()
+    assert.equal(calls.scrollToBottom, 1)
+    assert.deepEqual(landingMeasurements, [scroll.metrics])
+    assert.deepEqual(calls.states, [{ initialized: true, followingTail: true, activeTurn: 1 }])
   }
-  const warm = make({ canObserveOpening: true })
-  warm.reading.restore(true)
-  assert.equal(warm.calls.openingObservations, 1)
-  assert.equal(warm.calls.scrollToBottom, 0)
-  assert.deepEqual(warm.calls.states, [{ initialized: true, followingTail: true, activeTurn: 1 }])
-  warm.reading.onResize()
-  assert.equal(warm.calls.scrollToBottom, 1)
-
-  const reading = make({ canObserveOpening: true })
-  reading.reading.restore(true)
-  reading.reading.beginReaderScroll()
-  reading.scroll.metrics.top -= 220
-  reading.scroll.movedByReader = true
-  reading.reading.onResize()
-  reading.expireSample()
-  assert.equal(reading.calls.scrollToBottom, 0, 'the first size delivery must not overwrite an in-flight gesture')
-  assert.equal(reading.reading.followingTail, false)
-
-  const cold = make({ canObserveOpening: true })
-  cold.reading.restore(false)
-  assert.equal(cold.calls.openingObservations, 0)
-  assert.equal(cold.calls.scrollToBottom, 1)
-
-  const fallback = make({ canObserveOpening: false })
-  fallback.reading.restore(true)
-  assert.equal(fallback.calls.scrollToBottom, 1, 'a view without a live observer still lands synchronously')
-
-  const position = { anchorKey: 'reader', anchorTop: 13, scrollTop: 700 }
-  const saved = make({ canObserveOpening: true, savedPosition: position, top: 700 })
-  saved.reading.restore(true)
-  assert.deepEqual(saved.calls.restored, [position])
-  assert.equal(saved.calls.openingObservations, 0)
-  assert.equal(saved.calls.scrollToBottom, 0)
 
   const control = readingHarness(source, { top: 1400, floor: 1400, movedByReader: false, canObserveOpening: true })
   control.reading.restore(true)
@@ -1052,51 +1170,67 @@ test('a staged opening keeps the saved key until its row arrives or the window s
   const options = { top: 700, floor: 1400, movedByReader: false, initialized: false,
     savedPosition, anchorAvailable: () => available }
   const pending = readingHarness(code, options)
-  assert.equal(pending.reading.restore(false, true), false)
+  pending.reading.beginOpeningRestore()
+  assert.equal(pending.reading.restore(true), false)
   assert.deepEqual(pending.calls.saved, [])
   assert.deepEqual(pending.calls.states, [])
   available = true
-  assert.equal(pending.reading.restore(false, true), true)
+  assert.equal(pending.reading.restore(true), true)
   assert.deepEqual(pending.calls.saved, [savedPosition])
 
   available = false
   const missing = readingHarness(code, options)
-  assert.equal(missing.reading.restore(false, true), false)
-  assert.equal(missing.reading.restore(false, false), true)
-  assert.deepEqual(missing.calls.saved, [null])
+  missing.reading.beginOpeningRestore()
+  assert.equal(missing.reading.restore(true), false)
+  assert.equal(missing.reading.restore(false), true)
+  assert.deepEqual(missing.calls.saved, [], 'a window with no usable row retains the saved position')
 
+  let preparing = true
+  available = true
+  const markdown = readingHarness(code, { ...options, pendingMarkdown: () => preparing })
+  markdown.reading.beginOpeningRestore()
+  assert.equal(markdown.reading.restore(false), false)
+  assert.deepEqual(markdown.calls.saved, [], 'the loaded row preserves its key until its content is ready')
+  preparing = false
+  assert.equal(markdown.reading.restore(false), true)
+  assert.deepEqual(markdown.calls.saved, [savedPosition])
+
+  available = false
   const control = readingHarness(source, options)
   control.reading.restore(false, true)
   assert.deepEqual(control.calls.saved, [null], 'upstream would clear the key on the partial page')
 })
 
-test('reader input releases a pending opening restore before another staged commit', () => {
+test('only physical reader movement can supersede a staged opening restore', () => {
   const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
+  const readingCode = applyVendorPatches(IDS.readingReal, readFileSync(FILES.reading, 'utf8')).code
   const input = { isOpen: true, historyStaged: true, order: ['latest'], lastIsUser: false,
     steeringId: null, submissionId: null }
-  const content = { current: { input, applied: null, opened: false, historyReadyOnMount: false } }
-  const calls = []
-  const { processContent, releaseOpeningRestore } = evaluateSlice(code, {
-    from: '  const releaseOpeningRestore = useCallback',
-    to: '  useLayoutEffect(() => {',
-    binding: '({ processContent, releaseOpeningRestore })',
-    params: {
-      content, useCallback: callback => callback,
-      reading: {
-        followingTail: false,
-        restore: () => { calls.push('restore'); return false },
-        refreshActiveTurn: () => calls.push('refresh'),
-      },
-      navigation: { reset: () => calls.push('reset'), contentCommitted: () => false, reconcile: () => {} },
-    },
-  })
-  processContent()
-  assert.equal(content.current.opened, false)
-  releaseOpeningRestore()
-  content.current.input = { ...input, historyStaged: false, order: ['earlier-row', 'latest'] }
-  processContent()
-  assert.equal(content.current.opened, true)
-  assert.deepEqual(calls, ['restore', 'reset', 'refresh'])
+  const savedPosition = { anchorKey: 'earlier-row', anchorTop: -12, scrollTop: 700 }
+  for (const outerMove of [false, true]) {
+    let available = false
+    const { reading, scroll, expireSample, calls } = readingHarness(readingCode, {
+      top: 700, floor: 1400, movedByReader: false, initialized: false, savedPosition, anchorAvailable: () => available,
+    })
+    reading.cancelPending()
+    const { processContent, content, events, paint } = openingHarness(code, reading, input)
+    processContent()
+    events.intent({ direction: -1 })
+    events.scrollEnd(true)
+    assert.equal(content.current.opened, false, 'a stale scrollend cannot release the saved anchor')
+    if (outerMove) {
+      scroll.metrics.top -= 12
+      events.scroll(scroll)
+      assert.equal(content.current.opened, true, 'the outer scroll is accepted before opening restore')
+      events.scrollEnd(true)
+    } else expireSample()
+    available = true
+    content.current.input = { ...input, historyStaged: false, order: ['earlier-row', 'latest'] }
+    processContent()
+    paint()
+    assert.equal(content.current.opened, true)
+    assert.deepEqual(calls.saved, outerMove ? [] : [savedPosition])
+  }
 })
 
 test('an older staged slice relies on resize to follow the tail', () => {
@@ -1106,11 +1240,12 @@ test('an older staged slice relies on resize to follow the tail', () => {
   const content = { current: { input: previous, applied: previous, opened: true } }
   const calls = []
   const processContent = evaluateSlice(code, {
-    from: '  const releaseOpeningRestore = useCallback',
+    from: '  const cancelOpeningFrame = useCallback',
     to: '  useLayoutEffect(() => {',
     binding: 'processContent',
     params: {
       content, useCallback: callback => callback,
+      viewport: {},
       reading: { followingTail: true, scheduleTailFollow: () => calls.push('follow') },
       navigation: { cancel: () => {}, contentCommitted: () => false, reconcile: () => {} },
     },
@@ -1146,11 +1281,12 @@ test('a visible echo removal schedules a tail layout landing while follow owns s
     scheduleTailFollow: (mayClamp) => calls.push(mayClamp ? 'clamp' : 'schedule'),
   }
   const processContent = evaluateSlice(code, {
-    from: '  const releaseOpeningRestore = useCallback',
+    from: '  const cancelOpeningFrame = useCallback',
     to: '  useLayoutEffect(() => {',
     binding: 'processContent',
     params: {
       content, useCallback: callback => callback, reading,
+      viewport: {},
       navigation: { cancel: () => {}, contentCommitted: () => false, reconcile: () => {} },
     },
   })
@@ -1201,6 +1337,7 @@ test('local history backfill blocks automatic paging and still allows a manual r
     })
     const navigation = new ChatNavigation({
       confirmHistoryStart: () => true, stopPreserving: () => {}, cancelHistoryPrepend: () => {},
+      setNavigationMarkdown: () => {},
     }, { followingTail: false, pauseFollowing: () => {} }, input, () => {})
     const paint = () => { for (const callback of frames.splice(0)) callback() }
     return { navigation, input, paint, requests: () => requests }
@@ -1229,6 +1366,38 @@ test('local history backfill blocks automatic paging and still allows a manual r
   control.navigation.requestHistoryCheck()
   control.paint()
   assert.equal(control.requests(), 1, 'upstream mistakes the temporary top for the history edge')
+})
+
+test('explicit turn navigation directs Markdown work until the reader takes over', async () => {
+  const source = readFileSync(FILES.chatNavigation, 'utf8')
+  const { code } = applyVendorPatches(IDS.chatNavigation, source)
+  const ChatNavigation = evaluateSlice(code, {
+    from: 'export class ChatNavigation', to: '/**\n * Retain one navigation owner', binding: 'ChatNavigation',
+    params: { requestAnimationFrame: undefined },
+  })
+  let completeHistory
+  let prioritized = null
+  const received = []
+  const viewport = {
+    setNavigationMarkdown: turn => { prioritized = turn },
+    beginPreserving: () => {}, stopPreserving: () => {}, cancelHistoryPrepend: () => {},
+    scrollToTurn: turn => ({ turn }),
+  }
+  const reading = { acceptNavigation: landing => received.push(landing.turn), pauseFollowing: () => {} }
+  const navigation = new ChatNavigation(viewport, reading, {
+    loadThrough: () => new Promise(resolve => { completeHistory = resolve }),
+  }, () => {})
+  navigation.navigateToTurn({ turn: 12, anchor: { kind: 'loaded' } })
+  assert.equal(prioritized, 12)
+  assert.deepEqual(received, [12])
+  navigation.navigateToTurn({ turn: 7, anchor: { kind: 'unloaded', seq: 75 } })
+  assert.equal(prioritized, 7, 'the destination is known before the older window mounts')
+  completeHistory()
+  await Promise.resolve()
+  assert.equal(prioritized, 7, 'landing keeps the turn prioritized for its as-yet-unprepared blocks')
+  assert.deepEqual(received, [12, 7])
+  navigation.readerSampled({ movedByReader: true })
+  assert.equal(prioritized, null)
 })
 
 test('passive commits share a scheduled landing that resize and reader input can consume', () => {
@@ -1266,7 +1435,7 @@ test('passive commits share a scheduled landing that resize and reader input can
 
   reading.scheduleTailFollow()
   paint()
-  reading.beginReaderScroll()
+  reading.beginReaderScroll({ direction: 0 }, () => {})
   scroll.metrics.top -= 160
   scroll.movedByReader = true
   expireSample()
@@ -1363,7 +1532,9 @@ test('reader input owns the first scroll through an opening resize and a stale s
   reading.cancelPending()
   const samples = []
   reading.connect((sample) => samples.push(sample))
-  reading.beginReaderScroll()
+  reading.beginReaderScroll({ direction: 0 }, () => {})
+  reading.setStore({ read: () => null, save: () => {} })
+  assert.equal(reading.pending, true, 'a new set of callbacks for this session cannot cancel reader input')
   reading.onScrollEnd(true)
   assert.equal(reading.pending, true, 'the initial landing can finish before the gesture moves')
   scroll.metrics.floor += 300
@@ -1386,7 +1557,7 @@ test('reader input owns the first scroll through an opening resize and a stale s
   reading.onResize()
   assert.equal(calls.scrollToBottom, 0, 'later history growth preserves the released position')
 
-  reading.beginReaderScroll()
+  reading.beginReaderScroll({ direction: 0 }, () => {})
   scroll.metrics.top = scroll.metrics.floor
   scroll.movedByReader = true
   reading.onScroll(scroll)
@@ -1398,11 +1569,14 @@ test('reader input owns the first scroll through an opening resize and a stale s
   assert.equal(calls.scrollToBottom, 2, 'explicit return to the bottom still works')
   assert.equal(reading.followingTail, true)
   scroll.metrics.top = scroll.metrics.floor
-  reading.beginReaderScroll()
+  reading.beginReaderScroll({ direction: 0 }, () => {})
   scroll.metrics.floor += 120
   expireSample()
   assert.equal(reading.pending, false)
   assert.equal(calls.scrollToBottom, 3, 'an input without outer movement releases its hold and follows content')
+  reading.beginReaderScroll({ direction: 0 }, () => {})
+  reading.resetForSession()
+  assert.equal(reading.pending, false, 'a different session invalidates the old sample and opening')
 })
 
 test('a transcript prepend brackets DOM changes without capturing ordinary growth', () => {
@@ -2185,6 +2359,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx', key: 'conversationMainPanel', real: IDS.conversationMainPanelReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx', key: 'conversationInputBar', real: IDS.conversationInputBarReal, loader: 'tsx', route: '', target: 'es2019' },
+    { vendorFile: 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx', key: 'modelSelect', real: IDS.modelSelectReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/index.ts', key: 'shortcutsIndex', real: IDS.shortcutsIndexReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/dom.ts', key: 'shortcutsDom', real: IDS.shortcutsDomReal, loader: 'ts', route: '' },
@@ -2772,6 +2947,7 @@ function createViewportHarness(code, { animate = true, spacer = null, ResizeObse
   const column = { querySelector: () => null, children: [] }
   const frames = []
   const dispatches = []
+  const openings = []
   let nextFrame = 0
   const requestFrame = animate
     ? (callback) => {
@@ -2793,8 +2969,10 @@ function createViewportHarness(code, { animate = true, spacer = null, ResizeObse
   class ScrollFollowStub { static forElement() { return undefined } }
   const ChatViewport = new Function(
     'scrollMetrics', 'ScrollFollow', 'createFlowMotion', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver',
+    'setMarkdownOpening', 'Node',
     js + NL + 'return ChatViewport',
-  )(scrollMetricsStub, ScrollFollowStub, createFlowMotion, requestFrame, animate ? cancelFrame : undefined, ResizeObserver)
+  )(scrollMetricsStub, ScrollFollowStub, createFlowMotion, requestFrame, animate ? cancelFrame : undefined, ResizeObserver,
+    (_column, opening) => openings.push(opening), { DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2 })
   const viewport = new ChatViewport()
   viewport.attach(list, column)
   viewport.connect({
@@ -2807,8 +2985,50 @@ function createViewportHarness(code, { animate = true, spacer = null, ResizeObse
     const pending = frames.splice(0)
     for (const frame of pending) if (frame.callback !== null) frame.callback()
   }
-  return { viewport, geometry, reads, frames, dispatches, flushFrame, scroller, column, listeners }
+  return { viewport, geometry, reads, frames, dispatches, flushFrame, scroller, column, listeners, openings }
 }
+
+test('a temporary floor retains the saved reader until Markdown below makes the anchor reachable', () => {
+  const viewportCode = applyVendorPatches(IDS.chatViewportReal, readFileSync(FILES.chatViewport, 'utf8')).code
+  const readingCode = applyVendorPatches(IDS.readingReal, readFileSync(FILES.reading, 'utf8')).code
+  for (const expands of [true, false]) {
+    const { viewport, geometry, scroller, column, openings } = createViewportHarness(viewportCode)
+    geometry.content = 700
+    scroller.getBoundingClientRect = () => ({ top: 0 })
+    let pending = true
+    column.querySelectorAll = () => pending ? [{}] : []
+    const row = {
+      dataset: { chatAnchorKey: 'read' },
+      getBoundingClientRect: () => ({ top: 180 - geometry.top }),
+      querySelector: () => null,
+      compareDocumentPosition: () => 4,
+    }
+    viewport.anchor = () => row
+    const savedPosition = { anchorKey: 'read', anchorTop: 0, scrollTop: 180 }
+    const { reading, calls } = readingHarness(readingCode, {
+      top: 0, floor: 100, movedByReader: false, initialized: false, savedPosition,
+      viewportOverride: {
+        readScroll: () => viewport.readScroll(),
+        restore: (...args) => viewport.restore(...args),
+        setOpeningMarkdown: opening => viewport.setOpeningMarkdown(opening),
+      },
+    })
+    reading.cancelPending()
+    reading.beginOpeningRestore()
+    assert.equal(reading.restore(false), false)
+    assert.equal(geometry.top, 100)
+    assert.equal(reading.followingTail, false)
+    assert.deepEqual(calls.saved, [])
+    assert.equal(openings.at(-1).direction, 'after', 'allow pending work below the viewport to unblock the landing')
+    pending = false
+    if (expands) geometry.content = 1200
+    assert.equal(reading.restore(false), true)
+    assert.equal(geometry.top, expands ? 180 : 100)
+    assert.equal(reading.followingTail, false)
+    assert.deepEqual(calls.saved, [expands ? savedPosition : { ...savedPosition, anchorTop: 80, scrollTop: 100 }])
+    assert.equal(openings.at(-1), null)
+  }
+})
 
 test('opening on an unchanged viewport refreshes the size delivery without measuring in the commit', () => {
   let resize
@@ -2849,12 +3069,41 @@ test('a small native upward wheel stays owned when the compositor moved before t
   reading.cancelPending()
   viewport.acknowledge({ top: 1400, floor: 1400, height: 600 })
   geometry.top = 1388
-  viewport.connect({ intent: (beforeWheel) => reading.beginReaderScroll(beforeWheel) })
+  viewport.connect({ intent: (event) => reading.beginReaderScroll(event, () => {}) })
   viewport.onIntent({ type: 'wheel', deltaY: -12 })
   reading.onScrollEnd(true)
   assert.equal(reading.pending, false)
   assert.equal(reading.followingTail, false)
   assert.equal(calls.scrollToBottom, 0)
+})
+
+test('ordinary controls keep passive tail following and nested wheels need actual outer movement', () => {
+  const viewportCode = applyVendorPatches(IDS.chatViewportReal, readFileSync(FILES.chatViewport, 'utf8')).code
+  const readingCode = applyVendorPatches(IDS.readingReal, readFileSync(FILES.reading, 'utf8')).code
+  const { viewport, column, geometry } = createViewportHarness(viewportCode)
+  const { reading, calls, scroll, expireSample } = readingHarness(readingCode, {
+    movedByReader: false, top: 1000, floor: 1000,
+  })
+  reading.cancelPending()
+  viewport.acknowledge({ ...scroll.metrics })
+  const target = { closest: selector => selector === '[data-chat-flow]' ? column : null, contains: node => node === target }
+  viewport.connect({ intent: event => reading.beginReaderScroll(event, () => {}) })
+  viewport.onIntent({ type: 'pointerdown', target, pointerType: 'mouse', button: 0 })
+  geometry.top = 920
+  viewport.onIntent({ type: 'focusin', target })
+  geometry.top = 1000
+  assert.equal(reading.pending, false)
+  reading.onResize()
+  assert.equal(calls.scrollToBottom, 1)
+
+  viewport.onIntent({ type: 'wheel', target, deltaY: -30 })
+  reading.onScrollEnd(false)
+  assert.equal(reading.pending, true)
+  scroll.metrics.floor += 100
+  expireSample()
+  assert.equal(reading.pending, false)
+  assert.equal(reading.followingTail, true)
+  assert.equal(calls.scrollToBottom, 2)
 })
 
 test('focus in older transcript content cancels an overlapping tail clamp landing', () => {
@@ -2871,7 +3120,7 @@ test('focus in older transcript content cancels an overlapping tail clamp landin
     viewport.acknowledge({ top: 1400, floor: 1400, height: 600 })
     geometry.top = 1400
     scroller.getBoundingClientRect = () => ({ top: 0 })
-    viewport.connect({ intent: (beforeScroll) => reading.beginReaderScroll(beforeScroll) })
+    viewport.connect({ intent: (event) => reading.beginReaderScroll(event, () => {}) })
     const onFocus = listeners.get('focusin')
     assert.ok(onFocus)
     const target = {
@@ -2914,10 +3163,49 @@ test('a staged prepend keeps the visible row and reports the shift to the pendin
   assert.notEqual(restore, null)
   rowContentTop += 800
   geometry.content += 800
-  const result = restore()
+  const result = restore.restore()
   assert.equal(geometry.top, 1_080)
   assert.equal(result.previousTop, 280)
   assert.deepEqual(result.landing.position, { anchorKey: row.dataset.chatAnchorKey, anchorTop: -8, scrollTop: 1_080 })
+})
+
+test('Markdown and prepend snapshots share one reading compensation per React commit', () => {
+  const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
+  let captures = 0
+  let restores = 0
+  let acceptances = 0
+  const { beforePrepend, beforeMarkdownCommit } = evaluateSlice(code, {
+    from: '  const anchorCommit = useRef<',
+    to: '  return {\n    listRef, columnRef,',
+    binding: '({ beforePrepend, beforeMarkdownCommit })',
+    params: {
+      useRef: current => ({ current }), useCallback: callback => callback,
+      reading: { readerPrependNeedsAnchor: true, acceptReaderPrepend: () => { acceptances += 1 } },
+      viewport: {
+        captureReaderPrepend() {
+          captures += 1
+          return {
+            affects: element => element !== 'below',
+            restore: () => { restores += 1; return { landing: {}, previousTop: 10 } },
+          }
+        },
+      },
+      content: { current: { opened: true } },
+      processContent: () => assert.fail('a settled view already owns the current content'),
+    },
+  })
+  const below = beforeMarkdownCommit('below')
+  const prepend = beforePrepend()
+  const above = beforeMarkdownCommit('above')
+  assert.equal(captures, 1)
+  below()
+  above()
+  prepend()
+  assert.equal(restores, 1)
+  assert.equal(acceptances, 1)
+  beforeMarkdownCommit('below')()
+  assert.equal(captures, 2)
+  assert.equal(restores, 1, 'a child-only commit below the anchor must not write the viewport')
 })
 
 test('chat scroll geometry is read once per frame instead of once per scroll event (executed patched handler)', () => {
@@ -3487,17 +3775,15 @@ test('vendor type paths check the same ThemePresenter source that Vite bundles',
   }
 })
 
-test('the settled markdown parse cache reuses identical text and evicts by bound (executed patched cache)', () => {
-  const source = readFileSync(FILES.markdownText, 'utf8')
-  const patched = applyVendorPatches(IDS.markdownTextReal, source)
-  assert.notEqual(patched, undefined, 'the MarkdownText patch applies')
+const settledMarkdownSource = readFileSync(new URL('../src/settled-markdown.tsx', import.meta.url), 'utf8')
+
+test('the settled markdown parse cache reuses identical text and evicts by bound', () => {
   let parses = 0
-  const cache = evaluateSlice(patched.code, {
-    from: 'const SETTLED_PARSE_CACHE_MAX_ENTRIES = 128',
-    to: '\n\n/** One settled full render',
-    loader: 'ts',
+  const cache = evaluateSlice(settledMarkdownSource, {
+    from: 'const CACHE_ENTRIES = 128',
+    to: 'const queue =',
     params: { parseGfmWithMath: (text) => { parses += 1; return { text } } },
-    binding: '({ parseSettledMemoized, size: () => settledParseCache.size, chars: () => settledParseChars })',
+    binding: '({ parseSettledMemoized: text => readOrParseSettled(text, parseGfmWithMath), size: () => trees.size, chars: () => cachedChars })',
   })
   const first = cache.parseSettledMemoized('same text')
   const second = cache.parseSettledMemoized('same text')
@@ -3524,6 +3810,242 @@ test('the settled markdown parse cache reuses identical text and evicts by bound
   assert.equal(cache.chars(), 600_000, 'ordinary inserts evict until the character budget holds')
 })
 
+function workerQueueHarness(t, startOverride) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let visible = true
+  let idle
+  const cache = new Map()
+  const workers = []
+  const results = []
+  const queue = new SettledMarkdownQueue({
+    startWorker: startOverride ?? (() => {
+      const events = new Map()
+      const worker = {
+        requests: [], terminated: false,
+        addEventListener(name, listener) { events.set(name, listener) },
+        postMessage(data) { this.requests.push(data) },
+        terminate() { this.terminated = true },
+        message(data) { events.get('message')({ data }) },
+        fail() { events.get('error')() },
+      }
+      workers.push(worker)
+      return worker
+    }),
+    read: text => cache.get(text),
+    remember: (text, tree) => { cache.set(text, tree); return tree },
+    now: Date.now,
+    visible: () => visible,
+    afterPaint: callback => { idle = callback; return () => { idle = undefined } },
+  })
+  return {
+    workers, results,
+    subscribe: (text, rank, label = text) => queue.subscribe(text, {
+      priority: () => rank,
+      deliver: value => results.push([label, value]),
+    }),
+    settle: () => new Promise(queueMicrotask),
+    show(next) { visible = next; queue.visibilityChanged() },
+    idle: () => idle?.(),
+  }
+}
+
+test('an orphaned parser yields to the requested view and rejects retired worker events', async (t) => {
+  const { workers, results, subscribe, settle, idle } = workerQueueHarness(t)
+  const leave = subscribe('outgoing', 1)
+  await settle()
+  const [outgoing] = workers
+  assert.deepEqual(outgoing.requests, [], 'wait for the worker to finish startup before dispatch')
+  outgoing.message({ ready: true })
+  await settle()
+  assert.equal(outgoing.requests[0].text, 'outgoing')
+
+  leave()
+  subscribe('offscreen', 0)
+  subscribe('target', 3)
+  subscribe('target', 2, 'shared target')
+  await settle()
+  assert.equal(outgoing.terminated, true)
+  const current = workers[1]
+  current.message({ ready: true })
+  await settle()
+  assert.deepEqual(current.requests.map(x => x.text), ['target'])
+  outgoing.message({ id: current.requests[0].id, tree: { stale: true } })
+  outgoing.fail()
+  assert.deepEqual(results, [])
+  current.message({ id: current.requests[0].id, tree: { ok: true } })
+  await settle()
+  assert.deepEqual(results, [['target', { ok: true }], ['shared target', { ok: true }]])
+  assert.equal(current.requests.length, 1, 'offscreen content yields until after paint')
+  idle()
+  assert.equal(current.requests[1].text, 'offscreen')
+})
+
+test('foreground parse timeout falls back for one block and leaves the next parse queued', async (t) => {
+  const { workers, results, subscribe, settle, show } = workerQueueHarness(t)
+  subscribe('slow', 3)
+  subscribe('next', 1)
+  await settle()
+  const [first] = workers
+  first.message({ ready: true })
+  await settle()
+  t.mock.timers.tick(2_000)
+  show(false)
+  t.mock.timers.tick(15_000)
+  assert.equal(first.terminated, false)
+  show(true)
+  await settle()
+  t.mock.timers.tick(2_999)
+  assert.deepEqual(results, [])
+  t.mock.timers.tick(1)
+  await settle()
+  assert.equal(first.terminated, true)
+  assert.deepEqual(results, [['slow', MARKDOWN_PLAIN_TEXT]])
+  const replacement = workers[1]
+  replacement.message({ ready: true })
+  await settle()
+  assert.equal(replacement.requests[0].text, 'next')
+  show(false)
+  replacement.message({ id: replacement.requests[0].id, tree: { healthy: true } })
+  assert.equal(results.length, 1)
+  show(true)
+  await settle()
+  assert.deepEqual(results, [['slow', MARKDOWN_PLAIN_TEXT], ['next', { healthy: true }]])
+})
+
+test('one controlled startup retry precedes the page compatibility fallback', async (t) => {
+  const { workers, results, subscribe, settle } = workerQueueHarness(t)
+  subscribe('one', 2)
+  await settle()
+  workers[0].fail()
+  await settle()
+  assert.equal(workers.length, 2)
+  assert.deepEqual(results, [])
+  t.mock.timers.tick(5_000)
+  await settle()
+  assert.equal(workers[1].terminated, true)
+  subscribe('two', 2)
+  assert.deepEqual(results, [['one', undefined], ['two', undefined]])
+})
+
+test('a parse error reply leaves the worker available for a healthy block', async (t) => {
+  const { workers, results, subscribe, settle } = workerQueueHarness(t)
+  subscribe('failed', 3)
+  subscribe('healthy', 1)
+  await settle()
+  const [worker] = workers
+  worker.message({ ready: true })
+  await settle()
+  worker.message({ id: worker.requests[0].id })
+  await settle()
+  assert.equal(worker.terminated, false)
+  worker.message({ id: worker.requests[1].id, tree: { ok: true } })
+  assert.deepEqual(results, [['failed', MARKDOWN_PLAIN_TEXT], ['healthy', { ok: true }]])
+})
+
+test('Worker results and carrier failures remain parked until the window is visible', async (t) => {
+  const { workers, results, subscribe, settle, show } = workerQueueHarness(t)
+  subscribe('complete', 3)
+  subscribe('interrupted', 2)
+  await settle()
+  const [first] = workers
+  first.message({ ready: true })
+  await settle()
+  show(false)
+  first.message({ id: first.requests[0].id, tree: { ready: true } })
+  first.fail()
+  await settle()
+  assert.deepEqual(results, [])
+  assert.equal(workers.length, 1)
+  show(true)
+  await settle()
+  assert.deepEqual(results, [['complete', { ready: true }]], 'a later carrier failure cannot replace an already received tree')
+  const replacement = workers[1]
+  replacement.message({ ready: true })
+  await settle()
+  assert.equal(replacement.requests[0].text, 'interrupted')
+  show(false)
+  replacement.fail()
+  await settle()
+  assert.equal(results.length, 1, 'a plain-text fallback cannot change the hidden transcript immediately')
+  show(true)
+  await settle()
+  assert.deepEqual(results.at(-1), ['interrupted', MARKDOWN_PLAIN_TEXT])
+})
+
+test('view selection changes parser subscriptions even when two sources name the same session', () => {
+  const work = []
+  const deliveries = []
+  let listening
+  let selected = { active: 'a', painted: 'a' }
+  const scope = evaluateSlice(settledMarkdownSource, {
+    from: 'const openingTargets =',
+    to: '/** A geometry change brackets',
+    loader: 'tsx',
+    binding: '({ bindMarkdownViewStore, usePreparedMarkdown, setMarkdownOpening, setMarkdownTurn })',
+    params: {
+      createContext: () => undefined, useContext: () => 'same-session',
+      useState: () => [undefined, value => deliveries.push(value)],
+      useLayoutEffect: callback => callback(), startTransition: callback => callback(),
+      WORKER_MIN_CHARS: 1, Worker: function () {}, IntersectionObserver: undefined,
+      readTree: () => undefined, Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
+      document: { addEventListener: () => {}, removeEventListener: () => {} },
+      subscribeShellVisibility: () => () => {},
+      queue: {
+        changed: () => {}, visibilityChanged: () => {},
+        subscribe(text, subscriber) {
+          const entry = { text, subscriber, stopped: false }
+          work.push(entry)
+          return () => { entry.stopped = true }
+        },
+      },
+    },
+  })
+  const stop = scope.bindMarkdownViewStore({
+    getSnapshot: () => selected,
+    subscribe(listener) { listening = listener; return () => {} },
+  })
+  function mount(source) {
+    const shell = { dataset: { instance: source }, contains: () => true }
+    const session = { dataset: { conversationSession: 'same-session' }, contains: () => true }
+    const column = {}
+    const element = {
+      isConnected: true,
+      closest(selector) {
+        if (selector.startsWith('.instance')) return shell
+        if (selector === '[data-conversation-session]') return session
+        if (selector === '[data-chat-flow]') return column
+        if (selector === '[data-chat-turn="14"]') return element
+        return null
+      },
+    }
+    scope.usePreparedMarkdown(source, true, { current: element })
+    return column
+  }
+  mount('a')
+  const column = mount('b')
+  assert.deepEqual(work.map(item => item.text), ['a'])
+  selected = { active: 'b', painted: 'a', revealSession: 'same-session' }
+  listening()
+  assert.deepEqual(work.map(item => item.text), ['a', 'b'])
+  scope.setMarkdownOpening(column, { direction: 'after', anchor: { isConnected: true, compareDocumentPosition: () => 4 } })
+  assert.ok(work[1].subscriber.priority() > work[0].subscriber.priority())
+  scope.setMarkdownTurn(column, null)
+  assert.equal(work[1].subscriber.priority(), 3, 'clearing a jump preserves the saved-anchor dependency')
+  scope.setMarkdownTurn(column, 14)
+  assert.equal(work[1].subscriber.priority(), 4, 'a jump raises its pending turn before it intersects the viewport')
+  selected = { active: 'b', painted: 'b' }
+  listening()
+  assert.equal(work[0].stopped, true)
+  work[0].subscriber.deliver({ stale: true })
+  work[1].subscriber.deliver({ ready: true })
+  selected = { active: 'a', painted: 'b', revealSession: 'same-session' }
+  listening()
+  assert.deepEqual(work.map(item => item.text), ['a', 'b', 'a'])
+  assert.equal(work[1].subscriber.priority(), 0, 'a departing view releases its jump priority immediately')
+  assert.deepEqual(deliveries.map(item => item.value), [{ ready: true }])
+  stop()
+})
+
 /** Evaluate the patched deferred-text predicate from the real patched MarkdownText body. */
 function markdownDeferredPredicate(code, { deferred, streaming, text }) {
   return evaluateSlice(code, {
@@ -3545,11 +4067,16 @@ function markdownDeferredConsumer(code, props) {
   }
   const children = evaluateSlice(code, {
     from: '  const streamRef = useRef',
-    to: '  return <div',
+    to: code.includes('const preparedTree =') ? '  const content = <div' : '  return <div',
     loader: 'tsx',
     params: {
       useRef: (value) => ({ current: value }),
       useMemo: (factory) => factory(),
+      useLayoutEffect: () => {},
+      usePreparedMarkdown: () => undefined,
+      MARKDOWN_PLAIN_TEXT,
+      React: { createElement: (type, props, text) => ({ type, props, text }) },
+      prepareSettled: true,
       StreamingRenderer: FakeStreamingRenderer,
       renderSettled: (text) => { settled.push(text); return [] },
       fileMentions: undefined,
@@ -3561,6 +4088,17 @@ function markdownDeferredConsumer(code, props) {
   })
   return { children, rendered, settled }
 }
+
+test('an isolated Markdown failure displays the original text without asking for synchronous parsing', () => {
+  const { code } = applyVendorPatches(IDS.markdownTextReal, readFileSync(FILES.markdownText, 'utf8'))
+  const text = '<example>\n```\noriginal\n```'
+  const result = markdownDeferredConsumer(code, {
+    text, streaming: false, labels: {}, useDeferredValue: () => '', usePreparedMarkdown: () => MARKDOWN_PLAIN_TEXT,
+  })
+  assert.deepEqual(result.settled, [])
+  assert.equal(result.children[0].text, text)
+  assert.equal(result.children[0].props.style.whiteSpace, 'pre-wrap')
+})
 
 test('a long streaming Markdown row renders the deferred prefix only while it is still a prefix (executed patched body)', () => {
   const source = readFileSync(FILES.markdownText, 'utf8')
@@ -3595,6 +4133,11 @@ test('a long streaming Markdown row renders the deferred prefix only while it is
   })
   assert.deepEqual(settledConsumer.rendered, [], 'a settled row does not touch the streaming renderer')
   assert.deepEqual(settledConsumer.settled, [longText], 'a settled row renders the complete text')
+  const waiting = markdownDeferredConsumer(patched.code, {
+    streaming: false, text: longText, labels: {}, useDeferredValue: () => '', usePreparedMarkdown: () => null,
+  })
+  assert.equal(waiting.children, null)
+  assert.deepEqual(waiting.settled, [], 'waiting for the Worker cannot parse on the main thread')
 
   // Negative control: the pinned upstream component has no deferred display, so the same consumer
   // harness hands the renderer the live text while the deferred value lags; the deferred-prefix

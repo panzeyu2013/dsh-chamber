@@ -602,3 +602,31 @@ html[data-chamber-phase='background'] *::before,
 html[data-chamber-phase='background'] *::after {
   animation-play-state: paused !important;
 }
+
+[data-chamber-markdown-pending] {
+  min-block-size: 1lh;
+}
+
+[data-chamber-model-trigger] {
+  position: relative;
+}
+
+[data-chamber-model-labels] {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  min-inline-size: 0;
+  --dsh-composer-model-text-display: block;
+}
+
+[data-model-compact] [data-chamber-model-labels] {
+  /* The same label markup remains measurable and contributes no flex demand. */
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 0;
+  inline-size: max-content;
+  block-size: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: paint;
+}

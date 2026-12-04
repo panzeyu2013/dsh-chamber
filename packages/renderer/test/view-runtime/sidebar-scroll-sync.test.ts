@@ -134,6 +134,7 @@ interface FakeDocument {
   querySelectorAll(selector: string): FakeView[]
   addEventListener: EventTarget['addEventListener']
   removeEventListener: EventTarget['removeEventListener']
+  dispatchEvent: EventTarget['dispatchEvent']
   elementFromPoint?(x: number, y: number): { closest(selector: string): FakeRow | null } | null
 }
 interface FakeWindow {
@@ -160,6 +161,7 @@ function installFakeDom(t: { after: (fn: () => void) => void }): { fakeDocument:
     querySelectorAll: (selector) => (selector === INSTANCE_VIEW_SELECTOR ? views : []),
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
   }
   // The module reads these through the DOM-typed globals; the test accesses
   // them through the local handles below (plain objects, not Document/Window).
@@ -459,6 +461,54 @@ test('capture picks the topmost live row', (t) => {
     get() { assert.fail('selection must not read live scroll geometry') },
   })
   assert.equal(getSidebarScrollAnchor('x'), captured)
+})
+
+test('warm sidebar sampling reads once in a size delivery and reuses the last snapshot in between', (t) => {
+  const { fakeDocument } = installFakeDom(t)
+  let deliver: ((entries: { target: FakeContainer }[]) => void) | undefined
+  let observations = 0
+  class TestResizeObserver {
+    constructor(callback: typeof deliver) { deliver = callback }
+    observe(): void { observations += 1 }
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  const previous = globalThis.ResizeObserver
+  globalThis.ResizeObserver = TestResizeObserver as unknown as typeof ResizeObserver
+  t.after(() => { globalThis.ResizeObserver = previous })
+
+  const container = makeContainer([makeRow('visible', -12)], true)
+  let reads = 0
+  Object.defineProperty(container, 'scrollTop', { get() { reads += 1; return 120 } })
+  views.push(makeView('x', container))
+  const dispose = observeSidebarScrollAnchor('x')
+  assert.equal(observations, 1)
+  mock.timers.tick(FRAME_MS * 3)
+  assert.equal(reads, 0, 'with an observer there is no separate paint-task layout read')
+  deliver!([{ target: container }])
+  assert.equal(reads, 1)
+  const captured = getSidebarScrollAnchor('x')
+  dispose()
+
+  const stop = observeSidebarScrollAnchor('x')
+  t.after(stop)
+  assert.equal(getSidebarScrollAnchor('x'), captured)
+  assert.equal(observations, 2)
+  mock.timers.tick(FRAME_MS * 3)
+  assert.equal(reads, 1)
+  deliver!([{ target: container }])
+  assert.equal(reads, 2)
+  const warm = getSidebarScrollAnchor('x')
+  assert.deepEqual(warm, { id: 'visible', offset: -12, scrollTop: 120 })
+  fakeDocument.visibilityState = 'hidden'
+  fakeDocument.dispatchEvent(new Event('visibilitychange'))
+  fakeDocument.visibilityState = 'visible'
+  fakeDocument.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(getSidebarScrollAnchor('x'), warm, 'a fast selection keeps the semantic snapshot before re-observation')
+  assert.equal(reads, 2)
+  assert.equal(observations, 3)
+  deliver!([{ target: container }])
+  assert.equal(reads, 3)
 })
 
 test('deep capture uses the row hit at the viewport edge without a prefix geometry scan', (t) => {

@@ -11,7 +11,7 @@ const generated = join(repo, 'packages/renderer/src/generated/typert')
 const forks = new Set(['dsh-api-gateway', 'dsh-client-connection', 'dsh-client-web'])
 const directories = 'dsh-api-session-controller/client/directories'
 
-/** Chamber plugin entries that the renderer bundles straight from workspace source. */
+/** Chamber plugin entries and renderer leaves bundled straight from workspace source. */
 export const CHAMBER_SOURCE_ALIASES = Object.freeze(Object.fromEntries([
   ...['sidebar', 'git', 'open-in', 'browser', 'layout', 'settings-connections', 'settings-bridge'].flatMap(plugin => {
     const name = `dsh-chamber-client-ui-${plugin}`
@@ -23,6 +23,12 @@ export const CHAMBER_SOURCE_ALIASES = Object.freeze(Object.fromEntries([
   }),
   ['@dsh-chamber/dsh-chamber-client-ui-settings-connections/section',
     join(repo, 'packages/dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx')],
+  ['@dsh-chamber/renderer/composer-control-layout',
+    join(repo, 'packages/renderer/src/composer-control-layout.ts')],
+  ['@dsh-chamber/renderer/settled-markdown',
+    join(repo, 'packages/renderer/src/settled-markdown.tsx')],
+  ['@dsh-chamber/renderer/frame-coalescer',
+    join(repo, 'packages/renderer/src/frame-coalescer.ts')],
 ]))
 
 function sourceCandidates(name, subpath, remoteArtifact, source = join(vendor, name, 'src')) {

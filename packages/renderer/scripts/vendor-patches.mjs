@@ -239,6 +239,10 @@ export const VENDOR_PATCHES = Object.freeze([
           + '    return { resolve: value => localPathMediaUrl(base, value) }\n'
           + '  }, [chamberFileApiBase])',
       }),
+      Object.freeze({
+        expect: '            pathImages={pathImages}\n            textInteractionSource={textInteractionSource}',
+        replace: '            pathImages={pathImages}\n            textInteractionSource={textInteractionSource}\n            prepareSettled',
+      }),
     ]),
   }),
   Object.freeze({
@@ -360,9 +364,9 @@ export const VENDOR_PATCHES = Object.freeze([
       'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
       'packages/client/ui-chat/src/client/chat/use-chat-reading.ts',
     ]),
-    noRetireForm: 'Retire each edit group after upstream distinguishes reader input from offsets during pending tail layout and re-pins residual offsets, or schedules passive and warm opening tail follow outside the layout commit and reuses delivered scroll metrics.',
+    noRetireForm: 'Retire each edit group after upstream distinguishes reader input from offsets during pending tail layout and re-pins residual offsets, or schedules opening and passive tail follow after layout, retaining saved reading intent across temporarily clamped landings.',
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
-    reason: 'THIRD ADMITTED CLASS (behavioral defects): a geometry-only delivery inside the follow tolerance can leave the latest row partially clipped. Also, during staged opens on two SSH sources in Swift WKWebView, the scroller returned to the new floor within 28–40 ms of 80 px or 360 px upward moves. Preserve the existing tail correction for geometry-only samples and reserve reader ownership at input dispatch. A genuine upward move releases follow even inside the tolerance. During echo replacement and reply settlement, WKWebView can clamp the offset as React removes an old row and appends its replacement. Let the pending layout landing handle that clamp when the commit removes tail content. Ordinary appends still sample unexpected offsets. Reader input, including focus moving into older transcript content, cancels the landing. Both the pending check and final scroll write belong to the module-private reading policy. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling and geometry reuse). Let a resize settle or one paint task land passive content commits, cancel queued work at input and on owner change, and reuse the synchronous geometry already delivered by scroll events. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Interleaved immediate/observer remounts on one machine and display across two SSH tunnels, 8 per arm, removed the synchronous restore median of 35 ms (35–37 ms baseline range) and landed all 16 cases at the tail. Maximum frame gap medians were 195.5 and 189.5 ms. History must be ready on mount and have no saved anchor; unsupported observers and the current fold owner use the synchronous landing.',
+    reason: 'THIRD ADMITTED CLASS (behavioral defects): a geometry-only delivery inside the follow tolerance can leave the latest row partially clipped. Also, during staged opens on two SSH sources in Swift WKWebView, the scroller returned to the new floor within 28–40 ms of 80 px or 360 px upward moves. Preserve the existing tail correction for geometry-only samples and reserve reader ownership at input dispatch. A genuine upward move releases follow even inside the tolerance. During echo replacement and reply settlement, WKWebView can clamp the offset as React removes an old row and appends its replacement. Let the pending layout landing handle that clamp when the commit removes tail content. Ordinary appends still sample unexpected offsets. Reader input, including focus moving into older transcript content, cancels the landing. Both the pending check and final scroll write belong to the module-private reading policy. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling and geometry reuse). Let a resize settle or one paint task land passive content commits, cancel queued work at input and on owner change, and reuse the synchronous geometry already delivered by scroll events. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Interleaved immediate/observer remounts on one machine and display across two SSH tunnels, 8 per arm, removed the synchronous restore median of 35 ms (35–37 ms baseline range) and landed all 16 cases at the tail. Maximum frame gap medians were 195.5 and 189.5 ms. Cold opening restores also use the first size delivery or a coalesced paint task. The reader retains its saved anchor while relevant parts are preparing and stays in reading mode on a final clamped landing. See the foreground evidence in design 09.',
     edits: Object.freeze([
       Object.freeze({
         expect: '    if (!scroll.movedByReader && followingTail) this.followTail()',
@@ -710,7 +714,7 @@ export const VENDOR_PATCHES = Object.freeze([
     ]),
     noRetireForm: 'Review scroll delivery, bottom-landing metric reuse, opening observation and reader prepend independently. Retire scroll delivery once upstream batches geometry reads per frame and flushes before scrollend. Retire the other arms only after upstream covers their respective behavior, including focus-driven scrolling into older content during a pending tail replacement.',
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
-    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED 2026-11-16 by maintainer ruling (no same-machine A/B prerequisite): the deletion condition below is unchanged; instrument = the shipping Swift leg (Activity Monitor / ps cpu + Web Inspector Layout counts), since the Electron leg that named app.getAppMetrics is frozen and not shipped. Measured symptom from the shipped WKWebView shell: the scroll listener synchronously reads geometry (use-chat-viewport.ts onScroll: scroller.scrollTop for the landing-echo check, then readScroll -> scrollMetrics: clientHeight/scrollTop/scrollHeight), and the shell trace shows that read forcing Document::updateLayout -> full re-layout of the 160-level Flex transcript, once per scroll event while streaming content keeps the layout dirty. This edit coalesces scroll deliveries to ONE geometry read per animation frame (the read then happens on the frame the paint already needs, not per event) and keeps delivery ahead of scrollend by flushing the pending frame synchronously in onScrollEnd. Follow semantics are unchanged: the coalesced delivery is the same readScroll result (FOLLOW_THRESHOLD 24 px, animating/scrollend settle, movedByReader attribution, jump/toBottom all stay in use-scroll-follow.ts); accepted trade-offs are a delivery that can arrive one frame later than the event and geometry read at that frame rather than at event time; the landing-echo suppression still skips the flush. Fallback: when requestAnimationFrame is unavailable the handler flushes synchronously (upstream behaviour). Delete that group once upstream batches scroll delivery itself. The separate bottom-landing metrics reuse group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite): the Swift long-session trace found 45-53ms forced layout in scrollToBottom. Reuse current metrics unless reclaimBelow changed the spacer. Delete this group once upstream reuses the scroll metrics it already read inside scrollToBottom (or exposes a metric-preserving landing seam). ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Re-observe the current scrollport for a pre-paint size delivery even at equal dimensions. See the ChatReading entry for the paired measurements, loaded-history guard and saved-anchor fallback. THIRD ADMITTED CLASS (behavioral defect): in Swift WKWebView, a real Shift+Tab moved focus to a row 990 px above the new floor, but a pending tail landing pulled the viewport back before the reader could take ownership. Detect focus into older transcript content and use the previous settled offset when WebKit has already moved.',
+    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED 2026-11-16 by maintainer ruling (no same-machine A/B prerequisite): the deletion condition below is unchanged; instrument = the shipping Swift leg (Activity Monitor / ps cpu + Web Inspector Layout counts), since the Electron leg that named app.getAppMetrics is frozen and not shipped. Measured symptom from the shipped WKWebView shell: the scroll listener synchronously reads geometry (use-chat-viewport.ts onScroll: scroller.scrollTop for the landing-echo check, then readScroll -> scrollMetrics: clientHeight/scrollTop/scrollHeight), and the shell trace shows that read forcing Document::updateLayout -> full re-layout of the 160-level Flex transcript, once per scroll event while streaming content keeps the layout dirty. This edit coalesces scroll deliveries to ONE geometry read per animation frame (the read then happens on the frame the paint already needs, not per event) and keeps delivery ahead of scrollend by flushing the pending frame synchronously in onScrollEnd. Follow semantics are unchanged: the coalesced delivery is the same readScroll result (FOLLOW_THRESHOLD 24 px, animating/scrollend settle, movedByReader attribution, jump/toBottom all stay in use-scroll-follow.ts); accepted trade-offs are a delivery that can arrive one frame later than the event and geometry read at that frame rather than at event time; the landing-echo suppression still skips the flush. Fallback: when requestAnimationFrame is unavailable the handler flushes synchronously (upstream behaviour). Delete that group once upstream batches scroll delivery itself. The separate bottom-landing metrics reuse group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite): the Swift long-session trace found 45-53ms forced layout in scrollToBottom. Reuse current metrics unless reclaimBelow changed the spacer. Delete this group once upstream reuses the scroll metrics it already read inside scrollToBottom (or exposes a metric-preserving landing seam). ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Re-observe the current scrollport for a pre-paint size delivery even at equal dimensions. The opening viewport reports available range and identifies pending Markdown on the side that constrains the saved offset. See the ChatReading entry for opening ownership. THIRD ADMITTED CLASS (behavioral defect): in Swift WKWebView, a real Shift+Tab moved focus to a row 990 px above the new floor, but a pending tail landing pulled the viewport back before the reader could take ownership. Detect focus into older transcript content and use the previous settled offset when WebKit has already moved.',
     edits: Object.freeze([
       ...BOTTOM_LANDING_EDITS,
       ...VIEWPORT_READING_EDITS,
@@ -904,54 +908,10 @@ export const VENDOR_PATCHES = Object.freeze([
       'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
       'packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
     ]),
-    noRetireForm: 'no stable upstream text shape: the fix is upstream caching its own settled parse (a module cache, a memoized parse layer or a retained-document cache all satisfy it), which the anchor gate cannot distinguish from an unrelated rewrite; drift is caught by C9 + maintainer ruling.',
+    noRetireForm: 'Retire the settled parsing group when upstream shares pure parse results, prioritizes the current transcript, and isolates failure to the affected block. Retire the separate streaming edit when upstream defers long incremental publications.',
     vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
-    reason: 'SECOND ADMITTED CLASS (measured shell frame cost) - ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). Static symptom: every settled MarkdownText mount re-parses its full source with parseGfmWithMath (micromark + math extensions) even when the identical text was parsed a moment earlier; switching sessions remounts the official scoped-slots generation, so the visible window of a long transcript re-parses the same messages on every switch back. This edit keeps a bounded LRU (128 entries / 1M source chars) of settled parse trees keyed by source text - the parse is pure and the render step only reads the tree, so a remount reuses the tree and skips parse+alloc. Accepted trade-off: up to ~1M chars of retained mdast trees stay in page memory (bounded by count and chars, evicted LRU); rendered elements/KaTeX are still rebuilt per mount (a cross-mount element cache would bake in per-session vocab resolvers and is deliberately not done). Upstream fix = cache the settled parse itself (retireCheck shape: an upstream parse cache keyed by text). The long-stream publication edit group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). A pinned WKWebView microbenchmark found 41 ms of parsing across 48 appends to one 6.1K-character list. While streaming a text of at least 4096 characters, render the previous settled prefix; a non-prefix, shortened or replaced text falls back to the complete text immediately. The complete text and original render path are used for reset and settle. Delete this group once upstream defers streaming markdown publication itself (a trailing/streaming render seam).',
-    edits: Object.freeze([
-      ...LONG_MARKDOWN_EDITS,
-      Object.freeze({
-        expect: "/** One settled full render: parse with math, resolve references, append the footnote section. */",
-        replace: `/* chamber patch marker (verify-vendor-patch-applied.mjs): settled parse trees are cached. */
-;(globalThis as { __dshChamberSettledParseCache?: number }).__dshChamberSettledParseCache = 128
-
-/**
- * chamber patch: bounded LRU over settled parse trees (key = exact source text). The
- * parse is pure and render only reads the tree, so a remount (session switch back)
- * reuses the tree instead of re-running micromark over the whole message.
- * Bounds: entries and total source chars; render elements are NOT cached.
- */
-const SETTLED_PARSE_CACHE_MAX_ENTRIES = 128
-const SETTLED_PARSE_CACHE_MAX_CHARS = 1_000_000
-const settledParseCache = new Map<string, ReturnType<typeof parseGfmWithMath>>()
-let settledParseChars = 0
-function parseSettledMemoized(text: string): ReturnType<typeof parseGfmWithMath> {
-  const hit = settledParseCache.get(text)
-  if (hit !== undefined) {
-    settledParseCache.delete(text)
-    settledParseCache.set(text, hit)
-    return hit
-  }
-  const parsed = parseGfmWithMath(text)
-  if (text.length > SETTLED_PARSE_CACHE_MAX_CHARS) return parsed
-  settledParseCache.set(text, parsed)
-  settledParseChars += text.length
-  while (settledParseCache.size > SETTLED_PARSE_CACHE_MAX_ENTRIES
-    || settledParseChars > SETTLED_PARSE_CACHE_MAX_CHARS) {
-    const oldest = settledParseCache.keys().next().value
-    if (oldest === undefined) break
-    settledParseCache.delete(oldest)
-    settledParseChars -= oldest.length
-  }
-  return parsed
-}
-
-/** One settled full render: parse with math, resolve references, append the footnote section. */`,
-      }),
-      Object.freeze({
-        expect: "  const root = parseGfmWithMath(text)",
-        replace: "  const root = parseSettledMemoized(text)",
-      }),
-    ]),
+    reason: 'SECOND ADMITTED CLASS (Swift WKWebView render cost). The settled parse cache was ADMITTED (2026-11-29 maintainer ruling: the candidate rides the release). A fresh long history over shaped SSH had a 109 ms edit-to-frame outlier including two cold settled parses (16 and 38 ms). In three cold opens per arm on the same Mac and shaped SSH source, peak parse calls in isolated WKWebView went from 137–141 ms on the main thread to 131–141 ms in the worker. This WKWebView run used a controlled inactive clock. In the Chromium frame comparison each cold open moved all ten large parse misses off the main thread. See design 09 §3.6 for the measurement setup. Rendering stays in the active chat context. A previous streamed publication can keep the transcript readable while its final geometry is pending. Failed worker requests keep the original text visible and preserve the queue for healthy blocks. The deferred streaming group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite), with 41 ms of parsing across 48 appends.',
+    edits: LONG_MARKDOWN_EDITS,
   }),
 
   Object.freeze({

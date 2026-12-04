@@ -110,6 +110,7 @@ import { setPageActiveSource } from './page-language.ts'
 // 揭示门（纯叶子）：持有窗/立即揭示的全部规则在那里，本文件只做接线。
 import { useViewReveal } from './app-hooks/use-view-reveal.ts'
 import { getSidebarScrollAnchor, observeSidebarScrollAnchor, restoreSidebarScroll } from './sidebar-scroll-sync.ts'
+import { bindMarkdownViewStore } from './settled-markdown.tsx'
 import {
   AggregateRefreshQueue,
   invalidateRemovedAggregateSources,
@@ -244,12 +245,11 @@ export default function App() {
     reportDeepLinkAckFailure, reportNotificationAckFailure,
   } = useDeliveryAcks()
   const remoteStatus = remotes.status
-  // 视图：'local' | '<kind>-<id>'。N-ctx 常驻语义 = keep-all：local 恒留；用户意图壳一旦 settle
-  // 即常驻，释放只走显式路径（删源/失败/挂死/遮罩放弃/收割让位/手动释放/硬上限与压力阀，
-  // 见 resident-policy.ts 与 reclaimView）。实例进程/连接/后台任务不受影响，重开走冷 boot。
-  // 视图对（active=选择 / painted=屏上）单一权威：host/view-store.ts。事件回调、
-  // 微任务与保留/揭示守卫读 store 快照（旧的两条渲染期 ref 镜像删除）。
+  // local 恒留，其他已装配壳按 resident-policy.ts 释放。实例连接和后台任务独立于壳。
+  // ViewStore 持有 active（选择）与 painted（屏上）。揭示、常驻守卫和正文准备
+  // 都从同一份快照读所有权。
   const [viewStore] = useState(() => createViewStore(LOCAL_INSTANCE_ID))
+  useLayoutEffect(() => bindMarkdownViewStore(viewStore), [viewStore])
   const [waitForSessionOpen] = useState(() => createSessionOpenPacer(viewStore))
   const view = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot, viewStore.getSnapshot)
   const activeView = view.active

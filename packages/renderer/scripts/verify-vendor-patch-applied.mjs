@@ -59,6 +59,11 @@ export const VENDOR_PATCH_MARKERS = [
     present: /releaseTrajectoryView\(\)\s*\{\s*this\.activeTargets\.delete\(["']trajectory["']\)/u,
   },
   {
+    vendorFile: 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx',
+    what: 'the model button retains one independently measurable label group',
+    present: /["']data-chamber-model-trigger["']\s*:[\s\S]{0,1200}?["']data-chamber-model-labels["']\s*:/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
     what: 'composer input activity finds its owning source',
     // Vite can lower the optional access to a null check.
@@ -187,9 +192,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
-    what: 'settled Markdown parse trees are cached in a bounded LRU',
-    // Patched: the module-scope marker assignment is the only place this property name exists.
-    present: /__dshChamberSettledParseCache\s*=\s*128/,
+    what: 'Markdown exposes a placeholder only while its prepared tree is still pending',
+    present: /["']data-chamber-markdown-pending["']\s*:/u,
   },
   {
     vendorFile: 'dsh-client-shortcuts/src/client/index.ts',
@@ -222,8 +226,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
-    what: 'the reader samples input before automatic follow can re-pin the tail',
-    present: /(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*this\.readerScrollStart\s*!==\s*null\s*&&[^;]*?Math\.min\(this\.readerScrollStart,[^)]*\.metrics\.floor\)[\s\S]{0,400}?this\.follow\.sample\([^)]*\)\s*&&\s*!\1\b[\s\S]{0,120}?if\s*\(\s*[A-Za-z_$][\w$]*\s*\)\s*this\.followTail\s*\(["']instant["'],\s*[\w$]+\.metrics\)/,
+    what: 'the reader confirms a physical move before cancelling a tail landing',
+    present: /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0)\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
@@ -232,8 +236,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts',
-    what: 'a staged prepend preserves reader position and skips the fallback tail follow',
-    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\([\w$]+\)[\s\S]{0,2000}?(?:\.current\.opened\s*&&\s*[$\w]+\.beginReaderScroll\([$\w]+\)|if\s*\(\s*[$\w]+\.current\.opened\s*\)\s*[$\w]+\.beginReaderScroll\([$\w]+\))/,
+    what: 'a staged prepend preserves reader position and accepts confirmed reader input before restoration',
+    present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\([\w$]+\)[\s\S]{0,2400}?\.readerIntentPending[\s\S]{0,900}?\.beginReaderScroll\([\w$]+,/u,
   },
   {
     what: 'layout fork publishes the per-entry file API and history reveal root props',
