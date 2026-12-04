@@ -42,7 +42,8 @@ test('early reveal needs the selected editor in an uncovered history-loading pan
   const panel = (id: string, phase: string, editable: boolean, loading = true, veiled = false) => ({
     querySelector(selector: string) {
       if (selector === '.instance-loading') return veiled ? veil : null
-      assert.equal(selector, '[data-chamber-history-loading] [data-conversation-content]')
+      assert.equal(selector, '[data-chamber-history-loading] [data-conversation-content], '
+        + '[data-conversation-content]:has([data-chamber-markdown-pending])')
       if (!loading) return null
       return {
         getAttribute: (name: string) => name === 'data-content-phase' ? phase : id,
@@ -73,7 +74,7 @@ test('cross-source reveal accepts an uncovered matching transcript or editable b
             assert.equal(content, EDITOR_QUERY)
             return editable ? {} : null
           }
-          assert.equal(content, '[data-chat-flow-key]:not([hidden]):not([hidden] *)')
+          assert.equal(content, '[data-chat-flow-key]:not([hidden]):not([hidden] *):not(:has([data-chamber-markdown-pending]))')
           return visibleRows ? {} : null
         },
       }

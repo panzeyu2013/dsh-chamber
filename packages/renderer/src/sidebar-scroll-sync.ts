@@ -169,11 +169,13 @@ export function getSidebarScrollAnchor(instanceId: string): SidebarScrollAnchor 
 export function observeSidebarScrollAnchor(instanceId: string): () => void {
   let container: HTMLElement | null = null
   let cancelSample: (() => void) | undefined
+  let sampleRequested = false
   let watchingRows = false
   const visible = (): boolean => shouldRunBackgroundPhase(document.visibilityState)
   const stopSample = (): void => {
     cancelSample?.()
     cancelSample = undefined
+    sampleRequested = false
   }
   const updateMutationTargets = (rebound = false): void => {
     if (mutation === undefined) return
@@ -190,14 +192,22 @@ export function observeSidebarScrollAnchor(instanceId: string): () => void {
     }
     if (watchingRows) mutation.observe(container, { childList: true, subtree: true })
   }
+  const sample = (): void => {
+    stopSample()
+    if (!container?.isConnected || !visible()) return
+    anchors.set(container, measureSidebarScrollAnchor(container))
+    updateMutationTargets()
+  }
   const schedule = (): void => {
-    if (container === null || !visible()) return
-    cancelSample ??= afterNextPaint(() => {
-      cancelSample = undefined
-      if (!container?.isConnected || !visible()) return
-      anchors.set(container, measureSidebarScrollAnchor(container))
-      updateMutationTargets()
-    })
+    if (container === null || !visible() || sampleRequested) return
+    sampleRequested = true
+    if (resize === undefined) cancelSample = afterNextPaint(sample)
+    else {
+      // A new size observation also arrives when a warm sidebar retains the same box.
+      // Measure in that layout delivery, before another task can mutate the transcript.
+      resize.unobserve(container)
+      resize.observe(container)
+    }
   }
   const refresh = (): void => {
     if (container === null || !visible()) return
@@ -206,7 +216,9 @@ export function observeSidebarScrollAnchor(instanceId: string): () => void {
     if (anchor?.id != null) anchors.set(container, { id: null, offset: 0, scrollTop: anchor.scrollTop })
     schedule()
   }
-  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(refresh) : undefined
+  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(entries => {
+    if (entries.some(entry => entry.target === container)) sample()
+  }) : undefined
   const mutation = typeof MutationObserver === 'function' ? new MutationObserver(() => {
     if (container?.isConnected === false) bind(findScrollContainer(instanceId))
     else if (watchingRows) refresh()
@@ -217,8 +229,6 @@ export function observeSidebarScrollAnchor(instanceId: string): () => void {
     resize?.disconnect()
     container = next
     updateMutationTargets(true)
-    if (next === null) return
-    resize?.observe(next)
     schedule()
   }
   const onScroll = (event: Event): void => {
@@ -235,8 +245,11 @@ export function observeSidebarScrollAnchor(instanceId: string): () => void {
   }
   const onVisibility = (): void => {
     updateMutationTargets()
-    if (visible()) refresh()
-    else stopSample()
+    if (visible()) schedule()
+    else {
+      stopSample()
+      resize?.disconnect()
+    }
   }
   bind(findScrollContainer(instanceId))
   document.addEventListener('scroll', onScroll, { capture: true, passive: true })

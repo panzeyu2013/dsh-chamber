@@ -11,7 +11,7 @@
 |A 上游|§1–§13 上游提案、§14 漂移收口、§15 UI 对齐、§16 完成/未读被动信号待裁、§17 客户端插件页面 base path 上游化|A§1–A§17|
 |B 平台|macOS Swift 壳、Windows v1（冻结，不排期）|B§1–B§2|
 |C 功能|账户登录、侧栏 subagents、open-in 超集|C§1–C§3|
-|D 工程|结构性重构、产物新鲜度、页面性能残项、多实例常驻后续研究、右栏浏览器 v3 落地债、唤醒信号读取面、本代 pin 基线后续|D§1–D§7|
+|D 工程|结构性重构、产物新鲜度、页面性能残项、多实例常驻后续研究、右栏浏览器 v3 落地债、唤醒信号读取面、本代 pin 基线后续、[主栏滚动与输入](#8-主栏滚动与输入)|D§1–D§8|
 
 ## A. 上游依赖（A 类）
 
@@ -434,15 +434,17 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 #### 3.7 交互卡顿：会话切换的 chamber 侧放大器
 
+会话正文滚动、冷开和解析调度的契约见 [会话滚动与输入](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入)，其余热点的取证条件见 [D§8](#8-主栏滚动与输入)。
+
 **证据**：每次会话点击（含点已选中行的 noop）触发 openIntent arm+release 的 ≥2 次全 fleet 派生/发布（publishes 1–3、rowDerivations 26–110）；`retainedBy` 与 `current` 同处投影 cacheKey，变更时逐源重建；`selectView` 每次点会话都调 `ssh.reverify`（源码路径显示收益小，先测再定）。
 
-**设计**：openIntent 只影响 current 的窄派生、arm+release 合并只发终态（会削弱 pending-open 语义，需单独裁决）；`retainedBy` 变化用窄签名跳过逐源重建；`openSession` 路径跳过 `ssh.reverify`；行级成本需 vendor 行虚拟化/markdown 按需化（§3.2/§3.5 同一批）。
+**设计。** 缩小 `openIntent` 到 current 的派生范围。合并 arm 和 release 只发布终态会削弱 pending-open 语义，需单独裁决。`retainedBy` 变化可用窄签名跳过逐源重建。`openSession` 跳过 `ssh.reverify` 按本节单独取证。Markdown 与行数成本各按主栏的剖析结果决定。 [主栏取证条件](#8-主栏滚动与输入)
 
 **触发**：右栏 docked track 按 design 06 §13 改为瞬时落位后，若仍反馈切 session 慢，或需把 settle 从 ~0.5–1.3s 继续压缩时。
 
 **验收判据（重建后）**：①同源热开不得在冷 boot 期跳过 intent（壳未 settle 必须走完整 intent）；②同源点击 publishes 增量 ≤1、无 profile 级 derive 峰；③若做 `openSession` 跳过 `ssh.reverify`：先证明探针不在点击同步路径上的收益（fire-and-forget IPC），并保证 ready-but-dead 来源恢复时延不高于基线。
 
-仍余：长会话正文的 DOM 挂载和布局。跨服冷开巨型会话时，权限控件挂载和模型标签更新会由 [输入控制行的 MutationObserver](../../vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/control-row-layout.ts) 触发同步测量。双 SSH Chromium 的 12 次注入样本中，这次测量耗时 25.2–31.2 ms。按尺寸观察结果同帧写入折叠状态，在带祖先观察器的夹具中仍会触发 ResizeObserver 循环错误。上游可协调输入栏和会话视口的尺寸读取与样式写入，或过滤已证实不影响几何的 DOM 变化。验收覆盖权限迟到、字体加载和窄窗口阈值两侧的首帧。缩小历史分片的两项对照没有稳定降低帧间隔，继续验证前应按挂载、布局和解析分别采样。
+主栏首次落位与侧栏锚点采样沿现行设计各自交付。会话切换的订阅和投影成本按本节判据评估。 [滚动与输入契约](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入)
 
 **验证**：运行页注入探针同口径 A/B（帧 p95/worst、≥50ms 帧、__dshChamberRenderCounters publishes/derivations）+ 相关包测试；真机生效需重建+重启（单独安排）。
 
@@ -497,3 +499,19 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 - **Forge 扩展**。GitLab MR 支持仍待排期，托管 overlay 保留 `forge-gitlab` 的行禁用。GitHub 的真机步骤见 [GUI 验收清单](../checklists/acceptance/gui-acceptance-checklist.md)。
 - **office 原生预览卡片说明（Swift）**：插件页把 office frame-forwarding bundle 列为可开，但 Swift 壳无纹理接收面；需要在卡片上给出「Swift 不可用」的说明（Swift 快速查看入口和文档适用范围见 [原生壳设计](../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)）。
 - **Linux glibc 引擎的 CI 覆盖**：`build-sidecar` 已按 Kit 新代映射 `libreoffice-kit-linux-<arch>-glibc`，但该断言只在 `test:macos` 腿（darwin）覆盖；Linux 装配腿冻结，复活时把引擎名正例纳入 Linux CI。
+
+### 8. 主栏滚动与输入
+
+Swift 主栏沿用官方会话事实、连续历史窗口和正文组件。Chamber 的首次落位、阅读恢复、侧栏采样和解析调度以各自的布局与视图所有者收敛。输入可用、正文可读、阅读位置稳定各自取证。 [现行设计](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入) · [前台验收](../checklists/acceptance/render-perf-acceptance.md)
+
+#### 8.1 历史行数的触发条件
+
+已加载的正文行会逐步挂载。若更长历史的前台样本显示 DOM 或布局持续主导长帧，按 D§3.5 验证动态行高与语义锚点，覆盖翻页、回合跳转、尾随、选区与原生查找。单个超长回复主导时，分开测该块的解析、传输与组件挂载。 [行数与几何验收](#35-b5-聊天行虚拟化唯一值得-fork-的路线spike-先行)
+
+#### 8.2 输入与其他热点的触发条件
+
+优先依据原生前台的文字和候选可见时点。拼音长稿长尾发生在 `input` 之前。用同一段真实拼音的预编辑、转换和提交记录 `compositionupdate`、`beforeinput`、`input` 与首个可见改变，独立量 WebKit 编辑处理和 Lexical 提交。可复现的应用侧热点再确定编辑器改造范围。 [原生前台取证](../design/client/09-client-plugin-runtime-loading.md#原生前台取证) · [交互验收](../checklists/acceptance/render-perf-acceptance.md)
+
+- **草稿。** 先沿用当前 `dsh.conversation.<sessionId>` 持久化，真实长尾若能定位到该同步调用，再启用仅对 Conversation store 的延后写。该方案以单写入者合并 `draft`、`view` 和 `viewRequest`，`InputHub` 和 store 复建均从同一个入口优先读最新待写记录。送达的更新以绑定代和单调修订校验，发送成功的清稿、主动清除和一次性视图请求结算使旧快照失效。键结构仍按现行记录读取。同一 session id 对应不同来源时，需先确定持久身份及旧记录的归属，再启用跨来源待写共享。隐藏、关闭与确认退出的补写发生在 WebView 仍可用的生命周期内，异常终止的损失窗口与批写间隔一起记录。热回访验编辑器原有选区，重启验 `DraftSnapshot` 的文本、命令、引用和引文。React 订阅下移或 Lexical 投影增量化各取自己的长帧证据。 [当前输入改写组](../../packages/renderer/scripts/vendor-patches.mjs) · [原生退出契约](../design/desktop/25-macos-swift-native-shell.md)
+- **命令。** 继续使用上游按会话合并的 `CommandDirectory.ensureReady`，保留会话出现时的目录预热与提交判定。冷目录 RPC、热候选 CPU 和回车判定分别取数。若菜单长帧落在目录返回后的过期查询处理，先补取消后的早退。只有搜索热点稳定出现时复用不可变目录部分的搜索索引，可用性、语言、输入位置和插件目录版本参与失效或当次筛选。 [输入交互取证](../../.agents/skills/chamber-perf-debug/references/interaction.md)
+- **远端窗口。** 继续使用紧凑首开、连续性核验及保留可见前缀的回退。热复连沿用原子发布，避免临时尾部造成视口裁剪。若另一个样本确认前插索引或整窗装配成为热点，先用相同事件窗验证增量索引与完整重建结果等价，覆盖缺失前驱、相邻回合边界、引用和助手结算。若还需分批准备热替换，准备中的装配代只接收当前修订的连续增量，原子切换视图订阅、导航及助手投影。切换失败沿用已发布窗口和原恢复路径。网络首包延迟若成为独立瓶颈，字节预算和超长记录分片走宿主协议设计。 [远程历史边界](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写) · [日志复连实现](../../packages/dsh-api-gateway/src/client/journal-stream.ts)

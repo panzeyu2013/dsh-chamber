@@ -36,7 +36,7 @@ export const SESSION_PHASE_ATTRIBUTE = 'data-phase'
 export const SESSION_SCROLL_ANCHOR = '[data-conversation-scroll]'
 
 export const SESSION_PRESENTATION_ATTRIBUTES = [
-  'data-conversation-session', 'data-content-phase', 'data-chamber-history-loading', 'hidden', 'contenteditable',
+  'data-conversation-session', 'data-content-phase', 'data-chamber-history-loading', 'data-chamber-markdown-pending', 'hidden', 'contenteditable',
 ] as const
 
 /**
@@ -91,15 +91,16 @@ export function isSessionPresentationReady(root: SessionPresentationRoot, sessio
   if (body === null || body.getAttribute('data-conversation-session') !== sessionId) return false
   const phase = body.getAttribute('data-content-phase')
   if (phase === 'active') {
-    return body.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *)') !== null
+    return body.querySelector('[data-chat-flow-key]:not([hidden]):not([hidden] *):not(:has([data-chamber-markdown-pending]))') !== null
   }
   return phase === 'hero' && body.querySelector(EDITABLE_COMPOSER) !== null
 }
 
-/** The requested session has an uncovered editor while its history loads. */
+/** The requested session has an uncovered editor while its body is preparing. */
 export function isSessionLoadingSurface(root: SessionPresentationRoot, sessionId: string): boolean {
   if (root.querySelector('.instance-loading') !== null) return false
-  const body = root.querySelector('[data-chamber-history-loading] [data-conversation-content]')
+  const body = root.querySelector('[data-chamber-history-loading] [data-conversation-content], '
+    + '[data-conversation-content]:has([data-chamber-markdown-pending])')
   return body !== null && body.getAttribute('data-conversation-session') === sessionId
     && body.getAttribute('data-content-phase') === 'active'
     && body.querySelector(EDITABLE_COMPOSER) !== null

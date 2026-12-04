@@ -175,6 +175,10 @@ function npmPackageOf(id) {
 export default defineConfig({
   plugins: [rejectStandaloneServe(), deepseekSource(), npmFallback(), react()],
   base: './',
+  worker: {
+    format: 'es',
+    plugins: () => [{ name: 'chamber-worker-vendor-source', enforce: 'pre', resolveId: resolveVendorSource }, npmFallback()],
+  },
   build: {
     sourcemap: true,
     manifest: true,

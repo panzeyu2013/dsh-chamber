@@ -89,6 +89,7 @@ function main() {
       // The page and composite entries used by index.html and vite.config.mjs.
       join(root, 'packages/renderer/src/main.tsx'),
       join(root, 'packages/renderer/src/chamber-entry.ts'),
+      join(root, 'packages/renderer/src/settled-markdown.worker.ts'),
       join(root, 'packages/renderer/src/global.d.ts'),
       join(checkout, 'packages/client/ui-chat/src/css-modules.d.ts'),
       join(checkout, 'packages/client/ui-trajectory/src/client/trajectory-contract.ts'),
