@@ -55,6 +55,7 @@ import {
   resolveNativeSidecarDir,
   resolveNativeWebDistDir,
   runNativeAcceptance,
+  shellAssetsLeg,
 } from '../drivers/native.mjs'
 const SHELL_HTML = `<!doctype html><html lang="zh-CN"><head><title>dsh-chamber</title>
 <script type="module" crossorigin src="/assets/chamber-abc.js"></script>
@@ -1203,6 +1204,22 @@ test('native attach: no ready frame and no lifecycle are INFO, never a fake PASS
     await plane.close()
     rmSync(outDir, { recursive: true, force: true })
   }
+})
+
+test('native N-6: the sidecar stub is never judged as the shell index (launch without a web dist)', () => {
+  // The sidecar's API-only stub carries the doctype and the dsh-chamber marker but
+  // declares no assets. A launch run that resolved no web dist served exactly this, so
+  // the leg did not execute: INFO by default, FAIL under --require-assembly (named by
+  // the resolver tier below), never an asset verdict against the stub.
+  const stub = '<!doctype html><title>sidecar stub</title><meta name="dsh-chamber-html-preview" content="/_chamber/document-preview.html">'
+  assert.equal(isShellIndex(200, stub), true, 'the stub is shell-shaped: a bare isShellIndex guard cannot tell them apart')
+  assert.deepEqual(shellAssetsLeg({ status: 200, body: stub, attach: false, webDistReady: false }), { mode: 'unexecuted' })
+  assert.deepEqual(shellAssetsLeg({ status: 200, body: stub, attach: true, webDistReady: false }), { mode: 'assets', assets: [] },
+    'attach judges the live control plane it can observe, stub body included')
+  assert.deepEqual(shellAssetsLeg({ status: 200, body: SHELL_HTML, attach: false, webDistReady: true }),
+    { mode: 'assets', assets: ['/assets/chamber-abc.js', '/assets/chamber-def.css'] })
+  assert.deepEqual(shellAssetsLeg({ status: 404, body: 'not found', attach: false, webDistReady: true }), { mode: 'wrong-document' },
+    'a resolved dist whose index is not served stays a named FAIL')
 })
 
 test('native N-6 tiers: a missing web dist is INFO by default and FAIL under --require-assembly', async () => {

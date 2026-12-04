@@ -188,6 +188,22 @@ export async function launchNativeSidecar({ sidecarDir, outDir, timeoutMs = 30_0
 }
 
 /**
+ * Which N-6 outcome the served document supports. A launch run resolves the web
+ * dist itself and hands it to the sidecar; without one the sidecar serves its
+ * stub document, which is doctype + "dsh-chamber"-shaped but declares no assets —
+ * that is "the leg never ran", not an asset failure. An attach run judges whatever
+ * the live control plane serves, because that instance's dist is not visible here.
+ * @param {{ status: number, body: string, attach: boolean, webDistReady: boolean }} input - served shell document and resolver facts.
+ * @returns {{ mode: 'assets', assets: string[] } | { mode: 'unexecuted' } | { mode: 'wrong-document' }} N-6 outcome.
+ */
+export function shellAssetsLeg({ status, body, attach, webDistReady }) {
+  if (isShellIndex(status, body) && (attach || webDistReady)) {
+    return { mode: 'assets', assets: parseShellAssets(body) }
+  }
+  return { mode: webDistReady ? 'wrong-document' : 'unexecuted' }
+}
+
+/**
  * Run the native-flavor walkthrough.
  * @param {{ sidecarDir?: string, outDir?: string, attachPlaneOrigin?: string|null, requireAssembly?: boolean, webDistDir?: string|null, timeoutMs?: number, log?: Function }} [options] - options.
  * @returns {Promise<{ skipped: boolean, reason?: string, results: object[], passed: number, failed: number, info: number, reportPath: string, planeOrigin: string|null }>} verdict.
@@ -265,15 +281,17 @@ export async function runNativeAcceptance({
       `status=${hostile.status} body=${hostile.body.slice(0, 120)}`)
 
     const shell = await get(planeOrigin, '/')
-    if (isShellIndex(shell.status, shell.body)) {
-      const assets = parseShellAssets(shell.body)
+    const shellLeg = shellAssetsLeg({
+      status: shell.status, body: shell.body, attach: attachPlaneOrigin !== null, webDistReady: webDist.ready,
+    })
+    if (shellLeg.mode === 'assets') {
       const assetResults = []
-      for (const asset of assets) {
+      for (const asset of shellLeg.assets) {
         const probe = await get(planeOrigin, asset)
         assetResults.push(`${asset}→${probe.status}`)
       }
-      rec.add('N-6', '原生装配壳 index 与声明资源可服务', assets.length > 0 && assetResults.every((item) => item.endsWith('→200')), assetResults.join(' ') || '（无声明资源）')
-    } else if (!webDist.ready) {
+      rec.add('N-6', '原生装配壳 index 与声明资源可服务', shellLeg.assets.length > 0 && assetResults.every((item) => item.endsWith('→200')), assetResults.join(' ') || '（无声明资源）')
+    } else if (shellLeg.mode === 'unexecuted') {
       // The leg could not execute: no web dist was resolved (explicitly pointed at
       // an incomplete dir, or neither candidate carries index.html). INFO is
       // honest for a local run; under --require-assembly it is a FAIL that names
