@@ -10,6 +10,20 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.10] - 2026-12-04
+
+### Changed
+
+- **Recover the current source first.** The page reconciles each source's connection with the sidecar and rebuilds only transfers that actually failed; only a limited number of connections start at a time, with the selected source recovered first and on-screen sources next.
+
+### Fixed
+
+- **Sidebar selection responds immediately.** The selected row paints before the conversation opens; rapid switches keep only the latest navigation, and the view being read stays visible while the connection is established.
+- **Keep healthy connections when the window returns.** Returning to the window only expedites a retry that is already waiting; full reconnects remain for system wake and network restoration.
+- **Retry when a source rejects authentication.** When the current source rejects authentication for the session connection, the page shows the source name and “Retry authentication”, which reopens only that source's session connection.
+- **Restore HTML document previews.** HTML documents opened from a source render through a fixed loopback preview document with its own CSP, so relative assets load; the preview recovers after a load failure or an expired handshake.
+- **Keep artifact export tooltips unclipped.** Export uses a compact outline button, the tooltip sits outside the card's overflow, and it hides when the source leaves the visible area.
+
 ## [0.4.6-beta.9] - 2026-12-03
 
 ### Added
