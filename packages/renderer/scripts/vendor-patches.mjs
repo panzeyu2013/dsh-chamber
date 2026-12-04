@@ -136,9 +136,7 @@
  * patch + its artifact marker in the same change; a miss stays the plain drift
  * failure (re-derive the patch against the new pin).
  *
- * NUMBERING: docs, comments and tests refer to entries as "patch N" — N is the
- * registration ordinal over the project's history (the RETIRED_PATCHES entries keep
- * their number), not an id stored in the table.
+ * Historical patch numbers follow registration order, including retired entries.
  */
 import {
   BOTTOM_LANDING_EDITS, CHAT_VIEW_PREPEND_EDITS, COMPOSER_OPENING_EDITS, LONG_MARKDOWN_EDITS, READER_SCROLL_EDITS,
@@ -146,6 +144,7 @@ import {
   TRAJECTORY_LIFETIME_EDITS, VIEWPORT_READING_EDITS,
 } from './vendor-interaction-patches.mjs'
 import { deliveryHostPatches, deliveryViewPatches } from './vendor-deliverables-patches.mjs'
+import { settingsDividerPatches } from './vendor-settings-patches.mjs'
 import { SHORTCUT_DOM_EDITS } from './vendor-shortcut-patches.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -927,6 +926,7 @@ export const VENDOR_PATCHES = Object.freeze([
   }),
 
   ...SESSION_INTERACTION_PATCHES,
+  ...settingsDividerPatches,
 ])
 
 /** Normalize a module id: drop vite query/hash and force POSIX separators. */
@@ -952,7 +952,7 @@ function normalizeId(id) {
  *  - `sourcesContent` is the UNPATCHED source (what every position came from),
  *    which is also what makes a patched module readable in devtools.
  * The artifact side is fenced by verify-vendor-patch-applied.mjs: every
- * registered vendor file must appear in an emitted .map with content and at
+ * registered script must appear in an emitted .map with content and at
  * least one mapping, so dropping the map fails `build:renderer` instead of only
  * printing a SOURCEMAP_BROKEN warning per patched module. Design reference:
  * 09 §3.6.

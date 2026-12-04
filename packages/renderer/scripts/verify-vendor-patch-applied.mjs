@@ -8,7 +8,7 @@
  *    patched (an id-form mistake is otherwise a silent no-op),
  *  - this artifact check proves each patch's marker SURVIVED into an asset the
  *    browser is served, and
- *  - the sourcemap check proves every patched module still rides the emitted
+ *  - the sourcemap check proves every patched script still rides the emitted
  *    chunk maps. A transform that returns code without a map only WARNS
  *    (rollup SOURCEMAP_BROKEN) while silently dropping the module from every
  *    .map, so the warning is turned into a failing build here (design 09 §3.6).
@@ -16,8 +16,9 @@
  * Minimal by design: one present marker per registered vendor file, plus the
  * layout fork's root prop (the chamber half the ui-chat patch consumes). A
  * route patch is bound to the asset declaring its route literal, so a marker
- * in an unrelated chunk can never vouch for a missing copy (X1/X3). CSS
- * patches are checked against the emitted CSS assets as well as the JS ones.
+ * in an unrelated chunk can never vouch for a missing copy (X1/X3).
+ * Vite emits CSS Modules as stylesheets without production maps. The stylesheet
+ * assertion checks the final selectors and rejects surviving copies of the old rule.
  *
  * Runs as the last step of `build:renderer`, after `gen-boot-manifest.mjs` has
  * written dist/web/manifest.json.
@@ -35,9 +36,20 @@ const WEB = join(ROOT, 'desktop', 'dist', 'web')
  * the marker to the asset declaring that route literal (module identity); the
  * layout marker has no vendor file — it is the chamber half of the ui-chat
  * patch (the N-ctx layout fork publishes the prop the patched resolver reads).
- * @type {readonly { vendorFile?: string, what: string, present: RegExp, route?: string }[]}
+ * @type {readonly { vendorFile?: string, what: string, present: RegExp, absent?: RegExp, route?: string }[]}
  */
 export const VENDOR_PATCH_MARKERS = [
+  {
+    vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
+    what: 'the General Settings cards own their final output marker',
+    present: /["']data-chamber-settings-last-output["']/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
+    what: 'both General Settings divider selectors use the final output marker',
+    present: /\[data-slot-item\]:where\(\[data-chamber-settings-last-output\]\)\s*>\s*:last-child\s*,[^{}]+\[data-slot-error\]:where\(\[data-chamber-settings-last-output\]\)\s*\{\s*border-bottom\s*:\s*none\s*;?\s*\}/u,
+    absent: /\[data-slot=["']settings\.general\.group["']\][^{}]*:has\(\s*~\s*\[data-slot-error\]\s*,\s*~\s*\[data-slot-item\]\s*>\s*\*\s*\)/u,
+  },
   {
     what: 'document theme compares the current inline color scheme',
     vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts',
@@ -344,7 +356,8 @@ export function checkVendorPatchBundle(assets) {
   const failures = []
   for (const marker of VENDOR_PATCH_MARKERS) {
     const candidates = marker.route === undefined ? list : routeOwned(list, marker.route)
-    if (!candidates.some((asset) => marker.present.test(asset))) failures.push({ what: marker.what })
+    if (!candidates.some((asset) => marker.present.test(asset))
+      || candidates.some((asset) => marker.absent?.test(asset))) failures.push({ what: marker.what })
   }
   return failures
 }
@@ -382,7 +395,7 @@ function loadSourcemaps(files) {
 }
 
 /**
- * Check the emitted sourcemap chain: every registered vendor file must appear as
+ * Check the emitted sourcemap chain: every registered script must appear as
  * a source of some chunk map, with the pinned content and at least one mapping
  * segment pointing at it. A missing/incomplete map is invisible in the bundle
  * text and only fatal to a stack trace in patched code, which is why it is a
@@ -393,6 +406,7 @@ function loadSourcemaps(files) {
 export function checkVendorPatchSourcemaps(maps) {
   const failures = []
   for (const patch of VENDOR_PATCHES) {
+    if (patch.vendorFile.endsWith('.css')) continue
     let reason = 'is not a source of any emitted chunk map'
     let mapped = false
     for (const map of maps) {
@@ -437,10 +451,10 @@ function main() {
   }
   const failures = checkVendorPatchBundle(files.map((file) => readFileSync(file, 'utf8')))
   for (const failure of failures) {
-    console.error(`✗ vendor patch marker missing from the served bundle: ${failure.what}`)
+    console.error(`✗ vendor patch assertion failed in the served bundle: ${failure.what}`)
   }
   if (failures.length > 0) {
-    console.error('verify-vendor-patch-applied: a registered vendor patch did not reach the served bundle — check the vite transform id matching (design 09 §3.6)')
+    console.error('verify-vendor-patch-applied: the served assets do not match the registered vendor patches (design 09 §3.6)')
     return 1
   }
   const sourcemapFiles = allSourcemaps()
@@ -463,7 +477,7 @@ function main() {
     console.error('verify-vendor-patch-applied: the patch transform must return a sourcemap, not only code — rollup drops an unmapped module from every chunk map (design 09 §3.6)')
     return 1
   }
-  console.log(`✓ vendor patch markers survived into the emitted bundle (${VENDOR_PATCH_MARKERS.length} markers, ${VENDOR_PATCHES.length} registered files) and every patched module rides the emitted sourcemaps`)
+  console.log(`✓ vendor patch assertions passed (${VENDOR_PATCH_MARKERS.length} markers, ${VENDOR_PATCHES.length} registered files) and every patched script rides the emitted sourcemaps`)
   return 0
 }
 

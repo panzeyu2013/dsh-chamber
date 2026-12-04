@@ -65,6 +65,8 @@ const FILES = {
   foldHidden: VENDOR + 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
   markdown: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
   account: VENDOR + 'dsh-client-ui-settings-account/src/client/index.ts',
+  generalSettings: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
+  generalSettingsCss: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
   attachmentDrop: VENDOR + 'dsh-client-ui-attachment/src/client/drop-events.ts',
   attachmentComponent: VENDOR + 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx',
   nodeView: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx',
@@ -116,6 +118,8 @@ const IDS = {
   // reports is normally the SUBMODULE path (this is the form that matters).
   markdownReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/AssistantMarkdown.tsx',
   accountReal: '/x/vendor/harness-checkout/packages/client/ui-settings-account/src/client/index.ts',
+  generalSettings: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.tsx',
+  generalSettingsCss: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.module.css',
   attachmentDropReal: '/x/vendor/harness-checkout/packages/client/ui-attachment/src/client/drop-events.ts',
   attachmentComponentReal: '/x/vendor/harness-checkout/packages/client/ui-attachment/src/client/ComposerAttachments.tsx',
   nodeView: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx',
@@ -2331,6 +2335,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembler.ts', key: 'trajectoryAssembler', real: IDS.trajectoryAssembler, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx', key: 'markdown', real: IDS.markdownReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts', key: 'account', real: IDS.accountReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx', key: 'generalSettings', real: IDS.generalSettings, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css', key: 'generalSettingsCss', real: IDS.generalSettingsCss, loader: 'css', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx', key: 'nodeView', real: IDS.nodeView, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatView.tsx', key: 'chatView', real: IDS.chatViewReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts', key: 'reading', real: IDS.readingReal, loader: 'ts', route: '' },
@@ -2402,6 +2408,10 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     // one), so this fixture cannot pass a marker the real gate would drop.
     const gateFailures = checkVendorPatchBundle([patched])
     assert.equal(gateFailures.some((failure) => failure.what === marker.what), false, 'the gate-shaped check accepts: ' + entry.vendorFile)
+    if (marker.absent !== undefined) {
+      assert.ok(checkVendorPatchBundle([patched, raw]).some((failure) => failure.what === marker.what),
+        'a patched asset must not excuse a second asset carrying the old General Settings selector')
+    }
     if (marker.route !== undefined) {
       // Falsify the route scoping itself: with the route literal removed, the route-bound
       // marker must disappear from the gate's view (otherwise routeOwned is inert here).
