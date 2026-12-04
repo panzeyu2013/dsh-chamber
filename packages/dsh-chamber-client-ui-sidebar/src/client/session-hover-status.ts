@@ -1,8 +1,8 @@
-import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { runningRingVisible } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { goalSuppressesPresentation, subagentActivityOf } from '@dsh-chamber/dsh-chamber-client-core/session-row-state'
 import type { SidebarRootComponentProps } from './contract/slots.ts'
 import { failedFactOf } from './session-fact-failed.ts'
+import type { SidebarRowFacts } from './sidebar-projection-store.ts'
 
 const pendingLabels = {
   approval: 'status.waitingApproval',
@@ -17,11 +17,11 @@ interface HoverStatus {
 
 /** The upstream card lists concurrent statuses separately using Chamber's source facts. */
 export function sessionHoverStatuses(
-  server: ChamberServerAggregate,
-  session: { id: string; running?: boolean; archived?: boolean },
+  facts: SidebarRowFacts | undefined,
+  session: { running?: boolean; archived?: boolean },
+  stale: boolean | undefined,
   t: SidebarRootComponentProps['workspaceT'],
 ): readonly HoverStatus[] {
-  const facts = server.runtime?.sessions[session.id]
   const statuses: HoverStatus[] = []
   if (facts?.pending !== undefined) {
     statuses.push({ state: 'warning', label: t(pendingLabels[facts.pending]) })
@@ -30,7 +30,7 @@ export function sessionHoverStatuses(
   }
 
   const count = facts?.runningSubagents ?? 0
-  if (count > 0 && subagentActivityOf(facts, server.runtime?.stale) === 'running') {
+  if (count > 0 && subagentActivityOf(facts, stale) === 'running') {
     statuses.push({
       state: 'ongoing',
       label: t(count === 1 ? 'status.subagentsRunning.one' : 'status.subagentsRunning.other', { n: count }),

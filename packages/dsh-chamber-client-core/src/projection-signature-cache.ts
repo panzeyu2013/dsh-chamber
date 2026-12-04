@@ -1,9 +1,8 @@
 /**
  * 投影签名的两级身份缓存（性能 A1/A2）：
- * serversProjectionSignature 是整 fleet 的 JSON 序列化，App 发布闸与每个挂载壳的订阅闸都要算，
- * 一次可渲染变更的实机成本是 1+2N 次全量序列化（real 档每次约 417 KB）。本模块在不改纯函数的前提下加两层：
- *  - rememberServersProjectionSignature：App 把为**发布的那一个数组**算出的签名记下来，订阅侧对同一数组
- *    再比签名就是 O(1)（数组不可变是既有契约：chamberBridge.publish 的同引用去重注释已明文依赖它）；
+ * App 的内容发布闸需要投影签名。侧栏读取已发布的结构或行快照。缓存分两层：
+ *  - rememberServersProjectionSignature：把签名绑定到**发布的那一个数组**，
+ *    对同一不可变数组再次读签名时可直接复用；
  *  - 每来源片段：单来源 JSON 与整 fleet 序列化里的该元素逐字节一致（数组序列化就是元素 JSON 逗号拼接），
  *    片段按**来源对象身份**缓存——各 store 都是 identity-preserving，未变来源直接复用。
  */
@@ -49,7 +48,7 @@ function sourceFragment(server: ChamberServerAggregate, cache: ChamberProjection
 }
 
 /**
- * 发布闸／订阅闸共用的签名入口：先查已记录签名（O(1)），否则按来源身份缓存只序列化变化的来源。
+ * 先查已记录签名（O(1)），否则按来源身份缓存只序列化变化的来源。
  * 不传 cache 时退化为纯函数（等价于 serversProjectionSignature）。
  */
 export function cachedServersProjectionSignature(

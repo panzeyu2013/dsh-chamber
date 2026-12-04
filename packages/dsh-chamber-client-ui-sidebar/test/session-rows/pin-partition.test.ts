@@ -14,6 +14,7 @@ import { movePinnedSessionInPlacement } from '../../src/client/sidebar-root-drag
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const SECTION = read('../../src/client/ServerSection.tsx')
+const ORDER = read('../../src/client/server-section-order.ts')
 const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
 const DERIVE = read('../../../../packages/dsh-chamber-client-core/src/derive.ts')
 const SERVERS = read('../../../../packages/renderer/src/host/servers.ts')
@@ -83,17 +84,19 @@ test('a pin drag updates only its placement, including checkout and flat placeme
 })
 
 test('the section applies the partition to every mode: workspace, tree and flat (source lock)', () => {
-  assert.ok(SECTION.includes('const hostPins = server.pinSetKnown === true ? server.pinnedSessionIds : undefined'),
+  assert.ok(ORDER.includes('const hostPins = pinSetKnown === true ? pinnedSessionIds : undefined'),
     'the host pin array is the block-order source, gated on the provenance flag')
-  assert.ok(SECTION.includes('const pinnedIds = hostPins === undefined ? undefined : new Set(hostPins)'))
-  assert.ok(SECTION.includes('const sessionsInOrder = (workspace: ChamberServerWorkspace)'),
+  assert.ok(ORDER.includes('const pinnedIds = hostPins === undefined ? undefined : new Set(hostPins)'))
+  assert.ok(ORDER.includes('const sessionsOf = (workspace: ChamberServerWorkspace)'),
     'the raw mode order stays its own function; the partition is layered on top')
-  assert.ok(SECTION.includes('partitionPinnedSessions(sessionsInOrder(workspace), pinOptions(`${server.id}/${workspace.id}`))'),
+  assert.ok(ORDER.includes("const ordered = partition(stored === undefined ? wire : orderUngroupedSessions(wire, stored), id + '/' + workspace.id)"),
     'workspace and tree modes consume the partitioned order through sessionsOf')
-  assert.ok(SECTION.includes('return partitionPinnedSessions(ordered, pinOptions(flatUpdatedAccountKey))'),
+  assert.ok(ORDER.includes('partition(flatOrder === undefined ? flatMembers : orderUngroupedSessions(flatMembers, flatOrder), flatKey)'),
     'the flat account is partitioned under its own key')
-  assert.equal(SECTION.includes('reconciledSessionOrder'), false,
+  assert.equal(ORDER.includes('reconciledSessionOrder'), false,
     'the stored-order replay is single-sourced in orderUngroupedSessions')
+  assert.match(ORDER, /return partitionPinnedSessions\(sessions, \{ pinnedIds, pinOrder \}\)/)
+  assert.match(SECTION, /const sessions = flatAccount \? flatSessions : sessionsOf\(workspace\)/)
   assert.equal(SEARCH.includes('partitionPinnedSessions'), false, 'search results are never pin-partitioned (upstream rule)')
 })
 

@@ -23,7 +23,10 @@ import { setSearchFetcher } from '@dsh-chamber/dsh-chamber-client-core/search-st
 import { SessionTodoArea } from './SessionTodoArea.tsx'
 import { ServerSection } from './ServerSection.tsx'
 import { sourceHeaderActivatable, sourceHeaderTitle } from './server-section-model.ts'
-import { SidebarGhostTickContext, SidebarSectionContext, sourceAccentStyle, type SidebarSectionContextValue } from './sidebar-context.ts'
+import {
+  SidebarGhostTickContext, SidebarRowContext, SidebarSectionContext, sourceAccentStyle,
+  useSidebarRowContextValue, type SidebarSectionContextValue,
+} from './sidebar-context.ts'
 import { SidebarPaintedContext } from './sidebar-painted.ts'
 import { ChamberListBoundary, PanelMoreMenu, PanelRow, sourceDotStyle, type PanelsHook } from './sidebar-root-chrome.tsx'
 import { visiblePanelEntries } from './panel-source.ts'
@@ -312,6 +315,7 @@ export function SidebarRoot({
     ghostExpiry, rowErrors, useContextMenu, rowMenuOpener, workspaceT, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
     openSession, notices, showNotice,
   ])
+  const rowContext = useSidebarRowContextValue(ctxValue)
 
   // macOS 隐藏标题栏（红绿灯浮在侧栏顶，Swift 壳 titlebarAppearsTransparent；上游官方
   // 桌面 titleBarStyle:'hiddenInset' 同形）：该带与红绿灯同一行，展开/折叠两态都把面板
@@ -479,7 +483,7 @@ export function SidebarRoot({
               design 06 §2.5「同闸覆盖」）：provider 必须包住待办区，不能只包列表。 */}
           <SidebarPaintedContext.Provider value={painted}>
           <SessionTodoArea
-            servers={orderedServers}
+            serverOrder={viewPrefs.serverOrder}
             chamberInstanceId={chamberInstanceId ?? ''}
             requestOpen={requestTodoOpen}
             t={t}
@@ -489,6 +493,7 @@ export function SidebarRoot({
           <div className={cc.chamberList} data-chamber-sidebar-scroll="">
             <SidebarGhostTickContext.Provider value={ghostTick}>
             <SidebarSectionContext.Provider value={ctxValue}>
+            <SidebarRowContext.Provider value={rowContext}>
             {orderedServers.map((server) => (
               <ServerSection key={`${server.id}:${server.sourceFingerprint}`} server={server} />
             ))}
@@ -496,6 +501,7 @@ export function SidebarRoot({
             {servers.every((server) => !server.connected) && (
               <div className={cc.empty}>{t('list.empty')}</div>
             )}
+            </SidebarRowContext.Provider>
             </SidebarSectionContext.Provider>
             </SidebarGhostTickContext.Provider>
           </div>

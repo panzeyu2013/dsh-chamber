@@ -27,7 +27,7 @@ export function observeSidebarRowMenu({ sourceId }: { sourceId: string }) {
 /** Keep the target identity stable and read updated facts only while resolving its actions. */
 export function sidebarRowMenu(
   rowId: string,
-  { id: sourceId, sourceFingerprint }: ChamberServerAggregate,
+  { id: sourceId, sourceFingerprint }: Pick<ChamberServerAggregate, 'id' | 'sourceFingerprint'>,
   actions: (source: ChamberServerAggregate) => readonly MenuAction[],
 ): ContextMenuTarget {
   const resolve = () => {

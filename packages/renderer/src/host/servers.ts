@@ -35,6 +35,7 @@ import {
   type WorkspacePlacementLedger,
   type WorkspaceRemovalLedger,
 } from '@dsh-chamber/dsh-chamber-client-core'
+import { workspaceMembershipGraceKey } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { getSourceRepoLayouts, type RepoGitLayout } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import type { ConnectionSummary, HealthResponse } from '../api.ts'
 import { isFactsUsable, runningSubagentCountOf, type SessionFactsRow, type SessionFactsSnapshot } from '../session-facts-source.ts'
@@ -49,23 +50,32 @@ import { instanceConnected, isServiceableLocalStatus, sourceIdForInstance } from
 
 interface WorkspaceProjection {
   readonly key: readonly unknown[]
-  readonly at: number
+  readonly membershipGrace: string
   readonly workspaces: ChamberServerAggregate['workspaces']
   readonly archivedSessions: NonNullable<ChamberServerAggregate['archivedSessions']>
+}
+
+interface RuntimeProjection {
+  readonly key: readonly unknown[]
+  readonly facts: SessionFactsSnapshot | undefined
+  readonly overlay: RuntimeFactsOverlay | undefined
+  readonly report: InstanceRuntimeReport | undefined
 }
 
 /**
  * 按来源投影缓存（性能 A1）：`key` 覆盖该来源 server 条目的全部输入（对象按身份、标量按值）；
  * `workspaceProjection` 另带一条只覆盖工作区行集与归档元数据的键，让运行时/连接提示的变化复用它。
  * 各 store 都是 identity-preserving（同内容不换对象），因此身份相等即内容相等；原地突变由不可变性契约禁止。
- * TTL 只兜住按 now 判定的时间分支（ghost/成员宽限）：超时重算一次，语义不比现状更陈旧。
+ * 时变输入只作用于自己的来源。缓存键包含当前有效的成员宽限和事实权威裁决，
+ * 空白占位宽限期间跳过该来源的工作区缓存。
  */
 export interface ServerProjectionCacheEntry {
   readonly key: readonly unknown[]
-  readonly at: number
+  readonly membershipGrace: string
   readonly server: ChamberServerAggregate
   /** Workspace rows + archive metadata, reusable while their own inputs are unchanged. */
   readonly workspaceProjection?: WorkspaceProjection
+  readonly runtimeProjection: RuntimeProjection
   /**
    * 这次派生出的 server 行里最后一个**真实** workspace 的 id（跳过合成的"未分组"桶与
    * cwd 派生组）——删除意图账本的"上一次投影的尾部"证据（见 workspace-removal.ts）：尾部那段
@@ -78,13 +88,10 @@ export interface ServerProjectionCacheEntry {
 
 export interface ServerProjectionCache {
   readonly entries: Map<string, ServerProjectionCacheEntry>
-  readonly ttlMs: number
 }
 
-export const SERVER_PROJECTION_CACHE_TTL_MS = 1_000
-
-export function createServerProjectionCache(ttlMs: number = SERVER_PROJECTION_CACHE_TTL_MS): ServerProjectionCache {
-  return { entries: new Map(), ttlMs }
+export function createServerProjectionCache(): ServerProjectionCache {
+  return { entries: new Map() }
 }
 
 function sameProjectionInputs(previous: readonly unknown[], next: readonly unknown[]): boolean {
@@ -155,6 +162,28 @@ function factsOverlay(snapshot: SessionFactsSnapshot | undefined): RuntimeFactsO
     }
   }
   return Object.keys(overlay).length > 0 ? overlay : undefined
+}
+
+/** Selection changes the report header. Merging the cells depends on row inputs. */
+function projectRuntime(
+  sourceFingerprint: string,
+  connected: boolean,
+  runtime: InstanceRuntimeReport | undefined,
+  arms: Record<string, boolean> | undefined,
+  facts: SessionFactsSnapshot | undefined,
+  previous: RuntimeProjection | undefined,
+): RuntimeProjection {
+  const key = [sourceFingerprint, connected, runtime !== undefined, runtime?.sessions, runtime?.stale === true, arms, facts]
+  if (previous !== undefined && sameProjectionInputs(previous.key, key)) {
+    const report = previous.report
+    if (report === undefined || report.current === runtime?.current) return previous
+    return { ...previous, report: { ...report, current: runtime?.current } }
+  }
+  const overlay = previous !== undefined && previous.facts === facts ? previous.overlay : factsOverlay(facts)
+  // Residual completions and facts are still readable with the source disconnected.
+  const readable = connected || overlay !== undefined || Object.values(arms ?? {}).some(value => value === true)
+  const report = readable ? mergeRuntimeFacts(runtime, arms, overlay, !connected) : undefined
+  return { key, facts, overlay, report }
 }
 
 export function deriveServers(
@@ -306,24 +335,31 @@ export function deriveServers(
         ?? sessionEcho[id]?.some(session => session.sessionId === current && session.blank))
     const blankCurrent = currentIsBlank ? current : undefined
     const ghostLive = hasLiveBlankGhost(id, now)
+    const membershipGrace = workspaceMembershipGraceKey(id, now)
     const workspaceKey: readonly unknown[] = [
       sourceFingerprint, aggregate ?? null, repoLayoutSignature, archivedFilter, blankCurrent, ghostLive,
       workspaceEcho[id], sessionEcho[id], sessionArchive[id], workspacePlacements?.[id], workspaceRemovals?.[id],
     ]
+    // Freshness can change the projected authority even when the producer report
+    // keeps its identity. Include the effective result in the source cache key.
+    const presentedFactsMode = presentedSessionFactsMode(
+      sourceSessionFactsMode(sessionFacts[id]),
+      sessionFacts[id],
+      producerOwnsSessionFacts(runtimeFacts[id], connected, now),
+    )
     // Runtime reports and connection chrome can change without rebuilding workspaces.
     const cacheKey: readonly unknown[] = [
       kind, transport, id, label, rawId ?? null, statusKind ?? null,
       transportPhase, managedDown, managedTransient, connected, linkUp, linkState,
       runtimeFacts[id] ?? null, correctionArms[id] ?? null, sessionFacts[id] ?? null,
       hostFacts[id] ?? null, pluginDiagnostics[id] ?? null, shellStates[id] ?? null,
-      managedRuntime[id] ?? null, locale, ...workspaceKey,
+      managedRuntime[id] ?? null, locale, presentedFactsMode, ...workspaceKey,
     ]
     // 上一条目：既做缓存命中判定，也做删除意图的**下沉证据**（上一条目记录的"上一次投影
     // 的真实尾部"；尾部的连续 pending 段向前走到它为止，只摘它之后沉下来的那部分——
     // 见 workspace-removal.ts 与 ServerProjectionCacheEntry.tailWorkspaceId）。
     const cachedEntry = cache?.entries.get(id)
-    if (!ghostLive && cachedEntry !== undefined && cache !== undefined
-      && now - (cachedEntry.workspaceProjection?.at ?? cachedEntry.at) <= cache.ttlMs
+    if (!ghostLive && cachedEntry?.membershipGrace === membershipGrace
       && sameProjectionInputs(cachedEntry.key, cacheKey)) {
       servers.push(cachedEntry.server)
       return
@@ -337,8 +373,7 @@ export function deriveServers(
       const removalsPending = workspaceRemovals?.[id] !== undefined
       const key = removalsPending ? [...workspaceKey, previousTailWorkspaceId] : workspaceKey
       const prior = cachedEntry?.workspaceProjection
-      if (!ghostLive && prior !== undefined && cache !== undefined
-        && now - prior.at <= cache.ttlMs && sameProjectionInputs(prior.key, key)) {
+      if (!ghostLive && prior?.membershipGrace === membershipGrace && sameProjectionInputs(prior.key, key)) {
         workspaceProjection = prior
       } else {
         const workspaces = deriveServerWorkspaces(
@@ -365,7 +400,11 @@ export function deriveServers(
           gitFlagsVersion,
         )
         recordSidebarRowDerivations(workspaces.reduce((count, workspace) => count + workspace.sessions.length, 0))
-        workspaceProjection = { key, at: now, workspaces, archivedSessions: deriveArchivedSessions(aggregate) }
+        // The derivation can arm a newly observed fork or retire a settled one.
+        workspaceProjection = {
+          key, membershipGrace: workspaceMembershipGraceKey(id, now),
+          workspaces, archivedSessions: deriveArchivedSessions(aggregate),
+        }
       }
     }
     const entry: ChamberServerAggregate = {
@@ -398,37 +437,15 @@ export function deriveServers(
     // 完成点：官方 completionUnread 由生产者写进通道行，App 的 N-ctx 修正臂
     // （correctionArms，按行补臂、读一行不清另一行）在这里追加；合并为纯函数
     // mergeRuntimeFacts（client-core derive.ts，单测覆盖）。
-    // 能力一览：把该来源事实的 probe 判定投影进聚合条目。无快照时
-    // 保持缺席（侧栏把缺席读作未知；臆造 full 会让能力说明在未知状态下撒谎）。
-    // 位置纪律：必须在 entry 字面量**之后**（否则 TDZ 直接抛）。
-    const factsMode = sourceSessionFactsMode(sessionFacts[id])
-    // Authority gate (design 19 §3.5): while the source's runtime producer owns
-    // its live facts, the no-shell observer's transient `degraded` capability
-    // mode must not be projected — the observer's failure can be a page-local
-    // artefact (dispatch queueing / pool pressure) and the producer is the
-    // authority. full/legacy/disabled pass through unchanged (capability facts).
-    const presentedFactsMode = presentedSessionFactsMode(
-      factsMode,
-      sessionFacts[id],
-      producerOwnsSessionFacts(runtimeFacts[id], connected),
-    )
     if (presentedFactsMode !== undefined) entry.sessionFacts = presentedFactsMode
     if (connected) {
       const dshVersion = hostFacts[id]?.dshVersion
       if (dshVersion !== undefined) entry.dshVersion = dshVersion
     }
-    const overlay = factsOverlay(sessionFacts[id])
-    const sourceArms = correctionArms[id]
-    const hasArms = sourceArms !== undefined && Object.values(sourceArms).some(value => value === true)
-    if (connected || hasArms || overlay !== undefined) {
-      const merged = mergeRuntimeFacts(
-        runtimeFacts[id],
-        sourceArms,
-        overlay,
-        connected ? undefined : true,
-      )
-      if (merged !== undefined) entry.runtime = merged
-    }
+    const runtimeProjection = projectRuntime(
+      sourceFingerprint, connected, runtimeFacts[id], correctionArms[id], sessionFacts[id], cachedEntry?.runtimeProjection,
+    )
+    if (runtimeProjection.report !== undefined) entry.runtime = runtimeProjection.report
     if (aggregate !== undefined && aggregate.state === 'error') {
       // This fallback is frame-owned copy —
       // it is rendered verbatim by the sidebar's source alert and the archive
@@ -454,8 +471,9 @@ export function deriveServers(
     }
     cache?.entries.set(id, {
       key: cacheKey,
-      at: now,
+      membershipGrace: workspaceProjection?.membershipGrace ?? membershipGrace,
       server: entry,
+      runtimeProjection,
       ...(workspaceProjection === undefined || ghostLive ? {} : { workspaceProjection }),
       ...(projectedTailWorkspaceId === undefined ? {} : { tailWorkspaceId: projectedTailWorkspaceId }),
     })

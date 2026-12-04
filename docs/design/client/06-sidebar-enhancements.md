@@ -78,6 +78,16 @@
 
 卸载常驻壳会丢失会话保活与预热。揭示时用 layout `setState` 补读外部偏好会增加一次渲染。整页按帧发送搜索变更仍会唤醒无关来源，同时推迟输入框的受控状态更新。
 
+### 2.6 侧栏投影与会话行订阅
+
+侧栏从同一份 `chamberBridge` 已发布快照读取来源结构与会话状态。来源结构包含工作区、会话成员、来源头、正式 current 与 stale，按引用复用。工作区顺序和置顶分区按结构与视图偏好缓存。状态更新可扩大会话窗口时，分组才订阅超出默认窗口的注意力候选。搜索结果和待办区读取完整投影，并沿用屏上订阅门。 [来源和行订阅](../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-projection-store.ts) · [工作区顺序](../../../packages/dsh-chamber-client-ui-sidebar/src/client/server-section-order.ts) · [行窗口注意力](../../../packages/dsh-chamber-client-ui-sidebar/src/client/server-section-attention.ts)
+
+列表行消费自身的标量元数据，在可见时按来源和会话 id 订阅运行时单元格。订阅比较完成、失败、待交互、子代理、目标呈现门和事实时间。来源指纹约束快照读取与动作执行，行菜单和拖放在使用时读取当代来源。临时选中只唤醒前后目标行及正式 current 行。后者在任意临时选中开始或结束时交接高亮，正式 current 也驱动深处会话的窗口。行上下文包含操作和行控件需要的状态，工作区排序偏好更新由来源结构消费。 [会话行](../../../packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionRows.tsx) · [导航订阅](../../../packages/dsh-chamber-client-core/src/open-intent.ts) · [行上下文](../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-context.ts)
+
+#### Rejected alternatives（会话行更新）
+
+以整份来源为行属性，仍会把一个完成状态传给该来源的全部会话行。为每行增加整来源的深比较仍需逐行做比较。全列视口虚拟化还要求拖放、搜索揭示、键盘焦点和滚动锚点都支持尚未挂载的行。按行订阅直接缩小状态更新的范围，列表保留现有的展开窗口。
+
 ## 3. 视图偏好持久化
 
 ### 3.1 存储形状

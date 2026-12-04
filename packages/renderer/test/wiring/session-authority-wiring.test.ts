@@ -188,8 +188,8 @@ test('the notification association uses the facts host anchor, never the content
   // updatedAt) as that anchor was the double-banner defect; the API now requires the
   // anchor object, and this lock pins the one caller's value and its single call.
   assert.match(notificationsHook, /hostUpdatedAt: row\.updatedAt/)
-  assert.match(notificationsHook, /associateCompletion\(\s*\n?\s*sourceId, lifecycle\.fingerprint, row\.sessionId, observed,/)
-  assert.match(notificationsHook, /pendingSessions\.add\(row\.sessionId\)/)
+  assert.match(notificationsHook, /associateCompletion\(sourceId, lifecycle\.fingerprint, sessionId, observed\)/)
+  assert.match(notificationsHook, /pendingSessions\.add\(sessionId\)/)
 })
 
 test('the completion observation seam keeps its identity/page-boot/shell-report inputs (v5 §3.2/§3.5)', () => {
@@ -205,20 +205,15 @@ test('the completion observation seam keeps its identity/page-boot/shell-report 
   assert.match(app, /bootToken: notificationsBoot\.boot\.token, bootVerdict: notificationsBoot\.boot\.verdict/)
 })
 
-test('the badge is fed the merged runtime projection, never the raw channel report (design 19 §3.2.5/§3.7, INV7)', () => {
+test('the badge is fed the merged runtime projection (design 19 §3.2.5/§3.7, INV7)', () => {
   // deriveServers 的 server.runtime 才是六面共用的合并投影（通道 ∪ 蓝点 ∪ facts
   // overlay ∪ stale）；原始通道报告（App 的 useState runtimeFacts）里没有 facts-only
   // 的 goal 压制输入，徽标退回它时点/待办/徽标分叉（M5 wiring lock，Wave6 收口）。
-  assert.match(app, /record\[server\.id\] = server\.runtime/, '徽标 runtime 必须取 deriveServers 的合并投影')
-  assert.match(app, /runtimeFacts: badgeRuntime/, 'useBadgeCount 必须收 badgeRuntime')
-  // 归档行排除集（design 19 §3.7）：归档行在六面均无完成点且不可打开，徽标必须收 App 用
-  // **投影同一出处**算出的 id（权威归档集 ∪ 本页归档回声），否则 Dock 留下清不掉的数字。
-  assert.match(app, /archivedSessions: badgeArchived/, 'useBadgeCount 必须收归档排除集')
-  assert.match(
-    app,
-    /const badgeArchived = useMemo\(\(\) => projectArchivedSessionIds\(servers, echoes\.archive\), \[servers, echoes\.archive\]\)/,
-    '归档排除集 = 投影同一出处（servers 的归档集 ∪ echoes.archive），经纯函数计算',
-  )
+  assert.match(app, /useBadgeCount\(\{\s*servers,\s*correctionArms,\s*archiveEcho: echoes\.archive,/u)
+  const projection = readFileSync(
+    fileURLToPath(new URL('../../src/badge-projection.ts', import.meta.url)), 'utf8')
+  assert.match(projection, /badgeSuppressionFacts\(\{ \[id\]: server\?\.runtime \}, running\)/)
+  assert.match(projection, /projectArchivedSessionIds\(projection, archiveEcho\)/)
   // 纯函数住零 import 的 badge-count.ts（徽标计数模块的零依赖纪律不变）。
   const badgeModule = readFileSync(
     fileURLToPath(new URL('../../src/badge-count.ts', import.meta.url)), 'utf8')

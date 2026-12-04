@@ -64,7 +64,7 @@ test('wiring lock: the confirm phase resends with stopActivity; only a decodable
   // The title comes from the clicked row (the aggregate has no server.sessions).
   assert.ok(!sessions.includes('server.sessions'))
   assert.ok(stripComments(read('../../src/client/ServerSectionRows.tsx'))
-    .includes('onArchiveSession(server, session.id, session.displayTitle)'))
+    .includes('onArchiveSession(source, session.id, session.displayTitle)'))
   // The single-layer gate must decide on the synchronous ref, not the render
   // closure: the first archive call can settle ~30s after the click, so a stale
   // closure would stack a second layer or silently replace a pending confirm.

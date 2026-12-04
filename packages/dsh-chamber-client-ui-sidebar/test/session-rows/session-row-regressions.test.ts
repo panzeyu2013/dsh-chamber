@@ -19,6 +19,7 @@ const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(n
 const ROOT = read('../../src/client/SidebarRoot.tsx')
 const CTX = read('../../src/client/sidebar-context.ts')
 const SECTION = read('../../src/client/ServerSection.tsx')
+const ORDER = read('../../src/client/server-section-order.ts')
 const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
@@ -30,7 +31,7 @@ const VP = read('../../../../packages/dsh-chamber-client-core/src/view-prefs.ts'
 test('flat updated account uses the NUL sentinel (never the colliding __flat__ key)', () => {
   assert.equal(flatAccountKey('srv'), 'srv/\u0000flat')
   assert.notEqual(flatAccountKey('srv'), 'srv/__flat__')
-  assert.ok(SECTION.includes('const flatUpdatedAccountKey = flatAccountKey(server.id)'))
+  assert.ok(ORDER.includes('const flatKey = flatAccountKey(id)'))
   assert.equal(SECTION.includes('`${server.id}/${FLAT_ACCOUNT_KEY}`'), false, 'no collision-prone account key in the render')
   assert.ok(PROJ.includes('flatAccountKey(server.id)') && DRAG.includes('flatAccountKey(server.id)'))
 })
@@ -86,7 +87,7 @@ test('a lost dragend cannot leave the click-suppress flag stuck', () => {
 })
 
 test('archived rows are unopenable, not merely styled', () => {
-  assert.match(ROWS, /const activate = \(\): void => \{\s*if \(session\.archived === true\) \{\s*showNotice\(server\.id\)\s*return/u,
+  assert.match(ROWS, /const activate = \(\): void => \{\s*if \(session\.archived === true\) \{\s*showNotice\(sourceId\)\s*return/u,
     'the shared pointer and keyboard activation guard returns before the open path')
   assert.ok(SEARCH.includes("if (archived) {\n                                      showNotice(server.id)\n                                      return\n                                    }"),
     'the search hit guard must return before openSession')
@@ -108,30 +109,30 @@ test('the focus hand-back records the pre-unmount state before updating it', () 
 
 test('the hover card renders concurrent activity and unread status in upstream order', () => {
   const t = (key: string): string => key
-  const session = { id: 's1' }
+  const session = { running: false }
   const runtime = { sessions: { s1: { running: true, pending: 'question', runningSubagents: 2, completed: true } } } as const
-  assert.deepEqual(sessionHoverStatuses(aggregate('local', { runtime }), session, t), [
+  assert.deepEqual(sessionHoverStatuses(runtime.sessions.s1, session, undefined, t), [
     { state: 'warning', label: 'status.waitingAnswer' },
     { state: 'ongoing', label: 'status.subagentsRunning.other' },
     { state: 'done', label: 'status.unread' },
   ])
-  assert.deepEqual(sessionHoverStatuses(aggregate('local'), session, t), [{ state: 'idle', label: 'status.idle' }])
+  assert.deepEqual(sessionHoverStatuses(undefined, session, undefined, t), [{ state: 'idle', label: 'status.idle' }])
   const failed = aggregate('local', { runtime: { sessions: { s1: { completed: true, failed: true } } } })
-  assert.deepEqual(sessionHoverStatuses(failed, session, t), [{ state: 'error', label: 'status.failed' }])
+  assert.deepEqual(sessionHoverStatuses(failed.runtime?.sessions.s1, session, failed.runtime?.stale, t), [{ state: 'error', label: 'status.failed' }])
 })
 
 test('archived hover cards keep live statuses, suppress unread and idle, and append the archive label', () => {
   const t = (key: string): string => key
   const session = { id: 's1', archived: true, running: true }
   const runtime = { sessions: { s1: { running: true, runningSubagents: 1, completed: true } } }
-  assert.deepEqual(sessionHoverStatuses(aggregate('local', { runtime }), session, t), [
+  assert.deepEqual(sessionHoverStatuses(runtime.sessions.s1, session, undefined, t), [
     { state: 'ongoing', label: 'status.running' },
     { state: 'ongoing', label: 'status.subagentsRunning.one' },
   ])
-  assert.deepEqual(sessionHoverStatuses(aggregate('local', { runtime: { ...runtime, stale: true } }), session, t), [
+  assert.deepEqual(sessionHoverStatuses(runtime.sessions.s1, session, true, t), [
     { state: 'ongoing', label: 'status.running' },
   ])
-  assert.deepEqual(sessionHoverStatuses(aggregate('local'), { id: 's1', archived: true }, t), [])
+  assert.deepEqual(sessionHoverStatuses(undefined, { archived: true }, undefined, t), [])
   assert.match(ROWS, /session\.archived === true && \(\s*<div className=\{clsx\(cc\.hoverStatus, cc\.hoverArchived\)\}>\s*<IconArchiveOutlineRegular size=\{14\} \/>\s*<span>\{workspaceT\('row\.archived'\)\}<\/span>/u)
 })
 
@@ -212,12 +213,12 @@ test('ctxValue covers every interface field and the stable wrapper is created on
   assert.ok(ROOT.includes('  }, [])'), 'the stable wrapper is memoized once')
 })
 
-test('perf gates stay: one sessionsOf per workspace per render, dropEnv only while dragging', () => {
-  assert.ok(SECTION.includes("const sessionsCache = new Map<string, ChamberServerWorkspace['sessions']>()"))
-  assert.ok(SECTION.includes('if (cached !== undefined) return cached'))
+test('perf gates stay: memoized workspace session order, dropEnv only while dragging', () => {
+  assert.ok(ORDER.includes('const orderedSessions = new Map<string, Sessions>()'))
+  assert.ok(ORDER.includes('if (cached !== undefined) return cached'))
   assert.ok(SECTION.includes('const workspaceDragLive = workspaceDrag !== null && workspaceDrag.sourceId === server.id'))
   assert.ok(SECTION.includes('? workspaceDropEnv('))
-  assert.ok(SECTION.includes('const flatMemberSessions = flatGroupBy'))
+  assert.ok(ORDER.includes('const flatMembers = flat ?'))
 })
 
 test('the row-card hover dwell has one named effective value, not bare literals', () => {

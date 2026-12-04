@@ -26,6 +26,7 @@ import { orderWorkspaceRows } from '../../src/client/sidebar-context.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(new URL(rel, import.meta.url), 'utf8'))
 const SECTION = read('../../src/client/ServerSection.tsx')
+const ORDER = read('../../src/client/server-section-order.ts')
 const DRAG = read('../../src/client/sidebar-root-drag.ts')
 const ROOT = read('../../src/client/SidebarRoot.tsx')
 const CONTEXT = read('../../src/client/sidebar-context.ts')
@@ -218,11 +219,11 @@ test('the row renders its branch title and uses the shared session window', () =
     'the header gutter keeps the worktree/checkout branch glyph + chevron swap')
   // The placed sessions use the same account order and
   // the SAME pin partition pipeline as a host row (only the account id is the source's).
-  assert.ok(SECTION.includes('const accountId = checkoutFamilyMainOf(workspace) ?? workspace.id'),
+  assert.ok(ORDER.includes("const account = id + '/' + (checkoutFamilyMainOf(workspace) ?? workspace.id)"),
     'a checkout row reads the SOURCE session account for its order')
   assert.ok(SECTION.includes('const sessions = flatAccount ? flatSessions : sessionsOf(workspace)'),
     'placed sessions ride one window/pin pipeline (no second row renderer)')
-  assert.ok(SECTION.includes('const next = partitionPinnedSessions(sessionsInOrder(workspace), pinOptions(`${server.id}/${workspace.id}`))'),
+  assert.ok(ORDER.includes("const ordered = partition(stored === undefined ? wire : orderUngroupedSessions(wire, stored), id + '/' + workspace.id)"),
     'the pin partition is the shared one for every row kind')
 })
 
@@ -246,7 +247,7 @@ test('the drag commits the checkout sub-order into view-prefs, blocked across fa
 })
 
 test('flat renders no checkout row (its sessions ride the flat account)', () => {
-  assert.ok(SECTION.includes('const flatMemberSessions = flatGroupBy'), 'placed sessions still enter the flat account')
+  assert.ok(ORDER.includes('const flatMembers = flat ? orderedWorkspaces.flatMap(workspace => workspace.sessions) : []'), 'placed sessions still enter the flat account')
 })
 
 test('the shell threads the checkout drag state through one context', () => {

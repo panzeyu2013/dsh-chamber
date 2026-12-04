@@ -21,14 +21,13 @@ import { RowHoverCard } from './RowHoverCard.tsx'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
 import { chamberBridge, type ChamberServerAggregate, type ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
-  deriveLocalSearchMatches, mergeSearchResults, orderUngroupedSessions,
+  deriveLocalSearchMatches, mergeSearchResults,
   sanitizeSearchQuery, workspaceAccentStyle,
 } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { type SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { collapseSearch, getSourceSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { FLAT_ACCOUNT_KEY, flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
-import { partitionPinnedSessions, resolvePinnedOrder, savedPinOrder } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
 import { createPrewarmIntent, type PrewarmIntent } from '@dsh-chamber/dsh-chamber-client-core/prewarm-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
@@ -38,13 +37,15 @@ import {
   checkoutFamilyMainOf, checkoutPathOf, checkoutRowFacts, isCheckoutRow, isRealWorkspaceRow, workspaceFlagOf,
 } from './checkout-row.ts'
 import {
-  sessionRowDisclosure, sessionRowWindow, sessionRowWindowMotionKey, SESSION_ROWS_ATTENTION_AUTO_MAX,
+  sessionRowDisclosure, sessionRowWindow, sessionRowWindowMotionKey,
   SESSION_ROWS_VISIBLE_FIRST,
 } from '@dsh-chamber/dsh-chamber-client-core/session-row-window'
-import { orderWorkspaceRows, useSidebarSection, workspaceDropEnv } from './sidebar-context.ts'
+import { useSidebarSection, workspaceDropEnv } from './sidebar-context.ts'
 import { ServerSectionHeader } from './ServerSectionHeader.tsx'
 import { ServerSectionSearchCapsule, ServerSectionSearchResults } from './ServerSectionSearch.tsx'
 import { useServerSectionReveal } from './use-server-section-reveal.ts'
+import { useServerSectionOrder } from './server-section-order.ts'
+import { useServerSectionAttention } from './server-section-attention.ts'
 import { ServerSectionSessionRows, WorkspaceDragRow } from './ServerSectionRows.tsx'
 // Row motion is upstream's own animator, ported verbatim into ./rows (the vendor
 // file is an `export class`, so registry C16's vendor-source pass-through — which
@@ -293,18 +294,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
               // not drift from what the rows render.
               const isGhostSession = (session: ChamberServerWorkspace['sessions'][number]): boolean =>
                 session.blank === true && session.id !== currentId
-              // Real workspaces render in wire order unless a transient drag override exists; the ungrouped bucket trails.
-              const orderedWorkspaces = (() => {
-                const real = server.workspaces.filter(workspace => workspace.ungrouped !== true)
-                const ungrouped = server.workspaces.find(workspace => workspace.ungrouped === true)
-                // 顺序规则与 drop 环境/平铺账号/会话锚点同源（sidebar-context 的
-                // orderWorkspaceRows）：覆盖表外的新建行按宿主 PREPEND 语义前置；派生
-                // checkout 行不参与覆盖置换，按 checkoutOrder 贴回各自 main 行之后。
-                const ordered: ChamberServerWorkspace[] = orderWorkspaceRows(
-                  server.id, real, workspaceOrderOverride[server.id], viewPrefs.checkoutOrder,
-                )
-                return ungrouped === undefined ? ordered : [...ordered, ungrouped]
-              })()
+              const { orderedWorkspaces, orderBy, sessionsOf, flatWorkspace, flatSessions } = useServerSectionOrder(
+                server, viewPrefs, workspaceOrderOverride[server.id], sessionOrderOverride, flatGroupBy,
+              )
               // Folding a git MAIN workspace folds the WHOLE repository group: derived
               // (worktree) rows — those whose git flag carries mainWorkspaceId — hide
               // while the main is folded and return on expand; worktrees of an
@@ -388,70 +380,15 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                 if (!checkoutDropHere(workspace)) return null
                 return checkoutDrag.over.half
               }
-              // Ordering is part of the motion reset key so mode changes settle without animating every row.
-              const orderBy = viewPrefs.orderBy?.[server.id] ?? 'manual'
-              const hostPins = server.pinSetKnown === true ? server.pinnedSessionIds : undefined
-              const pinnedIds = hostPins === undefined ? undefined : new Set(hostPins)
-              const sourcePins = viewPrefs.pinnedOrder?.[server.id]
-              const baselinePinOrder = hostPins === undefined || (orderBy === 'updated' && sourcePins === undefined)
-                ? undefined : resolvePinnedOrder(hostPins, sourcePins)
-              const pinOptions = (placementKey: string) => {
-                const saved = savedPinOrder(viewPrefs.pinnedOrder, server.id, placementKey)
-                return { pinnedIds, pinOrder: hostPins === undefined || saved === sourcePins
-                  ? baselinePinOrder : resolvePinnedOrder(hostPins, saved) }
-              }
-              const sessionsInOrder = (workspace: ChamberServerWorkspace): ChamberServerWorkspace['sessions'] => {
-                const wire = workspace.sessions
-                // 派生 checkout 行的会话属于**源 workspace** 的账号（放置只是渲染分组）：
-                // 账号序读源 id，行内显示即为源序的子序列，与行内拖拽的锚点空间一致。
-                const accountId = checkoutFamilyMainOf(workspace) ?? workspace.id
-                // updated = 手动序 + 活动置顶：渲染序取共享的 updated-order account
-                // （推导 effect 已写回 seeding/recency sort/promotion），account 不存在
-                // 时（切换后首帧、effect 尚未落盘）回退 wire 序。**重入 updated** 时
-                // 首帧保留旧 account 序，下一帧才整列重排（render-then-sort，菜单关闭
-                // 动画内不可感知）。manual 模式：未分组桶用存储序，工作区 override 优先。
-                if (orderBy === 'updated') {
-                  const stored = viewPrefs.updatedOrder?.[`${server.id}/${accountId}`]
-                  return stored === undefined ? wire : orderUngroupedSessions(wire, stored)
-                }
-                if (workspace.ungrouped === true) {
-                  return orderUngroupedSessions(wire, viewPrefs.ungroupedOrder[server.id])
-                }
-                const override = sessionOrderOverride[`${server.id}/${accountId}`]
-                return override === undefined ? wire : orderUngroupedSessions(wire, override)
-              }
-              // Each workspace partition is shared by the reset key and row render.
-              const sessionsCache = new Map<string, ChamberServerWorkspace['sessions']>()
-              const sessionsOf = (workspace: ChamberServerWorkspace): ChamberServerWorkspace['sessions'] => {
-                const cached = sessionsCache.get(workspace.id)
-                if (cached !== undefined) return cached
-                const next = partitionPinnedSessions(sessionsInOrder(workspace), pinOptions(`${server.id}/${workspace.id}`))
-                sessionsCache.set(workspace.id, next)
-                return next
-              }
-              // 单列表（flat）：整源一个平铺账号（上游 FLAT_SESSION_ORDER_KEY 的 per-source
-              // 对应物）。顺序 = 存过的账号序（manual: flatOrder；updated: flatAccountKey(server.id) 哨兵账号）
-              // 按成员集对账；没存过就用合成序（各组显示序 → 组内会话序）。
-              const flatUpdatedAccountKey = flatAccountKey(server.id)
-              // flat 成员与 workspace 折叠无关（上游 sessionMemberIds(list)）：用未做
-              // main-fold 过滤的 orderedWorkspaces；flat 下没有表头可展开被折叠的 main。
-              const flatMemberSessions = flatGroupBy
-                ? orderedWorkspaces.flatMap(workspace => workspace.sessions)
-                : []
-              const flatSessions = (() => {
-                if (!flatGroupBy) return []
-                const stored = orderBy === 'updated'
-                  ? viewPrefs.updatedOrder?.[flatUpdatedAccountKey]
-                  : viewPrefs.flatOrder?.[server.id]
-                const ordered = stored === undefined ? flatMemberSessions : orderUngroupedSessions(flatMemberSessions, stored)
-                // flat 列表同样叠加置顶分区（上游 flat 账号 + sectionMembers 同规则）。
-                return partitionPinnedSessions(ordered, pinOptions(flatUpdatedAccountKey))
-              })()
+              const browseWorkspaces = flatGroupBy ? [flatWorkspace] : visibleOrderedWorkspaces
+              const windowAttention = useServerSectionAttention(
+                server, browseWorkspaces, sessionsOf, currentId,
+                server.connected && !sourceFolded && query === '' && server.aggregateError === undefined,
+              )
               // 空态种子键与空态门同一条表达式（flat 下工作区可能都在、可见行却为零）。
               const rowKeys: string[] = (flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0)
                 ? ['empty']
                 : []
-              const flatWorkspace: ChamberServerWorkspace = { id: FLAT_ACCOUNT_KEY, title: '', sessions: flatSessions }
               return (
               <section
                 ref={sectionRef}
@@ -598,8 +535,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                         // （分组列表在 flat 下根本不渲染），其余模式用 visibleOrderedWorkspaces。
                         // 折叠的组再滤一层：per-workspace 折叠只渲染组头、不渲染任何会话行，它的窗口
                         // 分量对视图毫无影响，却会因当前行移走而翻键、取消别处的入场动画。
-                        // 代价 = 每工作区每渲染一次 sessionsOf（updated 模式含一次排列），且本渲染内与
-                        // walk 共用 sessionsCache；只在本浏览分支求值。
                         flatGroupBy
                           ? [{
                             workspaceId: FLAT_ACCOUNT_KEY,
@@ -631,7 +566,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                         )}
                         {(() => {
                           // flat：整个来源是一条平铺列表（伪账号替换分组列表，标题/表头不渲染）。
-                          return (flatGroupBy ? [flatWorkspace] : visibleOrderedWorkspaces).map(workspace => {
+                          return browseWorkspaces.map(workspace => {
                           const workspaceKey = `${server.id}/${workspace.id}`
                           // 树模式下的缩进层级（0 = 顶级；家族优先的结果已折进 parents）。
                           const treeDepth = treeDepths?.get(workspace.id) ?? 0
@@ -679,28 +614,11 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           const currentSessionIndex = currentId === undefined
                             ? -1
                             : sessions.findIndex(row => row.id === currentId)
-                          // alpha.3 #6062：注意力行（运行中 / 子代理在跑 / 待用户 / 未读完成 /
-                          // 当前行）必须进入窗口——上游 requiredWatermark 的等价物。按非 ghost 且
-                          // 非 blank 行计数并受自动上限约束；水位只升不降（上游 raiseWatermarks 单调）。
-                          // Reveal can raise the window past the attention cap and
-                          // keep the target visible after acknowledgement.
+                          // Keep search reveals and bounded attention beyond the default window visible.
                           const revealIndex = revealSessionId === undefined
                             ? -1
                             : sessions.findIndex(session => session.id === revealSessionId)
-                          let requiredAttentionIndex = revealIndex
-                          {
-                            let seen = 0
-                            sessions.forEach((session, index) => {
-                              if (session.blank === true || isGhostSession(session)) return
-                              seen += 1
-                              if (seen > SESSION_ROWS_ATTENTION_AUTO_MAX) return
-                              const fact = server.runtime?.sessions[session.id]
-                              const attention = fact?.running === true || (fact?.runningSubagents ?? 0) > 0
-                                || fact?.pending !== undefined || fact?.completed === true
-                                || session.id === currentId
-                              if (attention) requiredAttentionIndex = Math.max(requiredAttentionIndex, index)
-                            })
-                          }
+                          const requiredAttentionIndex = Math.max(revealIndex, windowAttention.get(workspace.id) ?? -1)
                           const previousAttentionFloor = sessionAttentionFloorRef.current[accountStateKey] ?? -1
                           const attentionFloor = Math.max(previousAttentionFloor, requiredAttentionIndex)
                           if (attentionFloor !== previousAttentionFloor) {

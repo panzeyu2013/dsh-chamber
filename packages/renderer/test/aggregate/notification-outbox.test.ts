@@ -15,6 +15,28 @@ function storage() {
 
 const completion = { sourceId: 'ssh-a', sourceFingerprint: 'host-1', sessionId: 's1', kind: 'complete' as const, watermark: 100 }
 
+test('facts association enumerates only unsettled completion sessions of the matching source incarnation', () => {
+  const disk = storage()
+  const journal = createNotificationOutbox(disk)
+  const first = journal.enqueue(completion)!
+  const second = journal.enqueue({ ...completion, watermark: 101 })!
+  journal.enqueue({ ...completion, sessionId: 's2', kind: 'ask' })
+  journal.enqueue({ ...completion, sourceFingerprint: 'host-2', sessionId: 's3' })
+  journal.enqueue({ ...completion, sourceId: 'ssh-b', sessionId: 's4' })
+  const outbox = createNotificationOutbox(disk)
+  assert.deepEqual([...outbox.completionSessions('ssh-a', 'host-1')], ['s1'])
+  const attempt = outbox.begin(first.key)
+  assert.ok(attempt)
+  assert.deepEqual([...outbox.completionSessions('ssh-a', 'host-1')], ['s1'], 'an in-flight event can still adopt evidence')
+  assert.equal(outbox.settle(attempt, 'shown').accepted, true)
+  assert.deepEqual([...outbox.completionSessions('ssh-a', 'host-1')], ['s1'], 'another edge still owns the same session')
+  outbox.forget(second.key)
+  assert.deepEqual([...outbox.completionSessions('ssh-a', 'host-1')], [])
+  assert.deepEqual([...outbox.completionSessions('ssh-a', 'host-2')], ['s3'])
+  assert.deepEqual([...outbox.completionSessions('ssh-b', 'host-1')], ['s4'])
+  assert.deepEqual([...outbox.completionSessions('ssh-z', 'host-1')], [])
+})
+
 test('batched records become durable together before the first native dispatch', async () => {
   const disk = storage()
   let writes = 0

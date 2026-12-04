@@ -20,7 +20,6 @@ import {
   type SubagentActivity,
 } from './session-row-state.ts'
 import type { ChamberServerAggregate, ChamberServerWorkspace, InstanceRuntimeReport, ServerBootGap } from './aggregate-store.ts'
-import { forgetMapSources } from './ledger.ts'
 import { assertSingletonModule } from './singleton.ts'
 import type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 import { basenameOf, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
@@ -30,9 +29,11 @@ import type { ProjectionSessionBaseline, ProjectionWorkspaceBaseline } from './i
 import { checkoutWorkspaceOf, planCheckoutPlacements } from './checkout-placement.ts'
 import type { RepoGitLayout } from './workspace-git-flags.ts'
 import { isLiveBlankGhost } from './blank-ghost.ts'
+import { forkMembershipGraceActive, membershipGraceActive, retainForkMembershipCandidates } from './membership-grace.ts'
 
 export { basenameOf, sessionDisplayTitle } from './session-display.ts'
 export { BLANK_GHOST_GRACE_MS, __resetBlankGhostsForTests, armBlankGhost, hasLiveBlankGhost } from './blank-ghost.ts'
+export { MEMBERSHIP_GRACE_MS, __resetMembershipGracesForTests, armMembershipGrace, retainMembershipGraceSources, workspaceMembershipGraceKey } from './membership-grace.ts'
 export type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 
 // Projection grace and diagnostics are shared by the renderer and client plugins.
@@ -214,105 +215,6 @@ export function sanitizeSearchQuery(query: string): string {
     cleaned = cleaned.slice(0, end)
   }
   return cleaned.trim()
-}
-
-/**
- * How long a just-created session stays out of the synthetic ungrouped bucket
- * while its workspace membership has not landed. The host commits creation and
- * workspace attach as TWO ordered frames, so a snapshot pushed between them
- * would flash the new session ungrouped for one frame.
- * Armed ONLY by the create path (which always carries an explicit
- * workspaceId), so it can never hide a genuinely ungrouped session; the FORK
- * path uses its own first-observation grace (see deriveServerWorkspaces). 3s
- * covers the mutation-triggered aggregate pull's round trip, even over a slow
- * SSH tunnel.
- */
-export const MEMBERSHIP_GRACE_MS = 3_000
-
-/**
- * Module-level membership-grace map: `${serverId}:${sessionId}` -> expiry
- * epoch-ms. Source-scoped because host session ids are per-process counters on
- * some minting paths. Written only by `armMembershipGrace`, read only by the
- * SAME source's stray filter; lazy sweeps on write (all expired entries) and
- * read (the queried id) bound it.
- */
-const membershipGraceUntil = new Map<string, number>()
-
-/**
- * Source-scoped fork grace, armed on the first snapshot where a fork child is
- * unaccounted while its parent is workspace-accounted. An expired entry is
- * retained while the candidate remains present so repeated derives cannot
- * re-arm it forever; removed once the child is accounted, disappears, or stops
- * qualifying.
- */
-const forkMembershipGraceByServer = new Map<string, Map<string, number>>()
-
-/**
- * Arm (or refresh) the membership grace for a session the sidebar just created
- * under `serverId`, synchronously after the create mutation resolves and
- * BEFORE requesting the App-layer refresh, so the App's next derive skips the
- * session's ungrouped placement; refreshing overwrites the expiry.
- */
-export function armMembershipGrace(serverId: string, sessionId: string, now = Date.now()): void {
-  for (const [key, expiry] of membershipGraceUntil) {
-    if (expiry <= now) membershipGraceUntil.delete(key)
-  }
-  membershipGraceUntil.set(`${serverId}:${sessionId}`, now + MEMBERSHIP_GRACE_MS)
-}
-
-/**
- * Whether the session's ungrouped placement is suppressed by an active
- * membership grace for the same source (expired entries swept on read). The
- * grace ONLY affects stray placement — a session listed in a workspace's
- * sessionIds renders there regardless.
- */
-function membershipGraceActive(serverId: string, sessionId: string, now: number): boolean {
-  const key = `${serverId}:${sessionId}`
-  const expiry = membershipGraceUntil.get(key)
-  if (expiry === undefined) return false
-  if (expiry <= now) {
-    membershipGraceUntil.delete(key)
-    return false
-  }
-  return true
-}
-
-function forkMembershipGraceActive(serverId: string, sessionId: string, now: number): boolean {
-  let source = forkMembershipGraceByServer.get(serverId)
-  if (source === undefined) {
-    source = new Map<string, number>()
-    forkMembershipGraceByServer.set(serverId, source)
-  }
-  const existing = source.get(sessionId)
-  if (existing !== undefined) return now < existing
-  source.set(sessionId, now + MEMBERSHIP_GRACE_MS)
-  return true
-}
-
-function retainForkMembershipCandidates(serverId: string, candidates: ReadonlySet<string>): void {
-  const source = forkMembershipGraceByServer.get(serverId)
-  if (source === undefined) return
-  for (const sessionId of source.keys()) {
-    if (!candidates.has(sessionId)) source.delete(sessionId)
-  }
-  if (source.size === 0) forkMembershipGraceByServer.delete(serverId)
-}
-
-/** Converge grace state with the live server registry: a removed source never
- *  derives again, so candidate pruning alone cannot reclaim it; a same-id
- *  re-add must start with a fresh generation. */
-export function retainMembershipGraceSources(liveServerIds: ReadonlySet<string>): void {
-  forgetMapSources(membershipGraceUntil, (key) => {
-    const separator = key.indexOf(':')
-    return separator === -1 ? key : key.slice(0, separator)
-  }, liveServerIds)
-  forgetMapSources(forkMembershipGraceByServer, key => key, liveServerIds)
-}
-
-/** Test-only: clear both membership-grace maps (node tests share the module instance). */
-export function __resetMembershipGracesForTests(): void {
-  membershipGraceUntil.clear()
-  forkMembershipGraceByServer.clear()
 }
 
 /** archivedFilter 三态的行准入（上游 tree.ts 230-257）：default 藏归档、show 原槽位、only 只留归档。 */
@@ -1097,7 +999,7 @@ export function factRecordSignature(record: object, omit: readonly string[] = []
  * - sourceFingerprint is not visible UI, but a same-id replacement must publish so source-owned child contexts retire synchronously;
  * - `updatedAt` is part of the session row, so a last-activity tick re-publishes the projection;
  * - the runtime portion is restricted to sessions visible in the projection; the App gates
- *   chamberBridge.publish on this signature and the sidebar subscription re-checks it.
+ *   chamberBridge.publish on this signature and each sidebar reader compares its own snapshot.
  */
 
 export function serversProjectionSignature(servers: readonly ChamberServerAggregate[]): string {
@@ -1194,8 +1096,8 @@ export function serversProjectionSignature(servers: readonly ChamberServerAggreg
           blank: x.blank === true,
           // Render-relevant: updated-mode ordering derives from it.
           updatedAt: x.updatedAt ?? null,
-          // A pin-only change must move this publish gate (App hook +
-          // sidebar-root-projection compare it), or the marker freezes.
+          // A pin-only change must reach the bridge, or the sidebar's
+          // pin marker freezes on its previous roster snapshot.
           pinned: x.pinned === true,
           // 归档筛选把归档行放进/移出投影：这一位变化必须移动发布闸，否则切到
           // show/only 后壳里仍是旧行集（design 06 §3.4）。

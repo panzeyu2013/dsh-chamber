@@ -15,6 +15,7 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { usePaintedExternalStore, usePaintedGitFlagsVersion } from './sidebar-painted.ts'
+import { sidebarProjection } from './sidebar-projection-store.ts'
 import { isCheckoutRow, sessionFullOrder } from './checkout-row.ts'
 
 export function useSidebarProjection(chamberInstanceId?: string) {
@@ -29,7 +30,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
     () => !isHidden(),
     () => true,
   )
-  const servers = usePaintedExternalStore(chamberBridge.subscribe, chamberBridge.getServers, painted)
+  const servers = usePaintedExternalStore(chamberBridge.subscribe, sidebarProjection.getBrowseSources, painted)
   // 共享折叠、排序与投影同时读取当前快照，揭示时无需额外的 layout setState。
   const viewPrefs = usePaintedExternalStore(subscribeViewPrefs, getViewPrefs, painted)
   usePaintedGitFlagsVersion(painted)

@@ -573,31 +573,27 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     const usable = isFactsDecisionUsable(snapshot)
     factsStore.setSession(prev => (prev[sourceId] === snapshot ? prev : { ...prev, [sourceId]: snapshot }))
     if (usable) {
-      // 关联锚点：给待发的壳完成补上 facts 证据（内容水位 + 事件序 + host updatedAt），
-      // 让 outbox 的同一次完成只有一个 key；被认领的会话交给 pending 边沿投递。
+      // 同代 outbox 条目认领宿主证据后，由原待发边沿投递这次完成。
       const lifecycle = sourceLifecyclesRef.current?.capture(sourceId)
       const pendingSessions = new Set<string>()
-      for (const row of Object.values(snapshot.rows)) {
-        if (lifecycle === null || lifecycle === undefined
-            || row.completedAtSource !== 'observed' || row.completedAt === null) continue
-        const watermark = completionWatermark(row)
-        if (watermark === undefined) continue
-        const seq = row.lastTurnEnd?.seq
-        const completionSeq = typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined
-        // One evidence object: the content watermark plus the facts row's own host
-        // updatedAt anchor. The outbox never compares completedAt against the
-        // runtime edge's updatedAt - that cross-domain fence refused the same
-        // run's frame and let this projection enqueue a second banner.
-        const observed = {
-          watermark,
-          ...(completionSeq === undefined ? {} : { completionSeq }),
-          hostUpdatedAt: row.updatedAt,
+      if (lifecycle != null) {
+        const outbox = notificationOutboxRef.current
+        for (const sessionId of outbox.completionSessions(sourceId, lifecycle.fingerprint)) {
+          const row = snapshot.rows[sessionId]
+          if (row?.completedAtSource !== 'observed' || row.completedAt === null) continue
+          const watermark = completionWatermark(row)
+          if (watermark === undefined) continue
+          const seq = row.lastTurnEnd?.seq
+          const completionSeq = typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined
+          const observed = {
+            watermark,
+            ...(completionSeq === undefined ? {} : { completionSeq }),
+            hostUpdatedAt: row.updatedAt,
+          }
+          if (outbox.associateCompletion(sourceId, lifecycle.fingerprint, sessionId, observed)) {
+            pendingSessions.add(sessionId)
+          }
         }
-        // One call answers both halves: claim/stamp the pending runtime edge AND gate
-        // this facts edge, so the two can never disagree about one completion.
-        if (notificationOutboxRef.current.associateCompletion(
-          sourceId, lifecycle.fingerprint, row.sessionId, observed,
-        )) pendingSessions.add(row.sessionId)
       }
       pendingOutboxClaimsRef.current = pendingSessions
     }

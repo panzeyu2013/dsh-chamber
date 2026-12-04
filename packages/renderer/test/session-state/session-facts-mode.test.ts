@@ -44,13 +44,14 @@ test('stale or unserviceable facts can never be reported as full', () => {
 })
 
 test('the source projection maps the mode onto every aggregate entry, after the entry literal', () => {
-  assert.match(SERVERS, /const factsMode = sourceSessionFactsMode\(sessionFacts\[id\]\)/)
+  assert.match(SERVERS, /presentedSessionFactsMode\(\s*sourceSessionFactsMode\(sessionFacts\[id\]\),/)
   // 事实权威门（design 19 §3.5）投影仍是两步：probe 档位 → producer 权威门（载波瞬态才压）。
   assert.match(SERVERS, /const presentedFactsMode = presentedSessionFactsMode\(/)
   assert.match(SERVERS, /sessionFacts\[id\],/)
   // 判据除了 producer 行在场，还必须带上该来源自身的 connected（断连来源的 producer 行
   // 只是上次已知状态，不得压掉 observer）——见 design 19 §3.5。
-  assert.match(SERVERS, /producerOwnsSessionFacts\(runtimeFacts\[id\], connected\)/)
+  assert.match(SERVERS, /producerOwnsSessionFacts\(runtimeFacts\[id\], connected, now\)/)
+  assert.match(SERVERS, /const cacheKey: readonly unknown\[\] = \[[\s\S]*?presentedFactsMode,/)
   assert.match(SERVERS, /if \(presentedFactsMode !== undefined\) entry\.sessionFacts = presentedFactsMode/)
   // 位置纪律：赋值必须在 entry 字面量之后（TDZ），且在 push 帮助函数内（local/远端/网关全覆盖）。
   const entryLiteral = SERVERS.indexOf('const entry: ChamberServerAggregate = {')

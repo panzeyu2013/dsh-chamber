@@ -27,6 +27,11 @@ export interface SessionSelection extends SessionTarget {
 let sessionNavigation: AbortController | undefined
 let selection: SessionSelection | undefined
 const selectionListeners = createListenerSet()
+const targetListeners = new Map<string, Set<() => void>>()
+
+function selectionKey(target: SessionTarget): string {
+  return JSON.stringify([target.sourceId, target.sourceFingerprint, target.sessionId])
+}
 
 export function getSessionSelection(): SessionSelection | undefined {
   return selection
@@ -34,9 +39,41 @@ export function getSessionSelection(): SessionSelection | undefined {
 
 export const subscribeSessionSelection = selectionListeners.subscribe
 
+/** Subscribe to entering or leaving this target, ignoring repeated opens of it. */
+export function subscribeSessionSelectionTarget(target: SessionTarget, listener: () => void): () => void {
+  const key = selectionKey(target)
+  const listeners = targetListeners.get(key) ?? new Set<() => void>()
+  const notify = () => listener()
+  listeners.add(notify)
+  targetListeners.set(key, listeners)
+  return () => {
+    if (listeners.delete(notify) && listeners.size === 0 && targetListeners.get(key) === listeners) {
+      targetListeners.delete(key)
+    }
+  }
+}
+
+function notifySelectionTarget(key: string | undefined): void {
+  const listeners = key === undefined ? undefined : targetListeners.get(key)
+  if (listeners === undefined) return
+  for (const listener of [...listeners]) {
+    try {
+      listener()
+    } catch (error) {
+      console.error('[dsh-chamber] session selection target subscriber threw:', error)
+    }
+  }
+}
+
 function publishSelection(next: SessionSelection | undefined): void {
   if (next === selection) return
+  const previousKey = selection === undefined ? undefined : selectionKey(selection)
+  const nextKey = next === undefined ? undefined : selectionKey(next)
   selection = next
+  if (previousKey !== nextKey) {
+    notifySelectionTarget(previousKey)
+    notifySelectionTarget(nextKey)
+  }
   selectionListeners.notify()
 }
 
@@ -214,6 +251,7 @@ export function __resetOpenIntentsForTests(): void {
   listeners.clear()
   snapshot = {}
   selectionListeners.clear()
+  targetListeners.clear()
   cancelSessionNavigation()
 }
 

@@ -1,15 +1,8 @@
 /**
- * One workspace group's session-row list of the chamber sidebar ServerSection
- * subtree: ghost-gated rows, their hover cards, rename gestures, and the
- * per-row action-error slots. Each row is a module-level `memo` component whose
- * props are per-row VALUES (the stable server/session references plus booleans,
- * the drop marker and the error strings), so re-rendering the group skips every
- * row whose inputs are unchanged. The hover card's relative timestamp is
- * sampled when the card OPENS (RowHoverCard's content function) instead of
- * being passed down as a render-time clock: a `now` prop changes every render
- * and would defeat the memo.
+ * A workspace's session rows. Each memoized row receives scalar roster fields
+ * and subscribes to its own runtime cell and selected state.
  */
-import { Fragment, memo, useEffect, useId, useRef, useState, type HTMLAttributes } from 'react'
+import { Fragment, memo, useCallback, useEffect, useId, useRef, useState, type HTMLAttributes } from 'react'
 import clsx from 'clsx'
 import {
   IconArchiveOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, MarqueeText,
@@ -18,19 +11,19 @@ import {
 import type { MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { relativeTimeBucket } from '@dsh-chamber/dsh-chamber-client-core/derive'
-import { getSessionSelection, subscribeSessionSelection } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
+import { getSessionSelection, subscribeSessionSelection, subscribeSessionSelectionTarget } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { clearPendingClick, consumePendingSessionRowClick, noteSessionRowClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { acknowledgeSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
 import { RowHoverCard } from './RowHoverCard.tsx'
 import { readingReadyOf } from './reading-seat.ts'
-import { usePaintedExternalStore } from './sidebar-painted.ts'
-import { sidebarRowMenu } from './sidebar-row-menu.ts'
+import { usePaintedExternalStore, useSidebarRowFacts } from './sidebar-painted.ts'
+import { findConnectedSidebarSource, sidebarRowMenu } from './sidebar-row-menu.ts'
 import { sessionHoverStatuses } from './session-hover-status.ts'
 import { ROW_CARD_OPEN_DELAY_MS, dragOverState, findProjectedRow, rowHalf } from './server-section-model.ts'
-import { useServerSectionSessionState } from './server-section-session-state.tsx'
-import { useSidebarGhostTick, useSidebarSection } from './sidebar-context.ts'
+import { sessionRowPresentation } from './server-section-session-state.tsx'
+import { useSidebarGhostTick, useSidebarRow, useSidebarSection } from './sidebar-context.ts'
 import { ghostSlotKey } from './ghost-expiry.ts'
 import cc from './sidebar-chamber.module.css'
 
@@ -58,15 +51,10 @@ export interface ServerSectionSessionRowsProps {
 
 type SidebarSession = ChamberServerWorkspace['sessions'][number]
 
-/**
- * ONE session row, memoized. Every prop is a value (or the stable server /
- * session reference) so a row whose inputs did not change is skipped without
- * re-running its 9-12 state readings, the menu construction and the drag
- * wiring. `now` is deliberately NOT a prop — see the file header.
- */
-interface SessionRowProps {
-  server: ChamberServerAggregate
-  session: SidebarSession
+interface SessionRowProps extends SidebarSession {
+  sourceId: string
+  sourceFingerprint: string
+  sourceStale: boolean
   current: boolean
   ghost: boolean
   marker: 'before' | 'after' | null
@@ -93,9 +81,9 @@ interface SessionRowProps {
 }
 
 const SessionRow = memo(function SessionRow({
-  server, session, current, ghost, marker, activeSessionDrag,
+  sourceId, sourceFingerprint, sourceStale, current, ghost, marker, activeSessionDrag,
   sessionDragError, sessionActionError, accountKey, placementId, checkoutPath, synthetic, ungrouped,
-  flat, reveal, revealFocus,
+  flat, reveal, revealFocus, ...session
 }: SessionRowProps) {
   const {
     t,
@@ -121,11 +109,16 @@ const SessionRow = memo(function SessionRow({
     renderSessionSeat,
     chamberInstanceId,
     onMarkSessionRead,
-  } = useSidebarSection()
-  const selected = usePaintedExternalStore(subscribeSessionSelection, () => {
+  } = useSidebarRow()
+  // A committed current row is masked by any open. Other rows only follow their own target.
+  const subscribeSelection = useCallback((listener: () => void) => current
+    ? subscribeSessionSelection(listener)
+    : subscribeSessionSelectionTarget({ sourceId, sourceFingerprint, sessionId: session.id }, listener),
+  [current, sourceId, sourceFingerprint, session.id])
+  const selected = usePaintedExternalStore(subscribeSelection, () => {
     const target = getSessionSelection()
     if (target === undefined) return current
-    return !ghost && server.id === target.sourceId && server.sourceFingerprint === target.sourceFingerprint
+    return !ghost && sourceId === target.sourceId && sourceFingerprint === target.sourceFingerprint
       && session.id === target.sessionId
   })
   const rowRef = useRef<HTMLDivElement | null>(null)
@@ -149,21 +142,21 @@ const SessionRow = memo(function SessionRow({
     const row = rowRef.current
     if (row === null) return
     if (ghost) {
-      acknowledgeSearchReveal(server.id, session.id)
+      acknowledgeSearchReveal(sourceId, session.id)
       return
     }
     row.scrollIntoView({ block: 'nearest' })
     if (revealFocus) row.focus({ preventScroll: true })
-    acknowledgeSearchReveal(server.id, session.id)
-  }, [reveal, revealFocus, ghost, server.id, session.id])
+    acknowledgeSearchReveal(sourceId, session.id)
+  }, [reveal, revealFocus, ghost, sourceId, session.id])
   // 上游 SessionId 菜单项的动作：复制完整会话 id，成功/失败各一条瞬态提示（design 06 §3.4）。
   const copySessionId = async (sourceId: string, sessionId: string): Promise<void> => {
     const copied = await writeClipboard(sessionId)
     showNotice(sourceId, copied ? 'sessionIdCopied' : 'sessionIdCopyFailed')
   }
-  const {
-    sessionStateLabel, sessionStatePending, sessionStateMarker, sessionStateFailed, sessionStateDot,
-  } = useServerSectionSessionState()
+  const facts = useSidebarRowFacts(sourceId, sourceFingerprint, session.id)
+  const status = sessionRowPresentation(facts, session, sourceStale, t)
+  const liveSource = () => findConnectedSidebarSource(sourceId, sourceFingerprint)
   /** 悬停卡片的本地化相对时间（"刚刚"/"5分钟前"），在卡片打开时采样。 */
   const hoverTimeLabel = (updatedAt: number, now: number): string => {
     const { unit, n } = relativeTimeBucket(updatedAt, now)
@@ -174,9 +167,10 @@ const SessionRow = memo(function SessionRow({
   const requestRename = (target: SidebarSession): void => {
     clearPendingClick()
     disarmRename()
-    onRenameSession(server, target.id, target.title)
+    const source = liveSource()
+    if (source !== undefined) onRenameSession(source, target.id, target.title)
   }
-  const rowMenu = ghost || session.blank === true ? undefined : sidebarRowMenu(menuOpener, server, menuServer => {
+  const rowMenu = ghost || session.blank === true ? undefined : sidebarRowMenu(menuOpener, { id: sourceId, sourceFingerprint }, menuServer => {
     const menuSession = findProjectedRow(menuServer, session.id)?.session
     if (menuSession === undefined || menuSession.blank === true) return []
     const archived = menuSession.archived === true
@@ -228,13 +222,13 @@ const SessionRow = memo(function SessionRow({
   })
   const activate = (): void => {
     if (session.archived === true) {
-      showNotice(server.id)
+      showNotice(sourceId)
       return
     }
     armBlankGhostForClick()
-    openSession(server.id, session.id)
+    openSession(sourceId, session.id)
   }
-  const sessionKey = `${server.id}/session/${session.id}`
+  const sessionKey = `${sourceId}/session/${session.id}`
   const sessionTitleText = session.displayTitle
   const sessionRow = (
     <div
@@ -309,7 +303,7 @@ const SessionRow = memo(function SessionRow({
           suppressClickRef.current = true
           sessionDropCommitted.current = false
           setSessionDrag({
-            sourceId: server.id,
+            sourceId: sourceId,
             accountKey,
             placementId,
             ...(checkoutPath === undefined ? {} : { checkoutPath }),
@@ -323,8 +317,9 @@ const SessionRow = memo(function SessionRow({
         }}
       onDragEnd={event => {
         dragPreview.clear()
-        if (event.dataTransfer.dropEffect === 'move' && sessionDrag !== null && sessionDrag.over !== null) {
-          commitSessionDrag(server, sessionDrag, sessionDrag.over)
+        const source = event.dataTransfer.dropEffect === 'move' ? liveSource() : undefined
+        if (source !== undefined && sessionDrag !== null && sessionDrag.over !== null) {
+          commitSessionDrag(source, sessionDrag, sessionDrag.over)
         } else {
           setSessionDrag(null)
         }
@@ -358,21 +353,23 @@ const SessionRow = memo(function SessionRow({
             return
           }
           const half = session.blank === true ? 'after' : rowHalf(event)
-          commitSessionDrag(server, sessionDrag, { id: session.id, half })
+          const source = liveSource()
+          if (source === undefined) setSessionDrag(null)
+          else commitSessionDrag(source, sessionDrag, { id: session.id, half })
         }}
       onClick={(event) => {
         if (event.button !== 0 || event.defaultPrevented || suppressClickRef.current || ghost || menuOpenRow || isBehindModal(event.currentTarget)
           || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
         const titleClick = canRename && event.detail > 0 && titleRef.current?.contains(event.target)
-        if (titleClick && server.id === chamberInstanceId
-          && consumePendingSessionRowClick(server.id, session.id)) {
+        if (titleClick && sourceId === chamberInstanceId
+          && consumePendingSessionRowClick(sourceId, session.id)) {
           requestRename(session)
           return
         }
         // The first click on another instance swaps the visible shell. Keep a
         // title-only fallback for pairs whose second click hits the new DOM.
-        if (titleClick && session.archived !== true && server.id !== chamberInstanceId) {
-          if (event.detail === 1) noteSessionRowClick(server.id, session.id)
+        if (titleClick && session.archived !== true && sourceId !== chamberInstanceId) {
+          if (event.detail === 1) noteSessionRowClick(sourceId, session.id)
           // A slow switch still delivers dblclick to this title. Let it open
           // the dialog without restarting the navigation from the first click.
           else if (event.detail === 2 && renameArmed.current) return
@@ -398,7 +395,7 @@ const SessionRow = memo(function SessionRow({
           上游同址守卫照搬（Rows.tsx: `!row.archived && !row.blank`）：本仓行数据带稀疏 archived
           标记（归档筛选落地后），两半都照搬——归档行与空白占位行的行首座席都不求值
           （上游「归档/空白行槽留空」同语义）。 */}
-      {session.archived !== true && session.blank !== true && server.id === chamberInstanceId
+      {session.archived !== true && session.blank !== true && sourceId === chamberInstanceId
         && renderSessionSeat('sidebar.session.row.leading', { sessionId: session.id })}
       <MarqueeText
         ref={titleRef}
@@ -415,7 +412,7 @@ const SessionRow = memo(function SessionRow({
       >
         {session.blank === true ? t('session.new') : sessionTitleText}
       </MarqueeText>
-      {session.archived !== true && session.blank !== true && server.id === chamberInstanceId
+      {session.archived !== true && session.blank !== true && sourceId === chamberInstanceId
         && renderSessionSeat('sidebar.session.row.trailing', { sessionId: session.id })}
       {/* 空白（新建）行是临时占位：kebab（含 fork/归档）作用于不存在的内容，整簇隐藏。 */}
       {rowMenu !== undefined && (
@@ -451,11 +448,13 @@ const SessionRow = memo(function SessionRow({
               // 本仓约定（上游该钮的 markup 无此门）：拖拽尾随 click 入口即生效，
               // 动作类控件必须自查——否则拖拽子项结束的一击会直接发起归档。
               if (suppressClickRef.current) return
+              const source = liveSource()
+              if (source === undefined) return
               if (session.archived === true) {
-                onUnarchiveSession(server, session.id)
+                onUnarchiveSession(source, session.id)
                 return
               }
-              onArchiveSession(server, session.id, session.displayTitle)
+              onArchiveSession(source, session.id, session.displayTitle)
             }}
           >
             {session.archived === true ? <IconUnarchiveOutlineRegular size={14} /> : <IconArchiveOutlineRegular size={14} />}
@@ -478,7 +477,8 @@ const SessionRow = memo(function SessionRow({
             onClick={() => {
               // 与归档钮同一条本仓约定：拖拽尾随 click 入口即生效。
               if (suppressClickRef.current) return
-              onPinSession(server, session.id, session.pinned === true)
+              const source = liveSource()
+              if (source !== undefined) onPinSession(source, session.id, session.pinned === true)
             }}
           >
             {session.pinned === true ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />}
@@ -490,24 +490,24 @@ const SessionRow = memo(function SessionRow({
       {/* 尾部状态槽：行右缘的圆环/圆点。hover 时行动作簇换入、本槽换出
           （真正的替换，无占位）；role 条件式，空槽不得注册 live region。 */}
       <span
-        className={clsx(cc.sessionStateSlot, sessionStatePending(server, session) !== undefined && cc.sessionStateSlotPending)}
+        className={clsx(cc.sessionStateSlot, status.pending !== undefined && cc.sessionStateSlotPending)}
         // 状态与出处的机器可读镜像（不参与渲染）。
-        data-chamber-session-state={sessionStateMarker(server, session).state}
+        data-chamber-session-state={status.marker.state}
         // alpha.1 失败完成：与红点/文案同一判定（呈现档，不新增 state 取值——state 联合由
         // client-core 拥有；失败成功替换 completed 的呈现，故 attributes 上是 completed + failed）。
-        data-chamber-session-failed={sessionStateFailed(server, session) ? '' : undefined}
+        data-chamber-session-failed={status.failed ? '' : undefined}
         // 该行事实的观察时刻（host 域 ms；缺席 = 无观察者事实）。
-        data-chamber-fact-at={server.runtime?.sessions[session.id]?.factAt}
-        data-chamber-state-source={sessionStateMarker(server, session).source}
+        data-chamber-fact-at={facts?.factAt}
+        data-chamber-state-source={status.marker.source}
         // goal 呈现门生效标记（v5 §4 可选属性）：相位 active 即出现
         // ——含 activation unknown；压制中 state 绝不报 completed。
-        data-chamber-goal-active={sessionStateMarker(server, session).goalActive ? '' : undefined}
-        title={sessionStateLabel(server, session)}
-        aria-label={sessionStateLabel(server, session)}
-        role={session.archived !== true && sessionStateDot(server, session) !== null ? 'status' : undefined}
+        data-chamber-goal-active={status.marker.goalActive ? '' : undefined}
+        title={status.label}
+        aria-label={status.label}
+        role={session.archived !== true && status.dot !== null ? 'status' : undefined}
       >
         {/* 归档行的状态槽留空（上游同规则：灰行自身承载归档语义，活状态只在悬停卡）。 */}
-        {session.archived === true ? null : sessionStateDot(server, session)}
+        {session.archived === true ? null : status.dot}
       </span>
       {/* 静息置顶标记：上游 `PinnedIndicator`（`row.pinned && !row.archived`，非交互
           `role="img"` span，无障碍名与 title 都是 `row.pinned`，14px 实心针）。上游把它
@@ -533,8 +533,8 @@ const SessionRow = memo(function SessionRow({
               )}
               {/* 座席转移（补丁 13）：上游把座席放在状态行**之前**（状态行保持尾行，Rows.tsx:442）；
                   只对本实例的行求值（外来源行没有本实例 occupant 的事实面）。 */}
-              {server.id === chamberInstanceId && renderSessionSeat('sidebar.session.row.hover', { sessionId: session.id })}
-              {sessionHoverStatuses(server, session, workspaceT).map(status => (
+              {sourceId === chamberInstanceId && renderSessionSeat('sidebar.session.row.hover', { sessionId: session.id })}
+              {sessionHoverStatuses(facts, session, sourceStale, workspaceT).map(status => (
                 <div className={cc.hoverStatus} key={status.label}>
                   <StateDot state={status.state} />
                   <span>{status.label}</span>
@@ -596,8 +596,10 @@ export function ServerSectionSessionRows({
         return (
           <SessionRow
             key={session.id}
-            server={server}
-            session={session}
+            {...session}
+            sourceId={server.id}
+            sourceFingerprint={server.sourceFingerprint}
+            sourceStale={server.runtime?.stale === true}
             current={session.id === currentId}
             ghost={ghost}
             marker={sessionMarker(session.id)}

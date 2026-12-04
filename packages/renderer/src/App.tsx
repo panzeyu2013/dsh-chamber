@@ -42,7 +42,6 @@ import {
   sweepPendingSessions,
   sweepPendingWorkspaces,
   type InstanceAggregate,
-  type InstanceRuntimeReport,
   type IntentPrewarmBudget,
   type PluginGraphDiagnostic,
 } from '@dsh-chamber/dsh-chamber-client-core'
@@ -135,7 +134,6 @@ import { ReloadPageButton } from './components/ReloadPageButton.tsx'
 import { useAggregateRefresh } from './app-hooks/use-aggregate-refresh.ts'
 import { useShellRetry } from './app-hooks/use-shell-retry.ts'
 import { useBadgeCount } from './app-hooks/use-badge-count.ts'
-import { projectArchivedSessionIds, projectRunningSessionIds } from './badge-count.ts'
 import { durableUnreadPruneAllowed, useBridgeSubscriptions } from './app-hooks/use-bridge-subscriptions.ts'
 import { useSshBridgeProbe } from './app-hooks/use-ssh-bridge-probe.ts'
 
@@ -1298,24 +1296,10 @@ export default function App() {
     stepCompletionArmFor(paintedView)
   }, [paintedView, stepCompletionArmFor])
 
-  /** 徽标输入 = 合并后 runtime（与侧栏六面同源，INV7）；不读原始通道报告（无壳 goal 压制会缺席）。 */
-  const badgeRuntime = useMemo(() => {
-    const record: Record<string, InstanceRuntimeReport | undefined> = {}
-    for (const server of servers) record[server.id] = server.runtime
-    return record
-  }, [servers])
-
-  /** 归档排除集：归档行六面均不呈现完成未读且不可打开（design 19 §3.7）。 */
-  const badgeArchived = useMemo(() => projectArchivedSessionIds(servers, echoes.archive), [servers, echoes.archive])
-  /** 运行中会话集：与行尾运行环同一位（聚合投影的 session.running；facts-only 合并行没有 running）。 */
-  const badgeRunning = useMemo(() => projectRunningSessionIds(servers), [servers])
-
-  // 未读徽标 effect 簇（推送 / 桥迟到兜底 / reject 重推与卸载清理）是命名 hook；事实源与预算显式传入。
   useBadgeCount({
+    servers,
     correctionArms,
-    runtimeFacts: badgeRuntime,
-    runningSessions: badgeRunning,
-    archivedSessions: badgeArchived,
+    archiveEcho: echoes.archive,
     retryMs: LISTENER_READY_RETRY_MS,
     retryLimit: LISTENER_READY_RETRY_LIMIT,
   })

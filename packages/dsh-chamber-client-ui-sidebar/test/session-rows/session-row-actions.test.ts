@@ -65,9 +65,9 @@ test('the session row renders the upstream archive hover button inside the actio
     'the unarchive/archive glyph toggle at the upstream 14px size')
   assert.match(buttonBlock, /if \(suppressClickRef\.current\) return/u,
     'the row-control drag-tail click guard stays first in the handler (upstream markup has none)')
-  assert.match(buttonBlock, /onUnarchiveSession\(server, session\.id\)/u,
+  assert.match(buttonBlock, /onUnarchiveSession\(source, session\.id\)/u,
     'an archived row restores through the official workspace/unarchiveSession funnel')
-  assert.match(buttonBlock, /onArchiveSession\(server, session\.id, session\.displayTitle\)/u,
+  assert.match(buttonBlock, /onArchiveSession\(source, session\.id, session\.displayTitle\)/u,
     'the button calls the existing archive funnel, with the row title for the confirm phase')
   // 「恰一个」也要锁计数：indexOf 只锁第一个，粘贴出第二个按钮/第三处出口仍会绿。
   assert.equal((ROWS.match(/<Tooltip label=\{t\(session\.archived === true \? 'actions\.unarchive' : 'actions\.archive'\)/gu) ?? []).length, 1,
@@ -125,7 +125,7 @@ test('the pin surfaces are the upstream forms: menu order 100 first, hover butto
   assert.ok(pinButton.includes("aria-label={t(session.pinned === true ? 'menu.unpinSession' : 'menu.pinSession')}"),
     'the accessible name is the upstream long form (row-name parameterization stays on the archive button)')
   assert.ok(pinButton.includes('if (suppressClickRef.current) return'), 'the drag-tail click guard')
-  assert.ok(pinButton.includes('onPinSession(server, session.id, session.pinned === true)'),
+  assert.ok(pinButton.includes('onPinSession(source, session.id, session.pinned === true)'),
     'the button calls the pin funnel with the row own pinned state (toggle direction)')
   assert.ok(pinButton.includes('{session.pinned === true ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />}'),
     'the 14px fill/outline pair, exactly as upstream passes size')
@@ -223,8 +223,8 @@ test('the archived row is the upstream form: grayed, unopenable, unpinnable, arc
   assert.ok(ROWS.includes("aria-description={session.archived === true ? t('toast.archivedNotOpenable') : undefined}"))
   assert.ok(ROWS.includes('draggable={!ghost && !synthetic && session.archived !== true && session.blank !== true}'),
     'archived rows are undroppable sources, and blank (provisional) rows are excluded like upstream')
-  assert.ok(ROWS.includes('showNotice(server.id)'))
-  assert.ok(ROWS.includes('{session.archived === true ? null : sessionStateDot(server, session)}'))
+  assert.ok(ROWS.includes('showNotice(sourceId)'))
+  assert.ok(ROWS.includes('{session.archived === true ? null : status.dot}'))
   // 归档行隐藏两个 pin 入口。静息标记由 derive 保证。
   assert.match(ROWS, /if \(!archived\) actions\.push\(\{\s*id: 'pin'/u)
   assert.ok(ROWS.includes('{session.archived !== true && ('))

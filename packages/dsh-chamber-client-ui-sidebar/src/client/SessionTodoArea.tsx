@@ -16,8 +16,8 @@ import clsx from 'clsx'
 import {
   IconChecklistOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { orderServersForDisplay, sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import {
   deriveTodoAttention, type TodoAttentionEntry, type TodoAttentionKind,
 } from '@dsh-chamber/dsh-chamber-client-core/todo-attention'
@@ -31,12 +31,12 @@ const TODO_CAP = 3
 type TodoTranslate = (key: SidebarKey, params?: Record<string, string | number>) => string
 
 export function SessionTodoArea({
-  servers,
+  serverOrder,
   chamberInstanceId,
   requestOpen,
   t,
 }: {
-  servers: ChamberServerAggregate[]
+  serverOrder?: readonly string[]
   /** The instance id of THIS ctx — the source being viewed when visible. */
   chamberInstanceId: string
   /** The guarded authoritative open (SidebarRoot-owned): drag-end trailing
@@ -48,20 +48,28 @@ export function SessionTodoArea({
   // chamber-global sessionTodo 设置的只读镜像；未注水 = 默认全开。
   // 隐藏壳冻结设置镜像：页面级设置发布不重渲后台待办区。
   const prefs = usePaintedExternalStore(subscribeTodoPrefs, getTodoPrefs)
+  const sources = usePaintedExternalStore(chamberBridge.subscribe, chamberBridge.getServers)
+  const servers = useMemo(() => orderServersForDisplay(sources, serverOrder), [sources, serverOrder])
+  const sourceEntries = useMemo(() => new WeakMap<ChamberServerAggregate, TodoAttentionEntry[]>(), [prefs, chamberInstanceId])
 
   const entries = useMemo(() => {
     if (!prefs.enabled) return []
-    const own = servers.find(server => server.id === chamberInstanceId)
-    return deriveTodoAttention(servers, {
-      viewingSourceId: chamberInstanceId,
-      viewingSessionId: own?.runtime?.current,
-      filters: {
-        completed: prefs.onComplete,
-        ask: prefs.onAsk,
-        request: prefs.onRequest,
-      },
-    })
-  }, [servers, chamberInstanceId, prefs])
+    const waiting: TodoAttentionEntry[] = []
+    const completed: TodoAttentionEntry[] = []
+    for (const server of servers) {
+      let entries = sourceEntries.get(server)
+      if (entries === undefined) {
+        entries = deriveTodoAttention([server], {
+          viewingSourceId: chamberInstanceId,
+          viewingSessionId: server.runtime?.current,
+          filters: { completed: prefs.onComplete, ask: prefs.onAsk, request: prefs.onRequest },
+        })
+        sourceEntries.set(server, entries)
+      }
+      for (const entry of entries) (entry.kind === 'completed' ? completed : waiting).push(entry)
+    }
+    return [...waiting, ...completed]
+  }, [servers, chamberInstanceId, prefs, sourceEntries])
 
   const [expanded, setExpanded] = useState(false)
   const overCap = entries.length > TODO_CAP

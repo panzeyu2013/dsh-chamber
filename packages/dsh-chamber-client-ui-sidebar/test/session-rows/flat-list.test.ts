@@ -12,6 +12,7 @@ import { FLAT_ACCOUNT_KEY } from '@dsh-chamber/dsh-chamber-client-core/flat-acco
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const SECTION = read('../../src/client/ServerSection.tsx')
+const ORDER = read('../../src/client/server-section-order.ts')
 const DRAG = read('../../src/client/sidebar-root-drag.ts')
 const PROJ = read('../../src/client/sidebar-root-projection.ts')
 const ROWS_SRC = read('../../src/client/ServerSectionRows.tsx')
@@ -23,13 +24,12 @@ test('flat is one per-source account keyed like the official FLAT_SESSION_ORDER_
 test('the section renders flat as one header-less list over the flat account (source lock)', () => {
   assert.ok(SECTION.includes("const groupByMode = viewPrefs.groupBy?.[server.id] ?? 'workspace'")
     && SECTION.includes("const flatGroupBy = groupByMode === 'flat'"))
-  assert.ok(SECTION.includes('const flatMemberSessions = flatGroupBy')
-    && SECTION.includes('? orderedWorkspaces.flatMap(workspace => workspace.sessions)')
-    && SECTION.includes(': []'),
+  assert.ok(ORDER.includes('const flatMembers = flat ? orderedWorkspaces.flatMap(workspace => workspace.sessions) : []'),
     'flat members are fold-independent (upstream sessionMemberIds semantics) and only computed in flat mode')
-  assert.ok(SECTION.includes('viewPrefs.flatOrder?.[server.id]'), 'the manual flat account is the stored baseline')
-  assert.ok(SECTION.includes('viewPrefs.updatedOrder?.[flatUpdatedAccountKey]'), 'the updated flat account is the NUL-sentinel key')
-  assert.ok(SECTION.includes('(flatGroupBy ? [flatWorkspace] : visibleOrderedWorkspaces).map(workspace => {'),
+  assert.ok(ORDER.includes('viewPrefs.flatOrder?.[id]'), 'the manual flat account is the stored baseline')
+  assert.ok(ORDER.includes('viewPrefs.updatedOrder?.[flatKey]') && ORDER.includes('const flatKey = flatAccountKey(id)'), 'the updated flat account is the NUL-sentinel key')
+  assert.ok(SECTION.includes('const browseWorkspaces = flatGroupBy ? [flatWorkspace] : visibleOrderedWorkspaces')
+    && SECTION.includes('browseWorkspaces.map(workspace => {'),
     'the flat pseudo account replaces the workspace list')
   assert.ok(SECTION.includes('const flatAccount = flatGroupBy && workspace.id === FLAT_ACCOUNT_KEY'))
   assert.ok(SECTION.includes('{flatAccount ? null : !hasCreationFact(workspace.createdAt) ? ('),

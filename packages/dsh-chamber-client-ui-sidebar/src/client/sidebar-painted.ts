@@ -7,10 +7,11 @@
  * reads the live snapshot in the same render and reattaches its subscription.
  * Fail-open like the projection: unknown painted fact = visible.
  */
-import { createContext, useCallback, useContext, useRef, useSyncExternalStore } from 'react'
+import { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react'
 import { getSourceSearch, subscribeSourceSearch, type SourceSearchState } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { getWorkspaceGitFlagsVersion, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
+import { sameSidebarRowFacts, sidebarProjection, type SidebarRowFacts } from './sidebar-projection-store.ts'
 
 /**
  * Git-flags version a hidden shell reports: a monotonic version store starts at 0, so -1 can
@@ -84,5 +85,22 @@ export function usePaintedSourceSearch<T>(
     sourceId === null ? skipSubscription() : subscribeSourceSearch(sourceId, listener)
   ), [sourceId])
   return usePaintedExternalStore(subscribe, () => select(sourceId === null ? undefined : getSourceSearch(sourceId)), painted)
+}
+
+/** Read just one session's presentation facts from the latest published source. */
+export function useSidebarRowFacts(sourceId: string, sourceFingerprint: string, sessionId: string): SidebarRowFacts | undefined {
+  const row = useMemo(() => {
+    const source = { id: sourceId, sourceFingerprint }
+    let snapshot: SidebarRowFacts | undefined
+    return {
+      subscribe: (listener: () => void) => sidebarProjection.subscribeRow(sourceId, sessionId, listener),
+      read: () => {
+        const facts = sidebarProjection.getSource(source)?.runtime?.sessions[sessionId]
+        if (!sameSidebarRowFacts(snapshot, facts)) snapshot = facts
+        return snapshot
+      },
+    }
+  }, [sourceId, sourceFingerprint, sessionId])
+  return usePaintedExternalStore(row.subscribe, row.read)
 }
 

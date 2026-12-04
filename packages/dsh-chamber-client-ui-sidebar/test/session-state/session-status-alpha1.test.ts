@@ -134,11 +134,11 @@ test('the row menu offers the upstream mark item, gated by the source seat and t
 test('the failed completion is presentation-only: red dot, failed label, machine attribute', () => {
   assert.match(LOCALES, /'status\.failed': '失败'/u)
   assert.match(LOCALES, /'status\.failed': 'Failed'/u)
-  assert.match(STATE, /failedPresented\(server, session, row\) \? 'status\.failed' : 'status\.completed'/u,
+  assert.match(STATE, /case 'completed': return t\(failed \? 'status\.failed' : 'status\.completed'\)/u,
     'a presented completion flips its label to Failed')
-  assert.match(STATE, /failedPresented\(server, session, row\) \? cc\.stateFailed : cc\.stateCompleted/u,
+  assert.match(STATE, /case 'completed': return <span className=\{failed \? cc\.stateFailed : cc\.stateCompleted\}/u,
     'the same slot swaps the dot colour')
-  assert.match(STATE, /row\.state === 'completed' && failedFactOf\(/u,
+  assert.match(STATE, /marker\.state === 'completed' && failedFactOf\(facts\)/u,
     'only an actually PRESENTED completion turns red (pending/subagents/goal gates win)')
   assert.match(ROWS, /data-chamber-session-failed=/u, 'the row exposes the failure fact to machines')
   const css = read('../../src/client/sidebar-chamber.module.css')

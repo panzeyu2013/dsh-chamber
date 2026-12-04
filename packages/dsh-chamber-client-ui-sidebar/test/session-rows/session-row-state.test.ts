@@ -193,35 +193,31 @@ test('P5: the upstream completeness-signal ask is pinned until upstream lands it
 })
 
 test('the row and the todo strip carry the markers (no copy/class-name dependence)', () => {
-  assert.match(SECTION, /data-chamber-session-state=\{sessionStateMarker\(server, session\)\.state\}/)
-  assert.match(SECTION, /data-chamber-state-source=\{sessionStateMarker\(server, session\)\.source\}/)
+  assert.match(SECTION, /data-chamber-session-state=\{status\.marker\.state\}/)
+  assert.match(SECTION, /data-chamber-state-source=\{status\.marker\.source\}/)
   assert.match(SECTION, /data-chamber-stale=\{server\.runtime\?\.stale === true \|\| undefined\}/)
   assert.match(TODO, /data-chamber-todo=\{`\$\{entry\.sourceId\}:\$\{entry\.sessionId\}:\$\{entry\.kind\}`\}/)
   assert.match(TODO, /data-chamber-stale=\{entry\.stale === true \|\| undefined\}/)
   // I5：事实时间戳落成可查询属性（缺席 = 无观察者事实，绝不写 0 假值）。
-  assert.match(SECTION, /data-chamber-fact-at=\{server\.runtime\?\.sessions\[session\.id\]\?\.factAt\}/)
+  assert.match(SECTION, /data-chamber-fact-at=\{facts\?\.factAt\}/)
 })
 
 test('six faces derive from the single sessionRowState source (goal gate included)', () => {
-  // 一个解析器喂所有读者：label/pending/marker/dot 全部经 sessionRowStateOf。
-  assert.match(HOOK, /const sessionRowStateOf = /)
+  assert.match(HOOK, /const marker = sessionRowState\(/)
   assert.match(HOOK, /running: runningRingVisible\(facts\?\.running, session\.running\)/)
   assert.match(HOOK, /completed: facts\?\.completed/)
   assert.match(HOOK, /pending: facts\?\.pending/)
   assert.match(HOOK, /runningSubagents: facts\?\.runningSubagents/)
   assert.match(HOOK, /subagentActivity: facts\?\.subagentActivity/)
-  assert.match(HOOK, /stale: server\.runtime\?\.stale/)
+  assert.match(HOOK, /^\s+stale,$/m)
   assert.match(HOOK, /goal: facts\?\.goal/)
   // 归档行经同一派生沉默：leaf 吃 archived，行面不再自行裁决（design 06 §3.4）。
   assert.match(HOOK, /archived: session\.archived === true/)
-  // 四个 reader 的原文经同一 sessionRowStateOf 这一事实由 row-render-cost.test.ts:53-55
-  // 的循环锁（并含 slot/负面断言）更强守护，此处不再重复。
   // 旧的各写一遍优先级的 raw 分支必须消失——点与仪表不得再各自裁决。
   assert.doesNotMatch(HOOK, /facts\?\.completed === true/)
   // goal 门生效时行上出现可选验收属性（v5 §4）；搜索面消费同一批读者。
-  assert.match(SECTION, /data-chamber-goal-active=\{sessionStateMarker\(server, session\)\.goalActive \? '' : undefined\}/)
-  assert.match(SECTION, /sessionStateDot\(server, \{ id: item\.sessionId, running \}\)/)
-  assert.match(SECTION, /sessionStateLabel\(server, \{ id: item\.sessionId, running \}\)/)
+  assert.match(SECTION, /data-chamber-goal-active=\{status\.marker\.goalActive \? '' : undefined\}/)
+  assert.match(SECTION, /sessionRowPresentation\(runtime\?\.sessions\[item\.sessionId\], \{ running \}, runtime\?\.stale, t\)/)
 })
 
 test('subagentActivityFromLineage: I-12 三档单源（判定面 completion-observation 与呈现面 facts overlay 同用）', () => {

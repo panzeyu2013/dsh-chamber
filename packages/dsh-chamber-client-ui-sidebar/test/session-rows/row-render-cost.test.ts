@@ -1,19 +1,4 @@
-/**
- * A4 侧栏渲染成本锁（源码文本 + 一处纯行为）。
- *
- * 本包测试跑在 plain node 下、没有 DOM/React 渲染环境，无法做渲染计数断言；
- * 因此渲染结构用源码文本锁（与 session-row-state.test.ts / hover-intent.test.ts
- * 同款纪律），能切出来的纯逻辑（session-row-state-cache）另外直立行为测：
- *
- * 1. 行 = 模块级 memo(SessionRow)，props 全是原始值/稳定引用，now 不在 props
- *    （now 会让 memo 恒失效），悬停卡改成 open 时自取 Date.now()；
- * 2. 行的 13 处状态读数全走 reader，reader 内部共用 ONE memo 槽：
- *    (facts 身份, session.running, stale) 相同即同一次 sessionRowState 派生；
- * 3. SidebarRoot 的 ctxValue 走 useMemo 且每个状态字段逐项进依赖数组（key 集合与 deps 动态对账）；
- * 4. 空 query 不建搜索快照、空 rowErrors 不扫全表，短路都在调用点。
- *
- * Run directly: node test/session-rows/row-render-cost.test.ts
- */
+/** Source wiring for row-granular rendering and painted sidebar subscriptions. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -31,7 +16,7 @@ const MODEL = read('../../src/client/server-section-model.ts')
 
 test('the row is a module-level memo component with value props and no render clock', () => {
   assert.match(ROWS, /const SessionRow = memo\(function SessionRow\(/)
-  const rowProps = /interface SessionRowProps \{([\s\S]*?)\n\}/.exec(ROWS)
+  const rowProps = /interface SessionRowProps extends SidebarSession \{([\s\S]*?)\n\}/.exec(ROWS)
   assert.ok(rowProps !== null, 'SessionRowProps must exist')
   // now 不能是 props：渲染期时钟每次渲染都变，memo 的比较永远为 false。
   assert.doesNotMatch(rowProps[1], /now/, 'SessionRow props carry no render clock')
@@ -48,23 +33,22 @@ test('the row is a module-level memo component with value props and no render cl
   assert.ok(openAt !== -1 && clockAt > openAt, 'the clock is read inside the open-only card body')
 })
 
-test('resting state faces share one cached derivation and hover status is demand-driven', () => {
-  assert.doesNotMatch(ROWS, /sessionRowState\(/, 'the row must not call the pure leaf directly')
+test('a row reads one runtime cell and derives its resting presentation once', () => {
+  assert.match(ROWS, /const facts = useSidebarRowFacts\(sourceId, sourceFingerprint, session\.id\)/)
+  assert.match(ROWS, /const status = sessionRowPresentation\(facts, session, sourceStale, t\)/)
+  assert.equal([...HOOK.matchAll(/\bsessionRowState\(/gu)].length, 1)
   const cardContent = ROWS.indexOf('content={(now: number) => (')
   assert.ok(cardContent !== -1)
   assert.doesNotMatch(ROWS.slice(0, cardContent), /sessionHoverStatuses\(/)
-  assert.match(ROWS.slice(cardContent), /sessionHoverStatuses\(server, session, workspaceT\)/)
-  for (const reader of ['sessionStateLabel', 'sessionStatePending', 'sessionStateMarker', 'sessionStateDot'])
-    assert.match(HOOK, new RegExp('const ' + reader + ' = [\\s\\S]{0,240}?sessionRowStateOf\\(server, session\\)'))
-  assert.match(HOOK, /const rowStateCache = useMemo\(\(\) => createSessionRowStateCache<SessionRowStateResult>\(\), \[\]\)/)
-  assert.match(HOOK, /const slot = rowStateCache\.slot\(facts, session\.running, server\.runtime\?\.stale, session\.archived === true\)/)
-  assert.match(HOOK, /if \(slot\.result !== undefined\) return slot\.result/)
-  assert.match(HOOK, /slot\.result = result/)
+  assert.match(ROWS.slice(cardContent), /sessionHoverStatuses\(facts, session, sourceStale, workspaceT\)/)
+  assert.match(ROWS, /useSidebarRow\(\)/)
+  assert.match(ROOT, /<SidebarRowContext\.Provider value=\{rowContext\}>/)
+  assert.doesNotMatch(ROWS.slice(ROWS.indexOf('const SessionRow ='), cardContent), /server\.runtime/)
 })
 
 test('row menu actions are built when the upstream overlay resolves the captured row', () => {
   const plugin = read('../../src/client/index.ts')
-  assert.match(ROWS, /sidebarRowMenu\(menuOpener, server, menuServer => \{[\s\S]*?const actions: MenuAction\[\] = \[\]/)
+  assert.match(ROWS, /sidebarRowMenu\(menuOpener, \{ id: sourceId, sourceFingerprint \}, menuServer => \{[\s\S]*?const actions: MenuAction\[\] = \[\]/)
   assert.match(plugin, /resolve: \(\{ actions \}\) => actions\(\)/)
   assert.match(ROWS, /getTriggerProps\(rowMenu, \{[\s\S]*?\}, menuOpener\)/)
   assert.match(ROWS, /renderFactorySlot\('contextMenu\.button', \{\s*target: rowMenu,[\s\S]*?opener: menuOpener,/)
@@ -136,7 +120,7 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   assert.match(PROJ, /const visible = getPaintedSource\(\)/)
   assert.match(PROJ, /return visible !== undefined && visible !== chamberInstanceId/)
   // 投影与偏好共用 live read-through，隐藏期间的折叠等更新在 reveal 的同一次 render 读到。
-  assert.match(PROJ, /usePaintedExternalStore\(chamberBridge\.subscribe, chamberBridge\.getServers, painted\)/,
+  assert.match(PROJ, /usePaintedExternalStore\(chamberBridge\.subscribe, sidebarProjection\.getBrowseSources, painted\)/,
     'the projection snapshot must be the painted-gated read-through value')
   assert.match(PROJ, /usePaintedExternalStore\(subscribeViewPrefs, getViewPrefs, painted\)/,
     'preferences must use the same live read-through on reveal')

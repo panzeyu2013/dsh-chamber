@@ -87,7 +87,7 @@ test('ending a drag stops scrolling while the rows keep the last committed targe
   assert.doesNotMatch(MODULE + DRAG, /onInvalidTarget|dragOverSuppressedRef/u)
   assert.match(ROWS, /useRowDragPreview\(cc\.rowDragPreview\)/u)
   assert.match(ROWS, /setData\('application\/x-dsh-session', session\.id\)[\s\S]*?dragPreview\.start\(event\)/u)
-  assert.match(ROWS, /onDragEnd=\{event => \{\s*dragPreview\.clear\(\)\s*if \(event\.dataTransfer\.dropEffect === 'move'[\s\S]*?commitSessionDrag\(server, sessionDrag, sessionDrag\.over\)/u)
+  assert.match(ROWS, /onDragEnd=\{event => \{\s*dragPreview\.clear\(\)\s*const source = event\.dataTransfer\.dropEffect === 'move' \? liveSource\(\) : undefined[\s\S]*?commitSessionDrag\(source, sessionDrag, sessionDrag\.over\)/u)
   assert.match(SECTION, /commitWorkspaceDrag\(server, workspaceDrag, workspaceDrag\.over\)/u)
   assert.match(SECTION, /commitCheckoutDrag\(server, checkoutDrag, checkoutDrag\.over\)/u)
 })

@@ -5,7 +5,32 @@ import { fileURLToPath } from 'node:url'
 import { projectArchivedSessionIds, projectBadgeCount, projectRunningSessionIds } from '../../src/badge-count.ts'
 // 徽标推送的有界重推链：hook 本体是 React 效果簇（node 测试不可渲染），链的调度
 // 语义由 use-badge-count.ts 的 createBadgePushRetry 承载（纯注入缝，fake timer 直驱）。
-import { badgeSuppressionFacts, createBadgePushRetry } from '../../src/app-hooks/use-badge-count.ts'
+import { createBadgePushRetry } from '../../src/app-hooks/use-badge-count.ts'
+import { badgeSuppressionFacts, createBadgeCountProjection } from '../../src/badge-projection.ts'
+
+test('source-local badge projection skips unchanged rosters and reacts to archive and running facts', () => {
+  let reads = 0
+  const other: ChamberServerAggregate = {
+    id: 'other', sourceFingerprint: 'other', label: 'other', kind: 'dsh', transport: 'ssh', connected: true, phase: 'ready',
+    updatedAt: 0, workspaces: [{
+      id: 'w', title: '', get sessions() { reads++; return [{ id: 's', title: '', displayTitle: 's' }] },
+    }],
+    runtime: { sessions: { s: { completed: true } } },
+  }
+  const own = { ...other, id: 'own', sourceFingerprint: 'own', workspaces: [] }
+  const count = createBadgeCountProjection()
+  const project = (current: ChamberServerAggregate, archiveEcho = {}) =>
+    count({ servers: [current, other], correctionArms: {}, archiveEcho })
+  assert.equal(project(own), 2)
+  assert.equal(reads, 1)
+  assert.equal(project({ ...own, runtime: { ...own.runtime!, current: 's' } }), 2)
+  assert.equal(reads, 1)
+  assert.equal(project(own, { own: [{ sessionId: 's' }] }), 1)
+  assert.equal(reads, 1)
+  const running = { ...own, workspaces: [{ id: 'w', title: '', sessions: [{ id: 's', title: '', displayTitle: 's', running: true }] }] }
+  assert.equal(project(running), 1)
+  assert.equal(reads, 1)
+})
 // INV7 同拍对拍：徽标消费的 presented 就是侧栏唯一谓词（sessionRowState）的结果，
 // 经生产映射 badgeSuppressionFacts 喂入（纯函数，直测不引入 React 渲染）。
 import {
@@ -650,7 +675,7 @@ test('badge retry chain: start reports whether it dispatched (the count-change g
 test('badge count-change gate: same-count effects never re-push and a failed dispatch never commits', () => {
   const hook = readFileSync(
     fileURLToPath(new URL('../../src/app-hooks/use-badge-count.ts', import.meta.url)), 'utf8')
-  const effect = hook.slice(hook.indexOf('const count = projectBadgeCount('), hook.indexOf('// 桥迟到的兜底'))
+  const effect = hook.slice(hook.indexOf('const count = countFor('), hook.indexOf('// 桥迟到的兜底'))
   assert.ok(effect.length > 0, 'the count projection effect must exist')
   const publishAt = effect.indexOf('publishBadgeCount(count)')
   // ① 闸：与上次真正推出去的计数相同 ⇒ 直接返回（runtimeFacts/correctionArms 换身份 4.8Hz 重推）。

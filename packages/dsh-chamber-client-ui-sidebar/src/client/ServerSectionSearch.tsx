@@ -8,7 +8,7 @@ import type { RefObject } from 'react'
 import clsx from 'clsx'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
 import { IconCloseFillRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import type { SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import {
@@ -17,8 +17,9 @@ import {
 import { requestSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { SEARCH_QUERY_MAX_CODE_UNITS } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { findProjectedRow } from './server-section-model.ts'
-import { useSidebarPainted } from './sidebar-painted.ts'
-import { useServerSectionSessionState } from './server-section-session-state.tsx'
+import { usePaintedExternalStore, useSidebarPainted } from './sidebar-painted.ts'
+import { sessionRowPresentation } from './server-section-session-state.tsx'
+import { sidebarProjection } from './sidebar-projection-store.ts'
 import { useSidebarSection } from './sidebar-context.ts'
 import cc from './sidebar-chamber.module.css'
 
@@ -93,7 +94,7 @@ export interface ServerSectionSearchResultsProps {
 
 export function ServerSectionSearchResults({ server, merged, currentRemote, currentId }: ServerSectionSearchResultsProps) {
   const { t, rowErrors, openSession, onUnarchiveSession, showNotice } = useSidebarSection()
-  const { sessionStateLabel, sessionStatePending, sessionStateDot } = useServerSectionSessionState()
+  const runtime = usePaintedExternalStore(chamberBridge.subscribe, () => sidebarProjection.getSource(server)?.runtime)
               // 标签来自来源 aggregate（可能比最新快照滞后一轮 poll）；用官方
               // display label——host 读不到标题时渲染目录名。
               const searchRowLabel = (sessionId: string): { title: string; workspaceLabel: string | undefined } => {
@@ -121,8 +122,9 @@ export function ServerSectionSearchResults({ server, merged, currentRemote, curr
                             const running = projectedRunning(item.sessionId)
                             const archived = projectedArchived(item.sessionId)
                             // 归档命中行的状态槽留空（上游同规则），活状态不再宣称。
-                            const stateDot = archived ? null : sessionStateDot(server, { id: item.sessionId, running })
-                            const stateLabel = archived ? t('row.archived') : sessionStateLabel(server, { id: item.sessionId, running })
+                            const status = sessionRowPresentation(runtime?.sessions[item.sessionId], { running }, runtime?.stale, t)
+                            const stateDot = archived ? null : status.dot
+                            const stateLabel = archived ? t('row.archived') : status.label
                             const openError = rowErrors[openErrorKey(server.id, item.sessionId)]
                             return (
                               // 搜索树替换工作区树，打开失败也必须在该结果行下可见；
@@ -162,7 +164,7 @@ export function ServerSectionSearchResults({ server, merged, currentRemote, curr
                                 >
                                   <span className={cc.searchResultHeading}>
                                     <span
-                                      className={clsx(cc.sessionStateSlot, sessionStatePending(server, { id: item.sessionId }) !== undefined && cc.sessionStateSlotPending)}
+                                      className={clsx(cc.sessionStateSlot, status.pending !== undefined && cc.sessionStateSlotPending)}
                                       title={stateLabel}
                                       aria-label={stateLabel}
                                       // 空态不注册 live region：role 条件化避免 SR 噪音。

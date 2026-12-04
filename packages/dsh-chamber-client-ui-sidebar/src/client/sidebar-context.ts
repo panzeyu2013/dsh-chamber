@@ -5,7 +5,7 @@
  * through useSidebarSection(). Nothing here is a store — the shell re-renders
  * and rebuilds the value.
  */
-import { createContext, useContext, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from 'react'
+import { createContext, useContext, useRef, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from 'react'
 import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { sourceAccentColor, type ArchivedFilter, type SessionGroupBy, type SessionOrderBy } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import type { WorkspaceDropEnv } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
@@ -299,6 +299,33 @@ export interface SidebarSectionContextValue {
 
 /** @internal — provided by SidebarRoot; sections consume via useSidebarSection. */
 export const SidebarSectionContext = createContext<SidebarSectionContextValue | undefined>(undefined)
+
+// Layout preferences and account-order bookkeeping do not reach mounted
+// session rows through context. Changes to their visible props still reconcile.
+const rowContextKeys = [
+  't', 'onRenameSession', 'sessionDrag', 'workspaceDrag', 'serverDrag', 'setSessionDrag',
+  'commitSessionDrag', 'suppressClickRef', 'sessionDropCommitted', 'armBlankGhostForClick', 'openSession',
+  'onForkSession', 'onArchiveSession', 'onUnarchiveSession', 'onPinSession', 'showNotice', 'useContextMenu',
+  'rowMenuOpener', 'workspaceT', 'renderFactorySlot', 'renderSessionSeat', 'chamberInstanceId', 'onMarkSessionRead',
+] as const satisfies readonly (keyof SidebarSectionContextValue)[]
+type SidebarRowContextValue = Pick<SidebarSectionContextValue, typeof rowContextKeys[number]>
+
+export const SidebarRowContext = createContext<SidebarRowContextValue | undefined>(undefined)
+
+export function useSidebarRowContextValue(section: SidebarSectionContextValue): SidebarRowContextValue {
+  const ref = useRef<SidebarRowContextValue | undefined>(undefined)
+  const previous = ref.current
+  if (previous !== undefined && rowContextKeys.every(key => previous[key] === section[key])) return previous
+  const next = Object.fromEntries(rowContextKeys.map(key => [key, section[key]])) as SidebarRowContextValue
+  ref.current = next
+  return next
+}
+
+export function useSidebarRow(): SidebarRowContextValue {
+  const value = useContext(SidebarRowContext)
+  if (value === undefined) throw new Error('useSidebarRow outside SidebarRowContext')
+  return value
+}
 
 /**
  * GHOST 到期版本（纯版本号，独立 context）。为什么不放进主 ctxValue：到期 tick 换新

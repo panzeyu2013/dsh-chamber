@@ -68,7 +68,7 @@ export const GROUPS = {
     // 子序排序 + 行渲染/座席/拖动/扁平的源码与行为锁。
     'test/session-rows/checkout-row.test.ts',
     // (facts 身份, running, stale) → 单槽记忆化的纯行为测（9-12 次读数 → 1 次派生）。
-    'test/session-rows/row-state-cache.test.ts',
+    'test/session-rows/sidebar-projection-store.test.ts',
     // goal 三值事实：解析/最后已知/activation 合并/身份签名（design 19 §3.2.1）。
     'test/session-rows/goal-facts.test.ts',
     // 运行位唯一解析规则（官方 status?.running ?? row.running）的真值表 + 三处消费者

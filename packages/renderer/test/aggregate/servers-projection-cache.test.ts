@@ -2,7 +2,7 @@
  * 服务器投影缓存（性能 A1/A2）回归面：
  *  - 签名片段缓存与纯函数逐字节一致；remember 只对"发布的那一个数组"生效；
  *  - deriveServers 按来源缓存：输入身份不变即复用同一条目，只有变化的来源换对象；
- *  - TTL 到期即重算（按 now 判定的时间分支兜底）；来源消失即释放缓存条目。
+ *  - 只在来源的时变判据改变时重算；来源消失即释放缓存条目。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,7 +22,7 @@ import {
   type WorkspacePlacementLedger,
   type WorkspaceRemovalLedger,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import { __resetBlankGhostsForTests } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { __resetBlankGhostsForTests, __resetMembershipGracesForTests, armMembershipGrace } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { createServerProjectionCache, deriveServers, type ServerProjectionCache } from '../../src/host/servers.ts'
 import { sourceIdForInstance } from '../../src/transport-source.ts'
 import type { HealthResponse } from '../../src/api.ts'
@@ -188,15 +188,65 @@ test('projection cache: identity churn with equal content still yields one signa
     'equal content keeps the publish gate closed (identity churn alone must not re-publish)')
 })
 
-test('projection cache: TTL expiry recomputes even when every input is identical', () => {
+test('projection cache: a later completion reuses the other source and both rosters', (t) => {
   const f = fixture()
-  const cache = createServerProjectionCache(-1) // 恒过期：不依赖同毫秒的时钟巧合
+  const cache = createServerProjectionCache()
+  let now = 1_000
+  t.mock.method(Date, 'now', () => now)
+  const first = deriveWithFacts(f, { local: { sessions: { s1: { running: true } } } }, {}, cache)
+  now += 2_000
+  const next = deriveWithFacts(f, { local: { sessions: { s1: { completed: true } } } }, {}, cache)
+  assert.notEqual(next[0], first[0])
+  assert.equal(next[0].workspaces, first[0].workspaces)
+  assert.equal(next[1], first[1])
+})
+
+test('projection cache: producer authority aging updates chrome while retaining the workspace roster', (t) => {
+  const f = fixture()
+  const cache = createServerProjectionCache()
+  let now = 1_000
+  t.mock.method(Date, 'now', () => now)
+  const report = { local: { sessions: {}, reportedAt: now } }
+  const facts = { local: degradedFacts() }
+  const fresh = deriveWithFacts(f, report, facts, cache)
+  assert.equal(fresh[0].sessionFacts, undefined)
+  now += 5 * 60_000 + 1
+  const aged = deriveWithFacts(f, report, facts, cache)
+  assert.equal(aged[0].sessionFacts, 'degraded')
+  assert.equal(aged[0].workspaces, fresh[0].workspaces)
+  assert.equal(aged[1], fresh[1])
+})
+
+test('projection cache: create and fork graces wake only the affected source at the deadline', (t) => {
+  const f = fixture()
+  const cache = createServerProjectionCache()
+  let now = 10_000
+  t.mock.method(Date, 'now', () => now)
+  t.after(__resetMembershipGracesForTests)
+  const local = f.aggregates.local
+  assert.equal(local.state, 'ok')
+  f.aggregates.local = {
+    ...local,
+    sessions: [
+      ...local.sessions,
+      { ...local.sessions[0], sessionId: 'created' },
+      { ...local.sessions[0], sessionId: 'forked', parentSessionId: 's1' },
+    ],
+  }
   const first = derive(f, cache)
-  const second = derive(f, cache)
-  assert.notEqual(second[0], first[0])
-  assert.notEqual(second[1], first[1])
-  assert.deepEqual(second.map(server => server.workspaces), first.map(server => server.workspaces),
-    'fresh objects, same derived rows')
+  assert.deepEqual(first[0].workspaces.flatMap(row => row.sessions.map(session => session.id)), ['s1', 'created'])
+  armMembershipGrace('local', 'created', now)
+  const armed = derive(f, cache)
+  assert.deepEqual(armed[0].workspaces.flatMap(row => row.sessions.map(session => session.id)), ['s1'])
+  now += 2_999
+  const justBeforeExpiry = derive(f, cache)
+  assert.equal(justBeforeExpiry[0], armed[0])
+  now += 1
+  const expired = derive(f, cache)
+  assert.deepEqual(new Set(expired[0].workspaces.flatMap(row => row.sessions.map(session => session.id))),
+    new Set(['s1', 'created', 'forked']))
+  assert.equal(expired[1], first[1])
+  assert.equal(derive(f, cache)[0], expired[0], 'a continuing stray fork cannot re-arm its expired grace')
 })
 
 test('cross-source selection preserves stable rosters and updates runtime current independently', () => {
@@ -205,7 +255,7 @@ test('cross-source selection preserves stable rosters and updates runtime curren
   if (local.state !== 'ok') throw new Error('fixture roster unavailable')
   f.aggregates.local = { ...local, sessions: [...local.sessions, { ...local.sessions[0], sessionId: 's2' }] }
   const runtime = { local: { current: 's1', reportedAt: 0, sessions: {} } }
-  const cache = createServerProjectionCache(Infinity)
+  const cache = createServerProjectionCache()
   const first = deriveWithFacts(f, runtime, {}, cache)
   const switched = deriveWithFacts(f, runtime, {}, cache, REMOTE_SOURCE_ID)
   assert.equal(switched[0], first[0])
@@ -213,8 +263,35 @@ test('cross-source selection preserves stable rosters and updates runtime curren
 
   const opened = deriveWithFacts(f, { local: { ...runtime.local, current: 's2' } }, {}, cache)
   assert.equal(opened[0].runtime?.current, 's2')
+  assert.equal(opened[0].runtime?.sessions, first[0].runtime?.sessions)
   assert.equal(opened[0].workspaces, first[0].workspaces)
   assert.equal(opened[1], first[1])
+})
+
+test('runtime cells survive a current change and invalidate on channel, overlay and stale changes', () => {
+  const f = fixture()
+  const cache = createServerProjectionCache()
+  const facts = { local: factsSnapshot({ s1: factsRow({ pendingKind: 'approval', factAt: 12 }) }) }
+  const runtime: InstanceRuntimeReport = { current: 's1', sessions: { s1: { subagentActivity: 'running' } } }
+  const first = deriveWithFacts(f, { local: runtime }, facts, cache)[0].runtime
+  const next = deriveWithFacts(f, { local: { ...runtime, current: 's2' } }, facts, cache)[0].runtime
+  assert.equal(next?.current, 's2')
+  assert.equal(next?.sessions, first?.sessions)
+  assert.equal(next?.sessions.s1.pending, 'approval')
+
+  const freshChannel = { ...runtime, current: 's2', sessions: { s1: { ...runtime.sessions.s1, pending: 'question' as const } } }
+  const channelChanged = deriveWithFacts(f, { local: freshChannel }, facts, cache)[0].runtime
+  assert.notEqual(channelChanged?.sessions, next?.sessions)
+  assert.equal(channelChanged?.sessions.s1.pending, 'question')
+
+  const refreshed = { local: factsSnapshot({ s1: factsRow({ factAt: 42 }) }) }
+  const overlayChanged = deriveWithFacts(f, { local: freshChannel }, refreshed, cache)[0].runtime
+  assert.equal(overlayChanged?.sessions.s1.factAt, 42)
+  assert.equal(overlayChanged?.sessions.s1.subagentActivity, 'running')
+  assert.equal(overlayChanged?.stale, undefined)
+  const stale = deriveWithFacts(f, { local: { ...freshChannel, stale: true } }, refreshed, cache)[0].runtime
+  assert.equal(stale?.stale, true)
+  assert.equal(stale?.sessions.s1.subagentActivity, 'unknown')
 })
 
 test('blank selection and a short-lived ghost invalidate only their source roster', (t) => {
@@ -223,7 +300,7 @@ test('blank selection and a short-lived ghost invalidate only their source roste
   if (local.state !== 'ok') throw new Error('fixture roster unavailable')
   f.aggregates.local = { ...local, sessions: [{ ...local.sessions[0], blank: true }] }
   const runtime = { local: { current: 's1', reportedAt: 0, sessions: {} } }
-  const cache = createServerProjectionCache(Infinity)
+  const cache = createServerProjectionCache()
   let now = 10_000
   t.mock.method(Date, 'now', () => now)
   t.after(__resetBlankGhostsForTests)

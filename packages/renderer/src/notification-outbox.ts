@@ -170,15 +170,16 @@ export function createNotificationOutbox(
   const loaded = load(storage)
   const pending = new Map<string, PendingNotification>(loaded.pending.map(item => [item.key, item]))
   for (const entry of loaded.legacy) pending.set(entry.key, entry)
-  const sessionKey = (sourceId: string, fingerprint: string, sessionId: string): string =>
-    JSON.stringify([sourceId, fingerprint, sessionId])
-  const completionKeys = new Map<string, Set<string>>()
+  const sourceKey = (sourceId: string, fingerprint: string): string => JSON.stringify([sourceId, fingerprint])
+  const completionKeys = new Map<string, Map<string, Set<string>>>()
   const indexCompletion = (entry: PendingNotification): void => {
     if (entry.kind !== 'complete') return
-    const group = sessionKey(entry.sourceId, entry.sourceFingerprint, entry.sessionId)
-    const keys = completionKeys.get(group) ?? new Set<string>()
+    const group = sourceKey(entry.sourceId, entry.sourceFingerprint)
+    const sessions = completionKeys.get(group) ?? new Map<string, Set<string>>()
+    const keys = sessions.get(entry.sessionId) ?? new Set<string>()
     keys.add(entry.key)
-    completionKeys.set(group, keys)
+    sessions.set(entry.sessionId, keys)
+    completionKeys.set(group, sessions)
   }
   for (const entry of pending.values()) indexCompletion(entry)
   const drop = (key: string): boolean => {
@@ -186,10 +187,11 @@ export function createNotificationOutbox(
     if (entry === undefined) return false
     pending.delete(key)
     if (entry.kind === 'complete') {
-      const group = sessionKey(entry.sourceId, entry.sourceFingerprint, entry.sessionId)
-      const keys = completionKeys.get(group)
-      keys?.delete(key)
-      if (keys?.size === 0) completionKeys.delete(group)
+      const group = sourceKey(entry.sourceId, entry.sourceFingerprint)
+      const sessions = completionKeys.get(group)
+      const keys = sessions?.get(entry.sessionId)
+      if (keys?.delete(key) && keys.size === 0) sessions?.delete(entry.sessionId)
+      if (sessions?.size === 0) completionKeys.delete(group)
     }
     return true
   }
@@ -245,6 +247,10 @@ export function createNotificationOutbox(
       persist()
       return entry
     },
+    completionSessions(sourceId: string, fingerprint: string): readonly string[] {
+      const sessions = completionKeys.get(sourceKey(sourceId, fingerprint))
+      return sessions === undefined ? [] : [...sessions.keys()]
+    },
     /**
      * Associate one facts completion with a runtime edge still awaiting delivery,
      * and answer whether a pending entry already claims it.
@@ -257,7 +263,7 @@ export function createNotificationOutbox(
      */
     associateCompletion(sourceId: string, fingerprint: string, sessionId: string,
                         observed: ObservedCompletion): boolean {
-      const keys = completionKeys.get(sessionKey(sourceId, fingerprint, sessionId))
+      const keys = completionKeys.get(sourceKey(sourceId, fingerprint))?.get(sessionId)
       if (keys === undefined) return false
       for (const key of keys) {
         const entry = pending.get(key)

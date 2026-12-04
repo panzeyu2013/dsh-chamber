@@ -26,6 +26,7 @@ import {
   shouldHoldViewVeil,
   subscribeOpenIntent,
   subscribeSessionSelection,
+  subscribeSessionSelectionTarget,
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { __resetOpenIntentsForTests } from '../../../dsh-chamber-client-core/src/open-intent.ts'
 
@@ -52,6 +53,31 @@ test('only the latest selection can hand off, including A → B → A and same-i
   finishSessionSelection(latest)
   assert.equal(latest.aborted, false, 'handing off selection leaves the host request alone')
   assert.deepEqual(published, ['a1', 'b1', 'a2', undefined])
+})
+
+test('row selection notifies the previous and next targets, including same-id source replacement', (t) => {
+  const a = { sourceId: 'a', sourceFingerprint: 'a1', sessionId: 'shared' }
+  const b = { ...a, sourceId: 'b', sourceFingerprint: 'b1' }
+  const replacement = { ...b, sourceFingerprint: 'b2' }
+  const other = { ...a, sessionId: 'other' }
+  const calls: Array<[string, string | undefined]> = []
+  const watch = (target: typeof a, id: string) => subscribeSessionSelectionTarget(target, () => {
+    calls.push([id, getSessionSelection()?.sourceFingerprint])
+  })
+  const unsubscribe = [watch(a, 'a'), watch(b, 'b'), watch(replacement, 'replacement'), watch(other, 'other')]
+  t.after(() => { unsubscribe.forEach(stop => stop()); __resetOpenIntentsForTests() })
+
+  beginSessionNavigation(a)
+  const first = beginSessionNavigation(b)
+  const latest = beginSessionNavigation(b)
+  finishSessionSelection(first)
+  assert.equal(getSessionSelection()?.signal, latest)
+  const replaced = beginSessionNavigation(replacement)
+  finishSessionSelection(replaced)
+  assert.deepEqual(calls, [
+    ['a', 'a1'], ['a', 'b1'], ['b', 'b1'],
+    ['b', 'b2'], ['replacement', 'b2'], ['replacement', undefined],
+  ])
 })
 
 test('the last open owns the slot even when two clicks target the same session', () => {
