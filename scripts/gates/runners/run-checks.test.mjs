@@ -573,6 +573,8 @@ test('swiftTestArgs pins the shipped release configuration (G23)', () => {
   assert.equal(args[2], 'macos')
   assert.ok(args.includes('-c'), 'swift test must name a configuration')
   assert.equal(args[args.indexOf('-c') + 1], 'release', 'G23: the shipped release configuration must be the tested one')
+  assert.ok(args.includes('--disable-keychain'),
+    '测试入口不得让 SwiftPM 搜登录钥匙串（GUI 会话会弹 macOS ACL 授权框）')
 })
 test('swiftTestEnvironment defaults DSH_CHAMBER_SHELL_NODE_BIN without overwriting an explicit value', () => {
   assert.equal(swiftTestEnvironment({}, '/usr/bin/node').DSH_CHAMBER_SHELL_NODE_BIN, '/usr/bin/node')

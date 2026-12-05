@@ -36,6 +36,11 @@
  * The `--disable-sandbox` flag matches the repository's documented Swift test
  * invocation; SwiftPM's manifest sandbox cannot run inside every dev/CI
  * harness, and this package's manifest has no plugins to protect.
+ * `--disable-keychain` keeps SwiftPM's default keychain credential search off:
+ * resolving the pinned dependencies (Sparkle is a GitHub binary artifact) would
+ * otherwise ask the login keychain for a matching internet password and show a
+ * macOS ACL dialog in a GUI session. The pinned dependencies are public, so no
+ * credential is ever needed here.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -304,7 +309,8 @@ export function judgeSwiftTestCorpus(root = resolve(REPO_ROOT, SWIFT_TESTS_ROOT)
  * @returns {string[]} argv after the `swift` executable.
  */
 export function swiftTestArgs(packagePath = SWIFT_PACKAGE_PATH, jobs) {
-  const args = ['test', '--package-path', packagePath, '-c', 'release', '--disable-sandbox']
+  const args = ['test', '--package-path', packagePath, '-c', 'release', '--disable-sandbox',
+    '--disable-keychain']
   if (jobs !== undefined) args.push('--jobs', String(jobs))
   return args
 }
