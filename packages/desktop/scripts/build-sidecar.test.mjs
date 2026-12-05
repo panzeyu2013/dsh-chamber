@@ -925,6 +925,10 @@ test('⑧b clone 拷贝：同卷 cp -cRp、跨卷/失败回落、dest 已存在�
     chmodSync(path.join(src, 'sub', 'bin'), 0o755)
     symlinkSync('../a.txt', path.join(src, 'sub', 'link'))
 
+    // 无注入的真实同卷路径：锁住接线，避免退化成永远回落 cpSync。
+    assert.equal(copyTreeClone(src, path.join(root, 'real')), 'clone')
+    assert.equal(readFileSync(path.join(root, 'real', 'a.txt'), 'utf8'), 'a')
+
     // fake spawn 只锁编排/argv；真实 cp 克隆路径由 ⑧ 的真 copyTree 覆盖。
     const calls = []
     const spawnOk = (command, args) => {
