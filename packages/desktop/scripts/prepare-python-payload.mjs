@@ -875,6 +875,8 @@ export function copyPnpmIntoPayload(sourceDir, destination, options = {}) {
   rmSync(destination, { recursive: true, force: true })
   mkdirSync(path.dirname(destination), { recursive: true })
   // dereference：workspace 的 node_modules/pnpm 是链接，产物必须是普通文件树（与上游 cp 一致）。
+  // 这里**不能**换成 clone：cp -L 会把链接物化，而 cpSync(dereference) 在当前 Node 上把
+  // 相对链接改写成指向源树的绝对链接——两条路径语义不同，构建产物必须保持原行为。
   cpSync(source, destination, { recursive: true, dereference: true })
   const binary = path.join(destination, 'bin', 'pnpm.mjs')
   if (!isRegularFile(binary)) throw new Error('pnpm 拷贝不完整：缺 ' + binary)

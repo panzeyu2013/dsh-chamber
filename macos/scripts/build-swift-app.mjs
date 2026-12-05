@@ -77,6 +77,7 @@ import { isCliEntry, runCliTool } from '../../scripts/lib/cli.mjs'
 import { copyTree, normalizeSymlinks } from '../../packages/desktop/scripts/build-sidecar.mjs'
 import { assertPackArtifactsFresh } from '../../packages/desktop/scripts/pack-input-guards.mjs'
 import { payloadNodePath } from '../../scripts/lib/sidecar-assembly.mjs'
+import { copyFileClone, copyTreeClone } from '../../scripts/lib/clone-copy.mjs'
 // office 资产清单单源（`office/SKILL.md`，alpha.2 资产面；生成器 = prepare:office-assets）。
 import { OFFICE_SKILL_FILES } from '../../packages/desktop/scripts/prepare-office-assets.mjs'
 // beta feed 的滚动 tag 单源在 release-artifacts.mjs（release.yml 的 job env
@@ -284,7 +285,7 @@ function embedSparkle(layout, options, io, appSlices, locateFramework = findSpar
   // 报 "unsealed contents present in the root directory of an embedded framework"，
   // 且 bundle 里出现逃出自身的链接；把链接**物化**（normalizeSymlinks）又会得到
   // "bundle format is ambiguous (could be app or framework)"（实测）。
-  cpSync(framework, destination, { recursive: true, dereference: false, verbatimSymlinks: true })
+  copyTreeClone(framework, destination)
   const escaping = findEscapingSymlinks(destination)
   if (escaping.length > 0) {
     throw new Error(`Sparkle.framework 含逃出自身的符号链接：${escaping.join(', ')}`)
@@ -1164,7 +1165,7 @@ export async function runBuildSwiftApp(
   rmSync(layout.appDir, { recursive: true, force: true })
   mkdirSync(layout.macOsDir, { recursive: true })
   mkdirSync(layout.resourcesDir, { recursive: true })
-  cpSync(binarySource, layout.executable)
+  copyFileClone(binarySource, layout.executable)
   chmodSync(layout.executable, 0o755)
   if (bundleResources !== bundleSource) {
     io.log(`[build-swift-app] SwiftPM 资源包为 swiftbuild 形态（${path.relative(macosDir, bundleSource)}/Contents/Resources）——按扁平形态装配`)
@@ -1219,7 +1220,7 @@ export async function runBuildSwiftApp(
       + '先补齐 packages/desktop/resources/icon.icns 或用 --icon <path> 指定',
     )
   }
-  cpSync(options.iconPath, layout.icon)
+  copyFileClone(options.iconPath, layout.icon)
   io.log(`[build-swift-app] icon.icns → ${layout.icon}`)
 
   // 3. sidecar（装配产物）。

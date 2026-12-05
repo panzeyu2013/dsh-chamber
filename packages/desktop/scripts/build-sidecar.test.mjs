@@ -28,6 +28,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -54,6 +55,8 @@ import {
   copyPnpm,
   copyTree,
   copyVendorDsh,
+  assertArtifactOutputsPresent,
+  missingArtifactOutputs,
   normalizeSymlinks,
   parseBuildSidecarArgs,
   resolvePnpmPin,
@@ -67,6 +70,9 @@ import {
 import { OFFICE_SKILL_FILES, verifyOfficeAssets } from './prepare-office-assets.mjs'
 import { platformExecutableName, resolveElectronPackageDir, sharedDistDirFor } from './electron-shared.mjs'
 import { payloadNodePath } from '../../../scripts/lib/sidecar-assembly.mjs'
+import { copyFileClone, copyTreeClone } from '../../../scripts/lib/clone-copy.mjs'
+import { ensureArtifacts } from '../../../scripts/dev/bootstrap/ensure-artifacts.mjs'
+// 真实装配用例（⑥/⑨）按需自举构建期产物；纯单测（①-⑤/⑦/⑧/⑩）不依赖任何产物。
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const desktopDir = path.resolve(here, '..')
@@ -904,6 +910,106 @@ test('⑧ copyTree：verbatim 只搬链接；树内相对链接保留、树外�
     symlinkSync(path.join(root, 'missing'), path.join(src, '.bin', 'dangling'))
     copyTree(src, path.join(root, 'dst2'))
     assert.throws(() => normalizeSymlinks(path.join(root, 'dst2')), /符号链接目标不存在/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('⑧b clone 拷贝：同卷 cp -cRp、跨卷/失败回落、dest 已存在与单文件权限', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-clone-copy-'))
+  try {
+    const src = path.join(root, 'src')
+    mkdirSync(path.join(src, 'sub'), { recursive: true })
+    writeFileSync(path.join(src, 'a.txt'), 'a')
+    writeFileSync(path.join(src, 'sub', 'bin'), '#!/bin/sh\n')
+    chmodSync(path.join(src, 'sub', 'bin'), 0o755)
+    symlinkSync('../a.txt', path.join(src, 'sub', 'link'))
+
+    // fake spawn 只锁编排/argv；真实 cp 克隆路径由 ⑧ 的真 copyTree 覆盖。
+    const calls = []
+    const spawnOk = (command, args) => {
+      calls.push({ command, args })
+      cpSync(args.at(-2), args.at(-1), { recursive: true, verbatimSymlinks: true })
+      return { status: 0 }
+    }
+    assert.equal(copyTreeClone(src, path.join(root, 'clone'), {
+      deps: { spawnSync: spawnOk, sameDeviceFn: () => true, platform: 'darwin' },
+    }), 'clone')
+    assert.deepEqual(calls.at(-1), { command: 'cp', args: ['-cRp', src, path.join(root, 'clone')] })
+    assert.equal(readlinkSync(path.join(root, 'clone', 'sub', 'link')), '../a.txt')
+
+    // Linux 走 -a --reflink=auto（同一 fake spawn 落盘）。
+    assert.equal(copyTreeClone(src, path.join(root, 'linux'), {
+      deps: { spawnSync: spawnOk, sameDeviceFn: () => true, platform: 'linux' },
+    }), 'clone')
+    assert.deepEqual(calls.at(-1).args, ['-a', '--reflink=auto', src, path.join(root, 'linux')])
+
+    // 跨卷（RAM scratch）：不 spawn，回落 cpSync 且相对链接拼写不变。
+    assert.equal(copyTreeClone(src, path.join(root, 'cross'), {
+      deps: { spawnSync: () => { throw new Error('cross-volume must not spawn cp') }, sameDeviceFn: () => false },
+    }), 'copy')
+    assert.equal(readlinkSync(path.join(root, 'cross', 'sub', 'link')), '../a.txt')
+
+    // 克隆失败且留下半成品：先清掉再回落，目标完整。
+    const failed = path.join(root, 'failed')
+    assert.equal(copyTreeClone(src, failed, {
+      deps: {
+        spawnSync: (_command, args) => {
+          const dest = args.at(-1)
+          mkdirSync(dest, { recursive: true })
+          writeFileSync(path.join(dest, 'half.js'), 'half')
+          return { status: 1 }
+        },
+        sameDeviceFn: () => true,
+      },
+    }), 'copy')
+    assert.equal(existsSync(path.join(failed, 'half.js')), false, '克隆半成品必须清掉')
+    assert.equal(readFileSync(path.join(failed, 'a.txt'), 'utf8'), 'a')
+
+    // spawnSync 抛异常同样回落（不让异常冒泡）。
+    assert.equal(copyTreeClone(src, path.join(root, 'threw'), {
+      deps: { spawnSync: () => { throw new Error('spawn boom') }, sameDeviceFn: () => true },
+    }), 'copy')
+    assert.equal(readFileSync(path.join(root, 'threw', 'a.txt'), 'utf8'), 'a')
+
+    // dest 已存在：不走 cp，回落 cpSync 并保留既有文件（与旧 copyTree 语义一致）。
+    const existing = path.join(root, 'existing')
+    mkdirSync(existing)
+    writeFileSync(path.join(existing, 'keep.txt'), 'keep')
+    assert.equal(copyTreeClone(src, existing, {
+      deps: { spawnSync: () => { throw new Error('existing dest must not spawn cp') }, sameDeviceFn: () => true },
+    }), 'copy')
+    assert.equal(readFileSync(path.join(existing, 'keep.txt'), 'utf8'), 'keep')
+    assert.equal(readFileSync(path.join(existing, 'a.txt'), 'utf8'), 'a')
+
+    // 单文件 clone 保留 payload node 的可执行位。
+    const binary = path.join(root, 'node')
+    writeFileSync(binary, '#!/bin/sh\n')
+    chmodSync(binary, 0o755)
+    const executable = path.join(root, 'node.copy')
+    copyFileClone(binary, executable)
+    assert.equal(readFileSync(executable, 'utf8'), '#!/bin/sh\n')
+    assert.ok((statSync(executable).mode & 0o100) !== 0, 'payload node 的可执行位必须保留')
+
+    // 单文件克隆失败：回落 copyFileSync，内容仍正确。
+    const fallbackExecutable = path.join(root, 'node.fallback')
+    copyFileClone(binary, fallbackExecutable, { deps: { spawnSync: () => ({ status: 1 }) } })
+    assert.equal(readFileSync(fallbackExecutable, 'utf8'), '#!/bin/sh\n')
+
+    // 单文件 Linux argv。
+    const linuxExecutable = path.join(root, 'node.linux')
+    copyFileClone(binary, linuxExecutable, {
+      deps: {
+        spawnSync: (command, args) => {
+          calls.push({ command, args })
+          cpSync(args.at(-2), args.at(-1))
+          return { status: 0 }
+        },
+        sameDeviceFn: () => true,
+        platform: 'linux',
+      },
+    })
+    assert.deepEqual(calls.at(-1).args, ['--reflink=auto', binary, linuxExecutable])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

@@ -75,6 +75,7 @@ import { runBuildArtifacts } from '../../../scripts/dev/bootstrap/ensure-artifac
 import { ARTIFACT_GROUPS } from '../../../scripts/lib/build-artifacts.mjs'
 import { isCliEntry, runCliTool } from '../../../scripts/lib/cli.mjs'
 import { payloadNodePath } from '../../../scripts/lib/sidecar-assembly.mjs'
+import { copyTreeClone } from '../../../scripts/lib/clone-copy.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const desktopDir = path.resolve(here, '..')
@@ -208,21 +209,21 @@ export const PNPM_PINNED_VERSION = resolvePnpmPin()
 /**
  * 拷贝目录树并**原样保留符号链接**（含相对拼写）。
  *
- * 为什么用 cpSync(verbatimSymlinks: true)：cpSync 的缺省行为
- * （verbatimSymlinks=false，含 dereference: true）会把相对链接改写成指向源树的
- * **绝对**链接（Node 24 实测），产物于是含逃出 bundle 的链接，
- * `codesign --verify --strict` 必挂；而把 `.bin/*` 一律实体化又会破坏
- * `import.meta.url` 相对解析（那些 shim 指向模块文件）。verbatimSymlinks
- * 让复制只搬链接本身，链接语义交给下一步。
+ * 实现是 copyTreeClone：同卷 `cp -cRp` 克隆，跨卷或克隆不可用时回落
+ * `cpSync(verbatimSymlinks: true)`。两条路径都只搬链接本身——cpSync 的缺省
+ * 行为（含 dereference）会把相对链接改写成指向源树的**绝对**链接（Node 24
+ * 实测），产物于是含逃出 bundle 的链接，`codesign --verify --strict` 必挂；
+ * 而把 `.bin/*` 一律实体化又会破坏 `import.meta.url` 相对解析。
  *
- * 链接处置（**唯一**的实现点是 normalizeSymlinks，所有调用点都在 copyTree
- * 之后立刻调用它）：
- * - 树内链接 → 保持链接（相对拼写原样）；
- * - 树外链接 → 由 normalizeSymlinks 实体化，产物自包含；
- * - 悬空链接 → normalizeSymlinks loud（绝不留下悬空链接）。
+ * 链接处置的**唯一**实现点是 normalizeSymlinks：vendor/node_modules 与 pnpm
+ * dist 的调用点在 copyTree 后立刻调用它；office 资产与 python payload 是预制
+ * 品树（当前不含逃逸链接），不额外 normalize。
  */
 export function copyTree(sourceDir, destDir) {
-  cpSync(sourceDir, destDir, { recursive: true, verbatimSymlinks: true })
+  // 同卷走 copy-on-write 克隆（vendor 456MB / python payload 329MB 的装配拷贝
+  // 从整量写盘降到元数据级）；跨卷（RAM 卷 scratch）或克隆不可用时回落
+  // verbatimSymlinks cpSync，符号链接语义保持不变。
+  return copyTreeClone(sourceDir, destDir)
 }
 
 /**
