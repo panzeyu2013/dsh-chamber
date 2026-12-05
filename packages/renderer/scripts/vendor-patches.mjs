@@ -68,7 +68,7 @@
  * that no chamber package can re-scope — the fact lives inside a module-private
  * store or an upstream service. Such an entry MUST state the concrete
  * cross-instance symptom and the accepted trade-off in `reason`, derive the
- * scope from the per-entry `chamberBasePath` service provided on the plugin
+ * scope from the effective per-entry proxy path provided on the plugin
  * context (never a page-global knob, a URL guess or `import.meta.url`), OR - for
  * a document-level DOM-event registry no chamber package owns - from the
  * mounting component's own subtree (THIRD ADMITTED FORM below); keep
@@ -260,7 +260,7 @@ export const VENDOR_PATCHES = Object.freeze([
           + '    // (`/api/i/<id>/`; empty when the chamber fact is absent). ctx.get returns\n'
           + '    // undefined for an unprovided service (the cordis proxy THROWS on a\n'
           + '    // property read, so never read it as a property).\n'
-          + '    const chamberBasePath = (ctx.get(\'chamberBasePath\') as string | undefined) ?? \'\'\n'
+          + '    const chamberBasePath = (ctx.get(\'chamberSourceBoundBasePath\') ?? ctx.get(\'chamberBasePath\') ?? \'\') as string\n'
           + '    const chamberFileApiBase = chamberBasePath === \'\' ? \'\' : `${chamberBasePath}/`\n'
           + '    this.transport = hook === undefined ? workerTransport(chamberFileApiBase) : customTransport(hook.fetch, chamberFileApiBase)',
       }),
@@ -313,7 +313,7 @@ export const VENDOR_PATCHES = Object.freeze([
     edits: Object.freeze([
       Object.freeze({
         expect: '  const controller = new SessionLogDownloadController()',
-        replace: '  const chamberBasePath = (ctx.get(\'chamberBasePath\') as string | undefined) ?? \'\'\n'
+        replace: '  const chamberBasePath = (ctx.get(\'chamberSourceBoundBasePath\') ?? ctx.get(\'chamberBasePath\') ?? \'\') as string\n'
           + '  const controller = new SessionLogDownloadController(undefined, undefined, chamberBasePath === \'\' ? \'\' : `${chamberBasePath}/`)',
       }),
     ]),
@@ -390,7 +390,7 @@ export const VENDOR_PATCHES = Object.freeze([
       note: 'Upstream scopes the Workspace selection persist key itself (a scope/namespace option or an instance-derived name). Delete this entry + its artifact marker, move the scoped shape into RETIRED_PATCHES, and retire the sidebar owner-source compensation only if the store no longer needs it.',
     }),
     vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts',
-    reason: 'N-ctx multi-instance correctness (fourth admitted class): the official Workspace selection store persists under the page-global localStorage key `dsh.sessions.current`, while the chamber shell multiplexes every instance into ONE page document — two instances share one selection slot, so a source switch can restore (or overwrite) the other instance\'s current session; the sidebar only compensates by echoing the owner source, the store itself keeps the foreign value. The store is constructed inside the vendor service with no scope input and the key is module-private, so no chamber package can re-key it; the shell provides the per-entry `/api/i/<id>` base path on the plugin context (`chamberBasePath`), which this edit reads. Accepted trade-off: an official-layout deployment (no `chamberBasePath` service) keeps the upstream unscoped key. Delete this entry once upstream scopes the key itself.',
+    reason: 'N-ctx multi-instance correctness (fourth admitted class): the official Workspace selection store persists under the page-global localStorage key `dsh.sessions.current`, while the chamber shell multiplexes every instance into ONE page document — two instances share one selection slot, so a source switch can restore (or overwrite) the other instance\'s current session; the sidebar only compensates by echoing the owner source, the store itself keeps the foreign value. The store is constructed inside the vendor service with no scope input and the key is module-private, so no chamber package can re-key it; this edit scopes the selection by the effective route from the plugin context, including the source fingerprint on managed remotes. Accepted trade-off: an official-layout deployment (no `chamberBasePath` service) keeps the upstream unscoped key. Delete this entry once upstream scopes the key itself.',
     edits: Object.freeze([
       Object.freeze({
         expect: '  private readonly selection = createSnapshotStore<MainSelection>(' + '\n'
@@ -407,7 +407,7 @@ export const VENDOR_PATCHES = Object.freeze([
           + ' * Scope the key to the /api/i/<id> base path of this entry (provided per entry' + '\n'
           + ' * by the shell); the fallback keeps an official-layout deployment unscoped. */' + '\n'
           + 'function chamberSelectionScope(ctx: Context): string {' + '\n'
-          + "  const scope = ctx.get('chamberBasePath')" + '\n'
+          + "  const scope = ctx.get('chamberSourceBoundBasePath') ?? ctx.get('chamberBasePath')" + '\n'
           + "  return typeof scope === 'string' && scope !== '' ? '.' + scope : ''" + '\n'
           + '}' + '\n' + '\n'
           + '/** Structured directory failure exposed to directory UI consumers. */',

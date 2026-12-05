@@ -521,7 +521,7 @@ const GRAPH_FETCH_TOTAL_BUDGET_MS = 5_000
 export interface CollectExtraRowsDeps {
   /** A bounded read started before session.create acknowledged. Null falls back to normal boot. */
   preparedGraph?: Promise<HostGraphAnswer | null>
-  loadModuleBundle(url: string): Promise<void>
+  loadModuleBundle(url: string, row: ExtraModuleRow): Promise<void>
   /**
    * Read one plugin bundle's served text for cross-instance CONTENT identity:
    * profile/third-party rows carry no release identity, so their bytes are the only
@@ -1099,8 +1099,8 @@ export async function collectExtraRows(
       // (below) WITHOUT a source diagnostic; only real load failures report.
       const realKeptFailures = keptFailures.filter(failure => !(failure.error instanceof HttpBudgetUnscheduledError))
       const blockingFailure = realKeptFailures.find(({ row, error }) =>
-        !(row.id === CHAT_IMPORT_PACKAGE_ID && error instanceof BundlePatchRefusal
-          && error.packageId === CHAT_IMPORT_PACKAGE_ID))
+        !(error instanceof BundlePatchRefusal && (error.omitOptionalRow
+          || (row.id === CHAT_IMPORT_PACKAGE_ID && error.packageId === row.id))))
       for (const failure of keptFailures) {
         if (failure.error instanceof HttpBudgetUnscheduledError) budgetDeferredRows.push(failure)
       }

@@ -12,6 +12,7 @@
  *     metadata: { inject: [...], name: '...' },        // Cordis metadata to re-expose
  *     baseUri: { expectedCount: N },                    // exact BARE document.baseURI count INSIDE the factory body
  *     anchorRewrites: [{ anchor, replacement }],        // only when host routes are not baseURI-derived; the anchor must live inside the factory body and replacement may use __dshChamberBasePath
+ *     requireHostRoute: true,                           // omit this optional row if its single page bundle cannot be adapted
  *     factoryAnchors: { open, close, closeOccurrence },  // non-default factory formatting; minified served form uses open 'factory:require=>{' and closeOccurrence 'last' for repeated short tails
  *     witnesses: ['...', '...'],                        // each exactly once in the served artifact and untouched by the rewrites (a witness inside the factory body is fine as long as no anchorRewrite overlaps it and it contains no bare document.baseURI token)
  *     reason: 'why this adapter exists and when it can be deleted',

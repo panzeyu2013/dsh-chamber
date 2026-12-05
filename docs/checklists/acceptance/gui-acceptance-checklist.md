@@ -77,7 +77,7 @@
 7. **回归**：外链 HTTPS 图片及 PDF/Excel 预览仍正常。分别从本地与 SSH 的文件入口打开只有标题的 HTML，再打开直接引用相对 JS/CSS 的 HTML，核对标题、脚本写入的正文和样式。启用「显示代码工作视图」时检查预览的 opaque origin 与主窗口 CSP，关闭时检查静态正文。阻断固定预览页的装载，期望右栏显示失败提示和静态预览。打包态（`http://localhost:<port>`）与 dev（`http://127.0.0.1:<port>`）各打开一次交互预览，并用 `--live --plane` 两个 origin 核对 `frame-src` 与 iframe 实际 URL 同源；127/localhost 错配 = 红灯。最后禁用 documentpreview 行，核对文档 tab 与 `/api/file` 请求消失。
 8. **gateway 形态 smoke**：gateway 页面（官方前端、单实例）启用该 bundle 后按步骤 2 上传一次；URL 无 `/api/i/` 前缀（root 直达），期望同样 200 NDJSON（验证「gateway 不需要该机制」的契约）。
 
-9. **可选 profile 适配项（仅当注册表有登记项时逐条执行）**：先决 = 对应第三方插件已安装在目标实例且其 client 行可加载。① 设置选中该实例 → 打开该插件的配置面 → 读取/保存/重开，DevTools Network 断言配置桥请求均带 `/api/i/<源 id>/` 前缀且 200；负向对照：控制面根同名路径 ⇒ 404 JSON。② 同一插件在两个来源都安装并启用时分别读取/保存，A 的改动不影响 B（再打开 B 配置仍为 B 原值）。③ 若该插件提供侧栏面板或斜杠命令：先在 A 打开/捕获其动作，切到 B 后执行 A 的延迟动作，写请求仍只带 A 前缀；B 的命令列表读到 B 的值。④ 原生 dsh 部署（root 与带路径前缀两种）不变：请求按 `document.baseURI` 原样。⑤ 制造形状漂移（换一个未登记版本或改 bundle 文本）：实例必须正常启动、配置面退化为未适配（无失败覆盖层），Console 出现 `[chamber] optional profile adapter for … fell back to the untouched script path (reason)` 判词；出现 `bundle-load-failed` 覆盖层 = 红灯。
+9. **可选 profile 适配项（仅当注册表有登记项时逐条执行）**：先决 = 对应第三方插件已安装在目标实例且其 client 行可加载。① 设置选中该实例 → 打开该插件的配置面 → 读取/保存/重开，DevTools Network 断言请求走所选实例并返回 200，Swift 托管远端路径同时带 `/_source/<proof>`；负向对照：控制面根同名路径 ⇒ 404 JSON。② 同一插件在两个来源都安装并启用时分别读取/保存，A 的改动不影响 B（再打开 B 配置仍为 B 原值）。③ 若该插件提供侧栏面板或斜杠命令：先在 A 打开/捕获其动作，切到 B 后执行 A 的延迟动作，写请求仍只带 A 前缀；B 的命令列表读到 B 的值。更换 A 的宿主并复用其 ID 后，替换前捕获的写请求返回 `409 instance_replaced`，替换后的宿主收不到该请求。④ 原生 dsh 部署（root 与带路径前缀两种）不变：请求按 `document.baseURI` 原样。⑤ 制造形状漂移（换一个未登记版本或改 bundle 文本）：实例照常启动。要求正确宿主路由的条目仅省略对应客户端行并给出该来源的 `bundle-load-failed` 诊断，普通条目通过 Console 报告原脚本回退。
 
 ### 4.4 适配增量用户可见面验收
 

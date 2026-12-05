@@ -138,9 +138,9 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-file-upload/src/client/runtime.ts',
     what: 'file-upload upload URL carries the per-entry base path',
-    // Patched: the `ctx.get('chamberBasePath')` read sits beside the
+    // The source-bound read sits beside the
     // `__DSH_FILE_UPLOAD__` transport selection it prefixes.
-    present: /__DSH_FILE_UPLOAD__[^;{}]{0,100}chamberBasePath/,
+    present: /__DSH_FILE_UPLOAD__[^;{}]{0,100}\.get\("chamberSourceBoundBasePath"\)/,
   },
   {
     vendorFile: 'dsh-session-log-export/src/client/controller.ts',
@@ -154,7 +154,7 @@ export const VENDOR_PATCH_MARKERS = [
     vendorFile: 'dsh-session-log-export/src/client/index.ts',
     what: 'session-log export plugin hands the controller its base path',
     // The entry binds the normalized prefix as the third constructor argument.
-    present: /([\w$]+)=[\w$]+\.get\("chamberBasePath"\)\?\?"",[\w$]+=new [\w$]+\(void 0,void 0,\1===""\?"":`\$\{\1\}\/`\)/,
+    present: /([\w$]+)=([\w$]+)\.get\("chamberSourceBoundBasePath"\)\?\?\2\.get\("chamberBasePath"\)\?\?"",[\w$]+=new [\w$]+\(void 0,void 0,\1===""\?"":`\$\{\1\}\/`\)/,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/present-open.ts',
@@ -173,8 +173,8 @@ export const VENDOR_PATCH_MARKERS = [
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/index.ts',
     what: 'ui-deliverables plugin hands the controller its base path',
-    // Patched: `new PresentedOpenController((ctx.get('chamberBasePath') as string | undefined) ?? '')`.
-    present: /new\s+[A-Za-z_$][\w$]*\s*\(\s*[A-Za-z_$][\w$]*\.get\("chamberBasePath"\)\s*\?\?\s*""\s*\)/,
+    // The controller prefers the source-bound base, then the public and native values.
+    present: /new\s+[A-Za-z_$][\w$]*\s*\(\s*([A-Za-z_$][\w$]*)\.get\("chamberSourceBoundBasePath"\)\s*\?\?\s*\1\.get\("chamberBasePath"\)\s*\?\?\s*""\s*\)/,
   },
   {
     vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts',

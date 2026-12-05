@@ -4,7 +4,7 @@
  * lookup, invocation, or type exposure.
  *
  * chamber fork: per-entry base-path patch — `apply(ctx)` reads the entry
- * Context's `chamberBasePath` (never a page global) and threads it into
+ * Context's source-bound or public base path and threads it into
  * `RemoteStreamMuxClient` so the stream socket lands under the proxy prefix —
  * plus the G43 carrier-code judgement: a retryable carrier loss is an error whose
  * `code` is `gateway/carrier-lost` (never a Host RemoteError), so a domain
@@ -155,7 +155,7 @@ export function apply(ctx: Context): void {
 
 /** chamber patch: read the per-entry base path bound by the shell before plugin materialization (05 §4) — the same seam the connection fork reads. */
 function chamberBasePathOf(ctx: Context): string | undefined {
-  return (ctx as { readonly chamberBasePath?: string }).chamberBasePath
+  return (ctx.get('chamberSourceBoundBasePath', false) ?? ctx.get('chamberBasePath', false)) as string | undefined
 }
 
 class ClientRemoteService extends Service implements ClientRemote {

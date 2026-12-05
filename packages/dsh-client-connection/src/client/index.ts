@@ -2,7 +2,7 @@
  * Browser wire client: provides the shared RPC client; API Gateway owns the
  * connection loop.
  *
- * chamber patch: the per-entry Context's `chamberBasePath` (never a page global)
+ * chamber patch: the per-entry Context's source-bound or public base path
  * is read here and reaches the generic RPC carrier as its `/api/i/<id>` prefix;
  * managed remote contexts receive the page's handshake admission port. `SYSTEM_RESUME_EVENT` is the
  * canonical wake-event value (the renderer spells the literal; both sides
@@ -254,7 +254,8 @@ interface ConnectionOwner {
 
 /** chamber patch: read the per-entry base path bound on the entry Context. */
 function chamberBasePathOf(ctx: Context): string | undefined {
-  return (ctx as { readonly chamberBasePath?: string }).chamberBasePath
+  if (typeof ctx.get !== 'function') return (ctx as { readonly chamberBasePath?: string }).chamberBasePath
+  return (ctx.get('chamberSourceBoundBasePath', false) ?? ctx.get('chamberBasePath', false)) as string | undefined
 }
 
 /**

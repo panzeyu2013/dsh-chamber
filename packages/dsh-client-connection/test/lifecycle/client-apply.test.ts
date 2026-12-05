@@ -44,14 +44,14 @@ function syncedConfig(recovery: Record<string, unknown> = {}): never {
 function fakeContext(
   chamberBasePath: string | undefined,
   chamberTransport?: 'local' | 'ssh' | 'http',
+  chamberSourceBoundBasePath?: string,
 ): { ctx: never; handle: () => FakeHandle } {
   let handle: unknown
+  const services: Record<string, unknown> = { chamberBasePath, chamberTransport, chamberSourceBoundBasePath }
   const ctx = {
-    chamberBasePath,
-    chamberTransport,
     // Real Cordis hands provided services out through `ctx.get`; the fake mirrors
     // that face so the apply seam's production carrier read is exercised.
-    get: (name: string): unknown => (name === 'chamberTransport' ? chamberTransport : undefined),
+    get: (name: string): unknown => services[name],
     provide: (name: string, value: unknown): void => { if (name === 'connection') handle = value },
   }
   return { ctx: ctx as never, handle: () => handle as FakeHandle }
@@ -97,6 +97,14 @@ test('apply without a ctx base path keeps the stock no-prefix surface', async ()
   const { ctx, handle } = fakeContext(undefined)
   apply(ctx, syncedConfig())
   assert.equal(await recordedCallPath(handle()), '/api/session/follow')
+})
+
+test('a managed entry uses its source-bound base in the RPC carrier', async () => {
+  const publicBase = '/api/i/dsh-remote'
+  const bound = publicBase + '/_source/' + 'a'.repeat(64)
+  const { ctx, handle } = fakeContext(publicBase, 'ssh', bound)
+  apply(ctx, syncedConfig())
+  assert.equal(await recordedCallPath(handle()), bound + '/api/session/follow')
 })
 
 test('an explicit transport rpc keeps upstream precedence over the base-path carrier', () => {
@@ -221,7 +229,9 @@ function probedConnection(options: {
   }
   if (options.providedRead === false) ctx.chamberTransport = options.chamberTransport
   else {
-    const services: Record<string, unknown> = { chamberTransport: options.chamberTransport, chamberRecovery: options.chamberRecovery }
+    const services: Record<string, unknown> = {
+      chamberBasePath: options.basePath, chamberTransport: options.chamberTransport, chamberRecovery: options.chamberRecovery,
+    }
     ctx.get = (name: string): unknown => services[name]
   }
   apply(ctx as never, syncedConfig())
@@ -450,9 +460,11 @@ test('a readiness timeout frees the background slot even if the cancelled source
     const other = page.forSource('other', 'f2')
     page.setRoute('other', 'f2', 'ready')
     let handle: ConnectionHandle | undefined
+    const services: Record<string, unknown> = {
+      chamberBasePath: '/api/i/dsh-stuck', chamberTransport: 'ssh', chamberRecovery: port,
+    }
     const context = {
-      chamberBasePath: '/api/i/stuck',
-      get: (name: string) => name === 'chamberTransport' ? 'ssh' : port,
+      get: (name: string) => services[name],
       provide: (_name: string, value: ConnectionHandle) => { handle = value },
     }
     apply(context as never, syncedConfig())

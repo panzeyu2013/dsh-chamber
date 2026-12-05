@@ -127,7 +127,7 @@ flowchart LR
 - 判据是 **opt-in** 而不是排除法：`MUTATION_ENDPOINTS`（14 个 chamber 端点）同时派生长预算与 unknown 分类；表外的写调用（gitWorkTree 的 create/rollbackCreate/remove）用 `CallOptions.mutation=true` 显式声明；其余端点一律按读处理（重试安全）。幂等破坏性调用（archiveCleanup/purge）刻意留在表外，保留「可能仍在运行、可重试」的文案。
 - 代理在 body 已完整发出后超时/上游连接失败，返回 504 `upstream_timeout` 或 502 `upstream_failed` + `details:{phase:'after-body'}`。客户端据此：mutation → `MutationOutcomeUnknownError`（不得重试）；非 mutation → `ResponseLostError`（可重试的「响应丢失」）。已派发后的传输级丢失（客户端超时、连接失败、响应体截断且无法解析）在 mutation 上同样归为 unknown，读保持普通失败；调用方主动 abort 保持 AbortError。响应头已写出后无法再改状态码，客户端对 mutation 的截断响应同样按 unknown 处理——这是 I7 的客户端侧另一半。
 
-桌面托管来源把持久来源指纹放入本机代理路径 `/api/i/<id>/_source/<proof>/…`。代理在选择 HTTP、WebSocket 或页面订阅的上游时比对当前注册，随后移除本地路由段。来源配置换代撤销旧客户端。跨步骤的操作保留发起时的客户端，排队中的步骤在派发前确认它仍有效。已经派发的写入沿用结果未知语义。同一来源正常重拨或更新凭据保留业务客户端。普通代理入口继续服务既有调用方。[路径契约](../../../packages/dsh-chamber-wire/src/instance-route.ts) · [实例客户端](../../../packages/dsh-chamber-client-core/src/instance-api.ts)
+Swift 托管远端把持久来源指纹放入本机代理路径 `/api/i/<id>/_source/<proof>/…`。代理在选择 HTTP、WebSocket 或页面订阅的上游时比对当前注册，随后移除本地路由段。来源配置换代撤销旧客户端。跨步骤的操作保留发起时的客户端，排队中的步骤在派发前确认它仍有效。已经派发的写入沿用结果未知语义。同一来源正常重拨或更新凭据保留业务客户端。普通代理入口按实例 ID 的当前登记派发。Chamber 装载适配器为宿主请求使用各自 ctx 捕获的带指纹路径。[路径契约](../../../packages/dsh-chamber-wire/src/instance-route.ts) · [实例客户端](../../../packages/dsh-chamber-client-core/src/instance-api.ts)
 
 ### 3.6 页面通道恢复与载波 throttle
 

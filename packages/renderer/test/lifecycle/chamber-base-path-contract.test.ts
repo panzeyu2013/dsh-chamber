@@ -37,6 +37,7 @@ test('contract v1: local entry publishes /api/i/local and the local transport', 
   const { facts, ctx } = capture()
   createChamberContextSetup('local', '/api/i/local')(ctx)
   assert.equal(facts.chamberBasePath, '/api/i/local')
+  assert.equal(facts.chamberSourceBoundBasePath, undefined)
   assert.match(String(facts.chamberBasePath), BASE_PATH)
   assert.equal(facts.chamberInstanceId, 'local')
   assert.equal(facts.chamberTransport, 'local')
@@ -57,6 +58,7 @@ test('contract v1: remote dsh/ssh entries publish their own prefix and transport
     'ssh-abc', '/api/i/ssh-abc', testSourceFingerprint('ssh-abc'), 'ssh',
   )(ssh.ctx)
   assert.equal(ssh.facts.chamberBasePath, '/api/i/ssh-abc')
+  assert.equal(ssh.facts.chamberSourceBoundBasePath, undefined)
   assert.equal(ssh.facts.chamberTransport, 'ssh')
 })
 
@@ -101,7 +103,8 @@ test('desktop remote contexts bind the proxy and move a legacy selection at most
   })
   const ctx = capture()
   createChamberContextSetup(id, '/api/i/' + id, a)(ctx.ctx)
-  assert.equal(ctx.facts.chamberBasePath, '/api/i/' + id + '/_source/' + a)
+  assert.equal(ctx.facts.chamberBasePath, '/api/i/' + id)
+  assert.equal(ctx.facts.chamberSourceBoundBasePath, '/api/i/' + id + '/_source/' + a)
   migrateLegacySourceSelection(id, a)
   assert.equal(stored.get(legacy + '/_source/' + a), '{"sessionId":"chosen"}')
   assert.equal(stored.has(legacy), false)

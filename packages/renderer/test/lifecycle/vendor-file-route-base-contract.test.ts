@@ -43,7 +43,6 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isRemoteSourceProof, sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const VENDOR_ROOT = fileURLToPath(new URL('../../../../vendor/harness-packages/@deepseek-ai', import.meta.url))
@@ -233,20 +232,15 @@ test('the inert official open-in probes stay a recorded, unpatched site', { skip
 
 test('the per-entry base path the producers trust is validated at its only source', { skip: VENDOR_SKIP }, () => {
   const entry = stripComments(readFileSync(CHAMBER_ENTRY, 'utf8'))
-  // Execute the compositor's production guard with its wire functions. Both the legacy
-  // form and the proof-bound form must be exact matches before any plugin accepts them.
+  // The public guard accepts only the exact per-entry path.
   const guardStart = entry.indexOf('const basePath = `/api/i/${chamberInstanceId}`')
   assert.notEqual(guardStart, -1)
   const guardEnd = entry.indexOf('  const validSourceFingerprint', guardStart)
   assert.notEqual(guardEnd, -1)
-  const guard = new Function('chamberBasePath', 'chamberInstanceId', 'chamberSourceFingerprint',
-    'isRemoteSourceProof', 'sourceBoundBasePath', entry.slice(guardStart, guardEnd) + '\nreturn "accepted"')
-  const check = (path: unknown, id: string, proof?: string): unknown =>
-    guard(path, id, proof, isRemoteSourceProof, sourceBoundBasePath)
+  const check = new Function('chamberBasePath', 'chamberInstanceId', entry.slice(guardStart, guardEnd) + '\nreturn "accepted"')
   const a = 'a'.repeat(64)
-  assert.equal(check('/api/i/dsh-x/_source/' + a, 'dsh-x', a), 'accepted')
-  assert.throws(() => check('/api/i/dsh-x/_source/' + a, 'dsh-x', 'b'.repeat(64)))
-  assert.throws(() => check('/api/i/local/_source/' + a, 'local', a))
+  assert.throws(() => check('/api/i/dsh-x/_source/' + a, 'dsh-x'))
+  assert.equal(check('/api/i/dsh-x', 'dsh-x'), 'accepted')
   assert.equal(check('/api/i/local', 'local'), 'accepted', 'the exact per-entry base path must be accepted')
   for (const bad of [undefined, null, '', '/api/i/local/', '/api/i/local?x=1', '/api/i/local#f', '/api/i/other', '/api/i/local/../x', 7]) {
     assert.throws(() => check(bad, 'local'), 'a malformed base path must be rejected at its only source: ' + String(bad))

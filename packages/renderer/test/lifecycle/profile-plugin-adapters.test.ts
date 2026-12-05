@@ -140,9 +140,10 @@ function adapter(overrides: Partial<ProfilePluginAdapter> = {}): ProfilePluginAd
   }
 }
 
-function fakeContext(instanceId: string | undefined, basePath: string | undefined): FakeContext {
+function fakeContext(instanceId: string | undefined, basePath: string | undefined, extra: Record<string, unknown> = {}): FakeContext {
+  const services: Record<string, unknown> = { chamberInstanceId: instanceId, chamberBasePath: basePath, ...extra }
   return {
-    get: (name: string): unknown => name === 'chamberInstanceId' ? instanceId : name === 'chamberBasePath' ? basePath : undefined,
+    get: (name: string): unknown => services[name],
   }
 }
 
@@ -409,9 +410,11 @@ test('applyProfileAdapter supports explicit anchor rewrites for non-baseURI host
   const outcome = executeBundle(patched!, (plugin, events) => {
     plugin.apply(fakeContext('local', '/api/i/local'))
     plugin.apply(fakeContext('ssh-b', '/api/i/ssh-b'))
+    plugin.apply(fakeContext(undefined, undefined))
     assert.deepEqual(events.map(event => event.url), [
       'http://127.0.0.1:17510/api/i/local/api/acme-custom/describe',
       'http://127.0.0.1:17510/api/i/ssh-b/api/acme-custom/describe',
+      'http://127.0.0.1:17510/api/acme-custom/describe',
     ])
   })
   assert.equal(outcome.error, null, outcome.error?.message ?? '')
@@ -605,6 +608,20 @@ test('profilePluginPatch exposes the optional-row loader contract', () => {
   assert.equal(patch.apply('no anchors here'), null)
 })
 
+test('a required route adapter takes precedence over a permissive adapter in a mixed combo', () => {
+  const permissive = adapter()
+  const required = adapter({ packageId: 'acme-write', requireHostRoute: true })
+  const entries = [permissive, required]
+  const single = '/api/i/local/plugins/??acme-write/client.js&rev=1'
+  const match = classifyProfilePluginBundle(single, entries)
+  assert.equal(match.kind, 'patch')
+  if (match.kind === 'patch') assert.equal(match.patch.anchorMiss, 'refuse-unpatched-optional')
+  const mixed = single.replace('??', '??acme-search/client.js,')
+  const refusal = classifyProfilePluginBundle(mixed, entries)
+  assert.equal(refusal.kind, 'refuse')
+  if (refusal.kind === 'refuse') assert.equal(refusal.adapter, required)
+})
+
 test('behavior: patched factory gives every context its own state and its own base prefix', () => {
   const patched = applyProfileAdapter(cjsFixture('acme-search', 'api/acme-settings'), adapter())
   const outcome = executeBundle(patched!, (plugin, events) => {
@@ -643,6 +660,28 @@ test('behavior: chamberInstanceId without chamberBasePath fails loudly; an inval
   assert.equal(outcome.error, null, outcome.error?.message ?? '')
 })
 
+test('a managed adapter refuses a missing or foreign source-bound route', () => {
+  const patched = applyProfileAdapter(cjsFixture('acme-search', 'api/acme-settings'), adapter())
+  const proof = 'a'.repeat(64)
+  const publicBase = '/api/i/dsh-entry'
+  const services = { chamberRecovery: {}, chamberSourceFingerprint: proof }
+  const outcome = executeBundle(patched!, (plugin, events) => {
+    assert.throws(() => plugin.apply(fakeContext('dsh-entry', publicBase, services)), /invalid source-bound base path/u)
+    assert.throws(() => plugin.apply(fakeContext('dsh-entry', publicBase, {
+      ...services, chamberSourceBoundBasePath: '/api/i/dsh-other/_source/' + proof,
+    })), /invalid source-bound base path/u)
+    assert.throws(() => plugin.apply(fakeContext('dsh-entry', publicBase, {
+      ...services, chamberSourceBoundBasePath: publicBase + '/_source/' + 'b'.repeat(64),
+    })), /invalid source-bound base path/u)
+    assert.deepEqual(events, [])
+    plugin.apply(fakeContext('dsh-entry', publicBase, {
+      ...services, chamberSourceBoundBasePath: publicBase + '/_source/' + proof,
+    }))
+    assert.equal(events[0]?.url, `http://127.0.0.1:17510${publicBase}/_source/${proof}/api/acme-settings/describe`)
+  })
+  assert.equal(outcome.error, null, outcome.error?.message ?? '')
+})
+
 test('shell dispatch keeps the official table first and wires the optional fallback/compile seams', () => {
   const shell = readFileSync(new URL('../../src/shell.ts', import.meta.url), 'utf8')
   // Source lock (the shell is not importable here): every branch of the page dispatch must
@@ -655,6 +694,7 @@ test('shell dispatch keeps the official table first and wires the optional fallb
   const officialPatchAt = shell.indexOf("if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch, carrier)")
   const profileClassifyAt = shell.indexOf('classifyProfilePluginBundle(url, PROFILE_PLUGIN_ADAPTERS)')
   const profilePatchAt = shell.indexOf("if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch, carrier)")
+  const profileRefuseAt = shell.indexOf("if (profile.kind === 'refuse') return Promise.reject(new BundlePatchRefusal(")
   const profileUnpatchedAt = shell.indexOf("if (profile.kind === 'unpatched')")
   const scriptFallbackAt = shell.indexOf('return carrier.loadScript(url)')
   for (const [label, at] of [
@@ -663,6 +703,7 @@ test('shell dispatch keeps the official table first and wires the optional fallb
     ['official patch branch', officialPatchAt],
     ['profile classification', profileClassifyAt],
     ['profile patch branch', profilePatchAt],
+    ['profile route refusal', profileRefuseAt],
     ['profile unpatched branch', profileUnpatchedAt],
     ['script fallback', scriptFallbackAt],
   ] as const) {
@@ -672,8 +713,8 @@ test('shell dispatch keeps the official table first and wires the optional fallb
     'the official table must be classified and refused before any patch dispatch')
   assert.ok(officialPatchAt < profileClassifyAt,
     'the official patch dispatch must win before the profile table is consulted')
-  assert.ok(profileClassifyAt < profilePatchAt && profilePatchAt < profileUnpatchedAt,
-    'the profile patch branch must run before the unpatched fallback branch')
+  assert.ok(profileClassifyAt < profilePatchAt && profilePatchAt < profileRefuseAt && profileRefuseAt < profileUnpatchedAt,
+    'a failed required route must stop before the unpatched fallback branch')
   assert.ok(profileUnpatchedAt < scriptFallbackAt,
     'unmatched URLs keep their own carrier as the final fallback')
   for (const needle of [

@@ -25,7 +25,7 @@
 
 - 事实：选择 store 仍是页面级 `persist: { name: 'dsh.sessions.current' }`（无 scope）；store 工厂已支持 `create(scopeKey)`，
   缺的是调用点传 scope。后果 = A 的 current 被 B 读到、B 校验失败清空共享键；冷 boot 无可恢复会话 ⇒ `connectWorkspace()` 在远程宿主最近工作区造空白会话。
-- 改法：scope 来源 = 每 entry/壳一份（chamber 用 `chamberBasePath`）；持久化名加 scope 后缀；`current === undefined`
+- 改法：scope 来源 = 每 entry/壳一份（chamber 用该 entry 的有效代理前缀）；持久化名加 scope 后缀；`current === undefined`
   只清自己的 scope。开放 = scope 权威来源、旧单键迁移、是否把会话/工作区 UI 选择整体纳入。
 - chamber 现状：design 05 §2.2.1 的 open 意图本地回显 + `early-open.ts` 只抢时间；vendor store 无法根治。
 - 退出：上游落地 scope 后删早开臂与本文。
@@ -192,7 +192,7 @@
 > 阻塞来源 = 上游；chamber 侧公开契约 v1 见 design 09 §4，本条只记上游化路径。
 
 - **17.1**：上游 `ConnectionInstallOptions` 无 `basePath`（仅 chamber fork 有），且官方 web shell 的插件契约仍假定页面由宿主在 origin root 提供；上游若引入「页面挂载前缀 / 宿主路由基址」通用 seam（client ctx 服务或 boot 配置），chamber 改为消费该键并在至少一个正式发布版本内双读 `chamberBasePath` 后删私有键（CHANGELOG 为发布单源）。触发 = 上游接受 RFC 或 dsh 发布该 seam；退出 = 私有键删除、design 09 §4 改指上游键。
-- **17.2**：旧版 document-relative 插件的运行期 base 补齐（design 09 §4）是上游 seam 缺失期的有界实现：页面装载期对登记 bundle 做锚点文本补丁（每 pin 真实产物门 fail-closed：pin 漂移不豁免）。当前两个条目：chat-import 上传基址（`anchorMiss: 'refuse'`）与 `ui-sidebar-documentpreview` Markdown 图片基址（核心官方行，`anchorMiss: 'degrade-unpatched'`：两组文档预览锚点均不匹配时回退原 script-element 装载 + console 判词，只有每 pin 门校验的允许集可携带该策略）。**删除条件 = 17.1 的上游 seam 落地**：上游发布「宿主路由基址 / 页面挂载前缀」通用 seam 后，删除基址改写。HTML 载体适配及其产物门按 [design 09 §4](../design/client/09-client-plugin-runtime-loading.md#html-document-preview) 的上游接口条件退出；`chamberBasePath` 按 17.1 的双读期结束后删私有键（CHANGELOG 为发布单源）。另：第三方 profile 插件的装载期可选适配层（同一上游 seam 缺失期的有界实现，契约见 design 09 §4）是**数据驱动框架**——注册表在 `packages/renderer/src/profile-plugin-registry.ts`（唯一包名数据面），框架代码/design/测试/checklists 不写具体包与版本；可选行执行前失败一律回退原 script 装载、不阻断实例启动；每条登记项用 `node packages/renderer/scripts/verify-profile-plugin-adapter.mjs --package <id> --artifact <path>` 留证据；删除条件 = 该插件读 `chamberBasePath` / 把状态移入 `apply`（逐条删数据，框架保留给同类插件）；注册表为空期间可用 `--adapter-json` 验证候选；首个登记项 PR 必须附真实产物证据并跑 gui §4.3 第 9 步；框架删除条件 = 17.1 上游 seam 落地且注册表为空。
+- **17.2**：旧版 document-relative 插件的运行期 base 补齐（design 09 §4）是上游 seam 缺失期的有界实现：页面装载期对登记 bundle 做锚点文本补丁（每 pin 真实产物门 fail-closed：pin 漂移不豁免）。当前两个条目：chat-import 上传基址（`anchorMiss: 'refuse'`）与 `ui-sidebar-documentpreview` Markdown 图片基址（核心官方行，`anchorMiss: 'degrade-unpatched'`：两组文档预览锚点均不匹配时回退原 script-element 装载 + console 判词，只有每 pin 门校验的允许集可携带该策略）。**删除条件 = 17.1 的上游 seam 落地**：上游发布「宿主路由基址 / 页面挂载前缀」通用 seam 后，删除基址改写。HTML 载体适配及其产物门按 [design 09 §4](../design/client/09-client-plugin-runtime-loading.md#html-document-preview) 的上游接口条件退出；`chamberBasePath` 按 17.1 的双读期结束后删私有键（CHANGELOG 为发布单源）。另：第三方 profile 插件的装载期可选适配层（同一上游 seam 缺失期的有界实现，契约见 design 09 §4）是**数据驱动框架**——注册表在 `packages/renderer/src/profile-plugin-registry.ts`（唯一包名数据面），框架代码/design/测试/checklists 不写具体包与版本；要求正确宿主路由的条目在执行前失配时只省略受影响的客户端行，普通条目仍可回退原脚本；每条登记项用 `node packages/renderer/scripts/verify-profile-plugin-adapter.mjs --package <id> --artifact <path>` 留证据；删除条件 = 该插件读 `chamberBasePath` / 把状态移入 `apply`（逐条删数据，框架保留给同类插件）；注册表为空期间可用 `--adapter-json` 验证候选；首个登记项 PR 必须附真实产物证据并跑 gui §4.3 第 9 步；框架删除条件 = 17.1 上游 seam 落地且注册表为空。
 
 ## B. 平台、契约索引与冻结基线（B 类）
 

@@ -25,8 +25,10 @@
  * text that cannot compile (`SyntaxError` → `compile-failed`) or whose compile executor is
  * unavailable (anything else, e.g. a CSP-refused `new Function` `EvalError` →
  * `eval-unavailable`) — because an optional third-party
- * row must never turn a version/shape drift into a whole-instance boot failure. An
- * execution failure AFTER the patched text started running is not retried (a replay
+ * row must never turn a version/shape drift into a whole-instance boot failure.
+ * `refuse-unpatched-optional` reports the same pre-execution failures as an optional
+ * row refusal so the caller can omit it. An execution failure AFTER the patched
+ * text started running is not retried inside this loader (a replay
  * could double-register the factory); the 30s loader timeout stays a loud failure. A degrade never runs the served text through `new Function`: a version-skewed bundle may be ESM-only and the resulting SyntaxError would turn the degrade back into a boot failure. The per-pin artifact verifier still requires exact anchors
  * for every entry; degrade only absorbs a load-time remote/local runtime line skew.
  *
@@ -51,11 +53,13 @@ import { sanitizeSourceUrl } from './client-plugin-patches.ts'
 /** A registered rewrite refused the served text before any bundle code ran. */
 export class BundlePatchRefusal extends Error {
   readonly packageId: string
+  readonly omitOptionalRow: boolean
 
-  constructor(packageId: string, message: string) {
+  constructor(packageId: string, message: string, omitOptionalRow = false) {
     super(message)
     this.name = 'BundlePatchRefusal'
     this.packageId = packageId
+    this.omitOptionalRow = omitOptionalRow
   }
 }
 
@@ -112,12 +116,12 @@ export async function fetchPluginBundleText(url: string, options: BundleTextRead
 }
 
 /** Anchor-miss policy of one loadable bundle patch. */
-export type LoadableBundleAnchorMiss = 'refuse' | 'degrade-unpatched' | 'degrade-unpatched-optional'
+export type LoadableBundleAnchorMiss = 'refuse' | 'degrade-unpatched' | 'degrade-unpatched-optional' | 'refuse-unpatched-optional'
 
 /**
  * The structural patch contract the loader needs. Both tables satisfy it: the official
  * table (`client-plugin-patches.ts`, `refuse` / `degrade-unpatched`) and the optional
- * profile adapter table (`profile-plugin-registry.ts`, patch built by `profile-plugin-adapters.ts`, `degrade-unpatched-optional`).
+ * profile adapter table (`profile-plugin-registry.ts` and `profile-plugin-adapters.ts`).
  */
 export interface LoadableBundlePatch {
   /** npm package id as it appears in the single-id combo bundle URL. */
@@ -214,9 +218,13 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
         bundleOutcome,
       ))
     }, deps.timeoutMs)
-    const optional = patch.anchorMiss === 'degrade-unpatched-optional'
-    /** Degrade an optional-profile row to the untouched script-element path. */
+    const routeRequired = patch.anchorMiss === 'refuse-unpatched-optional'
+    const optional = routeRequired || patch.anchorMiss === 'degrade-unpatched-optional'
     const fallback = async (reason: string): Promise<void> => {
+      if (routeRequired) {
+        throw new BundlePatchRefusal(patch.packageId,
+          `dsh-chamber: host route adaptation for ${patch.packageId} failed (${reason}) — ${patch.reason}`, true)
+      }
       try { deps.onFallback?.({ packageId: patch.packageId, reason, url }) } catch { /* diagnostics never break the load */ }
       await deps.loadUnpatched(url)
     }
@@ -239,7 +247,7 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
       }
       if (patched === null) {
         if (optional) {
-          // Optional profile row: witness/anchor/token drift must never fail the instance boot.
+          // The profile's policy owns witness, anchor and token drift.
           await fallback('guards-mismatched')
           return
         }

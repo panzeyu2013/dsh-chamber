@@ -1108,6 +1108,23 @@ test('an optional Chat Import patch refusal keeps the sibling row and the diagno
   assert.equal(diagnostics.at(-1)?.pluginId, id)
 })
 
+test('a required legacy route refusal omits only its optional client row', async t => {
+  const plugin = '@scope/route-required'
+  const sibling = '@scope/route-healthy'
+  stubFetch(t, 200, envelope([row(plugin), row(sibling)]))
+  const diagnostics: { state: string; pluginId?: string; message?: string }[] = []
+  const rows = await collectExtraRows('local', '/api/i/local', {
+    loadModuleBundle: async (_url, item) => {
+      if (item.id === plugin) throw new BundlePatchRefusal(plugin, 'host route anchor changed', true)
+    },
+    reportDiagnostic: (_sourceId, diagnostic) => diagnostics.push(diagnostic),
+  })
+  assert.deepEqual(rows, [extra(sibling)])
+  assert.equal(diagnostics.at(-1)?.state, 'bundle-load-failed')
+  assert.equal(diagnostics.at(-1)?.pluginId, plugin)
+  assert.match(diagnostics.at(-1)?.message ?? '', /host route anchor changed/)
+})
+
 test('collectExtraRows: a bundle rewritten between fetch and load recovers — stale-rev failures reload at the fresh graph rev', async (t) => {
   // A bundle rev derives from the file's filesystem metadata
   // (dsh-client-modules `artifactRevision` = sha1(mtimeMs, ctimeMs, size)): an

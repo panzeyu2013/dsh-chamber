@@ -104,7 +104,7 @@ test('the pure patch module has zero imports (the upgrade verifier imports it di
   assert.equal(chatImport?.packageId, CHAT_IMPORT_PACKAGE_ID)
   assert.equal(chatImport?.anchors, 2)
   assert.equal(chatImport?.anchorMiss, 'refuse')
-  assert.deepEqual(chatImport?.probe, { token: 'chamberBasePath', count: 1 })
+  assert.deepEqual(chatImport?.probe, { token: 'chamberSourceBoundBasePath', count: 1 })
   assert.deepEqual(chatImport?.anchorTexts, [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR])
   const documentPreview = findClientPluginPatch('/api/i/local/plugins/??' + DOCUMENT_PREVIEW_PACKAGE_ID + '/client.js&rev=abc')
   assert.equal(documentPreview?.packageId, DOCUMENT_PREVIEW_PACKAGE_ID)
@@ -197,7 +197,7 @@ test('the chat-import patch adds the per-entry base once and keeps the carrier b
   assert.equal(count(patched, UPLOAD_ANCHOR), 0)
   assert.equal(count(patched, CALL_ANCHOR), 0)
   assert.equal(count(patched, 'function uploadArchive(file,workspaceId,onProgress,signal,basePath){'), 1)
-  assert.equal(count(patched, 'uploadArchive(file,workspaceId,onProgress,signal,ctx.get(`chamberBasePath`))'), 1)
+  assert.equal(count(patched, 'uploadArchive(file,workspaceId,onProgress,signal,ctx.get(`chamberSourceBoundBasePath`)??ctx.get(`chamberBasePath`))'), 1)
   assert.equal(count(patched, PATCHED_UPLOAD_BASE_EXPRESSION), 1)
   // The fallback arm and the prefixed-URL base: the expression's two document references.
   assert.equal(count(patched, 'document.baseURI'), 2)

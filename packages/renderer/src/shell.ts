@@ -49,14 +49,14 @@ import {
 import { readSafeModeFlag, SAFE_MODE_GLOBAL } from './safe-mode.ts'
 import {
   applyDocumentPreviewHtmlFramePatch, applyDocumentPreviewPathImagesBasePatch,
-  classifyClientPluginBundle, DOCUMENT_PREVIEW_HTML_FRAME_BINDING, DOCUMENT_PREVIEW_PACKAGE_ID,
+  bundlePackageIdOf, classifyClientPluginBundle, DOCUMENT_PREVIEW_HTML_FRAME_BINDING, DOCUMENT_PREVIEW_PACKAGE_ID,
 } from './client-plugin-patches.ts'
 import { hasHtmlDocumentPreview, HtmlDocumentPreview } from './html-document-preview.ts'
 import { resolveChamberPackageAsset } from './package-assets.ts'
 import { classifyProfilePluginBundle } from './profile-plugin-adapters.ts'
 import { PROFILE_PLUGIN_ADAPTERS } from './profile-plugin-registry.ts'
 import {
-  executePatchedBundle, fetchPluginBundleText, loadPatchedBundle, type LoadableBundlePatch,
+  BundlePatchRefusal, executePatchedBundle, fetchPluginBundleText, loadPatchedBundle, type LoadableBundlePatch,
 } from './patched-bundle-load.ts'
 import { wirePageModuleRealms } from './module-realms.ts'
 import {
@@ -251,6 +251,7 @@ function loadModuleBundleIn(url: string, carrier: BundleCarrier): Promise<void> 
   if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch, carrier)
   const profile = classifyProfilePluginBundle(url, PROFILE_PLUGIN_ADAPTERS)
   if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch, carrier)
+  if (profile.kind === 'refuse') return Promise.reject(new BundlePatchRefusal(profile.adapter.packageId, profile.message, true))
   if (profile.kind === 'unpatched') {
     console.error('[chamber] ' + profile.message)
   }
@@ -337,6 +338,18 @@ async function loadIsolatedBundle(modules: object, row: ExtraBootRow): Promise<v
       throw new BundleLoadTimeoutError(`dsh-chamber: isolated bundle ${row.id} timed out`, attempt.then(() => true, () => false))
     },
   })
+}
+
+async function loadExtraRowBundle(row: ExtraBootRow, modules: object | null = null): Promise<void> {
+  const requiresRoute = PROFILE_PLUGIN_ADAPTERS.some(adapter =>
+    adapter.requireHostRoute === true && adapter.packageId === row.id)
+  if (requiresRoute && (row.isolation.script || bundlePackageIdOf(row.url) !== row.id)) {
+    throw new BundlePatchRefusal(row.id,
+      `dsh-chamber: host route adaptation for ${row.id} requires its own single-id client.js bundle in the page`, true)
+  }
+  if (!usesModuleIsolation(row)) return loadModuleBundle(row.url)
+  if (modules === null) throw new Error('dsh-chamber: no page module system')
+  return loadIsolatedBundle(modules, row)
 }
 
 /** Per-instance shell lifecycle. */
@@ -441,7 +454,8 @@ function bootProxyPath(sourceId: string, fingerprint: string): string {
  *  `chamberBasePath` before any plugin applies; third-party plugins read it with
  *  `ctx.get('chamberBasePath')` (never the property: Cordis rejects an uninjected
  *  property read), prefix their own host routes with it, and treat `undefined` as
- *  the native dsh origin-root host. */
+ *  the native dsh origin-root host. Managed transport consumers use the separate
+ *  source-bound path so a replacement cannot inherit calls from the retired entry. */
 export function createChamberContextSetup(
   instanceId: string,
   basePath: string,
@@ -471,10 +485,11 @@ export function createChamberContextSetup(
   return (ctx) => {
     const managed = transport !== 'local' && typeof window !== 'undefined' && window.dshChamber?.desktopSsh
     ctx.provide('chamberInstanceId', instanceId)
-    ctx.provide('chamberBasePath', bootProxyPath(instanceId, sourceFingerprint))
+    ctx.provide('chamberBasePath', basePath)
     ctx.provide('chamberSourceFingerprint', sourceFingerprint)
     ctx.provide('chamberTransport', transport)
     if (managed) {
+      ctx.provide('chamberSourceBoundBasePath', bootProxyPath(instanceId, sourceFingerprint))
       const recovery = pageRecovery.forSource(instanceId, sourceFingerprint)
       ctx.provide('chamberRecovery', recovery)
       ctx.effect?.(() => () => { recovery.dispose() }, 'shell: source recovery')
@@ -886,7 +901,7 @@ export function bootInstanceShell(
     const promise = graphFetchAttempted
       ? collectExtraRows(instanceId, bootProxyPath(instanceId, sourceFingerprint), {
         ...(preparedGraph === undefined ? {} : { preparedGraph }),
-        loadModuleBundle,
+        loadModuleBundle: (_url, row) => loadExtraRowBundle(row),
         readPluginBundle: (url: string) => readPluginBundleText(instanceId, url),
         awaitBeforeLoad: () => chamberEval ?? Promise.resolve(),
         // A retry may start before the previous queued boot settled — the generation guard covers it.
@@ -1009,9 +1024,8 @@ export function bootInstanceShell(
           const releaseVersion = instanceGraphRelease(instanceId)
           await Promise.all(rows.map(async row => {
             try {
-              if (installedModulesSystem === null) throw new Error('dsh-chamber: no page module system')
               const [outcome] = await loadClientPluginRows(instanceId, [row], {
-                loadBundle: () => loadIsolatedBundle(installedModulesSystem, row),
+                loadBundle: () => loadExtraRowBundle(row, installedModulesSystem),
               }, { ordinary: 'throw', timeout: 'throw', reuseForeignBuilds: true, ...(releaseVersion === undefined ? {} : { releaseVersion }) })
               if (outcome?.state === 'rev-conflict') {
                 omitted.add(row.id)
@@ -1133,7 +1147,7 @@ export function bootInstanceShell(
             loader: liveLoader,
             registerChunkOwners: rows => { registerExtraChunkOwners(modules, rows) },
             removeChunkOwners: ids => { removeExtraChunkOwners(modules, ids) },
-            loadBundle: (url, row) => usesModuleIsolation(row) ? loadIsolatedBundle(modules, row) : loadModuleBundle(url),
+            loadBundle: (_url, row) => loadExtraRowBundle(row, modules),
             realmProviderIds: ISOLATED_REALM_PROVIDER_ROWS,
             // A row the live graph adds later must be known to the per-instance supply
             // BEFORE its entry materializes, or the internal/config listener (which only

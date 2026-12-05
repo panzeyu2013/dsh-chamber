@@ -194,16 +194,9 @@ export function apply(ctx: ClientContext): void {
     }
     const layout = new LayoutController(instance.actions, id =>
       ctx.slots.entries('main').some(entry => entry.options.key === id), panelInfo)
-    // chamber patch (design 09): the per-entry API base as an immutable root
-    // standard prop for the ui-chat vendor patch. The ctx proxy THROWS for an
-    // absent member; unguarded, this read before the 'root' registration below
-    // would take the whole frame down, so it is probed defensively.
-    let chamberFileApiBase: string | undefined
-    try {
-      chamberFileApiBase = (ctx as ClientContext & { chamberBasePath?: string }).chamberBasePath
-    } catch {
-      chamberFileApiBase = undefined
-    }
+    // chamber patch (design 09): file routes use this entry's effective base path.
+    const chamberFileApiBase = (ctx.get('chamberSourceBoundBasePath', false)
+      ?? ctx.get('chamberBasePath', false)) as string | undefined
     const chamberStageWarmHistory = ctx.get('chamberStageWarmHistory') as StageWarmHistory | undefined
     const disposePanelInfo = ctx.slots.provideRoot({
       hooks: { panelInfo: layout.panelInfo },

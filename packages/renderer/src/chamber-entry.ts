@@ -31,7 +31,7 @@ import {
 import { syncedConfigActivationFor } from './synced-config.ts'
 import { withLocaleOwnership } from './locale-ownership.ts'
 import { isChamberSourceId } from './transport-source.ts'
-import { isRemoteSourceProof, sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
+import { isRemoteSourceProof } from '@dsh-chamber/dsh-chamber-wire'
 import { installChamberBrowser, installChamberForward } from './chamber-forward-adapter.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -425,8 +425,7 @@ export function apply(ctx: Context): void {
     throw new Error(`chamber-entry: unexpected chamberInstanceId ${JSON.stringify(chamberInstanceId)}`)
   }
   const basePath = `/api/i/${chamberInstanceId}`
-  if (chamberBasePath !== basePath && !(chamberInstanceId !== 'local' && isRemoteSourceProof(chamberSourceFingerprint)
-    && chamberBasePath === sourceBoundBasePath(basePath, chamberSourceFingerprint))) {
+  if (chamberBasePath !== basePath) {
     throw new Error(`chamber-entry: invalid per-entry chamberBasePath ${JSON.stringify(chamberBasePath)}`)
   }
   const validSourceFingerprint = chamberInstanceId === 'local'
@@ -439,8 +438,7 @@ export function apply(ctx: Context): void {
     || (chamberInstanceId !== 'local' && chamberTransport !== 'ssh' && chamberTransport !== 'http')) {
     throw new Error('chamber-entry: invalid per-entry chamberTransport')
   }
-  // Both chamber base-path forks read `chamberBasePath` from THIS context at apply time;
-  // it is bound per entry through configureContext, never through config or a page-global knob.
+  // Both carrier forks prefer the source-bound route from this context at apply time.
   // Each first-screen registration RECORDS its namespace's inject face, and the probe below
   // probes exactly that derived union (upstream reads the same declaration off `fiber.inject`);
   // the recorded id is the mount identity. The deferred cluster extends the same roster as

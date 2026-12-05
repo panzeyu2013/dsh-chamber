@@ -12,6 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   BUNDLE_TEXT_MAX_BYTES,
+  BundlePatchRefusal,
   executePatchedBundle,
   fetchPluginBundleText,
   loadPatchedBundle,
@@ -248,6 +249,20 @@ test('loadPatchedBundle: optional-profile guard mismatch degrades with the misma
   assert.deepEqual(h.unpatched, [url])
   assert.deepEqual(h.fallbacks, [{ packageId: SYNTHETIC_OPTIONAL_PATCH.packageId, reason: 'guards-mismatched', url }])
   assert.equal(h.executed.length, 0)
+})
+
+test('loadPatchedBundle: a required host route refuses guard and compile failures before execution', async () => {
+  const patch = { ...SYNTHETIC_OPTIONAL_PATCH, anchorMiss: 'refuse-unpatched-optional' as const }
+  const guardFailure = harness()
+  guardFailure.setReadText(async () => 'DRIFTED')
+  const compileFailure = harness()
+  compileFailure.setCompile(() => { throw new SyntaxError('invalid patched text') })
+  for (const [h, reason] of [[guardFailure, 'guards-mismatched'], [compileFailure, 'compile-failed']] as const) {
+    await assert.rejects(loadPatchedBundle('http://cp/x', patch, h.deps), error =>
+      error instanceof BundlePatchRefusal && error.omitOptionalRow && error.message.includes(reason))
+    assert.deepEqual(h.unpatched, [])
+    assert.deepEqual(h.executed, [])
+  }
 })
 
 test('loadPatchedBundle: optional-profile compile failure degrades before execution', async () => {

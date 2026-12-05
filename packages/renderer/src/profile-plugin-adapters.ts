@@ -32,8 +32,8 @@
  *    that extra row degrades without a silent mis-call and without a boot failure.
  *  - per-instance document base: every exact BARE `document.baseURI` token INSIDE the
  *    factory body is replaced by a per-instance `__dshChamberBaseUri` constant
- *    (`document.baseURI` on a native dsh page, `<origin><chamberBasePath>/` inside the
- *    chamber page). The expected bare-token count is declared by the adapter and must
+ *    (`document.baseURI` on a native dsh page, the effective proxy base in Chamber).
+ *    The expected bare-token count is declared by the adapter and must
  *    match exactly; QUALIFIED or aliased forms (`window.document.baseURI`,
  *    `mydoc.baseURI`) are not touched and make the rewrite refuse, because silently
  *    rewriting them to an undefined identifier would be worse than degrading. The scan
@@ -71,13 +71,10 @@
  * models it. The evidence script reports best-effort `exports.<name>` drift, but that is
  * a review aid, not a guarantee.
  *
- * ANCHOR-MISS POLICY. Optional profile rows use the loader's
- * `degrade-unpatched-optional` policy: a witness/anchor/base-token mismatch, a rewrite
- * failure or an unreadable served text falls back to the untouched script-element path.
- * A third-party optional row must never turn into a whole-instance boot failure
- * (unlike the official `refuse` rows), and a non-single-id combo for a registered
- * package also keeps the untouched script path. Officially covered rows never use this
- * layer.
+ * ANCHOR-MISS POLICY. A route-required adapter refuses an unsupported entry or a
+ * failed pre-execution rewrite; boot and live load can omit the affected optional row.
+ * Other profile adapters keep the untouched script-element fallback. Officially
+ * covered rows use the separate official patch table.
  *
  * RESIDUALS (design 09 §4). The page-level module table is first-load-wins: when two
  * instances run different versions of the same third-party package, the first loaded
@@ -166,6 +163,8 @@ export interface ProfilePluginAdapter {
   readonly baseUri?: { readonly expectedCount: number }
   /** Explicit anchor rewrites for plugins whose host route is not baseURI-derived. */
   readonly anchorRewrites?: readonly ProfilePluginAnchorRewrite[]
+  /** Omit the optional client row when loading it without the route patch would be wrong. */
+  readonly requireHostRoute?: boolean
   /** Structural strings that must each appear exactly once (guards + evidence). */
   readonly witnesses: readonly string[]
   /** Why this adapter exists and when it can be deleted (diagnostics + review). */
@@ -185,7 +184,7 @@ export interface ProfilePluginPatch {
   readonly packageId: string
   readonly reason: string
   readonly anchors: number
-  readonly anchorMiss: 'degrade-unpatched-optional'
+  readonly anchorMiss: 'degrade-unpatched-optional' | 'refuse-unpatched-optional'
   readonly apply: (text: string) => string | null
 }
 
@@ -193,12 +192,8 @@ export interface ProfilePluginPatch {
 export type ProfilePluginBundleMatch =
   | { readonly kind: 'none' }
   | { readonly kind: 'patch'; readonly patch: ProfilePluginPatch }
-  /**
-   * A registered package appears in a combo that is not a single-id
-   * `<package>/client.js` resource (batch/malformed/other resource). Optional rows keep
-   * the untouched script path instead of refusing to load (fail-open by policy).
-   */
-  | { readonly kind: 'unpatched'; readonly adapter: ProfilePluginAdapter; readonly message: string }
+  /** A registered package appears in a batch, chunk, or other unsupported URL. */
+  | { readonly kind: 'unpatched' | 'refuse'; readonly adapter: ProfilePluginAdapter; readonly message: string }
 
 /** Count non-overlapping literal occurrences of one string. */
 function count(text: string, needle: string): number {
@@ -282,6 +277,12 @@ export function validateProfileAdapter(adapter: ProfilePluginAdapter): string[] 
     }
   }
   const rewrites = adapter?.anchorRewrites
+  if (adapter?.requireHostRoute !== undefined && typeof adapter.requireHostRoute !== 'boolean') {
+    problems.push('requireHostRoute must be a boolean')
+  }
+  if (adapter?.requireHostRoute === true && baseUri === undefined && !(Array.isArray(rewrites) && rewrites.length > 0)) {
+    problems.push('requireHostRoute needs a host route rewrite')
+  }
   if (rewrites !== undefined) {
     if (!Array.isArray(rewrites)) problems.push('anchorRewrites must be an array')
     else {
@@ -337,7 +338,7 @@ export function profilePluginPatch(adapter: ProfilePluginAdapter): ProfilePlugin
     packageId: adapter.packageId,
     reason: adapter.reason,
     anchors,
-    anchorMiss: 'degrade-unpatched-optional',
+    anchorMiss: adapter.requireHostRoute === true ? 'refuse-unpatched-optional' : 'degrade-unpatched-optional',
     apply: (text: string): string | null => applyProfileAdapter(text, adapter),
   }
 }
@@ -355,7 +356,7 @@ export function profilePluginPatch(adapter: ProfilePluginAdapter): ProfilePlugin
  *       const __dshChamberBaseUri = __dshChamberBasePath === undefined ? document.baseURI : new URL(__dshChamberBasePath + '/', window.location.origin).href;
  *       ...original factory body...
  *     };
- *     const apply = (ctx, ...args) => { ...validate chamber keys...; const instance = createInstance(chamberBasePath); ...; return instance.apply(ctx, ...args) }
+ *     const apply = (ctx, ...args) => { ...bind the route from ctx...; const instance = createInstance(basePath); ...; return instance.apply(ctx, ...args) }
  *     return { apply, inject?, name? };
  *   },\n});
  *
@@ -443,18 +444,25 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
   const outer: string[] = [
     '    };',
     '    const apply = (ctx, ...args) => {',
-    "      const chamberInstanceId = ctx.get('chamberInstanceId');",
-    "      const chamberBasePath = ctx.get('chamberBasePath');",
+    "      const chamberInstanceId = ctx.get('chamberInstanceId', false);",
+    "      const chamberBasePath = ctx.get('chamberBasePath', false);",
+    "      const sourceBoundBasePath = ctx.get('chamberSourceBoundBasePath', false);",
     '      if (chamberInstanceId !== undefined && chamberBasePath === undefined) {',
     '        throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' cannot resolve its per-entry base path (chamberInstanceId present without chamberBasePath)') + ');',
     '      }',
-    "      if (chamberBasePath !== undefined && (typeof chamberBasePath !== 'string' || chamberBasePath.charAt(0) !== '/' || chamberBasePath.charAt(1) === '/' || chamberBasePath.endsWith('/') || chamberBasePath.includes('?') || chamberBasePath.includes('#'))) {",
+    "      if (chamberBasePath !== undefined && (typeof chamberInstanceId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(chamberInstanceId) || typeof chamberBasePath !== 'string' || !chamberBasePath.startsWith('/api/i/'))) {",
     '        throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received an invalid chamberBasePath: ') + ' + JSON.stringify(chamberBasePath));',
     '      }',
-    "      if (chamberInstanceId !== undefined && chamberBasePath !== '/api/i/' + chamberInstanceId && !(chamberInstanceId !== 'local' && /^[a-f0-9]{64}$/.test(ctx.get('chamberSourceFingerprint')) && chamberBasePath === '/api/i/' + chamberInstanceId + '/_source/' + ctx.get('chamberSourceFingerprint'))) {",
+    "      if (chamberInstanceId !== undefined && chamberBasePath !== '/api/i/' + chamberInstanceId) {",
     '        throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received a chamberBasePath that does not belong to its instance: ') + ' + JSON.stringify(chamberBasePath));',
     '      }',
-    '      const instance = createInstance(chamberBasePath);',
+    "      if (sourceBoundBasePath !== undefined || ctx.get('chamberRecovery', false) !== undefined) {",
+    "        const fingerprint = ctx.get('chamberSourceFingerprint', false);",
+    "        if (chamberBasePath === undefined || chamberInstanceId === 'local' || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) || sourceBoundBasePath !== chamberBasePath + '/_source/' + fingerprint) {",
+    '          throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received an invalid source-bound base path') + ');',
+    '        }',
+    '      }',
+    '      const instance = createInstance(sourceBoundBasePath ?? chamberBasePath);',
     "      if (instance === null || typeof instance !== 'object' || typeof instance.apply !== 'function') {",
     '        throw new Error(' + JSON.stringify(unsupported) + ');',
     '      }',
@@ -475,7 +483,7 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
   if (count(out, PROFILE_WRAPPER_MARKER) !== count(text, PROFILE_WRAPPER_MARKER) + count(injectedText, PROFILE_WRAPPER_MARKER)) return null
   if (count(out, open) !== openBefore) return null
   if (count(out, close) !== closeBefore) return null
-  if (count(out, 'const instance = createInstance(chamberBasePath);') !== 1) return null
+  if (count(out, 'const instance = createInstance(sourceBoundBasePath ?? chamberBasePath);') !== 1) return null
   if (count(out, 'return instance.apply(ctx, ...args);') !== 1) return null
   if (count(out, 'const apply = (ctx, ...args) => {') !== 1) return null
   if (count(out, wrapperReturnLine) !== count(text, wrapperReturnLine) + 1) return null
@@ -507,7 +515,7 @@ export function findProfilePluginAdapter(
 /**
  * Classify one bundle URL against the profile registry.
  * Single-id combo of a registered package → patch; a registered package named inside a
- * non-single-id combo → keep the untouched script path (optional rows never refuse);
+ * non-single-id combo → apply its fallback or refusal policy;
  * anything else → none.
  * @param url - served bundle URL.
  * @param adapters - profile registry.
@@ -522,16 +530,17 @@ export function classifyProfilePluginBundle(
   const adapter = findProfilePluginAdapter(url, adapters)
   if (adapter !== null) return { kind: 'patch', patch: profilePluginPatch(adapter) }
   const resources = bundleComboResourceTokens(url)
-  if (resources.length > 0) {
-    for (const candidate of adapters) {
-      const namespace = candidate.packageId + '/'
-      if (!resources.some(resource => resource.startsWith(namespace))) continue
-      return {
-        kind: 'unpatched',
-        adapter: candidate,
-        message: 'dsh-chamber: the registered optional profile package ' + candidate.packageId
-          + ' appears in a combo resource that is not a single-id client.js bundle; keeping the untouched script path — ' + candidate.reason,
-      }
+  const matches = adapters.filter(({ packageId }) =>
+    resources.some(resource => resource === packageId || resource.startsWith(packageId + '/')))
+  const candidate = matches.find(entry => entry.requireHostRoute === true) ?? matches[0]
+  if (candidate !== undefined) {
+    const requiresRoute = candidate.requireHostRoute === true
+    return {
+      kind: requiresRoute ? 'refuse' : 'unpatched',
+      adapter: candidate,
+      message: 'dsh-chamber: the registered optional profile package ' + candidate.packageId
+        + ' appears in a combo resource that is not a single-id client.js bundle; '
+        + (requiresRoute ? 'refusing' : 'keeping') + ' the untouched script path — ' + candidate.reason,
     }
   }
   return { kind: 'none' }

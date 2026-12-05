@@ -833,6 +833,12 @@ test('the session-log-export controller concatenates the prefixed route (execute
 })
 
 test('the patched index expressions hand the ctx fact to the controllers (executed statements)', () => {
+  const publicBase = '/api/i/dsh-remote'
+  const sourceBoundBase = publicBase + '/_source/' + 'a'.repeat(64)
+  const withBase = (chamberBasePath, chamberSourceBoundBasePath) => {
+    const services = { chamberBasePath, chamberSourceBoundBasePath }
+    return { get: (key) => services[key] }
+  }
   // ui-deliverables: the apply body constructs the controller with the ctx fact
   // (undefined-safe), normalizing inside the controller.
   const deliverablesIndex = applyVendorPatches(IDS.deliverablesIndex, readFileSync(FILES.deliverablesIndex, 'utf8'))
@@ -843,16 +849,17 @@ test('the patched index expressions hand the ctx fact to the controllers (execut
     'const opener = ' + openerLine.replace(/^\s*const opener = /, ''),
     { loader: 'ts' },
   ).code
-  const makeOpener = (basePath) => {
+  const makeOpener = (basePath, boundPath) => {
     const seen = []
     class Controller {
       constructor(base) { seen.push(base) }
     }
-    const ctx = { get: (key) => key === 'chamberBasePath' ? basePath : undefined }
+    const ctx = withBase(basePath, boundPath)
     new Function('PresentedOpenController', 'ctx', openerJs + NL + 'return opener')(Controller, ctx)
     return seen[0]
   }
   assert.equal(makeOpener('/api/i/local'), '/api/i/local')
+  assert.equal(makeOpener(publicBase, sourceBoundBase), sourceBoundBase)
   assert.equal(makeOpener(undefined), '', 'an absent chamber fact degrades to the official layout')
   assert.equal(makeOpener(''), '', 'an empty chamber fact stays document-relative, not origin-root')
 
@@ -863,16 +870,17 @@ test('the patched index expressions hand the ctx fact to the controllers (execut
     .filter((line) => line.includes("ctx.get('chamberBasePath')") || line.includes('new SessionLogDownloadController('))
   assert.equal(statements.length, 2)
   const constructJs = esbuild.transformSync(statements.join(NL), { loader: 'ts' }).code
-  const exportArguments = (basePath) => {
+  const exportArguments = (basePath, boundPath) => {
     let argumentsSeen
     class Controller {
       constructor(...args) { argumentsSeen = args }
     }
-    const ctx = { get: (key) => key === 'chamberBasePath' ? basePath : undefined }
+    const ctx = withBase(basePath, boundPath)
     new Function('ctx', 'SessionLogDownloadController', constructJs)(ctx, Controller)
     return argumentsSeen
   }
   assert.deepEqual(exportArguments('/api/i/local'), [undefined, undefined, '/api/i/local/'])
+  assert.deepEqual(exportArguments(publicBase, sourceBoundBase), [undefined, undefined, sourceBoundBase + '/'])
   assert.deepEqual(exportArguments(undefined), [undefined, undefined, ''])
   assert.deepEqual(exportArguments(''), [undefined, undefined, ''])
 
@@ -883,11 +891,12 @@ test('the patched index expressions hand the ctx fact to the controllers (execut
     .filter((line) => line.includes('const chamberBasePath') || line.includes('const chamberFileApiBase'))
   assert.equal(declarations.length, 2, 'the patch inserts the read and the normalized prefix')
   const storeDeclJs = esbuild.transformSync(declarations.join(NL), { loader: 'ts' }).code
-  const storeBase = (basePath) => {
-    const ctx = { get: (key) => key === 'chamberBasePath' ? basePath : undefined }
+  const storeBase = (basePath, boundPath) => {
+    const ctx = withBase(basePath, boundPath)
     return new Function('ctx', storeDeclJs + NL + 'return chamberFileApiBase')(ctx)
   }
   assert.equal(storeBase('/api/i/local'), '/api/i/local/')
+  assert.equal(storeBase(publicBase, sourceBoundBase), sourceBoundBase + '/')
   assert.equal(storeBase(undefined), '', 'an absent chamber fact degrades to the official layout')
   assert.equal(storeBase(''), '', 'an empty chamber fact stays document-relative, not origin-root')
   assert.equal(storeLines.filter((line) => line.includes('.chamberFileApiBase = chamberFileApiBase')).length, 2,
@@ -1729,6 +1738,8 @@ test('the ui-workspace selection persist key is scoped to the entry base path (I
   const scopeOf = new Function(helper + '\nreturn chamberSelectionScope')()
   assert.equal(scopeOf({ get: () => '/api/i/remote-a' }), './api/i/remote-a')
   assert.equal(scopeOf({ get: () => '/api/i/local' }), './api/i/local')
+  const bound = '/api/i/dsh-remote/_source/' + 'a'.repeat(64)
+  assert.equal(scopeOf({ get: key => key === 'chamberSourceBoundBasePath' ? bound : '/api/i/dsh-remote' }), '.' + bound)
   assert.equal(scopeOf({ get: () => undefined }), '', 'no chamberBasePath keeps upstream behaviour')
   assert.equal(scopeOf({ get: () => 42 }), '', 'a non-string service value keeps upstream behaviour')
 })
@@ -2270,7 +2281,7 @@ test('the deliverables index insert anchors at the read-store constructions (exe
   }
   const summaryStore = at('const summaries = new ChangesSummaryStore()')
   const diffStore = at('const diffs = new ChangesDiffStore()')
-  const baseDecl = at("const chamberBasePath = ctx.get('chamberBasePath')")
+  const baseDecl = at("const chamberBasePath = (ctx.get('chamberSourceBoundBasePath')")
   const summaryWrite = at('summaries.chamberFileApiBase =')
   const diffWrite = at('diffs.chamberFileApiBase =')
   assert.ok(summaryStore < baseDecl && diffStore < baseDecl, 'the base declaration must follow both store constructions')

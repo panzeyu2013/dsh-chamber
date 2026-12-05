@@ -44,7 +44,7 @@ export const deliveryHostPatches = (NO_RETIRE_FORM_ENTRY_BASE_API) => [
     edits: Object.freeze([
       Object.freeze({
         expect: '  const opener = new PresentedOpenController()',
-        replace: '  const opener = new PresentedOpenController((ctx.get(\'chamberBasePath\') as string | undefined) ?? \'\')',
+        replace: '  const opener = new PresentedOpenController((ctx.get(\'chamberSourceBoundBasePath\') ?? ctx.get(\'chamberBasePath\') ?? \'\') as string)',
       }),
       Object.freeze({
         expect: '  const summaries = new ChangesSummaryStore()\n'
@@ -53,7 +53,7 @@ export const deliveryHostPatches = (NO_RETIRE_FORM_ENTRY_BASE_API) => [
         + '  const diffs = new ChangesDiffStore()\n'
         + '  // chamber patch: the summary and diff reads must carry this entry\'s API base prefix\n'
         + '  // (undefined/empty-safe; the store keeps the un-prefixed URL as its state key).\n'
-        + '  const chamberBasePath = ctx.get(\'chamberBasePath\') as string | undefined\n'
+        + '  const chamberBasePath = (ctx.get(\'chamberSourceBoundBasePath\') ?? ctx.get(\'chamberBasePath\')) as string | undefined\n'
         + '  const chamberFileApiBase = chamberBasePath === undefined || chamberBasePath === \'\' ? \'\' : `${chamberBasePath}/`\n'
         + '  summaries.chamberFileApiBase = chamberFileApiBase\n'
         + '  diffs.chamberFileApiBase = chamberFileApiBase',

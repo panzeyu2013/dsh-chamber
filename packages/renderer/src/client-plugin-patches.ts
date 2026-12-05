@@ -120,7 +120,7 @@ function anchorCount(text: string, anchor: string): number {
 /**
  * Fill the chat-import upload route's missing per-entry base into one served bundle.
  * The upload function takes the base as an argument and the call site passes the
- * plugin Context's `chamberBasePath` (absent on a native dsh page → document base).
+ * plugin Context's effective base path (absent on a native dsh page → document base).
  * @param text - the served combo script text.
  * @returns the patched text, or null when either anchor is missing or duplicated.
  */
@@ -129,17 +129,18 @@ export function applyChatImportUploadBasePatch(text: string): string | null {
   for (const anchor of anchors) {
     if (anchorCount(text, anchor) !== 1) return null
   }
+  const patchedCall = 'uploadArchive(file,workspaceId,onProgress,signal,ctx.get(`chamberSourceBoundBasePath`)??ctx.get(`chamberBasePath`))'
   const patched = text
     .replace(CHAT_IMPORT_UPLOAD_ANCHOR,
       'function uploadArchive(file,workspaceId,onProgress,signal,basePath){const url=new URL(`${UPLOAD_ROUTE}?${new URLSearchParams({workspaceId}).toString()}`,'
       + PATCHED_UPLOAD_BASE_EXPRESSION + ')')
     .replace(CHAT_IMPORT_CALL_ANCHOR,
-      'const answer=await uploadArchive(file,workspaceId,onProgress,signal,ctx.get(`chamberBasePath`));')
+      'const answer=await ' + patchedCall + ';')
   // Structural re-check: both anchors are gone and the parameterized call exists once.
   for (const anchor of anchors) {
     if (patched.includes(anchor)) return null
   }
-  if (anchorCount(patched, 'uploadArchive(file,workspaceId,onProgress,signal,ctx.get(`chamberBasePath`))') !== 1) return null
+  if (anchorCount(patched, patchedCall) !== 1) return null
   return patched
 }
 
@@ -220,10 +221,10 @@ export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze
   {
     packageId: CHAT_IMPORT_PACKAGE_ID,
     anchors: 2,
-    reason: 'chat-import resolves its owner-only upload route against document.baseURI; the N-ctx page needs the per-entry chamberBasePath (design 09 §4). Delete when upstream reads a page-transport host base or the plugin reads the chamber context key.',
+    reason: 'chat-import resolves its owner-only upload route against document.baseURI; the N-ctx page needs the source-bound upload base (design 09 §4). Delete when upstream exposes a per-context host route with the same source ownership.',
     anchorTexts: Object.freeze([CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR]) as readonly string[],
     anchorMiss: 'refuse',
-    probe: Object.freeze({ token: 'chamberBasePath', count: 1 }),
+    probe: Object.freeze({ token: 'chamberSourceBoundBasePath', count: 1 }),
     apply: applyChatImportUploadBasePatch,
   },
   {
