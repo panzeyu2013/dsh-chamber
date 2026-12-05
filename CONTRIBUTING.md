@@ -42,7 +42,7 @@ macOS 上的 `tests` 和 `full` 包含 Swift Release XCTest、Darwin 目录锁�
 
 用 `--list` 查看某个模式的覆盖，用 `--jobs N` 限制并发。macOS 本地完整检查启用分片时按 XCTest 类分组，核对每个发现的用例都执行一次。已有 renderer 的构建输入和产物摘要都一致时可复用，`--fresh` 强制重建 renderer，CI 始终重建。
 
-日常门禁、包测试入口和 XCTest 为每轮测试在内存文件系统分配临时目录。macOS 使用临时 APFS RAM 盘，Linux 使用 `/dev/shm`。内存目录建立失败时，测试入口报错退出。退出时先回收测试进程，再释放本轮的临时目录或卷。发布打包套件使用 [打包闭包](./docs/checklists/release/packaging-closure-checklist.md) 指定的磁盘临时目录。
+日常门禁、包测试入口和 XCTest 为每轮测试在内存文件系统分配临时目录。macOS 使用临时 APFS RAM 盘，Linux 使用 `/dev/shm`。内存目录建立失败时，测试入口报错退出。退出时先回收测试进程，再释放本轮的临时目录或卷。发布打包套件默认同样使用内存盘临时目录；需要观察真实磁盘字节时用 `DSH_PACK_TEST_RAM=0` 退回磁盘。
 
 用 `DSH_TEST_TIMING=1 /usr/bin/time -p pnpm run check:full` 记录总耗时、文件启动偏移、执行耗时和用例汇总。比较时固定机器、命令和构建缓存状态，并核对用例数。发版另记真实装配和验收耗时。PR 的 Validation 记录最终结果及未覆盖的工况。
 

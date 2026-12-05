@@ -35,7 +35,7 @@ After changing dependencies, run `pnpm install` explicitly to update the lockfil
 
 ### 2.3 Bundle the dsh runtime
 
-`build:desktop` bundles the desktop runtime. To prepare only the runtime from a clean checkout, build dsh-runtime first, then build `packages/desktop/vendor/dsh` from the runtime lockfile. [Runtime lockfile](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [Runtime design](./design/runtime/18-dsh-runtime-version.md)
+`build:desktop` prepares the build-time artifacts (dsh-runtime, the four seed host packages, renderer, control-plane) and generates `packages/desktop/vendor/dsh`; it does not assemble the sidecar or the .app (see §4). To prepare only the runtime from a clean checkout, run the two commands below. [Runtime lockfile](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [Runtime design](./design/runtime/18-dsh-runtime-version.md)
 
 ```bash
 pnpm run build:dsh-runtime
@@ -70,8 +70,8 @@ Payload downloads default to the official sources. For faster local testing, set
 pnpm run build:desktop
 node packages/desktop/scripts/prepare-python-payload.mjs --with-node --with-pnpm
 node packages/desktop/scripts/prepare-office-assets.mjs
-pnpm run build:sidecar
-pnpm run build:swift-app --no-zip --no-dmg
+pnpm run build:sidecar --no-artifact-rebuild --out macos/release/.sidecar-stage
+pnpm run build:swift-app --no-zip --no-dmg --staged-sidecar macos/release/.sidecar-stage
 codesign --verify --deep --strict macos/release/dsh-chamber.app
 ```
 
@@ -85,7 +85,7 @@ Select checks based on the changed surfaces before committing. Ordinary macOS CI
 
 CI runs the Linux static and type checks, shared builds, and four package test shards in parallel. Package tests and remote-state acceptance use the same repository-relative path to assign files, so acceptance can reuse the result of a package test for the same file. Run `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4` to reproduce one CI shard or `pnpm run check:full` for full local verification. To measure CI duration, record the execution time of each job and find the critical path through their dependencies. [Runner](../scripts/gates/runners/run-checks.mjs)
 
-Test processes use the run's RAM space for `TMPDIR` and the Node compile cache. Each macOS run gets 256 MiB by default. Use `DSH_TEST_RAM_MIB=512 pnpm run check:full` for a larger workload. Linux defaults to `/dev/shm`. Set `DSH_TEST_RAM_DIR` to another tmpfs that allows fixture execution. Swift fixtures use `testTemporaryDirectory` to read `TMPDIR` explicitly because macOS Foundation can return the system temporary directory. Reusable SwiftPM, dependency, and renderer build outputs live in their build directories. The caller supplies the temporary directory when executing a test file directly. [RAM test entry point](../scripts/lib/test-ram.mjs)
+Test processes use the run's RAM space for `TMPDIR` and the Node compile cache, and the packaging suite (`test:macos`) is inside that RAM volume by default too: `.app` copies, codesign scratch and the hdiutil image go to RAM, while repository build outputs (`packages/*/dist`, `macos/.build/<fixture-config>`) still write to disk. Each macOS run gets 256 MiB by default; for a larger workload use `DSH_TEST_RAM_MIB=1024 pnpm run check:full` or `DSH_TEST_RAM_MIB=1024 pnpm run test:macos`. Use `DSH_PACK_TEST_RAM=0 pnpm run test:macos` to return that scratch to the real `TMPDIR` when observing on-disk bytes or when the host RAM volume cannot carry the suite. A SIGKILLed supervisor can leave its RAM volume behind: find the `/Volumes/CT*` device with `hdiutil info`, then `hdiutil detach <device> -force`. When the image is attached but not mounted (no matching directory under `/Volumes`), look up the adjacent `/dev/diskN` in the same `hdiutil info` block as the `image-path: ram://…` entry and run `hdiutil detach /dev/diskN -force`. Linux defaults to `/dev/shm`. Set `DSH_TEST_RAM_DIR` to another tmpfs that allows fixture execution. Swift fixtures use `testTemporaryDirectory` to read `TMPDIR` explicitly because macOS Foundation can return the system temporary directory. Reusable SwiftPM, dependency, and renderer build outputs live in their build directories. The caller supplies the temporary directory when executing a test file directly. [RAM test entry point](../scripts/lib/test-ram.mjs)
 
 Use the release checklist to prepare the version and bilingual release notes and verify the exact commit and packaging closure. The workflow builds the Swift desktop package and the separate Gateway distribution. A release dry run tests real assemblies. Formal releases proceed through signing, notarization, and update feed verification. [Release checklist](./checklists/release/release-checklist.md) · [Release workflow](../.github/workflows/release.yml)
 

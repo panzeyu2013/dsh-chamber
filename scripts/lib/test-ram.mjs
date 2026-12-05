@@ -11,6 +11,12 @@ import {
 
 const RAM_ROOT = 'DSH_TEST_RAM_ROOT'
 const RUN_TOKEN = 'DSH_TEST_RAM_TOKEN'
+// 256 MiB default cap: the macOS packaging leg also runs inside this volume now
+// (real .app copies, codesign scratch and a live hdiutil image). The cap is a
+// ceiling — actual memory use depends on what the filesystem and hdiutil's
+// ram:// device really allocate, which this repository does not assert.
+// Measured peak for the five-file packaging suite is ≈20 MiB; 256 MiB keeps a
+// wide margin without over-allocating the volume.
 const DEFAULT_RAM_MIB = 256
 const HDIUTIL = '/usr/bin/hdiutil'
 const DISKUTIL = '/usr/sbin/diskutil'
@@ -63,7 +69,32 @@ export function macRam(run = systemOutput) {
   const disks = [...attachment.matchAll(/<key>dev-entry<\/key>\s*<string>(?:\/dev\/)?(disk\d+)<\/string>/gu)]
   if (disks.length !== 1) throw new Error('RAM image attachment did not return one whole disk')
   const device = '/dev/' + disks[0][1]
-  const close = () => { run(HDIUTIL, ['detach', device]) }
+  /**
+   * Release the whole RAM disk. A packaging test killed mid-flight can leave a
+   * disk image mounted INSIDE this volume; a plain detach then fails with
+   * "resource busy" and would turn an otherwise green suite red, so retry with
+   * -force and, when even that fails, name the recovery command.
+   */
+  const close = () => {
+    let last
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        run(HDIUTIL, ['detach', device])
+        return
+      } catch (error) {
+        last = error
+      }
+      try {
+        run(HDIUTIL, ['detach', '-force', device])
+        return
+      } catch (error) {
+        last = error
+      }
+      spawnSync('/bin/sleep', [String(0.5 * (attempt + 1))])
+    }
+    throw new Error('RAM image detach failed: ' + device + ' — ' + (last?.message ?? 'unknown')
+      + '（若有图像仍挂在内存盘内：hdiutil info 找挂载点，再 hdiutil detach <dev> -force）')
+  }
   try {
     const info = plistCommand(run, DISKUTIL, ['info', '-plist', device])
     if (info.DeviceNode !== device || info.WholeDisk !== true || info.VirtualOrPhysical !== 'Virtual'
@@ -78,7 +109,7 @@ export function macRam(run = systemOutput) {
     writeFileSync(join(mount, '.metadata_never_index'), '', { mode: 0o600 })
     const root = join(mount, 't')
     mkdirSync(root, { mode: 0o700 })
-    return { root, close, backing: 'APFS RAM disk' }
+    return { root, close, backing: 'APFS RAM disk', capacityMiB: Number(requestedMiB) }
   } catch (error) {
     try { close() } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], error.message + '; ' + cleanupError.message)
@@ -165,7 +196,8 @@ export async function runInTestRam(command, args, { openRam = openTestRam } = {}
     ram = openRam()
     const token = randomBytes(16).toString('hex')
     writeFileSync(join(ram.root, RAM_MARKER), token, { mode: 0o600 })
-    console.error('[test-ram] ' + ram.backing + ' ' + ram.root)
+    console.error('[test-ram] ' + ram.backing + ' ' + ram.root
+      + (ram.capacityMiB === undefined ? '' : ' (' + ram.capacityMiB + ' MiB)'))
     await nextTurn()
     if (interruption) return exitStatus({ signal: interruption })
 
@@ -197,15 +229,32 @@ export async function runInTestRam(command, args, { openRam = openTestRam } = {}
     const result = await Promise.race([waitForCommand(active), interruptFailure])
     return exitStatus({ ...result, signal: interruption ?? result.signal })
   } finally {
+    // Every cleanup step is attempted: a throwing sweep must never skip
+    // releasing the RAM volume (that would leak a whole 256 MiB device and
+    // hide the original error behind the missing release).
+    const cleanupFailures = []
+    const attempt = async (step) => {
+      try {
+        await step()
+      } catch (error) {
+        cleanupFailures.push(error)
+      }
+    }
     try {
-      await interruptSweep
-      await stopTestGroups(groups)
+      await attempt(async () => { await interruptSweep })
+      await attempt(() => stopTestGroups(groups))
       if (ram) {
-        ram.close()
-        console.error('[test-ram] released ' + ram.root)
+        await attempt(() => {
+          ram.close()
+          console.error('[test-ram] released ' + ram.root)
+        })
       }
     } finally {
       for (const [signal, listener] of listeners) process.off(signal, listener)
+    }
+    if (cleanupFailures.length === 1) throw cleanupFailures[0]
+    if (cleanupFailures.length > 1) {
+      throw new AggregateError(cleanupFailures, cleanupFailures.map(error => error?.message ?? String(error)).join('; '))
     }
   }
 }

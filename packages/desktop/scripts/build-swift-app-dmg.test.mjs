@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { APP_NAME, appLayout, dmgConvertArgs, dmgCreateArgs, parseBuildSwiftAppArgs, stageDmgVolume } from '../../../macos/scripts/build-swift-app.mjs'
 import { createStyledDmg } from '../../../macos/scripts/dmg.mjs'
-import { tempOut, runFixtureBuildSwiftApp, removeSwiftAppTestOutput, unregisterSwiftAppTestBundles } from '../test/support/build-swift-app-fixtures.mjs'
+import { tempOut, runFixtureBuildSwiftApp, removeSwiftAppTestOutput, unregisterSwiftAppTestBundles, onTerminalCleanup } from '../test/support/build-swift-app-fixtures.mjs'
 
 test('release ZIP preserves the payload and ticket with a prepared or corrupted private archive', () => {
   const out = tempOut()
@@ -138,6 +138,7 @@ test('⑬ 真实 DMG：卷内含 .app + /Applications 链接，卷名 = --app-na
     return
   }
   const out = tempOut()
+  let primaryError
   try {
     await runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
       '--out', out, '--app-name', 'dsh-chamber',
@@ -174,11 +175,18 @@ test('⑬ 真实 DMG：卷内含 .app + /Applications 链接，卷名 = --app-na
     const convert = runRetry('hdiutil', dmgConvertArgs(rw, dmg))
     assert.equal(convert.status, 0, clean(convert))
     assert.ok(existsSync(dmg), 'DMG 应产出')
-    const mount = path.join(out, 'mnt')
-    mkdirSync(mount)
-    const attach = runRetry('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, dmg])
+    // 挂到 /Volumes（与发布路径 createStyledDmg 相同）：把挂载点放进 RAM 卷时
+    // hdiutil attach 会以「权限被拒绝」失败（实测），所以不指定 -mountpoint。
+    const mount = path.join('/Volumes', volumeName)
+    // 终态信号（runner 超时/兄弟文件失败）下先卸卷再清目录：卷还挂着时
+    // rmSync 会 EBUSY，把整块内存盘连同未卸的镜像一起留在 /Volumes。
+    onTerminalCleanup(() => { spawnSync('hdiutil', ['detach', mount, '-force'], { encoding: 'utf8' }) })
+    // 与发布路径 attach 对齐（macos/scripts/dmg.mjs 的 -noverify -noautoopen）：
+    // 默认 attach 会先做整镜像校验（实测 ≈4s），发布腿用 -noverify，测试不应额外付这笔。
+    const attach = runRetry('hdiutil', ['attach', dmg, '-noverify', '-noautoopen', '-readonly', '-nobrowse'])
     assert.equal(attach.status, 0, clean(attach))
     try {
+      assert.ok(existsSync(mount), 'DMG 应挂载到 /Volumes/<卷名>')
       assert.ok(existsSync(path.join(mount, `${volumeName}.app`, 'Contents', 'Info.plist')))
       assert.ok(lstatSync(path.join(mount, 'Applications')).isSymbolicLink(), '挂载卷内应有 /Applications 链接')
       // attach 返回时卷名可能尚未被 diskutil 登记（并发负载下更明显）：有界轮询到 ~5s。
@@ -193,11 +201,35 @@ test('⑬ 真实 DMG：卷内含 .app + /Applications 链接，卷名 = --app-na
       try {
         unregisterSwiftAppTestBundles(mount)
       } finally {
-        spawnSync('hdiutil', ['detach', mount, '-force'], { encoding: 'utf8' })
+        // detach 必须真正生效：按**挂载点本身消失**判定。卷还在时外层 rmSync 会
+        // EBUSY；attach 成功后即使内容断言先抛，finally 也要先卸卷。
+        const detachVolume = () => {
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            if (!existsSync(mount)) return
+            spawnSync('hdiutil', ['detach', mount, '-force'], { encoding: 'utf8' })
+            if (!existsSync(mount)) return
+            sleep(0.5 * (attempt + 1))
+          }
+          if (existsSync(mount)) {
+            throw new Error('hdiutil detach 失败（挂载卷会残留并让清理 EBUSY）：hdiutil detach ' + mount + ' -force')
+          }
+        }
+        detachVolume()
       }
-      assert.ok(!existsSync(path.join(mount, `${volumeName}.app`)), '测试结束必须不残留挂载内容')
+      assert.ok(!existsSync(mount), '测试结束必须不残留挂载内容')
     }
+  } catch (error) {
+    primaryError = error
   } finally {
-    removeSwiftAppTestOutput(out)
+    try {
+      removeSwiftAppTestOutput(out)
+    } catch (cleanupError) {
+      if (primaryError !== undefined) {
+        throw new AggregateError([primaryError, cleanupError],
+          primaryError.message + '；清理同时失败（挂载卷可能仍残留）：' + cleanupError.message)
+      }
+      throw cleanupError
+    }
   }
+  if (primaryError !== undefined) throw primaryError
 })

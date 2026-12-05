@@ -20,9 +20,19 @@ import {
   CI_PACKAGE_SHARD_COUNT, DEFAULT_DRAIN_GRACE_MS, DEFAULT_TEST_JOBS, MANIFEST_DUMP_PREFIX, collectEntries, emptyManifestProblems, evaluateChildRun,
   manifestLockstepProblems, parseManifestDump, parseReportedTotals, parseTestShard,
   referenceResolvesToFile, resolveJobs, runEntries, selectManifest, spawnCaptured, standaloneTestFiles,
-  testShardIncludes, wiringPathReferences,
+  testRamAllowedForLeg, testShardIncludes, wiringPathReferences,
 } from './test-manifest.mjs'
 import { roundRobinSchedule } from '../gates/runners/run-checks.mjs'
+
+test('the RAM supervisor owns every leg except the archived win32 one; macos packaging can opt out', () => {
+  assert.equal(testRamAllowedForLeg(undefined, {}), true)
+  assert.equal(testRamAllowedForLeg('linux', {}), true)
+  assert.equal(testRamAllowedForLeg('win32', {}), false)
+  assert.equal(testRamAllowedForLeg('win32', { DSH_PACK_TEST_RAM: '1' }), false)
+  assert.equal(testRamAllowedForLeg('macos', {}), true, 'packaging scratch defaults into the RAM volume')
+  assert.equal(testRamAllowedForLeg('macos', { DSH_PACK_TEST_RAM: '1' }), true)
+  assert.equal(testRamAllowedForLeg('macos', { DSH_PACK_TEST_RAM: '0' }), false, 'the escape hatch returns scratch to the real disk')
+})
 
 test('CI shard indices partition repo-relative test paths exactly once', () => {
   const count = CI_PACKAGE_SHARD_COUNT

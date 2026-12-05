@@ -35,7 +35,7 @@ pnpm install --frozen-lockfile
 
 ### 2.3 封装 dsh 运行时
 
-`build:desktop` 会封装桌面运行时。只准备运行时时，从干净检出先构建 dsh-runtime，再按运行时锁文件生成 `packages/desktop/vendor/dsh`。 [运行时锁文件](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [运行时设计](./design/runtime/18-dsh-runtime-version.md)
+`build:desktop` 备齐构建期产物（dsh-runtime、四个 seed 宿主包、renderer、control-plane）并生成 `packages/desktop/vendor/dsh`；它不装配 sidecar 或 `.app`（见 §4）。只准备运行时时，从干净检出按下面两条命令构建。 [运行时锁文件](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [运行时设计](./design/runtime/18-dsh-runtime-version.md)
 
 ```bash
 pnpm run build:dsh-runtime
@@ -70,8 +70,8 @@ swift run --package-path macos DSHChamber
 pnpm run build:desktop
 node packages/desktop/scripts/prepare-python-payload.mjs --with-node --with-pnpm
 node packages/desktop/scripts/prepare-office-assets.mjs
-pnpm run build:sidecar
-pnpm run build:swift-app --no-zip --no-dmg
+pnpm run build:sidecar --no-artifact-rebuild --out macos/release/.sidecar-stage
+pnpm run build:swift-app --no-zip --no-dmg --staged-sidecar macos/release/.sidecar-stage
 codesign --verify --deep --strict macos/release/dsh-chamber.app
 ```
 
@@ -85,7 +85,7 @@ codesign --verify --deep --strict macos/release/dsh-chamber.app
 
 CI 并行执行 Linux 静态与类型检查、共享构建和四份包测试。包测试与远端状态验收按仓库相对路径分片，保证同一文件的验收可以复用包测试结果。复现单份 CI 用 `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4`，完整本地门禁用 `pnpm run check:full`。衡量 CI 耗时时，分别记录各作业从开始到结束的时间，并按作业依赖取关键路径。 [运行器](../scripts/gates/runners/run-checks.mjs)
 
-测试进程的 `TMPDIR` 与 Node 编译缓存使用本轮 RAM 空间。macOS 默认分配 256 MiB，较大的测试可以用 `DSH_TEST_RAM_MIB=512 pnpm run check:full` 扩容。Linux 默认使用 `/dev/shm`，可用 `DSH_TEST_RAM_DIR` 指定另一个允许执行测试夹具的 tmpfs。Swift 测试夹具通过 `testTemporaryDirectory` 显式读取 `TMPDIR`，因为 macOS Foundation 可能返回系统临时目录。SwiftPM、依赖和 renderer 等可复用的构建产物保存在各自的构建目录。直接执行单个测试文件时，临时目录由调用者提供。 [RAM 测试入口](../scripts/lib/test-ram.mjs)
+测试进程的 `TMPDIR` 与 Node 编译缓存使用本轮 RAM 空间；打包测试（`test:macos`）默认也在其中——`.app` 拷贝、codesign 临时件与 hdiutil 镜像写内存盘，而仓库内的构建产物（`packages/*/dist`、`macos/.build/<fixture-config>`）仍写磁盘。macOS 默认容量 256 MiB，扩容示例：`DSH_TEST_RAM_MIB=1024 pnpm run check:full`、`DSH_TEST_RAM_MIB=1024 pnpm run test:macos`。需要观察真实磁盘字节、或本机内存盘承载不了时，用 `DSH_PACK_TEST_RAM=0 pnpm run test:macos` 退回真实 `TMPDIR`。监管进程被 SIGKILL 时内存盘可能残留：`hdiutil info` 找到 `/Volumes/CT*` 对应设备后 `hdiutil detach <device> -force`；镜像已 attach 但未挂载时（`/Volumes` 下没有对应目录），在同一段 `hdiutil info` 信息里按 `image-path: ram://…` 找相邻的 `/dev/diskN`，再执行 `hdiutil detach /dev/diskN -force`。Linux 默认使用 `/dev/shm`，可用 `DSH_TEST_RAM_DIR` 指定另一个允许执行测试夹具的 tmpfs。Swift 测试夹具通过 `testTemporaryDirectory` 显式读取 `TMPDIR`，因为 macOS Foundation 可能返回系统临时目录。SwiftPM、依赖和 renderer 等可复用的构建产物保存在各自的构建目录。直接执行单个测试文件时，临时目录由调用者提供。 [RAM 测试入口](../scripts/lib/test-ram.mjs)
 
 发布按清单准备版本和双语发布说明，验证精确提交及打包闭包。工作流产出 Swift 桌面包和独立 Gateway 分发包。发版 dry run 使用真实装配执行测试，正式发布继续签名、公证与验证更新源。 [发布清单](./checklists/release/release-checklist.md) · [发布工作流](../.github/workflows/release.yml)
 

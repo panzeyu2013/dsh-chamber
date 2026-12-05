@@ -91,6 +91,25 @@ export const MANIFEST_DUMP_ENV = 'DSH_TEST_MANIFEST_DUMP'
 export const MANIFEST_DUMP_PREFIX = '__DSH_TEST_MANIFEST_DUMP__'
 
 /**
+ * Whether the RAM supervisor may own a platform leg.
+ *
+ * Everything that can run inside the RAM volume does: the macOS packaging leg is
+ * supervised by default too, so real .app copies, codesign scratch and the live
+ * hdiutil image never touch the SSD. Only the archived Windows leg never may.
+ * `DSH_PACK_TEST_RAM=0` is the one-run escape back to the real TMPDIR (useful
+ * when a spike must observe on-disk bytes, or on a host whose RAM volume cannot
+ * carry the packaging suite).
+ * @param {'win32'|'macos'|undefined} leg - selected platform leg.
+ * @param {Record<string, string | undefined>} [env] - environment to read.
+ * @returns {boolean} true when the RAM supervisor may wrap this leg.
+ */
+export function testRamAllowedForLeg(leg, env = process.env) {
+  if (leg === 'win32') return false
+  if (leg === 'macos') return env.DSH_PACK_TEST_RAM !== '0'
+  return true
+}
+
+/**
  * Opt-in diagnostics switch: when set, one `[timing] {...}` JSON line lands on
  * stderr after the pool drains (per-entry wall clock + the run total). It is the
  * measurement seam for bottleneck analysis; it never changes scheduling.
@@ -922,9 +941,10 @@ export async function runTestManifest({
     resolvedJobs = resolution.jobs
   }
 
-  // Manifest discovery above stays read-only. The macOS packaging and archived
-  // Windows legs have their own explicit filesystem requirements.
-  if (useTestRam && leg !== 'macos' && leg !== 'win32' && argv === process.argv && env === process.env && !inheritsTestRam()) {
+  // Manifest discovery above stays read-only. The archived Windows leg never uses
+  // the RAM supervisor; the macOS packaging leg runs inside it by default, and
+  // DSH_PACK_TEST_RAM=0 returns that leg's scratch to the real disk.
+  if (useTestRam && testRamAllowedForLeg(leg) && argv === process.argv && env === process.env && !inheritsTestRam()) {
     try {
       process.exitCode = await superviseTestEntry()
     } catch (error) {

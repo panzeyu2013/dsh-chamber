@@ -45,6 +45,32 @@ test('macOS initialization detaches only the device from its attach result if ve
   assert.equal(calls.at(-1).at(-1), '/dev/disk97')
 })
 
+test('the macOS RAM volume defaults to 256 MiB and honours DSH_TEST_RAM_MIB', () => {
+  // The packaging leg now runs inside this volume, so the default cap is a
+  // contract, not an implementation detail. Drive macRam with an injected run
+  // that stops right after attach: the capacity is observable and nothing mounts.
+  const attachFor = env => {
+    const previous = process.env.DSH_TEST_RAM_MIB
+    const calls = []
+    try {
+      if (env === undefined) delete process.env.DSH_TEST_RAM_MIB
+      else process.env.DSH_TEST_RAM_MIB = env
+      assert.throws(() => macRam((command, args) => {
+        calls.push([command, ...args])
+        if (args[0] === 'attach') throw new Error('stop after attach')
+        return ''
+      }), /stop after attach/u)
+    } finally {
+      if (previous === undefined) delete process.env.DSH_TEST_RAM_MIB
+      else process.env.DSH_TEST_RAM_MIB = previous
+    }
+    return calls.find(call => call[1] === 'attach')
+  }
+  // hdiutil takes ram:// in 512-byte sectors.
+  assert.ok(attachFor(undefined).includes('ram://524288'), 'default must be 256 MiB')
+  assert.ok(attachFor('1024').includes('ram://2097152'), 'DSH_TEST_RAM_MIB must override the default')
+})
+
 test('an ambiguous attach result fails before any disk can be formatted or detached', () => {
   const calls = []
   assert.throws(() => macRam((_command, args) => {

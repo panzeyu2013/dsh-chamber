@@ -262,6 +262,8 @@ export const GROUPS = {
     'scripts/build-manifest.test.mjs',
     // G5 打包前输入兜底（存在/新鲜度判定、sidecar 腿的 mode 边界）
     'scripts/pack-input-guards.test.mjs',
+    // test:macos 前置快检（RAM 卷/套件之前的缺件清单与修复命令）
+    'scripts/packaging-prereqs.test.mjs',
     // python 载荷 machinery（C5：锁校验 / 解包器 / dry-run 离线保证 / 摘要纪律 /
     // full 载荷的 pnpm 半边：版本单源、拷贝/prune、manifest/digest、--verify）
     'scripts/prepare-python-payload.test.mjs',
@@ -347,7 +349,7 @@ export const ZERO_TEST_ALLOWLIST = []
 const flatFiles = (groups) =>
   Object.values(groups).flat().map((entry) => (typeof entry === 'string' ? entry : entry.file))
 
-function main() {
+async function main() {
   // Electron-only FROZEN group: default `test` never runs it (the other side's files
   // ride platformFiles.frozen only so the lockstep sees them), and `test:frozen`
   // (`--frozen`) runs ONLY the frozen group. Both sides stay registered here, so
@@ -364,17 +366,59 @@ function main() {
     })
     return
   }
-  runTestManifest({
+  // Packaging suites spawn tsc/esbuild, assemble the real Swift shell and run the
+  // shortcut-protocol generator; a missing input must fail before the RAM volume
+  // and the five child files exist, with the command that fixes it. The check
+  // lives after the --frozen early return on purpose (frozen tests never need it).
+  if (process.argv.includes('--macos')) {
+    const { missingPackagingPrerequisites } = await import('./packaging-prereqs.mjs')
+    const missing = missingPackagingPrerequisites()
+    if (missing.length > 0) {
+      console.error('[test:macos] 缺少打包测试前置（' + missing.length + ' 项）：')
+      for (const item of missing) {
+        console.error('  - ' + item.label)
+        console.error('    修复：' + item.fix)
+      }
+      // Keep the diagnostic complete under a piped stderr: process.exit() may
+      // truncate asynchronous writes. Setting the code lets the loop drain.
+      process.exitCode = 1
+      return
+    }
+    // The parent bootstraps the five build-time artifact groups; the RAM
+    // supervisor re-enters this entry point, so skip the idempotent bootstrap
+    // there and keep the run's RAM scratch for the suites.
+    const { inheritsTestRam } = await import('../../../scripts/lib/test-ram.mjs')
+    if (!inheritsTestRam()) {
+      const { ensureArtifacts } = await import('../../../scripts/dev/bootstrap/ensure-artifacts.mjs')
+      if (!ensureArtifacts({ build: true }).ok) {
+        process.exitCode = 1
+        return
+      }
+    }
+  }
+  return runTestManifest({
     label: 'desktop',
     packageRoot: PACKAGE_ROOT,
     groups: GROUPS,
     platformFiles: { win32: WIN32_FILES, macos: MACOS_FILES, frozen: flatFiles(FROZEN_GROUPS) },
     zeroTestAllowlist: ZERO_TEST_ALLOWLIST,
     requireNoSkipsLegs: ['macos'],
+    // The --macos leg signs and assembles real fixtures: bound each child so a
+    // hung file fails loudly instead of holding the release job open. The budget
+    // is per file (scripts/lib/test-manifest.mjs), not for the whole run.
+    // File-level concurrency stays the shared default: the 256 MiB RAM volume
+    // holds the CONCURRENT scratch (tens of MB), not the whole run's write
+    // volume — an ENOSPC is loud and raises DSH_TEST_RAM_MIB, never a silent skip.
+    ...(process.argv.includes('--macos') ? { timeoutMs: 600_000 } : {}),
     // Release packaging has its own file list so the default suite never assembles fixtures.
     allowPlatformFilesOutsideGroups: true,
   })
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) main()
+if (isMain) {
+  main().catch((error) => {
+    console.error('[test] ' + error.message)
+    process.exitCode = 1
+  })
+}
