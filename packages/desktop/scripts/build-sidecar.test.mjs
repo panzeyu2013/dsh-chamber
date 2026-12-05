@@ -991,7 +991,7 @@ test('⑧b clone 拷贝：同卷 cp -cRp、跨卷/失败回落、dest 已存在�
     writeFileSync(binary, '#!/bin/sh\n')
     chmodSync(binary, 0o755)
     const executable = path.join(root, 'node.copy')
-    copyFileClone(binary, executable)
+    assert.equal(copyFileClone(binary, executable), 'clone')
     assert.equal(readFileSync(executable, 'utf8'), '#!/bin/sh\n')
     assert.ok((statSync(executable).mode & 0o100) !== 0, 'payload node 的可执行位必须保留')
 
