@@ -1121,6 +1121,7 @@ jobs:
 
       - name: Test native packaging scripts
         env:
+          # 发布 runner 上的保守文件级并发；dry-run 测量峰值后评估是否取默认值。
           DSH_TEST_JOBS: '2'
         run: pnpm run test:macos
 
