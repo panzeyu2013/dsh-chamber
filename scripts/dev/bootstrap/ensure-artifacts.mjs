@@ -30,7 +30,7 @@ import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { ARTIFACT_GROUPS, ARTIFACTS, BUILD_ARTIFACTS_COMMAND } from '../../lib/build-artifacts.mjs'
+import { ARTIFACT_GROUPS, ARTIFACTS, BUILD_ARTIFACTS_COMMAND, artifactEntriesForGroups } from '../../lib/build-artifacts.mjs'
 
 export { ARTIFACTS, BUILD_ARTIFACTS_COMMAND }
 
@@ -40,10 +40,12 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..
 /**
  * Which artifacts are absent under 'repoRoot'.
  * @param {string} [repoRoot] - repository root (defaults to this checkout).
+ * @param {typeof ARTIFACT_GROUPS} [groups] - groups to check (default: every group).
  * @returns {{ id: string, path: string, build: string }[]} missing entries, manifest order.
  */
-export function missingArtifacts(repoRoot = REPO_ROOT) {
-  return ARTIFACTS.filter(artifact => !statSync(join(repoRoot, artifact.path), { throwIfNoEntry: false })?.isFile())
+export function missingArtifacts(repoRoot = REPO_ROOT, groups = ARTIFACT_GROUPS) {
+  return artifactEntriesForGroups(groups)
+    .filter(artifact => !statSync(join(repoRoot, artifact.path), { throwIfNoEntry: false })?.isFile())
 }
 
 /**
@@ -79,22 +81,22 @@ export function runBuildArtifacts({ repoRoot = REPO_ROOT, groups = ARTIFACT_GROU
 
 /**
  * Ensure every artifact exists, optionally building the missing ones.
- * @param {{ repoRoot?: string, build?: boolean, log?: (line: string) => void }} [options] - overrides.
+ * @param {{ repoRoot?: string, build?: boolean, groups?: typeof ARTIFACT_GROUPS, log?: (line: string) => void }} [options] - overrides (groups = the scope to ensure/report; default every group).
  * @returns {{ ok: boolean, missing: { id: string, path: string, build: string }[], built: boolean }} verdict;
  *   'missing' is what is still absent after the attempt.
  */
-export function ensureArtifacts({ repoRoot = REPO_ROOT, build = true, log = (line) => { console.log(line) } } = {}) {
-  const before = missingArtifacts(repoRoot)
+export function ensureArtifacts({ repoRoot = REPO_ROOT, build = true, groups = ARTIFACT_GROUPS, log = (line) => { console.log(line) } } = {}) {
+  const before = missingArtifacts(repoRoot, groups)
   if (before.length === 0) {
-    log('[ensure-artifacts] ' + ARTIFACTS.length + ' 个构建期产物齐全')
+    log('[ensure-artifacts] ' + artifactEntriesForGroups(groups).length + ' 个构建期产物齐全')
     return { ok: true, missing: [], built: false }
   }
   for (const line of formatMissingArtifacts(before)) log(line)
   if (!build) return { ok: false, missing: before, built: false }
   const missingPaths = new Set(before.map(artifact => artifact.path))
-  const groups = ARTIFACT_GROUPS.filter(group => group.outputs.some(output => missingPaths.has(group.packageDir + '/' + output)))
-  const status = runBuildArtifacts({ repoRoot, groups, log })
-  const after = missingArtifacts(repoRoot)
+  const neededGroups = groups.filter(group => group.outputs.some(output => missingPaths.has(group.packageDir + '/' + output)))
+  const status = runBuildArtifacts({ repoRoot, groups: neededGroups, log })
+  const after = missingArtifacts(repoRoot, groups)
   if (status !== 0) {
     log('[ensure-artifacts] ' + BUILD_ARTIFACTS_COMMAND + ' 失败（exit ' + status + '）')
     return { ok: false, missing: after.length > 0 ? after : before, built: false }

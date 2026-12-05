@@ -4,7 +4,7 @@
  * 'pnpm run build:artifacts').
  *
  * Consumers (all import this module; none re-declares a path):
- *  - scripts/dev/bootstrap/ensure-artifacts.mjs - bootstrap/--check by ARTIFACTS (path list)
+ *  - scripts/dev/bootstrap/ensure-artifacts.mjs - bootstrap/--check by artifactEntriesForGroups(groups) (ARTIFACTS = the full set)
  *    and the aggregate BUILD_ARTIFACTS_COMMAND;
  *  - scripts/upstream/verify/verify-upstream-touchpoints.mjs C8 - deterministic
  *    rebuild-and-byte-compare per group (script + output paths);
@@ -82,14 +82,26 @@ export const ARTIFACT_GROUPS = [
 ]
 
 /**
- * Flat artifact list consumed by ensure-artifacts (path + narrow build command).
+ * Flat artifact entries for the selected groups (default: every group). This is
+ * the ONE flattening rule of the manifest: `ARTIFACTS` is it over the full set,
+ * and a scoped consumer (the run-checks tests-mode pre-step) passes a subset
+ * instead of re-deriving ids and paths.
+ * @param {readonly { idPrefix: string, packageDir: string, build: string, outputs: readonly string[] }[]} [groups] - groups to flatten.
+ * @returns {{ id: string, path: string, build: string }[]} entries, manifest order.
+ */
+export function artifactEntriesForGroups(groups = ARTIFACT_GROUPS) {
+  return groups.flatMap((group) => group.outputs.map((output) => ({
+    id: group.idPrefix + '/' + output,
+    path: group.packageDir + '/' + output,
+    build: group.build,
+  })))
+}
+
+/**
+ * Flat artifact list (every group; path + narrow build command).
  * @type {readonly { id: string, path: string, build: string }[]}
  */
-export const ARTIFACTS = ARTIFACT_GROUPS.flatMap((group) => group.outputs.map((output) => ({
-  id: group.idPrefix + '/' + output,
-  path: group.packageDir + '/' + output,
-  build: group.build,
-})))
+export const ARTIFACTS = artifactEntriesForGroups()
 
 /**
  * C8 view: one entry per group with repo-relative output paths.

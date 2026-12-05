@@ -20,7 +20,7 @@
 | 文件 | 用途 |
 |---|---|
 | `checks.mjs` | **纯判据层**：全部 pass/fail 逻辑在此，无 IO，故可在 CI 单测 |
-| `checks.test.mjs` | `checks.mjs` 的单测（`pnpm run test:scripts:gui-acceptance`，CI 跑） |
+| `checks.test.mjs` | `checks.mjs` 的单测（`pnpm run test:gui-acceptance`，CI 跑） |
 | `probe.mjs` | `--live`：对**运行中的应用**做只读 HTTP/WS 探测（安装态亦可，无 CDP） |
 | `probe.test.mjs` | `probe.mjs` 的 registry 解析单测（`--live` 的 MX 扫描来源） |
 | `mobile-checks.mjs` | 移动档的**纯判据层**（含脱敏）：判据全部是纯函数，无 IO |

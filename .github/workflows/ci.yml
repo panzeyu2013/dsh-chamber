@@ -281,8 +281,6 @@ jobs:
         with:
           # Code changes initialize the pinned submodule after classification.
           fetch-depth: 1
-      - name: Verify workflow action pins
-        run: node scripts/gates/checks/verify-workflow-action-pins.mjs
       # Release validation proves that these steps ran on the release SHA on main.
       - name: Classify the change (prose-only pushes skip the macOS/Swift leg)
         id: classify
@@ -339,10 +337,7 @@ jobs:
             node scripts/gates/runners/run-swift-tests.mjs --shards 2 --discovery-file "$discovery_file"
             echo "::endgroup::"
 
-            echo "::group::Bridge manifest, shim surface and payload shape"
-            node packages/desktop/bridge-manifest.test.ts
-            node packages/desktop/bridge-shim.test.ts
-            node packages/desktop/bridge-shim-surface.test.ts
+            echo "::group::Bridge payload shape (preload ↔ shim ↔ manifest)"
             node scripts/gates/checks/verify-shim-payload-shape.mjs
             echo "::endgroup::"
 

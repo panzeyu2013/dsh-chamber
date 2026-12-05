@@ -477,12 +477,33 @@ test('⑥ 真实装配（--skip-node）：sidecar.js / package.json / control-pl
   const out = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-build-'))
   try {
     // Isolate the control-plane and host-package fixture from prepared release payloads.
+    // 默认路径（不传 --no-artifact-rebuild）：本用例是「build-sidecar 自己重建
+    // 五组构建期产物」的唯一执行级覆盖，不要加该开关。
+    const logs = []
     await runBuildSidecar(parseBuildSidecarArgs([
       '--out', out, '--skip-node', '--skip-vendor', '--skip-python', '--skip-office-assets',
     ]), {
-      log: () => {},
+      log: (line) => logs.push(line),
       error: () => {},
     })
+    // 期望列表绑定 ⑥ 当前开关（--skip-bundle=false、--skip-host-packages=false）。
+    // 单一来源：build-sidecar.mjs 的 ARTIFACT_GROUPS × HOST_PACKAGES 过滤；
+    // 这条断言是「build-sidecar 自己重建五组产物」的唯一执行级锁。
+    assert.deepEqual(
+      logs.filter((line) => line.startsWith('[build-artifacts] ')),
+      [
+        '[build-artifacts] dsh-runtime',
+        '[build-artifacts] seed-client-graph',
+        '[build-artifacts] seed-git-worktree',
+        '[build-artifacts] seed-archive-cleanup',
+        '[build-artifacts] seed-open-in',
+      ],
+      '默认路径必须真的重建五组构建期产物（不是复用既有产物）',
+    )
+    assert.ok(
+      !logs.some((line) => line.startsWith('[build-sidecar] 跳过构建期产物重建')),
+      '默认路径不得走 --no-artifact-rebuild 分支',
+    )
     const layout = sidecarLayout(out)
     assert.ok(existsSync(layout.entry), 'sidecar.js 应产出')
     assert.ok(existsSync(layout.controlPlaneEntry), 'control-plane 编译产物应拷贝')
@@ -897,12 +918,29 @@ test('⑨ 装配目录重建：上一轮遗留的 host 包目录（T2 改名前�
     writeFileSync(path.join(stale, 'index.js'), 'stale\n')
     mkdirSync(path.join(out, 'dist', 'leftover-junk'), { recursive: true })
 
+    // 本次只验证「装配目录整目录重建」，不重复重建五组产物：先确保产物在场，
+    // 再传 --no-artifact-rebuild（缺产物时该开关 fail-closed，不会静默复用旧包）。
+    const verdict = ensureArtifacts({ build: true, log: () => {} })
+    if (!verdict.ok) throw new Error('⑨ 需要构建期产物：先跑 pnpm run build:artifacts')
+    const logs = []
     await runBuildSidecar(parseBuildSidecarArgs([
       '--out', out, '--skip-node', '--skip-vendor', '--skip-python', '--skip-office-assets',
+      '--no-artifact-rebuild',
     ]), {
-      log: () => {},
+      log: (line) => logs.push(line),
       error: () => {},
     })
+    // 不能只匹配「跳过构建期产物重建（--no-artifact-rebuild」：buildPlan 的
+    // [3f] 计划行在任何 --no-artifact-rebuild 运行里都会打印，删掉执行分支仍会假绿。
+    // 必须锁执行分支的逐字日志（build-sidecar.mjs 的 noArtifactRebuild 分支）。
+    assert.ok(
+      logs.includes('[build-sidecar] 跳过构建期产物重建（--no-artifact-rebuild：调用方已确保所选组产物存在）'),
+      '⑨ 必须真的走 --no-artifact-rebuild 执行分支',
+    )
+    assert.ok(
+      !logs.some((line) => line.startsWith('[build-artifacts] ')),
+      '--no-artifact-rebuild 不得触发五组重建',
+    )
     const layout = sidecarLayout(out)
     // <out>/dist 由本脚本独家拥有 → 整目录重建，旧目录必须消失
     assert.ok(!existsSync(path.join(layout.dist, 'dsh-host-client-graph')), '旧名 host 包目录不应残留')
@@ -917,5 +955,38 @@ test('⑨ 装配目录重建：上一轮遗留的 host 包目录（T2 改名前�
     assert.deepEqual(readdirSync(layout.dist).sort(), expected)
   } finally {
     rmSync(out, { recursive: true, force: true })
+  }
+})
+
+// ⑩ --no-artifact-rebuild 的 fail-closed 判据：缺任一选中组产物即返回仓库相对路径。
+test('⑩ missingArtifactOutputs：缺产物返回路径，补齐后为空', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-artifacts-'))
+  try {
+    const groups = [{ packageDir: 'packages/x', outputs: ['dist/index.js'] }]
+    assert.deepEqual(missingArtifactOutputs(root, groups), ['packages/x/dist/index.js'])
+    mkdirSync(path.join(root, 'packages', 'x', 'dist'), { recursive: true })
+    writeFileSync(path.join(root, 'packages', 'x', 'dist', 'index.js'), 'export {}\n')
+    assert.deepEqual(missingArtifactOutputs(root, groups), [])
+    assert.deepEqual(missingArtifactOutputs(root, []), [], 'no selected group = nothing to prove')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// ⑩b --no-artifact-rebuild 的执行级守卫（真实装配不可在裸树跑，故守卫单独可测）：
+// 缺任一所选产物即抛（列出路径 + 修法），产物齐全 / 空选择时不抛。
+test('⑩b assertArtifactOutputsPresent：缺产物即抛，齐全与空选择不抛', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-require-'))
+  const groups = [{ packageDir: 'packages/x', outputs: ['dist/index.js'] }]
+  try {
+    assert.throws(() => assertArtifactOutputsPresent(root, groups),
+      /--no-artifact-rebuild 但构建期产物缺失：packages\/x\/dist\/index\.js/,
+      'a missing selected output must throw with the path and the fix')
+    mkdirSync(path.join(root, 'packages', 'x', 'dist'), { recursive: true })
+    writeFileSync(path.join(root, 'packages', 'x', 'dist', 'index.js'), 'export {}\n')
+    assert.doesNotThrow(() => assertArtifactOutputsPresent(root, groups))
+    assert.doesNotThrow(() => assertArtifactOutputsPresent(root, []), 'an empty selection proves nothing and throws nothing')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

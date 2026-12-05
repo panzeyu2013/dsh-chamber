@@ -115,17 +115,20 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the macOS electron-toolchain cache key must hash desktop package.json')
   assert.match(cacheKeys, /key: electron-toolchain-windows-\$\{\{ hashFiles\('packages\/desktop\/package\.json'\) \}\}/,
     'the Windows electron-toolchain cache key must hash desktop package.json')
-  // ensure:artifacts already runs build:artifacts (which includes
-  // build:host-packages) on a clean runner; the explicit host rebuild is only for
-  // a reused workspace and must stay conditional (~16s saved per release).
+  // ensure:artifacts already builds every artifact group on a clean runner; the
+  // explicit rebuild is only for a reused workspace and must stay conditional.
+  // It covers all five groups (build:artifacts) because the sidecar skips its own
+  // rebuild (--no-artifact-rebuild): a stale dsh-runtime would be inlined.
   assert.match(swiftBuild, /NEED_HOST_BUILD=0/,
-    'the release leg must not rebuild host packages after ensure:artifacts already built them')
+    'the release leg must not rebuild artifacts after ensure:artifacts already built them')
   assert.match(swiftBuild, /if node scripts\/dev\/bootstrap\/ensure-artifacts\.mjs --check[\s\S]*?else\n\s+pnpm run ensure:artifacts\n\s+fi/,
     'the missing-artifacts arm must run ensure:artifacts (which builds the host packages)')
-  assert.match(swiftBuild, /if \[\[ "\$NEED_HOST_BUILD" == "1" \]\]; then\n\s+pnpm run build:host-packages\n\s+fi/,
-    'the explicit host rebuild must be guarded by NEED_HOST_BUILD=1')
-  assert.equal(swiftBuild.split('pnpm run build:host-packages').length - 1, 1,
-    'build:host-packages must appear exactly once (inside the NEED_HOST_BUILD guard)')
+  assert.match(swiftBuild, /if \[\[ "\$NEED_HOST_BUILD" == "1" \]\]; then\n\s+pnpm run build:artifacts\n\s+fi/,
+    'the reused-workspace rebuild must be guarded by NEED_HOST_BUILD=1')
+  assert.equal(swiftBuild.split('pnpm run build:artifacts').length - 1, 1,
+    'build:artifacts must appear exactly once (inside the NEED_HOST_BUILD guard)')
+  assert.equal(swiftBuild.split('pnpm run build:host-packages').length - 1, 0,
+    'the reused-workspace rebuild must cover dsh-runtime too (build:artifacts), not only the seed packages')
   // The draft release needs only the fast metadata job; the heavy suite is
   // required by finalize-release instead, so the pack legs run in parallel with it
   // while publishing still cannot happen without a green validation.
@@ -194,6 +197,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     swiftBuild.includes('pnpm run build:sidecar --arch arm64 --require-python --require-node --require-pnpm --require-office-assets'),
     'the sidecar assembly must fail closed on python/node/pnpm/office assets',
   )
+  assert.match(swiftBuild, /--no-artifact-rebuild --out "\$SIDECAR_STAGE"/,
+    'the sidecar must skip its own artifact rebuild: the lane just built every group and this step fails closed on a missing output')
   assert.match(swiftInputs, /build:sidecar [^\n]+--out "\$SIDECAR_STAGE"\n\s+wait "\$SWIFT_BUILD_PID"/,
     'the sidecar assembly must not wait for the independent Swift build')
   assert.match(swiftBuild, /SIDECAR_STAGE: \$\{\{ github\.workspace \}\}\/macos\/release\/\.sidecar-assembly/u,
@@ -994,6 +999,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   const EXEMPT = new Map([
     ['pnpm run smoke', 'the release path has never wired smoke (ci.yml says so at its own step): a checkout carries no bundled dsh runtime, so it would only print SKIP. Real gap — a post-bundle smoke inside the build legs — is a separate change, not a silent exemption.'],
     ['node scripts/gates/registry/classify-ci-changes.mjs', 'The classifier selects push coverage. Release uses the completed CI proof for the tagged SHA.'],
+    ['pnpm run build:dsh-runtime', `validation's ensure:artifacts step builds the same dsh-runtime bundle the build:artifacts manifest names (the same leaf build script), which the C8 gate above rebuild-compares byte-for-byte; the gateway leg builds it again for its own tarball, so a third identical build in validation adds no evidence.`],
+    ['pnpm run build:host-packages', `same five-group build: ensure:artifacts runs the four seed packages' own build scripts (the groups the build:artifacts manifest names) for the C8 gate above to rebuild-compare; the explicit rebuild was a third copy of that same build.`],
     ...Object.keys(CI_PACKAGE_CHECK_STEPS).map(mode => [
       `node scripts/gates/runners/run-checks.mjs ${mode}${mode === 'tests' ? ' --remote-state' : ''}`,
       'The exact-SHA CI proof requires this step to have completed successfully.',
@@ -1388,9 +1395,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'trap - EXIT',
     'git diff --exit-code -- pnpm-lock.yaml',
     'node scripts/gates/runners/run-swift-tests.mjs --shards 2 --discovery-file "$discovery_file"',
-    'node packages/desktop/bridge-manifest.test.ts',
-    'node packages/desktop/bridge-shim.test.ts',
-    'node packages/desktop/bridge-shim-surface.test.ts',
     'node scripts/gates/checks/verify-shim-payload-shape.mjs',
     'pnpm run test:macos-lock',
   ]) {
@@ -1489,7 +1493,10 @@ test('macOS CI separates preparation from test scratch and reaps discovery on fa
   assert.doesNotMatch(discovery.stdout, /^probe:node:scripts\/gates\/runners\/run-swift-tests\.mjs$/mu)
   const suite = execute('xctest')
   assert.equal(suite.status, 13, suite.stderr)
-  assert.doesNotMatch(suite.stdout, /^probe:node:packages\/desktop\/bridge-manifest\.test\.ts$/mu)
+  // XCTest failure must stop the composite before the next payload/lock group.
+  // The observation points are the commands that follow the sharded XCTest run.
+  assert.doesNotMatch(suite.stdout, /^probe:node:scripts\/gates\/checks\/verify-shim-payload-shape\.mjs$/mu)
+  assert.doesNotMatch(suite.stdout, /^probe:pnpm:run test:macos-lock$/mu)
   const bootstrap = execute('bootstrap')
   assert.equal(bootstrap.status, 9, bootstrap.stderr)
   assert.match(bootstrap.stderr, /^probe:discovery-stopped$/mu)

@@ -115,6 +115,43 @@ export function assertHostPackageArtifacts(hostPackages, resolveSourceDir) {
   }
 }
 
+/**
+ * Outputs of the selected artifact groups that are missing under root. Exported
+ * so the fail-closed switch and its unit test share one implementation: the
+ * Swift release leg runs no C8 rebuild gate, so `--no-artifact-rebuild` may only
+ * skip the rebuild when the caller already proved every selected output exists.
+ * @param {string} root - repository root.
+ * @param {{ packageDir: string, outputs: readonly string[] }[]} groups - selected groups.
+ * @returns {string[]} repo-relative missing outputs (empty = every group is present).
+ */
+export function missingArtifactOutputs(root, groups) {
+  const missing = []
+  for (const group of groups) {
+    for (const output of group.outputs) {
+      const file = path.join(root, group.packageDir, output)
+      if (!existsSync(file)) missing.push(path.relative(root, file))
+    }
+  }
+  return missing
+}
+
+/**
+ * The fail-closed guard behind `--no-artifact-rebuild`: every output of the
+ * SELECTED groups must be present (an empty selection proves nothing). Exported
+ * so the guard is unit-tested instead of being reachable only through a real
+ * assembly, and so the error names each missing path and the fix.
+ * @param {string} root - repository root.
+ * @param {{ packageDir: string, outputs: readonly string[] }[]} groups - selected groups.
+ * @throws {Error} when a selected output is absent.
+ */
+export function assertArtifactOutputsPresent(root, groups) {
+  const missing = missingArtifactOutputs(root, groups)
+  if (missing.length > 0) {
+    throw new Error(`--no-artifact-rebuild 但构建期产物缺失：${missing.join('、')}`
+      + '（先跑 pnpm run build:artifacts；或去掉该开关让 build-sidecar 重建）')
+  }
+}
+
 export function sidecarLayout(outDir) {
   return {
     outDir,
@@ -463,6 +500,7 @@ export function parseBuildSidecarArgs(argv) {
     requireNode: false,
     requirePnpm: false,
     skipBundle: false,
+    noArtifactRebuild: false,
     skipHostPackages: false,
     skipVendor: false,
     skipPython: false,
@@ -497,6 +535,7 @@ export function parseBuildSidecarArgs(argv) {
     else if (arg === '--require-node') options.requireNode = true
     else if (arg === '--require-pnpm') options.requirePnpm = true
     else if (arg === '--skip-bundle') options.skipBundle = true
+    else if (arg === '--no-artifact-rebuild') options.noArtifactRebuild = true
     else if (arg === '--skip-host-packages') options.skipHostPackages = true
     else if (arg === '--skip-vendor') options.skipVendor = true
     else if (arg === '--skip-python') options.skipPython = true
@@ -549,6 +588,7 @@ export function buildPlan(options) {
   steps.push(`[3b] 写装配 package.json（shell-core 模块级 version 读取依赖）→ ${layout.packageJson}`)
   if (options.skipHostPackages) steps.push('[3c] 跳过 host 包拷贝（--skip-host-packages）')
   else steps.push(`[3c] 拷贝 chamber host 包（${HOST_PACKAGES.map((p) => p.name).join(' / ')}）→ ${layout.dist}`)
+  if (options.noArtifactRebuild) steps.push('[3f] 跳过构建期产物重建（--no-artifact-rebuild：调用方先确保）')
   if (options.skipVendor) steps.push('[3d] 跳过 vendor/dsh + pnpm 拷贝（--skip-vendor）')
   else {
     steps.push(`[3d] 拷贝内置 dsh 工作区 → ${layout.vendorDsh}（${VENDOR_DSH_FILES.join(' / ')} + node_modules）`)
@@ -775,7 +815,15 @@ export async function runBuildSidecar(options, io = {}) {
   const hostPackageDirs = new Set(HOST_PACKAGES.map(host => 'packages/' + host.name))
   const groups = ARTIFACT_GROUPS.filter(group => group.name === 'dsh-runtime'
     ? !options.skipBundle : !options.skipHostPackages && hostPackageDirs.has(group.packageDir))
-  if (runBuildArtifacts({ groups, log: io.log }) !== 0) throw new Error('无法准备 sidecar 的 runtime/host 构建期产物')
+  if (options.noArtifactRebuild) {
+    // Fail closed: the caller asserted it already built the selected groups. A
+    // missing output is a construction-order error, never a reason to reuse a
+    // stale bundle; an empty selection (both --skip-* set) proves nothing.
+    assertArtifactOutputsPresent(repoRoot, groups)
+    io.log('[build-sidecar] 跳过构建期产物重建（--no-artifact-rebuild：调用方已确保所选组产物存在）')
+  } else if (runBuildArtifacts({ groups, log: io.log }) !== 0) {
+    throw new Error('无法准备 sidecar 的 runtime/host 构建期产物')
+  }
   if (!options.skipHostPackages) {
     assertHostPackageArtifacts(HOST_PACKAGES, name => path.join(repoRoot, 'packages', name))
   }
@@ -955,6 +1003,7 @@ if (isCliEntry(import.meta.url)) {
       '用法：build-sidecar.mjs [--out <dir>] [--dry-run] [--arch <arm64|x64>]',
       '       [--skip-node（不要求 payload node，dev/CI 用调用者 node）]',
       '       [--skip-bundle] [--skip-host-packages] [--skip-vendor] [--skip-python]',
+      '       [--no-artifact-rebuild（不重建所选构建期产物；缺任一选中产物即抛）]',
       '       [--skip-office-assets] [--vendor-dsh <dir>] [--pnpm-dir <dir>]',
       '       [--python-payload <dir>] [--office-assets <dir>]',
       '       [--require-python] [--require-node] [--require-pnpm] [--require-office-assets] [--help]',

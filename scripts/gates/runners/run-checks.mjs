@@ -28,8 +28,9 @@
  *   node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4
  *
  * Artifact pre-step: the untracked build artifacts (dsh-runtime / the four seed
- * packages) are ensured before a mode runs. tests/typecheck/full build the missing ones
- * (`pnpm run build:artifacts`); static is read-only and fails loudly with that
+ * packages) are ensured before a mode runs. tests only builds the groups its
+ * suites import (`TEST_ARTIFACT_GROUPS`: just dsh-runtime); typecheck/full build
+ * whatever is missing; static is read-only and fails loudly with the aggregate
  * command instead — a clean checkout bootstraps itself, and no mode silently
  * skips a gate because an artifact was absent.
 
@@ -46,6 +47,7 @@ import { fileURLToPath } from 'node:url'
 import { WEB_DIST_REBUILD_COMMAND } from '../../../packages/desktop/scripts/build-manifest.mjs'
 import { inspectWebDist } from '../../../packages/desktop/scripts/pack-input-guards.mjs'
 import { ensureArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
+import { ARTIFACT_GROUPS } from '../../lib/build-artifacts.mjs'
 import { deriveModes, loadGateRegistry, validateGateRegistry } from '../registry/gate-registry.mjs'
 import { runPreparedSwiftTests, swiftTestArgs, swiftTestEnvironment } from './run-swift-tests.mjs'
 import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
@@ -76,6 +78,15 @@ export const MODES = deriveModes(GATE_REGISTRY)
  * artifact is a loud failure that names the build command instead of a silent skip.
  */
 export const ARTIFACT_MODES = new Set(['static', 'typecheck', 'tests', 'full'])
+
+/**
+ * Tests mode only resolves `dsh-runtime/dist` by package name (the runtime
+ * suites import that bundle); the four seed bundles are packaging inputs and no
+ * test imports them by name (seed package tests read `../src`). Building them in
+ * every shard only duplicated work, so the tests-mode pre-step is narrowed to
+ * this subset; static/typecheck/full keep the full manifest.
+ */
+export const TEST_ARTIFACT_GROUPS = ARTIFACT_GROUPS.filter(group => group.name === 'dsh-runtime')
 
 /**
  * Repository gates (the static and per-package typecheck steps). They are whole
@@ -206,9 +217,10 @@ export function rootScripts(repoRoot = REPO_ROOT) {
 
 /**
  * Resolve a root test step to a direct manifest invocation when its declared
- * command is exactly the manifest invocation. The run-checks artifact pre-step
- * already ensured the artifacts the ensure-artifacts preamble would build, so
- * the preamble is redundant here; anything else falls back to its pnpm step.
+ * command is exactly the manifest invocation. Tests mode only depends on
+ * `dsh-runtime` (the four seed bundles never enter a test), so the preamble's
+ * full-manifest build is redundant here — including for the seed groups;
+ * anything else falls back to its pnpm step.
  * @param {string} step - one package-test step (registry tier 'test').
  * @param {object} [facts] - injectable repository facts (tests).
  * @param {Map<string, { dir: string, test: string }>} [facts.packages] - package name -> facts.
@@ -500,7 +512,11 @@ export async function runMode(mode, options = {}) {
   // reports. Must stay after the --list early return (listing runs nothing).
   if (ARTIFACT_MODES.has(mode)) {
     const ensure = options.ensureArtifacts ?? ensureArtifacts
-    const verdict = ensure({ build: mode !== 'static', log })
+    const verdict = ensure({
+      build: mode !== 'static',
+      groups: mode === 'tests' ? TEST_ARTIFACT_GROUPS : undefined,
+      log,
+    })
     if (!verdict.ok) {
       log(`run-checks: ${mode} 需要构建期产物且缺失 ${verdict.missing.length} 个——先跑 pnpm run build:artifacts`
         + (mode === 'static' && verdict.built === false ? '（static 只读，不自动构建）' : ''))

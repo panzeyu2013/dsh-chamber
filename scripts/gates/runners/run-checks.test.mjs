@@ -17,7 +17,7 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  MODES, checkSchedule, directManifestInvocation, directNodeInvocation, directTscInvocation, lockfileGateFailure, packageManifestDirs,
+  MODES, TEST_ARTIFACT_GROUPS, checkSchedule, directManifestInvocation, directNodeInvocation, directTscInvocation, lockfileGateFailure, packageManifestDirs,
   pnpmInvocation, requestedJobs, requestedMode, resolvePackageTestPlan, rootScripts, roundRobinSchedule,
   runMode, stepInvocation, totalJobs,
 } from './run-checks.mjs'
@@ -1053,4 +1053,39 @@ test('run-checks --list never runs the artifact pre-step', async () => {
   })
   assert.equal(called, false, 'listing runs nothing, including the pre-step')
   assert.equal(lines.length, MODES.tests.length + 1)
+})
+
+test('tests mode builds only the artifact groups its suites import', async () => {
+  let captured
+  const run = await runMode('tests', {
+    log: () => {},
+    ensureArtifacts: options => {
+      captured = options
+      return { ok: false, missing: [], built: false }
+    },
+  })
+  assert.deepEqual(captured?.groups?.map(group => group.name), ['dsh-runtime'],
+    'no test imports a seed package by name; only dsh-runtime/dist is resolved')
+  assert.equal(run.ran, 0)
+})
+
+test('ensure-artifacts: a groups scope drives the verdict, not just the caller', () => {
+  // A regression that ignores `groups` inside ensureArtifacts must fail here:
+  // a fixture root holding only the runtime bundle is whole for the tests scope
+  // and still missing the four seed bundles for the default scope.
+  const fixture = mkdtempSync(join(tmpdir(), 'dsh-ensure-artifacts-scope-'))
+  try {
+    const runtime = TEST_ARTIFACT_GROUPS[0]
+    const runtimeFile = join(fixture, runtime.packageDir, ...runtime.outputs)
+    mkdirSync(dirname(runtimeFile), { recursive: true })
+    writeFileSync(runtimeFile, 'export {}\n')
+    const scoped = ensureArtifacts({ repoRoot: fixture, build: false, groups: TEST_ARTIFACT_GROUPS, log: () => {} })
+    assert.deepEqual(scoped.missing, [], 'a present selected group is not reported missing')
+    assert.equal(scoped.ok, true)
+    const full = ensureArtifacts({ repoRoot: fixture, build: false, log: () => {} })
+    assert.equal(full.ok, false, 'the default scope still requires every group')
+    assert.equal(full.missing.length, ARTIFACTS.length - TEST_ARTIFACT_GROUPS.length)
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
 })

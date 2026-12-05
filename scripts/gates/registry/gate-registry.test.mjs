@@ -52,8 +52,8 @@ test('the shipped registry resolves to the documented per-mode counts', () => {
     return [modes.static.length, modes.typecheck.length, modes.tests.length, modes.full.length]
   }
   // static includes payload.bridge-manifest (emit-bridge-manifest --check): keep the counts golden in sync.
-  assert.deepEqual(counts('linux'), [23, 19, 22, 64], 'linux mode counts drifted: a gate was added/removed without updating this golden')
-  assert.deepEqual(counts('darwin'), [23, 19, 25, 67], 'darwin mode counts drifted')
+  assert.deepEqual(counts('linux'), [23, 18, 22, 63], 'linux mode counts drifted: a gate was added/removed without updating this golden')
+  assert.deepEqual(counts('darwin'), [23, 18, 25, 66], 'darwin mode counts drifted')
   const linux = deriveModes(registry, { platform: 'linux' })
   assert.deepEqual(linux.full, [...linux.static, ...linux.typecheck, ...linux.tests], 'full must be exactly static+typecheck+tests')
 })
@@ -68,7 +68,7 @@ test('the gate identity surface is a golden (id -> command, and the proof set)',
   const registry = loadGateRegistry()
   const pairs = registry.gates.map(gate => gate.id + ' ' + gate.command)
   const hash = createHash('sha256').update(JSON.stringify(pairs)).digest('hex').slice(0, 16)
-  assert.equal(hash, 'ebffb5bc57818ea5', 'the gate identity or declaration order changed: update this golden in the same change')
+  assert.equal(hash, '4405df5bfa402d66', 'the gate identity or declaration order changed: update this golden in the same change')
   assert.deepEqual(proofGateIds(registry), ['policy.workflow-pins', 'upstream.registry', 'upstream.anchors'],
     'the proof set is a release contract; changing it must be a deliberate edit of this assertion')
 })
@@ -199,7 +199,7 @@ test('batteryPlan derives the release preflight unit battery from the registry (
   for (const command of ['typecheck:stream-state', 'typecheck:browser']) {
     assert.ok(plan.typechecks.includes(command), command + ' 必须进入 battery（曾经手写清单漏掉）')
   }
-  for (const command of ['typecheck:host-graph', 'typecheck:host-git', 'typecheck:host-archive-cleanup', 'typecheck:host-open-in', 'typecheck:gateway']) {
+  for (const command of ['typecheck:host-graph', 'typecheck:host-git', 'typecheck:host-archive-cleanup', 'typecheck:host-open-in']) {
     assert.ok(plan.typechecks.includes(command), command + ' 已并入 registry，必须进入 battery（不再有 mode 外手写例外）')
   }
   assert.equal(new Set(plan.unitTests).size, plan.unitTests.length)

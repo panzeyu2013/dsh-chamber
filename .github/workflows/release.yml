@@ -384,26 +384,24 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # The exact-SHA CI proof requires package suites, remote-state acceptance and type checks.
       # Release validation builds and checks its own artifacts.
-      # Shared runtime core build: the gateway tarball packs it, so a broken
-      # runtime build must fail here rather than inside the packaging leg.
-      - name: Shared runtime core build (gateway tarball prerequisite)
-        run: pnpm run build:dsh-runtime
-      - name: Renderer + host package builds
-        run: |
-          pnpm run build:renderer
-          pnpm run build:host-packages
+      # The runtime core and the four seed host packages are exactly the five groups
+      # ensure:artifacts builds above (the C8 input) and the C8 gate above
+      # rebuild-compares; a third identical build here would prove nothing new
+      # (the EXEMPT entries in release-workflow-policy.test.mjs record that).
+      - name: Renderer build
+        run: pnpm run build:renderer
       # The page bundle exists only after this build; keep the scoper gate on the
       # release validation path instead of deferring it to the macOS packaging lane.
       - name: Renderer page bundle carries the SVG scope code
         run: node scripts/gates/checks/assert-scoper-artifact.mjs
-      # Desktop packaging sub-steps shared with the shipped Swift sidecar —
-      # ci.yml's "Desktop build sub-steps" gate: a release must not be the first
-      # place a broken control-plane/host-package build surfaces. The Electron
-      # preload build left this set with the 2026-11 Electron freeze.
+      # Desktop build sub-step shared with the shipped Swift sidecar — ci.yml's
+      # "Desktop build sub-steps" gate: a release must not be the first place a
+      # broken control-plane build surfaces. dist/host-*-package left this set at
+      # the 2026-11 Electron freeze: that copy's only consumer is the frozen
+      # electron/main.ts (the Swift sidecar reads packages/<seed>/dist).
       - name: Desktop build sub-steps
         run: |
           pnpm --filter @dsh-chamber/desktop run build:control-plane
-          pnpm --filter @dsh-chamber/desktop run build:host-graph-package
       # Release CI proof: the release must prove its commit passed the Linux
       # chain and the Swift XCTest, Darwin lock and bridge checks on main. It
       # runs at the END of the heavy chain on purpose: the proof
@@ -1070,9 +1068,14 @@ jobs:
           # bundle:dsh below imports @dsh-chamber/dsh-runtime (dist), which the
           # build:sidecar line would only ensure later; bootstrap the untracked
           # build-time artifacts first. On a clean runner ensure:artifacts already
-          # built the host packages (build:artifacts includes build:host-packages),
-          # so the explicit rebuild is only needed when a reused workspace already
-          # had artifacts and ensure:artifacts therefore did nothing (saves ~16s).
+          # built every group, so the explicit rebuild is only needed when a reused
+          # workspace already had artifacts and ensure:artifacts therefore did
+          # nothing. That rebuild must cover all five groups (not only the four
+          # seed packages): the sidecar then passes --no-artifact-rebuild, so a
+          # stale dsh-runtime would otherwise be inlined into sidecar.js.
+          # 已知边界：若复用工作区只有部分产物且已陈旧，ensure 只补缺件而不重建
+          # 在场组；受支持的 release runner 是 clean checkout（全缺失→ensure 全建）。
+          # 自建复用工作区请先跑 pnpm run build:artifacts。
           NEED_HOST_BUILD=0
           if node scripts/dev/bootstrap/ensure-artifacts.mjs --check >/dev/null 2>&1; then
             NEED_HOST_BUILD=1
@@ -1087,7 +1090,7 @@ jobs:
           wait "$PAYLOAD_PID" || { echo "::error::primary-runtime or office assets failed"; exit 1; }
           PAYLOAD_PID=""
           if [[ "$NEED_HOST_BUILD" == "1" ]]; then
-            pnpm run build:host-packages
+            pnpm run build:artifacts
           fi
           pnpm run build:renderer
           # scoper 标记门：没有它「构建把 scoper 摇掉」的产物可以一路装配进正式 .app
@@ -1100,7 +1103,7 @@ jobs:
           # Contents/Resources/sidecar/primary-runtime，sidecar.js 由它启动。
           # C5：显式 --arch arm64（架构是参数而非 runner 宿主架构）；--require-* 让
           # payload/资产缺件 fail-closed（缺件时默认只 warn，发布腿不允许）。
-          pnpm run build:sidecar --arch arm64 --require-python --require-node --require-pnpm --require-office-assets --out "$SIDECAR_STAGE"
+          pnpm run build:sidecar --arch arm64 --require-python --require-node --require-pnpm --require-office-assets --no-artifact-rebuild --out "$SIDECAR_STAGE"
           wait "$SWIFT_BUILD_PID" || { echo "::error::parallel lane failed: swift build -c release"; exit 1; }
           SWIFT_BUILD_PID=""
           test -s "$SIDECAR_STAGE/sidecar.js"
@@ -1390,10 +1393,8 @@ jobs:
           done
           test -f "$APP/Contents/Resources/DSHChamber_DSHChamber.bundle/bridge-shim.js"
           test -f "$APP/Contents/Resources/dist/web/index.html"
-          # 只断 index.html 会把「空壳 .app」放行——切源白屏
-          # 的修复必须出现在**真正装进 .app 的字节**里（与装配脚本内部的同一道门呼应）。
-          node scripts/gates/checks/assert-scoper-artifact.mjs \
-            "$APP/Contents/Resources/dist/web/assets"
+          # scoper 标记由 build-swift-app 对**已拷入**的 dist/web 字节断言
+          # （assertWebDistCarriesScoper）；此处不再重复同一断言。
           # 打包态本地实例依赖内置 dsh 工作区与内嵌 pnpm。
           test -f "$APP/Contents/Resources/sidecar/vendor/dsh/package.json"
           test -f "$APP/Contents/Resources/sidecar/vendor/dsh/node_modules/.modules.yaml"

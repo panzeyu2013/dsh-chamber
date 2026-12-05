@@ -1,7 +1,7 @@
 /**
  * Design 18 registry SRI unit tests: parse/strength rules of registry-integrity.ts.
  *
- * The acceptance harness (runtime-fake-registry-acceptance.mjs) proves the
+ * The acceptance harness (scripts/acceptance/runtime-fake-registry.mjs) proves the
  * happy-path SRI on a real tarball; these hermetic cases pin the parser's
  * downgrade resistance — a matching weaker digest must never rescue a
  * mismatching stronger one, and malformed encodings must be rejected.

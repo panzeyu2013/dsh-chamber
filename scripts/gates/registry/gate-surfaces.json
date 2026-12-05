@@ -105,7 +105,7 @@
         "release": false
       },
       "reason": "runs inside the hand-written ci.yml test-macos composite step (the shim shape is macOS-only); release validation has no macOS job. Not a generated step: the macOS leg is hand-maintained and the composite step runs it together with other payload checks.",
-      "coveredBy": "ci.yml test-macos: Run macOS verification (bridge group)"
+      "coveredBy": "ci.yml test-macos: Run macOS verification (bridge payload shape group)"
     },
     {
       "id": "payload.bridge-manifest",
@@ -120,8 +120,8 @@
         "ci": true,
         "release": false
       },
-      "reason": "read-only generated-artifact freshness check (no platform, no install, never writes); it runs before the suites so drift fails check:static/check:full. CI does not invoke the command directly: the hand-written test-macos composite runs the equivalent byte lockstep suites (bridge-manifest.test.ts re-generates JSON/Swift; bridge-shim.test.ts re-generates the stub), and release validation has no macOS job.",
-      "coveredBy": "ci.yml test-macos: Run macOS verification (bridge group)"
+      "reason": "read-only generated-artifact freshness check (no platform, no install, never writes); it runs before the suites so drift fails check:static/check:full. CI does not invoke the command directly: the Linux package-test legs run the equivalent byte lockstep suites (bridge-manifest.test.ts re-generates JSON/Swift; bridge-shim.test.ts re-generates the stub) — the macOS composite no longer repeats them (2026-12 dedupe) — and release validation has no macOS job.",
+      "coveredBy": "ci.yml test-packages: package suites (desktop ipc group)"
     },
     {
       "id": "docs.md-links",
@@ -670,20 +670,6 @@
       "id": "typecheck.host-open-in",
       "title": "Type check (seed open-in)",
       "command": "typecheck:host-open-in",
-      "modes": [
-        "typecheck"
-      ],
-      "tier": "typecheck",
-      "surfaces": {
-        "local": true,
-        "ci": true,
-        "release": true
-      }
-    },
-    {
-      "id": "typecheck.gateway",
-      "title": "Type check (gateway)",
-      "command": "typecheck:gateway",
       "modes": [
         "typecheck"
       ],

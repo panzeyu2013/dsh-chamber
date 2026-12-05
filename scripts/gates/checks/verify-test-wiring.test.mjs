@@ -149,7 +149,7 @@ test('root entry points are followed, deduped, and never a test file itself', ()
   assert.deepEqual(
     rootEntryPoints({
       'test:scripts': 'node scripts/gates/runners/run-script-tests.mjs',
-      'test:scripts:release': 'node scripts/gates/runners/run-script-tests.mjs --group release',
+      'test:gui-acceptance': 'node scripts/gates/runners/run-script-tests.mjs --group gui-acceptance',
       'test:direct': 'node --test scripts/upstream/one.test.mjs',
       'test:bare': 'node scripts/upstream/two.test.mjs',
       preinstall: 'node scripts/dev/bootstrap/ensure-harness-vendor.mjs',

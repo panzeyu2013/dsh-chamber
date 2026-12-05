@@ -13,7 +13,7 @@
 | `release/` | 发布链 | `preflight/`（发布预检 `release-preflight.mjs` + `release-semver.mjs`、产物清单/校验 `release-artifacts.mjs`、发布 CI 证明、pin 对齐、release workflow 策略与打包清单锁步测试）；`notices/`（第三方声明生成与随包载荷声明）；`feed/`（本版本 appcast 门禁 `verify-native-appcast.mjs`、滚动 beta feed 合并 `merge-native-feed.mjs`）。 | `pnpm run release:preflight` / `test:release-workflow`；流程见 `docs/checklists/release/release-checklist.md` |
 | `upstream/` | 上游 pin 与触点 | `registry/`（**触点单一来源** `registry.json` + 序列化/生成视图/保鲜门 + 判据 id 表 + seat 审计）；`pin/`（pin 升级 `update-vendor.mjs`、升级前预检、机械面单批管线 `pin-upgrade-pipeline.mjs`（由 tag 推导六锚/3 fork 字面量并打印 diff，再跑生成视图与触点门收尾）、锁文件 vendor 记录恢复及其锁步测试）；`verify/`（C1–C16 上游触点门、能力面门、插件受保护集合门、产物门）；`anchors/`（符号锚探针与遗留行号锚预算棘轮）。 | **单一来源 `scripts/upstream/registry/registry.json`**（机械事实；生成视图与判据散文见 `docs/checklists/upgrade/upstream-touchpoints.md`）；升级流程 `docs/checklists/upgrade/dsh-upgrade-checklist.md` |
 | `perf/` | 性能实测 | `boot/switch/eval-measure.mjs`、`measure-ui.mjs`、`disk-walk-baseline.mjs` + `data/`（结果入库）；CDP 采集腿（`boot-measure.mjs` / `cdp-lib.mjs` / `switch-frame-probe.mjs` / `switch-measure.mjs`）随 Electron 冻结为 **ARCHIVED**，仍被归档回归锁与 `remote-state-acceptance` 的 self-test 以 CLI 相对路径调用。 | 方法与环境纪律见同目录 `README.md`（只做同环境 A/B） |
-| `acceptance/` | 需要特权/环境的验收 | `netem-link-health.mjs`——真实 tc netem + veth/netns + 真 transport manager/真代理的弱网链路验收（root + CAP_NET_ADMIN；`NETEM_BULK_UPLOAD=1` 追加 20MB@2Mbit 上传）。不入 CI，退出码 0/1，跑完自清理 veth/namespace。 | `pnpm run acceptance:netem`；判据见 design 27 §7 |
+| `acceptance/` | 需要特权/环境的验收 | `netem-link-health.mjs`——真实 tc netem + veth/netns + 真 transport manager/真代理的弱网链路验收（root + CAP_NET_ADMIN；`NETEM_BULK_UPLOAD=1` 追加 20MB@2Mbit 上传）。不入 CI，退出码 0/1，跑完自清理 veth/namespace。`runtime-fake-registry.mjs`——Loopback fake registry 上的 design 18 运行时安装链验收（元数据/302/SRI/pnpm file install/publish），只连 127.0.0.1。 | `pnpm run acceptance:netem`（design 27 §7）、`pnpm run acceptance:runtime:fake-registry`（design 18） |
 | `gui-acceptance/` | GUI 验收 | 单一入口与驱动（`drivers/`：`run.mjs` 入口、native 原生壳装配驱动、ARCHIVED 的 Electron CDP 驱动/走查）；纯判据层（`checks/`：`checks.mjs` / `mobile-checks.mjs` / probe 及其单测）；in-process fixture（`fixtures/`）。 | `pnpm run acceptance:gui`；流程见 `docs/checklists/acceptance/gui-acceptance-checklist.md`；v2 内嵌腿见同目录 `README.md` |
 | `refactor/` | 一次性重构脚手架 | 差分等价回放门 `equivalence.mjs` 与 B7 指标快照工具 `stream-state-metrics.mjs` + `stream-state-baseline.json`。 | 临时面：B1/B7 收口后整批删除，见 `docs/progress/TODO.md` §1.8；收口前 `refactor.equivalence` 仍在门清单 |
 | `lib/` | 跨类共享工具箱 | 仓库遍历 `walk.mjs`、包测试清单 runner `test-manifest.mjs`、CLI 尾部 `cli.mjs`、esbuild/seed 构建、sidecar 装配/启动、双语结构签名、PNG ink 解码等单一实现。 | 无独立入口；被 `dev/`、`gates/`、`perf/`、`gui-acceptance/` 与 macos 构建脚本 import；其单测随共享 runner 归入 `gates` 组运行 |
@@ -48,7 +48,7 @@
    无可命名单模块的测试进 `scripts/gates/runners/run-script-tests.mjs` 的 `SUBJECT_TESTS`（附理由）——该清单是
    `scripts/` 测试的唯一权威并双向校验（磁盘上有未列出的 `*.test.mjs`、或列出的文件不存在，都直接红），
    测试按一级目录归入 `gates` / `upstream` / `release` / `gui-acceptance` 四组（`lib/` 与 `dev/` 的共享实现单测随 `gates` 组运行——共享 runner 的回归锁）。运行：`pnpm run test:scripts`
-   （全组）或 `pnpm run test:scripts:<组>`；每个文件仍须被根脚本可达（`pnpm run verify:test-wiring`）。
+   （全组）、`pnpm run test:upgrade-tools`（upstream 组）、`pnpm run test:release-workflow`（release 组）或 `pnpm run test:gui-acceptance`（gui-acceptance 组）；每个文件仍须被根脚本可达（`pnpm run verify:test-wiring`）。
    执行走与包清单同一个有界池（`runEntries`）：清单顺序 transcript、首败即停、零测试守卫同语义；
    全部测试都进入 `node:test`（共享零测试守卫）；如需自定义 harness 按退出码判定，必须在 `RAW_STATUS_TESTS` 显式登记（当前为空，无默认可选）。
    根 `package.json` 保留 `test:upgrade-tools`（= upstream 组）/ `test:release-workflow`（= release 组）/
