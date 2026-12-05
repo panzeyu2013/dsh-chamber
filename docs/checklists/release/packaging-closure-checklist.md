@@ -13,7 +13,7 @@
 
 ## 2. 装配链（顺序固定）
 
-- [ ] 运行 `pnpm run build:artifacts`、`pnpm run build:renderer` 和 `pnpm --filter @dsh-chamber/desktop run build:control-plane`。运行 `pnpm run build:sidecar`，确认控制面输入和产物摘要通过。再运行 `pnpm run build:swift-app`，确认默认 Web 产物摘要、架构、`Info.plist` 与签名检查通过。显式指定 Web 或 sidecar 目录时，将它放在输出 `.app` 目录外。
+- [ ] 运行 `pnpm run build:artifacts`、`pnpm run build:renderer` 和 `pnpm --filter @dsh-chamber/desktop run build:control-plane`。运行 `pnpm run build:sidecar`，确认控制面输入和产物摘要通过。再运行 `pnpm run build:swift-app`，确认默认 Web 产物摘要、架构、`Info.plist` 与签名检查通过。显式指定 Web 或 sidecar 目录时，将它放在输出 `.app` 目录外。发布腿按 clean checkout 设计；复用工作区在装配前先跑 `pnpm run build:artifacts`（部分陈旧产物不会被 `ensure:artifacts` 重建）。
 - [ ] 局部装配中，`--skip-python`、`--skip-office-assets`、`--skip-host-packages` 和 `--skip-vendor` 必须使对应内容缺位。`--skip-node` 仅放宽载荷 Node 的要求。Swift 装配支持 `--skip-build`、`--skip-sidecar`、`--skip-web-dist` 以及分步关闭签名、zip 和 DMG。用 `--dry-run` 校验计划与 feed 形状。构建后运行 `node scripts/gates/checks/verify-artifact-freshness.mjs --require-compare`。
 
 ## 3. 载荷与更新链闭包

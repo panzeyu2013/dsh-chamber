@@ -1082,6 +1082,9 @@ jobs:
           else
             pnpm run ensure:artifacts
           fi
+          if [[ "$NEED_HOST_BUILD" == "1" ]]; then
+            pnpm run build:artifacts
+          fi
           # 内置 dsh 工作区必须先物化（.gitignore 只提交 vendor/dsh/pnpm-lock.yaml，
           # package.json + node_modules 由 bundle-dsh.mjs 生成；否则 build-sidecar
           # 只 warn、下面 verify 的 test -f 直接失败）。
@@ -1089,9 +1092,6 @@ jobs:
           BUNDLE_DSH_PID=$!
           wait "$PAYLOAD_PID" || { echo "::error::primary-runtime or office assets failed"; exit 1; }
           PAYLOAD_PID=""
-          if [[ "$NEED_HOST_BUILD" == "1" ]]; then
-            pnpm run build:artifacts
-          fi
           pnpm run build:renderer
           # scoper 标记门：没有它「构建把 scoper 摇掉」的产物可以一路装配进正式 .app
           # （源产物先断一次）。
