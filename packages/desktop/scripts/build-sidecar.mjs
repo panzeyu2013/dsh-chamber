@@ -589,12 +589,12 @@ export function buildPlan(options) {
   steps.push(`[3b] 写装配 package.json（shell-core 模块级 version 读取依赖）→ ${layout.packageJson}`)
   if (options.skipHostPackages) steps.push('[3c] 跳过 host 包拷贝（--skip-host-packages）')
   else steps.push(`[3c] 拷贝 chamber host 包（${HOST_PACKAGES.map((p) => p.name).join(' / ')}）→ ${layout.dist}`)
-  if (options.noArtifactRebuild) steps.push('[3f] 跳过构建期产物重建（--no-artifact-rebuild：调用方先确保）')
   if (options.skipVendor) steps.push('[3d] 跳过 vendor/dsh + pnpm 拷贝（--skip-vendor）')
   else {
     steps.push(`[3d] 拷贝内置 dsh 工作区 → ${layout.vendorDsh}（${VENDOR_DSH_FILES.join(' / ')} + node_modules）`)
     steps.push(`[3e] 拷贝内嵌 pnpm → ${layout.pnpm}（package.json + bin/pnpm.{cjs,mjs} + dist）`)
   }
+  if (options.noArtifactRebuild) steps.push('[3f] 跳过构建期产物重建（--no-artifact-rebuild：调用方先确保）')
   // 单 Node 裁决：没有「Node 捆绑」步骤；装配内唯一的 Node 来自 payload。
   if (options.skipPython) steps.push('[4] 跳过 python 载荷（--skip-python）')
   else {
