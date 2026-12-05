@@ -6,9 +6,9 @@
  * it into a usage error, exit 2 — scripts/README.md §分类规则 2);
  * `flagValueOr` keeps the "fallback" shape where a flag is optional.
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 /** Promise that resolves after `ms` milliseconds. */
 export const sleep = ms => new Promise(resolvePromise => setTimeout(resolvePromise, ms))
@@ -40,13 +40,21 @@ export function flagValueOr(args, name, fallback) {
 
 /**
  * Is this module the process entry point? The repo's import-guard idiom, shared
- * so a scripts-toolbox CLI never grows its own URL comparison.
+ * so a scripts-toolbox CLI never grows its own URL comparison. Both sides are
+ * canonicalized first: a checkout reached through a symlink (or a symlinked
+ * launcher) must still count as the entry point, otherwise a CLI can silently
+ * no-op with exit 0. A missing argv[1] is not an entry point.
  * @param importMetaUrl - the module's `import.meta.url`.
  * @param argv1 - the candidate entry path (defaults to `process.argv[1]`).
  * @returns true when this module is the entry point.
  */
 export function isCliEntry(importMetaUrl, argv1 = process.argv[1]) {
-  return argv1 !== undefined && importMetaUrl === pathToFileURL(resolve(argv1)).href
+  if (argv1 === undefined) return false
+  try {
+    return realpathSync(fileURLToPath(importMetaUrl)) === realpathSync(resolve(argv1))
+  } catch {
+    return false
+  }
 }
 
 /**

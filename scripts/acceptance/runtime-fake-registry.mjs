@@ -9,6 +9,10 @@
  * -> SRI download -> pnpm file install -> prune/smoke -> immutable publish
  * chain. It intentionally stays out of test:desktop because it exercises a
  * real pnpm child process and filesystem publish transaction.
+ *
+ * `--check` resolves the repository root, the embedded pnpm entry and the
+ * runtime module without opening a server, so the CLI entry path can be
+ * smoke-tested (including through a symlinked launcher).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -29,6 +33,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
+import { isCliEntry } from '../lib/cli.mjs'
 
 const VERSION = '9.8.7'
 const OLDER_VERSION = '9.8.6'
@@ -38,6 +43,39 @@ const REPOSITORY_ROOT = path.resolve(SCRIPT_DIR, '../..')
 const PNPM_ENTRY = path.join(REPOSITORY_ROOT, 'packages', 'desktop', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs')
 
 export { REPOSITORY_ROOT, PNPM_ENTRY }
+
+const RUNTIME_EXPORTS = [
+  'fetchRegistryMetadata',
+  'bindRuntimeInstallResolution',
+  'installRuntimeVersion',
+  'verifyRuntimeTreeCriticalFiles',
+]
+
+/**
+ * Resolve the runtime package this harness exercises through the desktop
+ * workspace link. The harness lives outside packages/desktop, so a bare
+ * import would resolve from the repository root (which has no
+ * @dsh-chamber workspace links); resolving from the desktop package keeps the
+ * workspace contract in one place and fails loudly if the link escapes the
+ * repository.
+ * @param {string} [repositoryRoot] - repository root.
+ * @param {{ resolve: (id: string) => string }} [requireFrom] - injectable resolver.
+ * @returns {string} file URL of the runtime module entry.
+ */
+export function runtimeModuleUrl(repositoryRoot = REPOSITORY_ROOT, requireFrom = createRequire(path.join(repositoryRoot, 'packages', 'desktop', 'package.json'))) {
+  const resolved = requireFrom.resolve('@dsh-chamber/dsh-runtime')
+  const root = path.resolve(repositoryRoot) + path.sep
+  if (!resolved.startsWith(root)) {
+    throw new Error('@dsh-chamber/dsh-runtime resolved outside the repository: ' + resolved)
+  }
+  return pathToFileURL(resolved).href
+}
+
+function assertPnpmEntry() {
+  if (!existsSync(PNPM_ENTRY)) {
+    fail('embedded pnpm is missing at ' + PNPM_ENTRY + '; run pnpm install first')
+  }
+}
 
 function fail(message) {
   throw new Error(message)
@@ -79,9 +117,6 @@ function runChecked(file, args, options = {}) {
 }
 
 function packFixture(root) {
-  if (!existsSync(PNPM_ENTRY)) {
-    fail(`embedded pnpm is missing at ${PNPM_ENTRY}; run pnpm install first`)
-  }
   const fixtureDir = path.join(root, 'fixture')
   const packDir = path.join(root, 'packed')
   mkdirSync(path.join(fixtureDir, 'lib'), { recursive: true })
@@ -137,17 +172,23 @@ async function close(server, sockets) {
   await new Promise((resolve) => server.close(() => resolve()))
 }
 
-async function main() {
-  // Resolve through the desktop workspace link: the harness lives outside
-  // packages/desktop, so a bare import would resolve from the repository root
-  // (which has no @dsh-chamber workspace links).
-  const requireFromDesktop = createRequire(path.join(REPOSITORY_ROOT, 'packages', 'desktop', 'package.json'))
+async function main({ check = false } = {}) {
+  assertPnpmEntry()
+  const moduleUrl = runtimeModuleUrl(REPOSITORY_ROOT)
+  const runtime = await import(moduleUrl)
   const {
     fetchRegistryMetadata,
     bindRuntimeInstallResolution,
     installRuntimeVersion,
     verifyRuntimeTreeCriticalFiles,
-  } = await import(pathToFileURL(requireFromDesktop.resolve('@dsh-chamber/dsh-runtime')).href)
+  } = runtime
+  if (check) {
+    for (const name of RUNTIME_EXPORTS) {
+      if (typeof runtime[name] !== 'function') fail('runtime module is missing export: ' + name)
+    }
+    console.log('[runtime-fake-registry] check OK: ' + moduleUrl)
+    return
+  }
   const tempRoot = mkdtempSync(path.join(tmpdir(), 'dsh-runtime-fake-registry-'))
   const baseDir = path.join(tempRoot, 'user-data')
   mkdirSync(baseDir, { mode: 0o700 })
@@ -287,10 +328,8 @@ async function main() {
   }
 }
 
-const isMain = process.argv[1] !== undefined
-  && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) {
-  main().catch((error) => {
+if (isCliEntry(import.meta.url)) {
+  main({ check: process.argv.includes('--check') }).catch((error) => {
     console.error(`[runtime-fake-registry] FAIL ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
     process.exitCode = 1
   })

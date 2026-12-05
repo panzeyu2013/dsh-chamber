@@ -10,6 +10,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry, runCliTool } from './cli.mjs'
 
@@ -69,4 +72,22 @@ test('isCliEntry: true only for the module that IS argv[1]', () => {
   assert.equal(isCliEntry(selfUrl, fileURLToPath(new URL('./cli.mjs', import.meta.url))), true)
   assert.equal(isCliEntry(selfUrl, fileURLToPath(new URL('./test-manifest.mjs', import.meta.url))), false)
   assert.equal(isCliEntry(selfUrl, undefined), false)
+})
+
+test('isCliEntry canonicalizes symlinked entry paths', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cli-entry-'))
+  try {
+    const selfUrl = new URL('./cli.mjs', import.meta.url).href
+    const link = join(dir, 'cli-link.mjs')
+    try {
+      symlinkSync(fileURLToPath(new URL('./cli.mjs', import.meta.url)), link)
+    } catch {
+      t.skip('symlinks unavailable on this platform')
+      return
+    }
+    assert.equal(isCliEntry(selfUrl, link), true, 'a symlinked launcher must still be the entry point')
+    assert.equal(isCliEntry(selfUrl, join(dir, 'missing.mjs')), false, 'a missing argv[1] cannot be the entry point')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
