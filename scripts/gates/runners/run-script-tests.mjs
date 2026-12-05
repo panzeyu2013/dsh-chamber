@@ -127,6 +127,9 @@ export const GROUPS = {
     'scripts/release/preflight/packaging-manifest-lockstep.test.mjs',
     'scripts/release/notices/primary-runtime-notices.test.mjs',
     'scripts/release/preflight/verify-pin-alignment.test.mjs',
+    // Design 18 runtime acceptance harness: its moved location must keep the
+    // repository root and the desktop workspace runtime link resolvable.
+    'scripts/acceptance/runtime-fake-registry.test.mjs',
   ],
   // GUI acceptance toolbox judgement layer (the driving layer needs a display
   // and a running app, so it stays a local gate).

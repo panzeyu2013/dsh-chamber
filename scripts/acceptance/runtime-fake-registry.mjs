@@ -26,16 +26,18 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
-import { fetchRegistryMetadata, bindRuntimeInstallResolution, installRuntimeVersion, verifyRuntimeTreeCriticalFiles } from '@dsh-chamber/dsh-runtime'
 
 const VERSION = '9.8.7'
 const OLDER_VERSION = '9.8.6'
 const PACKAGE_NAME = '@deepseek-ai/dsh'
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
-const REPOSITORY_ROOT = path.resolve(SCRIPT_DIR, '../../..')
+const REPOSITORY_ROOT = path.resolve(SCRIPT_DIR, '../..')
 const PNPM_ENTRY = path.join(REPOSITORY_ROOT, 'packages', 'desktop', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs')
+
+export { REPOSITORY_ROOT, PNPM_ENTRY }
 
 function fail(message) {
   throw new Error(message)
@@ -136,6 +138,16 @@ async function close(server, sockets) {
 }
 
 async function main() {
+  // Resolve through the desktop workspace link: the harness lives outside
+  // packages/desktop, so a bare import would resolve from the repository root
+  // (which has no @dsh-chamber workspace links).
+  const requireFromDesktop = createRequire(path.join(REPOSITORY_ROOT, 'packages', 'desktop', 'package.json'))
+  const {
+    fetchRegistryMetadata,
+    bindRuntimeInstallResolution,
+    installRuntimeVersion,
+    verifyRuntimeTreeCriticalFiles,
+  } = await import(pathToFileURL(requireFromDesktop.resolve('@dsh-chamber/dsh-runtime')).href)
   const tempRoot = mkdtempSync(path.join(tmpdir(), 'dsh-runtime-fake-registry-'))
   const baseDir = path.join(tempRoot, 'user-data')
   mkdirSync(baseDir, { mode: 0o700 })
@@ -275,7 +287,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`[runtime-fake-registry] FAIL ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
-  process.exitCode = 1
-})
+const isMain = process.argv[1] !== undefined
+  && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  main().catch((error) => {
+    console.error(`[runtime-fake-registry] FAIL ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+    process.exitCode = 1
+  })
+}
