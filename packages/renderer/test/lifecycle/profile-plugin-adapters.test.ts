@@ -673,7 +673,7 @@ test('a managed adapter refuses a missing or foreign source-bound route', () => 
     assert.throws(() => plugin.apply(fakeContext('dsh-entry', publicBase, {
       ...services, chamberSourceBoundBasePath: publicBase + '/_source/' + 'b'.repeat(64),
     })), /invalid source-bound base path/u)
-    assert.deepEqual(events, [])
+    assert.equal(events.length, 0)
     plugin.apply(fakeContext('dsh-entry', publicBase, {
       ...services, chamberSourceBoundBasePath: publicBase + '/_source/' + proof,
     }))
