@@ -8,7 +8,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { batteryPlan, deriveModes, gateInvocation, loadGateRegistry, proofGateIds, validateGateRegistry } from './gate-registry.mjs'
+import { stripComments } from '../../dev/test-support/source-text.ts'
 
 const scripts = {
   'verify:import-cycles': 'node scripts/gates/checks/verify-import-cycles.mjs',
@@ -204,4 +206,14 @@ test('batteryPlan derives the release preflight unit battery from the registry (
   }
   assert.equal(new Set(plan.unitTests).size, plan.unitTests.length)
   assert.equal(new Set(plan.typechecks).size, plan.typechecks.length)
+})
+
+test('the root typecheck program anchors the gateway package after typecheck.gateway was retired', () => {
+  // Removing a dedicated gate is only safe while the substitute program keeps
+  // the package in scope; pin the include entries so the coverage cannot drift
+  // out silently with a green registry.
+  const config = JSON.parse(stripComments(readFileSync(new URL('../../../tsconfig.json', import.meta.url), 'utf8')))
+  for (const entry of ['packages/gateway/src/**/*.ts', 'packages/gateway/test/**/*.ts']) {
+    assert.ok(config.include?.includes(entry), 'root tsconfig include must keep ' + entry)
+  }
 })

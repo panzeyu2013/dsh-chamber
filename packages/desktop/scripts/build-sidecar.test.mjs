@@ -25,7 +25,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   cpSync,
@@ -77,6 +77,29 @@ import { ensureArtifacts } from '../../../scripts/dev/bootstrap/ensure-artifacts
 const here = path.dirname(fileURLToPath(import.meta.url))
 const desktopDir = path.resolve(here, '..')
 const script = path.join(here, 'build-sidecar.mjs')
+
+/**
+ * Contract of the real clone path: clone when the destination volume supports
+ * the platform's clone primitive, cpSync fallback otherwise. Probe with the
+ * same tool the helper shells out to, so a legitimate fallback on a non-clone
+ * scratch volume is not turned into a red, while a regression to unconditional
+ * cpSync still fails on a clone-capable volume.
+ */
+function expectedCloneCopy(dir) {
+  const source = path.join(dir, '.clone-probe-src')
+  const dest = path.join(dir, '.clone-probe-dst')
+  const args = process.platform === 'darwin'
+    ? ['-c', source, dest]
+    : process.platform === 'linux' ? ['--reflink=auto', source, dest] : null
+  writeFileSync(source, 'x')
+  try {
+    if (args === null) return 'copy'
+    return spawnSync('cp', args, { stdio: 'ignore' }).status === 0 ? 'clone' : 'copy'
+  } finally {
+    rmSync(source, { force: true })
+    rmSync(dest, { force: true })
+  }
+}
 
 /** vendor/dsh 的平台前缀（装配断言读它；实际形如 darwin-arm64）。 */
 const HOST_ARCH = process.arch === 'x64' ? 'x64' : 'arm64'
@@ -925,8 +948,9 @@ test('⑧b clone 拷贝：同卷 cp -cRp、跨卷/失败回落、dest 已存在�
     chmodSync(path.join(src, 'sub', 'bin'), 0o755)
     symlinkSync('../a.txt', path.join(src, 'sub', 'link'))
 
-    // 无注入的真实同卷路径：锁住接线，避免退化成永远回落 cpSync。
-    assert.equal(copyTreeClone(src, path.join(root, 'real')), 'clone')
+    // 无注入的真实同卷路径：锁住接线，避免退化成永远回落 cpSync；期望值按
+    // 当前卷的 clone 能力取，跨文件系统仍按契约回落而不是假红。
+    assert.equal(copyTreeClone(src, path.join(root, 'real')), expectedCloneCopy(root))
     assert.equal(readFileSync(path.join(root, 'real', 'a.txt'), 'utf8'), 'a')
 
     // fake spawn 只锁编排/argv；真实 cp 克隆路径由 ⑧ 的真 copyTree 覆盖。
@@ -991,7 +1015,7 @@ test('⑧b clone 拷贝：同卷 cp -cRp、跨卷/失败回落、dest 已存在�
     writeFileSync(binary, '#!/bin/sh\n')
     chmodSync(binary, 0o755)
     const executable = path.join(root, 'node.copy')
-    assert.equal(copyFileClone(binary, executable), 'clone')
+    assert.equal(copyFileClone(binary, executable), expectedCloneCopy(root))
     assert.equal(readFileSync(executable, 'utf8'), '#!/bin/sh\n')
     assert.ok((statSync(executable).mode & 0o100) !== 0, 'payload node 的可执行位必须保留')
 

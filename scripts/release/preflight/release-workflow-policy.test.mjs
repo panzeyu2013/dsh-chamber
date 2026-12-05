@@ -129,6 +129,10 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'build:artifacts must appear exactly once (inside the NEED_HOST_BUILD guard)')
   assert.equal(swiftBuild.split('pnpm run build:host-packages').length - 1, 0,
     'the reused-workspace rebuild must cover dsh-runtime too (build:artifacts), not only the seed packages')
+  const needRebuildAt = swiftBuild.search(/if \[\[ "\$NEED_HOST_BUILD" == "1" \]\]; then\n\s+pnpm run build:artifacts\n\s+fi/u)
+  const bundleAt = swiftBuild.indexOf('pnpm --filter @dsh-chamber/desktop run bundle:dsh &')
+  assert.ok(needRebuildAt !== -1 && bundleAt !== -1 && needRebuildAt < bundleAt,
+    'the reused-workspace rebuild must run before bundle:dsh starts importing the runtime dist')
   // The draft release needs only the fast metadata job; the heavy suite is
   // required by finalize-release instead, so the pack legs run in parallel with it
   // while publishing still cannot happen without a green validation.
