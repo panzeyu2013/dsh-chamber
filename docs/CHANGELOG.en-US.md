@@ -10,6 +10,13 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.12] - 2026-12-05
+
+### Fixed
+
+- **Plugin settings always write through their own source.** The public per-instance path is `/api/i/<id>` again, so third-party and built-in plugins read and write settings through the selected source; Swift-managed connections, streams and plugin requests use a source-bound internal path, and a write captured before a host replacement returns `409 instance_replaced` instead of reaching the new host.
+- **Optional plugin rows that cannot be adapted are omitted.** When a legacy plugin that needs a host route cannot establish its instance path in the shared page, the instance still boots, only that client row is omitted, and a `bundle-load-failed` diagnostic is published for its source instead of loading it against the page root.
+
 ## [0.4.6-beta.11] - 2026-12-04
 
 ### Changed
