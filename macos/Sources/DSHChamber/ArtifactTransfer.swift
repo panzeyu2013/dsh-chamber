@@ -18,7 +18,7 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
     private final class Save {
         let documentId: String
         var download: ArtifactDownload?
-        var panel: NSSavePanel?
+        var handle: ArtifactSavePanelHandle?
         var pendingDestination: ((URL?) -> Void)?
         var destination: ArtifactDestination?
         var directory: URL?
@@ -50,11 +50,17 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
     private var drags: [UUID: Drag] = [:]
     private var activeDrag: (request: UUID, sequence: Int)?
     private let officePreview = OfficeQuickLookPreview()
+    private let savePanelPresenter: ArtifactSavePanelPresenting
     private let spool: URL
     private static let maxDragBytes = Int64(64 * 1024 * 1024)
 
-    init(view: WKWebView, temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
+    /// `savePanelPresenter` 为 nil 时使用系统 NSSavePanel 呈现器：默认参数在非隔离
+    /// 上下文求值，不能直接构造 @MainActor 的默认实现，故在 init 体内落地。
+    init(view: WKWebView,
+         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+         savePanelPresenter: ArtifactSavePanelPresenting? = nil) {
         self.view = view
+        self.savePanelPresenter = savePanelPresenter ?? SystemArtifactSavePanelPresenter()
         spool = temporaryDirectory.appendingPathComponent("dsh-chamber-artifact-drag", isDirectory: true)
         super.init()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) {
@@ -187,23 +193,21 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
             reply(nil)
             return
         }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
-        panel.canCreateDirectories = true
-        panel.isExtensionHidden = false
-        job.panel = panel
         job.pendingDestination = reply
-        panel.beginSheetModal(for: window) { [weak self, weak job] result in
+        let handle = savePanelPresenter.present(ArtifactSavePanelRequest(name: name), on: window) {
+            [weak self, weak job] confirmed, url in
             guard let self, let job, self.save === job, let reply = job.pendingDestination else { return }
             job.pendingDestination = nil
-            job.panel = nil
-            if result == .OK {
-                self.stageSave(job, to: panel.url, replace: true, reply: reply)
+            job.handle = nil
+            if confirmed {
+                self.stageSave(job, to: url, replace: true, reply: reply)
             } else {
                 job.failure = .cancelled
                 reply(nil)
             }
         }
+        // 假呈现器可以同步回执：只有仍在等回执时才持有句柄（否则留下已结束的句柄）。
+        if job.pendingDestination != nil { job.handle = handle }
     }
 
     private func stageSave(_ job: Save, to url: URL?, replace: Bool, reply: (URL?) -> Void) {
@@ -228,7 +232,7 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
         save = nil
         job.pendingDestination?(nil)
         job.pendingDestination = nil
-        job.panel?.cancel(nil)
+        job.handle?.cancel()
         job.download = nil
         defer { remove(job.directory) }
         if job.failure == .cancelled { return .success(.object(["status": .string("cancelled")])) }

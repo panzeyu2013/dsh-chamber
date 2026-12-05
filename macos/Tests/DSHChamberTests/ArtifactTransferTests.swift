@@ -4,6 +4,8 @@ import XCTest
 @testable import DSHChamber
 
 final class ArtifactTransferTests: XCTestCase {
+    private static let origin = "http://127.0.0.1:44212"
+
     @MainActor
     func testOfficePreviewLimitsItsFormats() {
         for name in ["报告.docx", "Calculations.XLSX", "Slides.pptx"] {
@@ -95,35 +97,95 @@ final class ArtifactTransferTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), Data([0, 16, 255, 0]))
     }
 
+    // MARK: - 另存为呈现 seam（design 25 §5.9）
+
+    /// 可见、未最小化、无附 sheet 的窗口（不必是 key window）→ 请求原样交给
+    /// 呈现器；取消回执 = cancelled 成功态，且回执后不再 cancel 面板。
     @MainActor
     func testSaveAsPresentsOnTheVisibleWindowWithoutFocus() async throws {
-        _ = NSApplication.shared
-        let view = WKWebView()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 160),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        window.orderFront(nil)
-        defer { window.close() }
-
-        let origin = "http://127.0.0.1:44212"
-        let blob = try await originalBlob(in: view, origin: origin)
-        XCTAssertTrue(window.isVisible)
+        let (view, window, blob) = try await makeSaveFixture()
         XCTAssertFalse(window.isKeyWindow)
+        let presenter = FakeSavePanelPresenter()
+        let transfer = makeTransfer(view, presenter: presenter)
+        let presented = expectPresentation(from: presenter)
+        let save = Task { await dispatchSaveAs(transfer, blob: blob) }
+        await fulfillment(of: [presented], timeout: 8)
+        XCTAssertEqual(presenter.requests, [ArtifactSavePanelRequest(name: "artifact.bin",
+                                                                  canCreateDirectories: true,
+                                                                  isExtensionHidden: false)])
+        XCTAssertTrue(presenter.windows.first === window, "面板必须附在发起窗口上")
+        if presenter.requests.isEmpty { transfer.invalidatePage() }
+        presenter.complete(confirmed: false, url: nil)
+        let outcome = await save.value
+        XCTAssertEqual(outcome, .success(.object(["status": .string("cancelled")])),
+                       "取消回执是 cancelled 成功态，不是错误")
+        XCTAssertEqual(presenter.handle.cancelCount, 0, "面板已回执收场，不再重复 cancel")
+    }
 
-        let scratch = testTemporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let transfer = ArtifactTransfer(view: view, temporaryDirectory: scratch)
-        let sheet = expectation(forNotification: NSWindow.willBeginSheetNotification, object: window)
-        let save = Task {
-            await transfer.dispatch(method: "dsh-chamber:artifact-save",
-                payload: .object(["url": .string(blob), "name": .string("artifact.bin"), "mode": .string("saveAs")]),
-                documentId: UUID().uuidString, origin: origin)
-        }
-        await fulfillment(of: [sheet], timeout: 8)
-        XCTAssertNotNil(window.attachedSheet)
+    /// 页面失效（文档换代/崩溃/卸载）→ 用句柄收掉仍等回执的面板，回 cancelled 错误。
+    @MainActor
+    func testPageInvalidationDismissesThePendingPanel() async throws {
+        let (view, window, blob) = try await makeSaveFixture()
+        XCTAssertTrue(window.isVisible, "窗口对象必须活到面板回执结束（view.window != nil）")
+        let presenter = FakeSavePanelPresenter()
+        let transfer = makeTransfer(view, presenter: presenter)
+        let presented = expectPresentation(from: presenter)
+        let save = Task { await dispatchSaveAs(transfer, blob: blob) }
+        await fulfillment(of: [presented], timeout: 8)
+        XCTAssertEqual(presenter.handle.cancelCount, 0)
         transfer.invalidatePage()
         let outcome = await save.value
         XCTAssertEqual(outcome, .failure(.cancelled))
+        XCTAssertEqual(presenter.handle.cancelCount, 1, "失效时必须用句柄收面板")
+    }
+
+    /// 系统呈现器把请求逐项落到面板上（只构造，不 beginSheetModal——那才是 UI）。
+    @MainActor
+    func testSystemPresenterMapsTheRequestToThePanel() {
+        _ = NSApplication.shared
+        let panel = SystemArtifactSavePanelPresenter.makePanel(
+            ArtifactSavePanelRequest(name: "artifact.bin", canCreateDirectories: true,
+                                     isExtensionHidden: false))
+        XCTAssertEqual(panel.nameFieldStringValue, "artifact.bin")
+        XCTAssertTrue(panel.canCreateDirectories)
+        XCTAssertFalse(panel.isExtensionHidden)
+    }
+
+    // MARK: - helpers
+
+    /// 无头夹具：真 WKWebView（只用于产生 blob 下载）+ 假窗口（不显示）。
+    @MainActor
+    private func makeSaveFixture() async throws -> (WKWebView, SavePanelTestWindow, String) {
+        _ = NSApplication.shared
+        let view = WKWebView()
+        let window = SavePanelTestWindow()
+        window.contentView = view
+        let blob = try await originalBlob(in: view, origin: Self.origin)
+        return (view, window, blob)
+    }
+
+    @MainActor
+    private func makeTransfer(_ view: WKWebView, presenter: FakeSavePanelPresenter) -> ArtifactTransfer {
+        ArtifactTransfer(view: view,
+                         temporaryDirectory: testTemporaryDirectory
+                             .appendingPathComponent(UUID().uuidString, isDirectory: true),
+                         savePanelPresenter: presenter)
+    }
+
+    @MainActor
+    private func dispatchSaveAs(_ transfer: ArtifactTransfer, blob: String) async
+        -> Result<AnyCodable, ArtifactTransferFailure> {
+        await transfer.dispatch(method: "dsh-chamber:artifact-save",
+            payload: .object(["url": .string(blob), "name": .string("artifact.bin"),
+                              "mode": .string("saveAs")]),
+            documentId: UUID().uuidString, origin: Self.origin)
+    }
+
+    @MainActor
+    private func expectPresentation(from presenter: FakeSavePanelPresenter) -> XCTestExpectation {
+        let presented = expectation(description: "presenter was asked")
+        presenter.onPresent = { presented.fulfill() }
+        return presented
     }
 
     @MainActor
@@ -138,6 +200,51 @@ final class ArtifactTransferTests: XCTestCase {
             "URL.createObjectURL(new Blob([new Uint8Array([0, 16, 255, 0])]))")
         return try XCTUnwrap(blob as? String)
     }
+}
+
+/// 另存为 seam 的假呈现器：只记录请求/窗口并暂存回执（不创建任何面板）。
+@MainActor
+private final class FakeSavePanelPresenter: ArtifactSavePanelPresenting {
+    final class Handle: ArtifactSavePanelHandle {
+        private(set) var cancelCount = 0
+        func cancel() { cancelCount += 1 }
+    }
+
+    let handle = Handle()
+    var onPresent: (() -> Void)?
+    private(set) var requests: [ArtifactSavePanelRequest] = []
+    private(set) var windows: [NSWindow] = []
+    private var completion: ((Bool, URL?) -> Void)?
+
+    func present(_ request: ArtifactSavePanelRequest, on window: NSWindow,
+                 completion: @escaping (Bool, URL?) -> Void) -> ArtifactSavePanelHandle {
+        requests.append(request)
+        windows.append(window)
+        self.completion = completion
+        onPresent?()
+        return handle
+    }
+
+    func complete(confirmed: Bool, url: URL?) {
+        let completion = completion
+        self.completion = nil
+        completion?(confirmed, url)
+    }
+}
+
+/// 另存为窗口守卫用的假窗口：只覆写 isVisible，从不 orderFront。
+@MainActor
+private final class SavePanelTestWindow: NSWindow {
+    var visibleFact = true
+
+    init() {
+        _ = NSApplication.shared
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 360, height: 160),
+                   styleMask: [.titled], backing: .buffered, defer: true)
+        isReleasedWhenClosed = false
+    }
+
+    override var isVisible: Bool { visibleFact }
 }
 
 @MainActor
