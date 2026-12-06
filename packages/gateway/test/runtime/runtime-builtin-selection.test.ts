@@ -28,6 +28,7 @@ import {
   fakePlane,
   runRoute,
   waitForSettle,
+  answerProbe,
   probeResultsFor,
   makeValidTree,
   readOverrideRow,
@@ -55,7 +56,7 @@ test('restore-pre-rollback complete keeps an env-probe-failed resume verdict (MA
       logger: silentLogger,
       // The env probe in the RESUME transaction fails: the runtime answers
       // the plane health check but lacks a required feature (A-U2).
-      probeCandidate: async () => probeResultsFor(stateDir).map((name, index) => ({ name, ok: index !== 0 })),
+      probeCandidate: async () => probeResultsFor(stateDir).map((name, index) => answerProbe(name, index !== 0)),
     })
     const res = await manager.restorePreRollback(basename(stashPath))
     assert.deepEqual(res, { accepted: true })
@@ -71,7 +72,7 @@ test('restore-pre-rollback complete keeps an env-probe-failed resume verdict (MA
       config: config(stateDir),
       plane: fakePlane(),
       logger: silentLogger,
-      probeCandidate: async () => probeResultsFor(stateDir).map(name => ({ name, ok: true })),
+      probeCandidate: async () => probeResultsFor(stateDir).map(name => answerProbe(name, true)),
     })
     assert.deepEqual(await recovered.startupTransaction(), { blockedReason: null })
     assert.equal((await recovered.status()).startupBlockedReason, null)

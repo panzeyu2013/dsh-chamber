@@ -20,19 +20,23 @@ import {
   buildHostIdentityProbePayload,
   buildLegacyHostProbePayload,
   HOST_IDENTITY_METHOD,
+  HOST_IDENTITY_METHODS,
   HOST_PROBE_MAX_RESPONSE_BYTES,
   isLegacyHostProbeValue,
+  LEGACY_HOST_IDENTITY_METHOD,
   LEGACY_HOST_PROBE_METHOD,
   mintRpcId,
   parseServerResponse,
   postClientRequest,
 } from '../../src/rpc-envelope.ts'
 
-test('the unified host-identity probe contract is single-sourced here', () => {
-  // Every chamber identity/health probe speaks the SAME identity method —
+test('the unified host-identity probe chain is single-sourced here', () => {
+  // Every chamber identity/health probe walks the SAME ordered chain —
   // control-plane probeHostIdentity, the desktop SSH endpoint probes and the
   // dsh-runtime activation session probe all consume these constants.
-  assert.equal(HOST_IDENTITY_METHOD, 'session/canOpenWorkspacePath')
+  assert.equal(HOST_IDENTITY_METHOD, 'desktopFiles/canOpen')
+  assert.equal(LEGACY_HOST_IDENTITY_METHOD, 'session/canOpenWorkspacePath')
+  assert.deepEqual([...HOST_IDENTITY_METHODS], ['desktopFiles/canOpen', 'session/canOpenWorkspacePath'])
   assert.equal(LEGACY_HOST_PROBE_METHOD, 'session/list')
   assert.equal(HOST_PROBE_MAX_RESPONSE_BYTES, 64 * 1024)
   // The zero-arg identity Remote carries the empty `{args}` form.
@@ -46,12 +50,12 @@ test('the unified host-identity probe contract is single-sourced here', () => {
   assert.deepEqual(envelope, {
     type: 'client-request',
     rpcId: 'rpc-id',
-    method: 'session/canOpenWorkspacePath',
+    method: 'desktopFiles/canOpen',
     payload: { args: {} },
   })
   assert.equal(
     JSON.stringify(envelope),
-    '{"type":"client-request","rpcId":"rpc-id","method":"session/canOpenWorkspacePath","payload":{"args":{}}}',
+    '{"type":"client-request","rpcId":"rpc-id","method":"desktopFiles/canOpen","payload":{"args":{}}}',
   )
 })
 

@@ -7,7 +7,9 @@
  * a MutationObserver on `document.head` so `meta[name="theme-color"]` is
  * refreshed when a stylesheet is installed or replaced AFTER the theme
  * initialization (the pinned framework now installs client-plugin styles at
- * materialize time, and N-ctx shells materialize one by one).
+ * materialize time, and N-ctx shells materialize one by one). The wiring lives in
+ * `document-theme-install.ts` — the module the registered vendor patch calls in
+ * place of the pinned client index's per-instance theme effect.
  *
  * Two arms, because both failure modes are silent:
  * 1. OURS — the page-wide singleton must call `start()` exactly once, on
@@ -23,7 +25,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
-const source = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../src/client/document-theme-install.ts', import.meta.url), 'utf8')
 const code = stripComments(source)
 
 /** The pinned vendor presenter our singleton instantiates. */
@@ -35,7 +37,7 @@ const VENDOR_PRESENTER = new URL(
 /** The creation site of the page-wide singleton: `if (documentThemePresenter === undefined) { … }`. */
 function creationSite(): string {
   const guard = code.indexOf('if (documentThemePresenter === undefined) {')
-  assert.notEqual(guard, -1, 'src/client/index.ts guards the page-wide presenter creation')
+  assert.notEqual(guard, -1, 'src/client/document-theme-install.ts guards the page-wide presenter creation')
   const open = code.indexOf('{', guard)
   let depth = 0
   for (let index = open; index < code.length; index += 1) {

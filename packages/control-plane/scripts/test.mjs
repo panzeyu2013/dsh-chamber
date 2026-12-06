@@ -54,6 +54,9 @@ const GROUPS = {
     'test/protocol/protocol.test.ts',
     'test/protocol/m1-dsh-client.test.ts',
     'test/protocol/rpc-envelope.test.ts',
+    // Identity single-source lock: the wire leaf owns methods/order; consumers and the
+    // activation gate must not hardcode a method (see test/protocol/host-identity-single-source.test.ts).
+    'test/protocol/host-identity-single-source.test.ts',
     'test/protocol/browser-auth-cookie.test.ts',
     // 会话状态 wire 契约单一源（capability 判定矩阵、feature 冻结元组、读标记
     // max 归并、turn/end 分类）与 Typert mux 最小客户端（$events 订阅、每次

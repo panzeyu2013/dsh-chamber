@@ -39,7 +39,9 @@ const CLASSIFY_KEYS = ['patched', 'own', 'ownPrefix', 'ownNotes', 'dropped', 'dr
 /** `vendorSourceConsumers[]` 的字段集（C16：登记一条 vendor 源直穿的最小机械事实）。 */
 const VENDOR_CONSUMER_KEYS = ['consumer', 'vendorFile', 'symbols', 'exportKinds', 'reason', 'retiresWhen']
 /** `patches[]` 的字段集（§17-C：上游 pnpm patch 集合的登记面）。 */
-const PATCH_KEYS = ['spec', 'file', 'runtimeClosure', 'note']
+const PATCH_KEYS = ['spec', 'file', 'runtimeClosure', 'origin', 'note']
+/** patch 字节的所有权：upstream-mirror = vendor pin 的逐字节镜像；chamber = 本地语义增量（当前无）。 */
+export const PATCH_ORIGINS = ['upstream-mirror', 'chamber']
 /** `name@version`（scoped 或裸名）。 */
 const PATCH_SPEC_PATTERN = /^(?:@[^/@\s]+\/)?[^@/\s]+@[^@\s]+$/u
 /** patch 文件必须落在仓内 patches/ 目录。 */
@@ -254,6 +256,7 @@ export function validateRegistry(registry) {
         if (typeof patch.spec !== 'string' || !PATCH_SPEC_PATTERN.test(patch.spec)) push(`${at}.spec 非法: ${JSON.stringify(patch.spec)}`)
         if (typeof patch.file !== 'string' || !PATCH_FILE_PATTERN.test(patch.file)) push(`${at}.file 必须是 patches/*.patch: ${JSON.stringify(patch.file)}`)
         if (typeof patch.runtimeClosure !== 'boolean') push(`${at}.runtimeClosure 必须是布尔（运行期锁是否记录该 patch）`)
+        if (!PATCH_ORIGINS.includes(patch.origin)) push(`${at}.origin 必须是 ${PATCH_ORIGINS.join(' | ')}（字节所有权：镜像上游 vs chamber 增量）`)
         if (patch.note !== undefined && (typeof patch.note !== 'string' || patch.note === '')) push(`${at}.note 必须是非空字符串`)
         if (typeof patch.spec === 'string') {
           if (seenSpecs.has(patch.spec)) push(`${at}.spec 重复: ${patch.spec}`)

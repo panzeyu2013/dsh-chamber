@@ -16,6 +16,7 @@ const DEFAULTS = {
   backoffMaxMs: 10_000,
   generationReadyWarnMs: 3_000,
   generationReadyTimeoutMs: 15_000,
+  followBrowserNetwork: true,
 }
 
 export const ConnectionRecoveryConfigSchema = () => {

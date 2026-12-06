@@ -83,7 +83,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DSH_CHAMBER_DSH_VERSION: 0.2.3-alpha.3
+  DSH_CHAMBER_DSH_VERSION: 0.2.3-alpha.4
 
 jobs:
   create-release:
@@ -327,6 +327,9 @@ jobs:
       # Upstream touchpoint registry C1/C3-C16 (advisory mode: reads, never rebuilds artifacts). File-only, runs before the install for fail-fast.
       - name: Upstream touchpoint registry (C1/C3/C4/C5/C6/C7/C9/C10 + C11–C15)
         run: node scripts/upstream/verify/verify-upstream-touchpoints.mjs --no-artifact-rebuild
+      # One pin transaction: the tag is derived from the committed runtime lock at run time (no version literal), then every PIN_TARGETS derivative must equal it. A stale half pin fails here, before the install.
+      - name: Pin derivatives match the two-line pin (apply-pin --check)
+        run: node scripts/upstream/pin/apply-pin-check.mjs
       # GENERATED:gates:release.validation.pre:end
       # Vendor-patch admission (design 09 §3.6): a build-time patch whose reason still
       # says ADMISSION PENDING must never ride a release. File-only, so it runs before

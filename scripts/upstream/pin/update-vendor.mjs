@@ -171,10 +171,10 @@ function main() {
     console.log('  - pnpm-lock.yaml')
     console.log('  - 若上游 workspace 集合变化，vendor/harness-packages/@deepseek-ai 链接会随 ensure 自动对齐')
     console.log('注意：提交 gitlink 前不要运行 `git submodule update`（会把 HEAD 拉回旧 gitlink）；')
-    console.log('运行时线同步见 checklist §2（bundle-dsh / release.yml env / install-gateway.sh 常量）。')
+    console.log('运行时线同步见 checklist §2：先 bundle:dsh --refresh-lockfile，再 `node scripts/upstream/pin/apply-pin.mjs --write <tag>` 统一落 7 个派生点，最后 --check。')
     console.log('回归：按 docs/checklists/upgrade/dsh-upgrade-checklist.md §6 全量测试套件 + typecheck + 构建 + smoke')
     console.log('触点：按 docs/checklists/upgrade/upstream-touchpoints.md §7 循环重放/登记——先跑 node scripts/upstream/verify/verify-upstream-touchpoints.mjs --tags <旧tag> <新tag>')
-    console.log('机械面：node scripts/upstream/pin/pin-upgrade-pipeline.mjs <tag>（由 tag 推导六锚/3 fork 字面量并打印 diff，再跑生成视图 + 触点门收尾）')
+    console.log('机械面：node scripts/upstream/pin/apply-pin.mjs --check|--write <tag>（7 个派生点，全量预检/原子写/失败回滚）')
   } catch (err) {
     console.error(`✗ update-vendor: ${err.message}`)
     if (oldPin !== null) {

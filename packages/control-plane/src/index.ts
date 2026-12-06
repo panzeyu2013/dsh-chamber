@@ -1271,16 +1271,18 @@ export { installGracefulShutdown, type GracefulShutdownPlane } from './graceful-
 // same client. The client-response/event-stream helpers belong to the removed
 // session-runtime domain and are not part of this export surface.
 export { call, probeHostIdentity, RpcBusinessError, RpcTransportError } from './dsh-client.ts'
-// The dsh RPC wire envelope single source shared with the desktop probes; the
-// unified host-identity probe constants live here too (HOST_IDENTITY_METHOD /
-// LEGACY_HOST_PROBE_METHOD / HOST_PROBE_MAX_RESPONSE_BYTES).
+// The dsh RPC wire envelope single source shared with the desktop probes. The identity
+// chain itself is owned by the zero-dependency wire leaf and re-exported here for compat
+// (HOST_IDENTITY_METHOD / HOST_IDENTITY_METHODS / HOST_PROBE_MAX_RESPONSE_BYTES + legacy aliases).
 export {
   buildClientRequest,
   buildHostIdentityProbePayload,
   buildLegacyHostProbePayload,
   HOST_IDENTITY_METHOD,
+  HOST_IDENTITY_METHODS,
   HOST_PROBE_MAX_RESPONSE_BYTES,
   isLegacyHostProbeValue,
+  LEGACY_HOST_IDENTITY_METHOD,
   LEGACY_HOST_PROBE_METHOD,
   mintRpcId,
   parseServerResponse,

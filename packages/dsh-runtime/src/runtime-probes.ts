@@ -3,10 +3,12 @@
  *
  * Wire shape is the pinned upstream dsh tree: unary endpoints use the slash form
  * (`session/list`, `settings/describe`) and typert remotes require `payload.args`. The
- * host-capability role is the fixed-size identity probe `session/canOpenWorkspacePath` — a
- * zero-arg boolean Remote that never reads session data, never activates an Agent and performs
- * no IO. Pre-identity trees answer 404 and fall back to `session/list` (old-tree behavior
- * unchanged, the REQUIRED `warn` sink fires); 0.1.7 settings use the active profile's
+ * host-capability role is the fixed-size identity chain: `desktopFiles/canOpen` (current),
+ * then the previous-generation `session/canOpenWorkspacePath`, then the legacy
+ * `session/list` probe — each identity arm is a zero-arg boolean Remote that never reads
+ * session data, never activates an Agent and performs no IO. A 404 only marks ONE arm
+ * absent; only after every identity arm is absent does the session-data-bearing legacy
+ * probe run (the REQUIRED `warn` sink fires on its success); 0.1.7 settings use the active profile's
  * `hasDocument` fact while older trees retain a bounded legacy-file read; `commands/execute`'s third wire argument is
  * `submittedAttachments`, and drift is rejected loud with `gateway/arguments-invalid`.
  */
@@ -26,6 +28,10 @@ import {
   type NoFollowConstantsLike,
 } from './private-fs.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
+import {
+  HOST_IDENTITY_ARMS,
+  HOST_IDENTITY_PROBE_ROLE,
+} from '@dsh-chamber/dsh-chamber-wire/host-identity'
 
 export interface RuntimeProbeRpcOptions {
   signal?: AbortSignal
@@ -36,8 +42,8 @@ export interface RuntimeProbeRpcOptions {
   maxResponseBytes?: number
 }
 
-/** Warning sink for the legacy identity-method fallback, fired only AFTER the legacy
- *  session/list fallback succeeded; a both-404 or a failing fallback stays quiet. */
+/** Warning sink for the legacy identity-probe fallback, fired only AFTER the legacy
+ *  session/list fallback succeeded; all-404 or a failing fallback stays quiet. */
 export type RuntimeProbeWarn = (line: string) => void
 
 export type RuntimeProbeCall = (
@@ -61,13 +67,6 @@ export interface RuntimeProbeOptions {
    *  so the type rejects omission up front instead of silently degrading the wire. */
   warn: RuntimeProbeWarn
   /**
-   * Legacy-fallback value predicate seam: after an identity-method 404 the session/list value
-   * must prove the old-tree session shape. The default (defaultLegacyShape) demands an object
-   * carrying an `items` array; a host owning a different canonical predicate (the control
-   * plane's isLegacyHostProbeValue) injects it here instead of editing this core.
-   */
-  legacyShape?: (value: unknown) => boolean
-  /**
    * The EXACT chamber host domains this spawn carries, derived from the seeded host entries. An
    * empty list runs no chamber-domain probe (the reduced set), a partial list runs exactly those
    * domains, and the full list equals the all-domains shape; the returned probe set and the
@@ -83,21 +82,15 @@ export interface RuntimeProbeOptions {
 }
 
 /**
- * The fixed-size host-identity wire method, mirrored textually from the control-plane's
- * `rpc-envelope.ts` (cross-package single-sourcing): this package must not depend on the
- * control plane, so the two constants are kept identical by hand.
- */
-const HOST_IDENTITY_METHOD = 'session/canOpenWorkspacePath'
-const LEGACY_HOST_PROBE_METHOD = 'session/list'
-const HOST_IDENTITY_METHOD_SINCE = '0.1.2-rc.1'
-
-/**
  * Probe-engine failure-text literals the shared path sanitizer must NOT read as filesystem
  * material. {@link sanitizeErrorText} matches `word/word` from inside a token, so without this
- * vocabulary `commands/execute` is republished as `commands[path]`. The legacy method is
- * included because the both-404 diagnosis names it while it is deliberately NOT required.
+ * vocabulary `commands/execute` is republished as `commands[path]`. The leaf arm methods are
+ * included because the diagnostics name them while they are deliberately NOT required probes.
  */
-export const PROBE_TEXT_KEEP_TOKENS = [...REQUIRED_ACTIVATION_PROBES, LEGACY_HOST_PROBE_METHOD] as const
+export const PROBE_TEXT_KEEP_TOKENS: readonly string[] = [
+  ...REQUIRED_ACTIVATION_PROBES.filter(name => name !== HOST_IDENTITY_PROBE_ROLE),
+  ...HOST_IDENTITY_ARMS.map(arm => arm.method),
+]
 
 export const SETTINGS_FILE_MAX_BYTES = 16 * 1024 * 1024
 const MAX_TIMER_MS = 2_147_483_647
@@ -283,19 +276,6 @@ function identityMethodNotFound(error: unknown): boolean {
   return (error as { status?: unknown }).status === 404
 }
 
-/**
- * The default legacy-fallback predicate: the pre-migration session/list row demanded an object
- * carrying an `items` array, and "old-tree activation identical" includes that check. Differing
- * canonical predicates are injected through RuntimeProbeOptions.legacyShape.
- */
-function defaultLegacyShape(value: unknown): boolean {
-  // Same predicate as the control-plane isLegacyHostProbeValue: a plain record carrying an
-  // items array. The array exclusion matters — an ARRAY owning an `items` property is not a
-  // legacy session row.
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    && Array.isArray((value as { items?: unknown }).items)
-}
-
 /** Execute the exact closed probe set required by activation-gate.ts. */
 export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Promise<ProbeResult[]> {
   const windowMs = opts.windowMs ?? 60_000
@@ -356,50 +336,45 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
   const hostDomainNames = opts.hostDomainNames ?? [...HOST_DOMAIN_PROBE_NAMES]
   const wantsDomain = (domain: string): boolean => hostDomainNames.includes(domain)
   const [sessions, graph, settings, git, archiveCleanup, openInApp] = await Promise.all([
-    // Both true and false values are healthy: only method presence, protocol
-    // correctness and controller assembly are under test. A pre-identity tree
-    // answers 404 here and is served by the legacy session/list probe below.
+    // Both boolean arm values are healthy: only method presence, protocol correctness and
+    // service assembly are under test. The wire leaf owns the arm order/payload/cap/accept
+    // predicate; a 404 marks only ONE arm absent, any other carrier failure or malformed
+    // 200 is terminal, and the legacy arm is last (signature/activation compatibility).
     (async (): Promise<ProbeResult> => {
-      const name = HOST_IDENTITY_METHOD
-      try {
-        const response = await call(name, { args: {} })
-        return typeof response.result?.value === 'boolean'
-          ? { name, ok: true }
-          : { name, ok: false, error: 'malformed probe response' }
-      } catch (error) {
-        if (identityMethodNotFound(error)) {
-          try {
-            const legacy = await call(LEGACY_HOST_PROBE_METHOD, { args: { _request: {} } })
-            // This core leg's DEFAULT demands Array.isArray(items) — stricter than the
-            // control-plane twin's object-only check and not relaxed without a ruling
-            // (dsh-runtime cannot import the control plane); alignment rides the
-            // legacyShape injection seam. An ok:true legacy envelope without the items
-            // list is a damaged host, not a healthy old tree.
-            const legacyValue = legacy.result?.value
-            if (!(opts.legacyShape ?? defaultLegacyShape)(legacyValue)) {
-              return { name, ok: false, error: 'malformed session list' }
+      for (const arm of HOST_IDENTITY_ARMS) {
+        try {
+          const response = await call(arm.method, arm.payload(), arm.maxResponseBytes)
+          if (!arm.accept(response.result?.value)) {
+            return {
+              name: arm.method,
+              role: HOST_IDENTITY_PROBE_ROLE,
+              ok: false,
+              error: arm.role === 'legacy' ? 'malformed session list' : `malformed ${arm.method} probe response`,
             }
-            // Warn only after the fallback SUCCEEDED; a both-404 or failing fallback is
-            // already loud.
-            opts.warn(`runtime activation session probe: ${name} answered HTTP 404 while the legacy ${LEGACY_HOST_PROBE_METHOD} probe succeeded — the runtime tree predates the identity method (dsh < ${HOST_IDENTITY_METHOD_SINCE}); the legacy probe response grows with session data`)
-            return { name, ok: true }
-          } catch (legacyError) {
-            if (identityMethodNotFound(legacyError)) {
-              // Sanitized with the probe vocabulary: the diagnosis names BOTH methods, and a
-              // pass without it republishes them as path material.
-              return {
-                name,
-                ok: false,
-                error: sanitizeErrorText(
-                  `neither ${name} nor the legacy ${LEGACY_HOST_PROBE_METHOD} method is registered (HTTP 404)`,
-                  PROBE_TEXT_KEEP_TOKENS,
-                ),
-              }
-            }
-            return { name, ok: false, error: resultError(legacyError, name) }
           }
+          if (arm.role === 'legacy') {
+            const fixedMethods = HOST_IDENTITY_ARMS
+              .filter(candidate => candidate.role !== 'legacy')
+              .map(candidate => candidate.method)
+            opts.warn(`runtime activation session probe: the fixed-size identity methods (${fixedMethods.join(', ')}) are absent (HTTP 404); the legacy ${arm.method} probe answered — its response grows with session data`)
+          }
+          return { name: arm.method, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
+        } catch (error) {
+          if (identityMethodNotFound(error)) continue
+          return { name: arm.method, role: HOST_IDENTITY_PROBE_ROLE, ok: false, error: resultError(error, arm.method) }
         }
-        return { name, ok: false, error: resultError(error, name) }
+      }
+      // Every arm answered 404: no identity method is registered. The diagnosis names the
+      // whole chain, sanitized with the probe vocabulary so it is not republished as paths.
+      const [currentArm, previousArm, legacyArm] = HOST_IDENTITY_ARMS
+      return {
+        name: currentArm.method,
+        role: HOST_IDENTITY_PROBE_ROLE,
+        ok: false,
+        error: sanitizeErrorText(
+          `neither ${currentArm.method} nor ${previousArm.method} nor the legacy ${legacyArm.method} method is registered (HTTP 404)`,
+          PROBE_TEXT_KEEP_TOKENS,
+        ),
       }
     })(),
     wantsDomain('clientGraph/graph')
@@ -509,30 +484,32 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
     dataSettings = { name: 'data.settings', ok: false, error: resultError(error) }
   }
 
-  const byName = new Map<string, ProbeResult>()
-  byName.set(commands.name, commands)
-  byName.set(sessions.name, sessions)
+  // The activation contract keys rows by ROLE when an arm diagnostic name is not the
+  // contract identity (the host-identity row's actual method varies by host generation).
+  const byKey = new Map<string, ProbeResult>()
+  byKey.set(commands.name, commands)
+  byKey.set(sessions.role ?? sessions.name, sessions)
   if (wantsDomain('clientGraph/graph')) {
     if (graph === null) throw new Error('internal: chamber host-domain probes did not run')
-    byName.set(graph.name, graph)
+    byKey.set(graph.role ?? graph.name, graph)
   }
   if (wantsDomain('gitWorktree/previewCreate')) {
     if (git === null) throw new Error('internal: chamber host-domain probes did not run')
-    byName.set(git.name, git)
+    byKey.set(git.role ?? git.name, git)
   }
   if (wantsDomain('archiveCleanup/probe')) {
     if (archiveCleanup === null) throw new Error('internal: chamber host-domain probes did not run')
-    byName.set(archiveCleanup.name, archiveCleanup)
+    byKey.set(archiveCleanup.role ?? archiveCleanup.name, archiveCleanup)
   }
   if (wantsDomain('openInApp/probe')) {
     if (openInApp === null) throw new Error('internal: chamber host-domain probes did not run')
-    byName.set(openInApp.name, openInApp)
+    byKey.set(openInApp.role ?? openInApp.name, openInApp)
   }
-  byName.set(settings.name, settings)
-  byName.set(dataSettings.name, dataSettings)
+  byKey.set(settings.role ?? settings.name, settings)
+  byKey.set(dataSettings.role ?? dataSettings.name, dataSettings)
   // Return in contract order so exact-set drift is visible; the expected set derives from the
   // actually expected chamber domains, matching a caller's probeExpectedNames to
   // activationProbeNamesForDomains of the same list.
   const expected = activationProbeNamesForDomains(hostDomainNames)
-  return expected.map(name => byName.get(name) ?? ({ name, ok: false, error: 'probe not wired' }))
+  return expected.map(key => byKey.get(key) ?? ({ name: key, ok: false, error: 'probe not wired' }))
 }

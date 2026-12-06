@@ -11,9 +11,10 @@
  *   - node engines（根 package.json / gateway package.json / scripts/install-gateway.sh 的
  *     NODE_ENGINES_REQUIRED）↔ 上游 pin 树根 package.json 的 engines.node（单一源）；
  *     .nvmrc、CI workflow 的 node-version 与 payload nodeVersion 必须落在该区间内
- *   - packages/desktop/vendor/dsh/pnpm-lock.yaml（dsh 运行时线单源）↔ bundle-dsh 兜底常量、
- *     release.yml env、install-gateway.sh 默认值、gateway dshAnchorVersion（vendor/dsh/
- *     package.json 存在时再交叉校验）
+ *   - packages/desktop/vendor/dsh/pnpm-lock.yaml（dsh 运行时线单源）↔ release.yml env、
+ *     install-gateway.sh 默认值、gateway dshAnchorVersion（vendor/dsh/package.json 存在时
+ *     再交叉校验；bundle-dsh 与 release-preflight 的基线现由已提交锁/vendored dsh 包派生，
+ *     不再携带手写字面量）
  *
  * 输出对齐表；退出码 0 = 全部对齐，1 = 有漂移或输入缺失。用法：
  *   node scripts/release/preflight/verify-pin-alignment.mjs
@@ -158,13 +159,11 @@ rows.push({ item: 'node-version（workflow 镜像数）', repo: String(nodeVersi
 if (nodeVersionSites.length === 0) problems.push('未找到任何 workflow node-version 镜像')
 for (const site of nodeVersionSites) check('node-version ↔ .nvmrc（' + site.file + '）', site.version, nvmrcVersion)
 
-// --- dsh 运行时线：锁单源 + 六锚 -------------------------------------------
+// --- dsh 运行时线：锁单源 + 派生锚 -----------------------------------------
 const vendorLockText = (linesOf('packages/desktop/vendor/dsh/pnpm-lock.yaml') ?? []).join('\n')
 const runtimeDshMatch = /'@deepseek-ai\/dsh':\s*\n\s+specifier:\s*([^\s]+)/u.exec(vendorLockText)
 const runtimeDsh = runtimeDshMatch?.[1]
 rows.push({ item: 'dsh 运行时线（vendor lock 单源）', repo: String(runtimeDsh), upstream: '(单源)', ok: runtimeDsh !== undefined })
-const fallbackMatch = /function lockfileDshVersion\([\s\S]*?return '([0-9][^']*)'/u.exec(bundleText)
-check('dsh ↔ bundle-dsh 兜底常量', runtimeDsh, fallbackMatch?.[1])
 const workflowDshMatch = /env:\s*\n\s+DSH_CHAMBER_DSH_VERSION:\s*([^\s#]+)/u.exec((linesOf('.github/workflows/release.yml') ?? []).join('\n'))
 check('dsh ↔ release.yml env', runtimeDsh, workflowDshMatch?.[1])
 const installerMatch = /DSH_CHAMBER_DSH_VERSION="\$\{DSH_CHAMBER_DSH_VERSION:-([^}]+)\}/u.exec((linesOf('scripts/install-gateway.sh') ?? []).join('\n'))

@@ -96,6 +96,9 @@ jobs:
       # Upstream touchpoint registry C1/C3-C16 (advisory mode: reads, never rebuilds artifacts). File-only, runs before the install for fail-fast.
       - name: Upstream touchpoint registry (C1/C3/C4/C5/C6/C7/C9/C10 + C11–C15)
         run: node scripts/upstream/verify/verify-upstream-touchpoints.mjs --no-artifact-rebuild
+      # One pin transaction: the tag is derived from the committed runtime lock at run time (no version literal), then every PIN_TARGETS derivative must equal it. A stale half pin fails here, before the install.
+      - name: Pin derivatives match the two-line pin (apply-pin --check)
+        run: node scripts/upstream/pin/apply-pin-check.mjs
       # GENERATED:gates:ci.test-linux-checks.pre:end
       - run: pnpm install --frozen-lockfile
         if: steps.classify.outputs.code == 'true'
@@ -266,6 +269,10 @@ jobs:
       - name: Assert lockfile not rewritten
         if: steps.classify.outputs.code == 'true'
         run: git diff --exit-code -- pnpm-lock.yaml
+      # The tests-mode artifact pre-step ensures the groups its suites consume
+      # (TEST_ARTIFACT_GROUPS: dsh-runtime + the seed-git-worktree dist the seed's
+      # dist/peerDeps contract test reads), so every shard EXECUTES that contract test
+      # instead of taking its explicit artifact-absent skip.
       - name: Package unit tests and remote-state acceptance
         if: steps.classify.outputs.code == 'true'
         env:

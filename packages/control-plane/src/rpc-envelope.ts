@@ -7,12 +7,16 @@
  * server-response `{type:'server-response', rpcId, result}` whose `result.ok`
  * selects the value/error branch.
  *
- * Identity probe: every chamber identity/health/readiness probe converges on
- * `session/canOpenWorkspacePath` (zero-arg Remote → boolean; present since dsh
- * 0.1.2-rc.1), a fixed-size answer that never touches session data. Trees that
- * predate it answer 404 and are served by the legacy `session/list` probe (whose
- * response grows with session data — the one bounded-1 MiB exception). The
- * dsh-runtime activation probe mirrors the same wire by design.
+ * Identity probe: every chamber identity/health/readiness probe walks the SAME
+ * ordered chain of fixed-size zero-arg boolean Remotes: the current
+ * `desktopFiles/canOpen`, then the previous-generation
+ * `session/canOpenWorkspacePath`, then the legacy `session/list` probe (whose
+ * response grows with session data — the one bounded-1 MiB exception). A 404
+ * only proves that ONE arm is absent; it is never a generation inference. A 200
+ * whose envelope or value is malformed is terminal (a damaged dsh is not
+ * rescued by a later arm). The chain table itself lives in the zero-dependency
+ * `@dsh-chamber/dsh-chamber-wire/host-identity` leaf; this module re-exports the
+ * compat surface and dsh-runtime/desktop/gateway consume the same leaf.
  *
  * Invariants: rpcId is minted by the initiator and must echo back; `payload` passes
  * through verbatim; parseServerResponse NEVER guesses; `result.ok` is not required to
@@ -68,58 +72,36 @@ export function buildClientRequest(
   return { type: 'client-request', rpcId, method, payload }
 }
 
-// Shared host-identity probe contract (single source): every probe sharing this package
-// boundary speaks the SAME method, payload shapes and 64 KiB cap so the fetch and
-// node:http carriers never drift. dsh-runtime mirrors the wire by design.
-
-/**
- * The unified host-identity probe method: `session/canOpenWorkspacePath`, a zero-arg
- * Typert Remote → boolean on the upstream SessionController. Pure platform detection:
- * no session read, no Agent activation, no IO, so the response is a fixed-size boolean
- * regardless of session count. HTTP 404 = the tree predates it; fall back to legacy.
- */
-export const HOST_IDENTITY_METHOD = 'session/canOpenWorkspacePath'
-
-/**
- * Earliest pinned generation whose SessionController registers
- * {@link HOST_IDENTITY_METHOD}; named so the operator-facing legacy-fallback warning
- * has ONE home and a re-anchor changes one line.
- */
-export const HOST_IDENTITY_METHOD_SINCE = '0.1.2-rc.1'
-
-/**
- * The legacy host probe method (`session/list`). Its response GROWS with the session
- * list — consumers bound it at 1 MiB and only reach it on an identity-method 404.
- */
-export const LEGACY_HOST_PROBE_METHOD = 'session/list'
-
-/**
- * Response cap for the identity probe (64 KiB). The boolean answer is tiny; the cap
- * bounds memory on a misbehaving endpoint with an enormous margin.
- */
-export const HOST_PROBE_MAX_RESPONSE_BYTES = 64 * 1024
-
-/** Client-request payload of the zero-arg identity Remote (no typed args). */
-export function buildHostIdentityProbePayload(): { args: Record<string, never> } {
-  return { args: {} }
-}
-
-/** Client-request payload of the legacy session/list probe (the empty typed request is carried by the wire `_request` marker). */
-export function buildLegacyHostProbePayload(): { args: { _request: Record<string, never> } } {
-  return { args: { _request: {} } }
-}
-
-/**
- * The canonical legacy session/list answer shape: a PLAIN RECORD carrying an `items`
- * array. An `ok:true` value with any other shape is a damaged legacy host and must
- * fail closed, never pass a health probe. Single-sourced so the control-plane fallback,
- * dsh-runtime's injected `legacyShape` seam and the desktop SSH probes apply the SAME
- * predicate.
- */
-export function isLegacyHostProbeValue(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  return Array.isArray((value as { items?: unknown }).items)
-}
+// Host-identity chain single source: the wire package's zero-dependency leaf owns the
+// ordered arms, methods, generations, payloads, caps and accept predicates. This module
+// re-exports the compat surface; new consumers import
+// '@dsh-chamber/dsh-chamber-wire/host-identity' directly.
+export {
+  buildHostIdentityProbePayload,
+  buildLegacyHostProbePayload,
+  HOST_IDENTITY_ARMS,
+  HOST_IDENTITY_FIXED_ARMS,
+  HOST_IDENTITY_METHOD,
+  HOST_IDENTITY_METHODS,
+  HOST_IDENTITY_PROBE_ROLE,
+  HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES,
+  HOST_PROBE_MAX_RESPONSE_BYTES,
+  hostIdentityArm,
+  hostIdentityArmForMethod,
+  hostIdentityArmMethod,
+  isFixedSizeHostIdentityMethod,
+  isHostIdentityMethod,
+  isLegacyHostProbeValue,
+  LEGACY_HOST_IDENTITY_METHOD,
+  LEGACY_HOST_PROBE_METHOD,
+} from '@dsh-chamber/dsh-chamber-wire/host-identity'
+export type {
+  HostIdentityArm,
+  HostIdentityArmRole,
+  HostIdentityFixedArmRole,
+  HostIdentityGeneration,
+  HostIdentityProbeRole,
+} from '@dsh-chamber/dsh-chamber-wire/host-identity'
 
 /**
  * Narrow a parsed response body to a matching server-response envelope. Never guesses:

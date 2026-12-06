@@ -309,18 +309,18 @@ schema、字段、示例与原子写/迁移规则以 [03 §2.2](../control-plane
 ### 9.2 Provider 结构
 ```
 ssh-tunnel.ts       共享：隧道 argv、askpass、systemd exec、stderr 分类/脱敏
-endpoint-verify.ts  dsh：session/canOpenWorkspacePath 统一身份（零参 boolean Remote；老树 404 → legacy session/list 签名回退）；gateway：认证后 runtime status identity
+endpoint-verify.ts  dsh：desktopFiles/canOpen → session/canOpenWorkspacePath 固定小体积身份链（链表单源 = 零依赖 @dsh-chamber/dsh-chamber-wire/host-identity 叶子；两条零参 boolean Remote；两条都 404 → legacy session/list 仅作签名证据 → terminal check-or-upgrade）；gateway：认证后 runtime status identity
 providers: { ssh: sshTransport, http: httpTransport }    // 按 transport 注册
 ```
 探针认证矩阵（verifyUp 按 `spec.kind` 决定是否带认证）：
 
 | kind | transport | verifyUp |
 |---|---|---|
-| dsh | ssh | 隧道端点 session/canOpenWorkspacePath（固定小体积 boolean，64 KiB cap；404 → signature 回退 legacy session/list，识别为 "check or upgrade"），无认证头 |
-| dsh | http | 直连端点 session/canOpenWorkspacePath，无认证头（用户自建穿透；dsh×http 组合已禁用，表行保留为契约记录） |
+| dsh | ssh | 隧道端点 desktopFiles/canOpen → session/canOpenWorkspacePath（固定小体积 boolean 链，64 KiB cap；两条都 404 → signature 回退 legacy session/list 仅作签名证据，识别为 terminal 的 "check or upgrade"，pre-0.1.2 绝不置 ready），无认证头 |
+| dsh | http | 直连端点 desktopFiles/canOpen → session/canOpenWorkspacePath，无认证头（用户自建穿透；dsh×http 组合已禁用，表行保留为契约记录） |
 | gateway | ssh | `GET /chamber/runtime/status` + 精确 `kind:'dsh-chamber-gateway-runtime'`，可选 0..2 认证头 |
 | gateway | http | 同上（直连 http(s)）；托管 dsh blocked/down 时 gateway 仍可 serviceable |
-Gateway 身份判据不依赖 managed dsh 的会话面：runtime controller 不随 dsh ready detach，故 blocked/applying/restart 窗口仍可注册反代、打开恢复动作； dsh 目标仍用统一身份握手（`session/canOpenWorkspacePath`，与本地就绪同契约），两层健康不得混为一个 ready 位。
+Gateway 身份判据不依赖 managed dsh 的会话面：runtime controller 不随 dsh ready detach，故 blocked/applying/restart 窗口仍可注册反代、打开恢复动作； dsh 目标仍用固定小体积身份链（`desktopFiles/canOpen` → `session/canOpenWorkspacePath`，与本地就绪同契约），两层健康不得混为一个 ready 位。
 
 **gateway 密码会话 ownership**：`gateway-session.ts` 的 key 由三部分构成：scheme （http/https）、可选的 remote `Host` authority（隧道覆盖；direct 无覆盖，host/端口由 scope 摘要绑定）、稳定的 connection-target scope。scope = connection id
 + 目标摘要（SSH：transport/host/user/sshPort/remotePort；direct：http transport/host/remotePort），刻意不含易变的 tunnel localPort，网络 baseUrl 也不在键里；故**同一目标重连换 localPort 复用同一会话**，不同 direct id 即使同 origin 也不共享 Cookie，同一 localPort/远端 loopback authority 被不同 SSH 主机或 id 复用也不串会话，同 id retarget 进入新 scope。authority 只负责路由，不代表 ownership：SSH 固定为远端真实监听 `127.0.0.1:<remotePort>`，`spec.host` 只是 SSH destination（可为 ssh-config alias/DNS 名），绝不能触发 gateway Host policy 421。只有 scope、 authority 或 scheme 变化才重新登录；scope invalidation 覆盖该连接目标的全部历史 localPort/origin。

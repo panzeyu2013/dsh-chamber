@@ -212,7 +212,7 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
   'packages/dsh-chamber-seed-git-worktree': ['.'],
   'packages/dsh-chamber-seed-open-in': ['.'],
   'packages/dsh-chamber-wire': [
-    '.', './forward', './html-preview', './json-guards', './mux-frame', './page-channel', './plugin-manifest', './plugin-row', './runtime-status', './session-state',
+    '.', './forward', './host-identity', './html-preview', './json-guards', './mux-frame', './page-channel', './plugin-manifest', './plugin-row', './runtime-status', './session-state',
   ],
   'packages/dsh-runtime': ['.'],
   'packages/dsh-stream-state': ['.'],

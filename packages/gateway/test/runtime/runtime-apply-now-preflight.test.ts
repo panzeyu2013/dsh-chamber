@@ -22,6 +22,7 @@ import {
   fakePlane,
   runRoute,
   waitForSettle,
+  answerProbe,
   probeResultsFor,
   makeValidTree,
   armPendingSwitch,
@@ -402,7 +403,7 @@ test('restoreBuiltin runs the full shared activation transaction before deleting
       logger: silentLogger,
       probeCandidate: async ({ isBuiltin }) => {
         order.push(`probe:${isBuiltin ? 'builtin' : 'override'}`)
-        return probeResultsFor(stateDir).map(name => ({ name, ok: true }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, true))
       },
       onActivationQuarantineChange: (active) => { order.push(`quarantine:${active ? 'on' : 'off'}`) },
     })
@@ -445,7 +446,7 @@ test('restoreBuiltin preserves the override and rolls data back when the builtin
       waitBeforeRetry: async () => {},
       probeCandidate: async ({ isBuiltin }) => {
         probed.push(isBuiltin ? 'builtin' : 'override')
-        return probeResultsFor(stateDir).map(name => ({ name, ok: !isBuiltin, ...(!isBuiltin ? {} : { error: 'rejected' }) }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, !isBuiltin, isBuiltin ? 'rejected' : undefined))
       },
     })
     await assert.rejects(manager.restoreBuiltin(), /previous runtime and data were restored/)

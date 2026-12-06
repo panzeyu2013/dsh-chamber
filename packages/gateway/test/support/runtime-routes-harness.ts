@@ -24,6 +24,7 @@ import {
 } from '@dsh-chamber/dsh-runtime'
 import type { GatewayConfig } from '../../src/config.ts'
 import { syncedHostDomainProbeNames } from '../../src/plugins.ts'
+import { HOST_IDENTITY_METHOD, HOST_IDENTITY_PROBE_ROLE } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import {
   createGatewayRuntimeManager,
   type GatewayRuntimeManager,
@@ -132,6 +133,20 @@ export function probeResultsFor(stateDir: string): readonly string[] {
   return activationProbeNamesForDomains(syncedHostDomainProbeNames(stateDir))
 }
 
+/** Project one derived probe name onto a result, carrying the identity ROLE for the
+ *  hostIdentity row (a bare name is not a role claim after M01-B). */
+export function answerProbe(name: string, ok: boolean, error?: string): {
+  name: string
+  role?: string
+  ok: boolean
+  error?: string
+} {
+  const result = error === undefined ? { name, ok } : { name, ok, error }
+  return name === HOST_IDENTITY_PROBE_ROLE
+    ? { ...result, name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE }
+    : result
+}
+
 /** Create <stateDir>/dsh-home and write its settings.json; returns the home path. */
 export function writeDshHome(stateDir: string, settingsJson: string): string {
   const home = join(stateDir, 'dsh-home')
@@ -203,7 +218,7 @@ export function armAppliedCandidate(
 
 /** The test probe seam: answer exactly the derived visible probe-name set as OK. */
 export function derivedProbe(stateDir: string): NonNullable<GatewayRuntimeManagerOptions['probeCandidate']> {
-  return async () => probeResultsFor(stateDir).map(name => ({ name, ok: true }))
+  return async () => probeResultsFor(stateDir).map(name => answerProbe(name, true))
 }
 
 /**
@@ -213,7 +228,7 @@ export function derivedProbe(stateDir: string): NonNullable<GatewayRuntimeManage
  * recovery tests inject this when they exercise the probe-gated builtin switch.
  */
 export function unavailableProbe(stateDir: string): NonNullable<GatewayRuntimeManagerOptions['probeCandidate']> {
-  return async () => probeResultsFor(stateDir).map(name => ({ name, ok: false, error: 'test probe: candidate not serving' }))
+  return async () => probeResultsFor(stateDir).map(name => answerProbe(name, false, 'test probe: candidate not serving'))
 }
 
 /** Runtime manager over the shared config/plane/logger. The probe seam stays

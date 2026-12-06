@@ -22,7 +22,8 @@
  * and duplicate entry ids are rejected. This manifest therefore carries one
  * `bootstrap` batch whose url/rev/entries all name the chamber bundle — the
  * parsed `BootModuleRow` view then gets `initialUrl = batch.url` (= the
- * bundle url) and `inject = []` (the composite provides every service).
+ * bundle url) and `inject = ['slots']` (directory-picker routing occupies the
+ * kernel-provided slots root in the composite's own fiber).
  *
  * revs are sha1 content hashes shortened to 12 hex — true for this chamber-composed
  * manifest and for the whole-graph `rev`; a HOST graph's per-entry revs are
@@ -112,10 +113,9 @@ const entries = [{
   url: bundleUrl,
   rev: bundleRev,
   immediately: true,
-  // The composite provides every service the dsh shell needs (chamber-entry
-  // inject: []) — an empty inject list is the honest graph edge, and the
-  // parser normalizes an absent field the same way.
-  inject: [],
+  // The composite occupies the kernel-provided slots root for directory-picker
+  // routing (chamber-entry inject: ['slots']); the graph edge names that dependency.
+  inject: ['slots'],
 }]
 /**
  * The chamber bundle is its own single bootstrap batch: `phase: 'bootstrap'`

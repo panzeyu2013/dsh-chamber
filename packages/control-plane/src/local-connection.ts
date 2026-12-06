@@ -633,8 +633,9 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
       return
     }
     try {
-      // The unified host-identity probe: fixed-size session/canOpenWorkspacePath boolean,
-      // legacy session/list fallback on an identity-method 404. The probe never re-reads
+      // The unified host-identity probe: the fixed-size identity chain (desktopFiles/canOpen
+      // then session/canOpenWorkspacePath), legacy session/list only when every identity arm
+      // is absent. The probe never re-reads
       // session data, so its verdict stays decoupled from session-count growth and its
       // response size is independent of session count.
       await probeHostIdentity(`http://127.0.0.1:${dshPort}`, {

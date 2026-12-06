@@ -2,7 +2,7 @@
 import { copyFileSync, existsSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commitBundleSwap, recoverBundleSwap } from './bundle-swap.mjs';
 import { BUNDLE_PNPM_INSTALL_ATTEMPTS, bundlePnpmLaunch, isTransientPnpmEagain, mergePnpmInstallOutput, pnpmInstallRetryEnv } from './bundle-pnpm-launcher.mjs';
 import { PRUNE_RULES_REVISION, collectDeclaredDetailFiles, collectRuntimeSkillFiles, judgeRuntimeMarkdownRetention, renderAllowBuildsBlock, pruneRuntimeArtifacts } from '@dsh-chamber/dsh-runtime';
@@ -38,6 +38,39 @@ const force = process.argv.includes('--force');
 const refreshLockfile = process.argv.includes('--refresh-lockfile');
 
 /**
+ * Derive the default dsh version from the COMMITTED runtime lockfile — the
+ * lockfile is the single source of truth for the no-env path (bundle:dsh writes
+ * it, apply-pin reads it). There is NO fallback literal: a missing/unreadable
+ * lock is a hard failure, because a guessed pin would silently disagree with the
+ * line apply-pin --check verifies.
+ * @returns {string | undefined}
+ */
+function lockfileDshVersion() {
+  try {
+    const text = readFileSync(path.join(pkgDir, 'vendor', 'dsh', 'pnpm-lock.yaml'), 'utf8');
+    const match = /@deepseek-ai\/dsh@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(text);
+    if (match !== null) return match[1];
+  } catch { /* reported below */ }
+  return undefined;
+}
+const BUNDLE_PNPM_VERSION = '11.28.5';
+const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const DEFAULT_DSH_VERSION = lockfileDshVersion();
+if (refreshLockfile && (process.env.DSH_CHAMBER_DSH_VERSION ?? '') === '') {
+  console.error('[bundle-dsh] --refresh-lockfile 必须显式给出 DSH_CHAMBER_DSH_VERSION=<精确版本>：刷新运行期锁是 pin 事务的一步，默认值不再从兜底字面量猜。');
+  process.exit(1);
+}
+const VERSION = process.env.DSH_CHAMBER_DSH_VERSION ?? DEFAULT_DSH_VERSION;
+if (VERSION === undefined) {
+  console.error('[bundle-dsh] 读不出已提交的运行期锁 packages/desktop/vendor/dsh/pnpm-lock.yaml 的 @deepseek-ai/dsh 版本：非 refresh 模式必须读已提交锁；首次封装请显式带 --refresh-lockfile + DSH_CHAMBER_DSH_VERSION。');
+  process.exit(1);
+}
+if (!EXACT_SEMVER.test(VERSION)) {
+  console.error(`[bundle-dsh] DSH_CHAMBER_DSH_VERSION 必须是精确 semver，拒绝 ${JSON.stringify(VERSION)}`);
+  process.exit(1);
+}
+
+/**
  * Remove interrupted-build workspaces without racing another live bundler.
  * These directories sit next to the runtime, so leaving one behind can also
  * make an over-broad packager resource rule ship the temporary install tree.
@@ -67,35 +100,6 @@ cleanStaleWorkspaces();
 const recovery = recoverBundleSwap(dest, backup);
 if (recovery === 'restored') console.warn('[bundle-dsh] 已恢复上次中断交换前的可用 dsh 封装。');
 
-/** Derive the default dsh version from the COMMITTED runtime lockfile — a
- *  hardcoded twin of release.yml's DSH_CHAMBER_DSH_VERSION would drift
- *  silently, so the lockfile is the single source of truth for
- *  the no-env path. The lockfile path is resolved HERE (sourceLockfile is
- *  declared later in the module — a TDZ reference from this call site would
- *  silently fall back to the pin).
- *
- *  The literal in the catch branch is runtime-line anchor 1/6, not an unchecked
- *  copy: verify-upstream-touchpoints.mjs (C10, ci.yml + release.yml) lists this file
- *  as a REQUIRED anchor and fails when the value it finds differs from the bundled
- *  lockfile — live-literal scan in the default pass, raw text in the pre-install
- *  pass — so the twin cannot drift unobserved. */
-function lockfileDshVersion() {
-  try {
-    const text = readFileSync(path.join(pkgDir, 'vendor', 'dsh', 'pnpm-lock.yaml'), 'utf8');
-    const match = /@deepseek-ai\/dsh@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(text);
-    if (match !== null) return match[1];
-  } catch { /* fall through to the pin */ }
-  return '0.2.3-alpha.3';
-}
-const DEFAULT_DSH_VERSION = lockfileDshVersion();
-const BUNDLE_PNPM_VERSION = '11.28.5';
-const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const VERSION = process.env.DSH_CHAMBER_DSH_VERSION ?? DEFAULT_DSH_VERSION;
-if (!EXACT_SEMVER.test(VERSION)) {
-  console.error(`[bundle-dsh] DSH_CHAMBER_DSH_VERSION 必须是精确 semver，拒绝 ${JSON.stringify(VERSION)}`);
-  process.exit(1);
-}
-
 /** 允许执行安装脚本的依赖（原生模块/编译步骤）——单一来源常量，见
  *  @dsh-chamber/dsh-runtime（design 18 §4：与运行期安装器编译产物同源）。 */
 
@@ -117,6 +121,10 @@ if (existsSync(installed) && !force) {
     let current;
     try { current = readFileSync(path.join(dest, 'pnpm-workspace.yaml'), 'utf8'); } catch { current = undefined; }
     if (current === staged && hasCurrentRuntimePatchFiles(dest, runtimePatchBlock)) {
+      // V1 gate first: an idempotent skip may never bypass the page-level runtime
+      // client-plugin patch table (a red gate stays red on every rerun, including one
+      // after the gate itself failed). Fails the bundle before the skip exit.
+      await verifyRuntimePluginPatches(dest);
       console.log(
         `[bundle-dsh] 目标 ${dest} 已封装 @deepseek-ai/dsh@${recorded.dependencies?.['@deepseek-ai/dsh'] ?? '?'}（${platform}），patch 通道逐字节一致，跳过。`,
       );
@@ -320,5 +328,53 @@ manifest.dependencies = { '@deepseek-ai/dsh': resolvedVersion };
 manifest.dsh = { platform, pruneRevision: PRUNE_RULES_REVISION };
 writeFileSync(path.join(work, 'package.json'), `${JSON.stringify(manifest, undefined, 2)}\n`);
 
+// Gate the fully materialized work tree BEFORE swapping it into `dest`: a red gate
+// must leave the previous runtime and its backup untouched, not commit and then fail.
+await verifyRuntimePluginPatches(work);
 commitBundleSwap(work, dest, backup);
+
+/**
+ * The page-level client-plugin patch table is the single source of the registered
+ * runtime-patch package ids. It has zero imports, so Node's type stripping loads it
+ * directly (the same module the gate itself imports).
+ * @returns {Promise<readonly { packageId: string }[]>} registered patch entries.
+ */
+async function runtimePluginPatchPackages() {
+  const table = path.join(pkgDir, '..', 'renderer', 'src', 'client-plugin-patches.ts');
+  return (await import(pathToFileURL(table).href)).CLIENT_PLUGIN_PATCHES;
+}
+
+/**
+ * Verify one materialized runtime against the page-level client-plugin patch table.
+ * `--require` makes every registered payload mandatory, so a bundle cannot ship while
+ * a runtime patch anchor is missing, duplicated or shape-drifted (design 09 §4: the
+ * gate is the packaging-closure proof, never a remembered checklist step). A runtime
+ * that carries NO payload is the only loud skip. Read-only.
+ * @param vendorRoot - materialized runtime root (its `node_modules` holds the payloads).
+ */
+async function verifyRuntimePluginPatches(vendorRoot) {
+  const patches = await runtimePluginPatchPackages();
+  const hasPayload = patches.some((patch) => existsSync(path.join(vendorRoot, 'node_modules', patch.packageId, 'lib', 'client.js')));
+  if (!hasPayload) {
+    console.log('[bundle-dsh] 运行期插件补丁锚点门：无 payload（loud skip）');
+    return;
+  }
+  const repoRoot = path.resolve(pkgDir, '..', '..');
+  const gate = path.join(repoRoot, 'scripts', 'upstream', 'verify', 'verify-runtime-plugin-patches.mjs');
+  console.log('[bundle-dsh] 运行期插件补丁锚点门：verify-runtime-plugin-patches --check --require（清单保鲜 + 真实锚）');
+  const result = spawnSync('node', [gate, '--check', '--require', '--vendor-root', vendorRoot], {
+    cwd: repoRoot,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
+  if (result.error) {
+    console.error(`[bundle-dsh] 无法执行运行期插件补丁门：${result.error.message}`);
+    process.exit(1);
+  }
+  if (result.status !== 0) {
+    console.error(`[bundle-dsh] 运行期插件补丁门失败（exit code ${result.status}）：补丁锚点缺失/重复/形态漂移，封装未完成`);
+    process.exit(1);
+  }
+}
+
 console.log(`[bundle-dsh] 封装完成：@deepseek-ai/dsh@${resolvedVersion} -> ${dest}`);

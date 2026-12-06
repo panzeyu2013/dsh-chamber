@@ -45,6 +45,8 @@ export const EXPECTED_MOUNT_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-message-feedback',
   '@deepseek-ai/dsh-command-feedback',
   '@deepseek-ai/dsh-client-file-upload',
+  // 0.2.3-alpha.4: file-reference Remote mounted between fileUploads and sessionReferences.
+  '@deepseek-ai/dsh-file-reference',
   '@deepseek-ai/dsh-session-reference',
   '@deepseek-ai/dsh-permission-presets',
   '@deepseek-ai/dsh-subagent',

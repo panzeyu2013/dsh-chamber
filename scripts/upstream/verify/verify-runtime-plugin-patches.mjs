@@ -35,7 +35,7 @@
  * The gate never writes. CI/pin-upgrade-pipeline run it after the runtime leg (bundle:dsh); the
  * per-pin procedure also names it (upstream-touchpoints section 7).
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -43,6 +43,12 @@ const HERE = fileURLToPath(new URL('.', import.meta.url))
 export const ROOT = join(HERE, '../../..')
 export const DEFAULT_VENDOR_ROOT = 'packages/desktop/vendor/dsh'
 export const PATCH_MODULE = 'packages/renderer/src/client-plugin-patches.ts'
+export const MANIFEST_MODULE = 'packages/renderer/src/runtime-plugin-patch-manifest.generated.ts'
+
+/** Generated-manifest path for one repo root. */
+export function manifestPath(root = ROOT) {
+  return join(root, MANIFEST_MODULE)
+}
 
 /** Renderer patch module URL (module-scope so tests can point the gate at a fixture copy). */
 export function patchModuleUrl(root = ROOT) {
@@ -181,15 +187,100 @@ export function payloadPath(vendorRoot, packageId) {
   return join(vendorRoot, 'node_modules', packageId, 'lib', 'client.js')
 }
 
+/** Manifest header + type (stable: the freshness diff must only show artifact evidence). */
+export const MANIFEST_HEADER = [
+  '/**',
+  ' * GENERATED client-plugin runtime patch manifest (source/payload/marker/retire four',
+  ' * sections per registered entry). Do not hand-edit: verify-runtime-plugin-patches.mjs',
+  ' * --refresh regenerates the artifact evidence from the real bundled payload; --check',
+  ' * (bundle:dsh tail + CI) fails when this file is stale. Source anchors/marker/retire',
+  ' * are copied from runtime-plugin-patch-sources.ts, so all four sections describe the',
+  ' * same rows.',
+  ' */',
+  '',
+  '/** One registered runtime patch row with its per-pin artifact evidence. */',
+  'export interface RuntimePluginPatchManifestEntry {',
+  '  readonly packageId: string',
+  '  readonly source: { readonly anchors: readonly string[]; readonly anchorMiss: \'refuse\' | \'degrade-unpatched\' }',
+  '  readonly payload: {',
+  '    readonly rawBytes: number',
+  '    readonly servedBytes: number',
+  '    readonly rawAnchorCounts: readonly number[]',
+  '    readonly servedAnchorCounts: readonly number[]',
+  '    readonly applies: boolean',
+  '  }',
+  '  readonly marker: { readonly token: string; readonly count: number }',
+  '  readonly retire: { readonly condition: string }',
+  '}',
+  '',
+].join('\n')
+
+/**
+ * Render the generated manifest from measured rows (deterministic: numbers/literals only).
+ * @param {Array<object>} rows - collection order = patch table order.
+ * @returns {string} the complete generated TypeScript module text.
+ */
+export function renderManifest(rows) {
+  const literalArray = (values) => 'Object.freeze([' + values.map((value) => JSON.stringify(value)).join(', ') + '])'
+  const numberArray = (values) => 'Object.freeze([' + values.map((value) => String(value)).join(', ') + '])'
+  const entries = rows.map((row) => [
+    '  Object.freeze({',
+    '    packageId: ' + JSON.stringify(row.packageId) + ',',
+    '    source: Object.freeze({ anchors: ' + literalArray(row.anchors) + ' as readonly string[], anchorMiss: ' + JSON.stringify(row.anchorMiss) + ' }),',
+    '    payload: Object.freeze({ rawBytes: ' + String(row.rawBytes) + ', servedBytes: ' + String(row.servedBytes)
+      + ', rawAnchorCounts: ' + numberArray(row.rawAnchorCounts) + ', servedAnchorCounts: ' + numberArray(row.servedAnchorCounts)
+      + ', applies: ' + String(row.applies) + ' }),',
+    '    marker: Object.freeze({ token: ' + JSON.stringify(row.marker.token) + ', count: ' + String(row.marker.count) + ' }),',
+    '    retire: Object.freeze({ condition: ' + JSON.stringify(row.retire) + ' }),',
+    '  }),',
+  ].join('\n')).join('\n')
+  return MANIFEST_HEADER + 'export const RUNTIME_PLUGIN_PATCH_MANIFEST: readonly RuntimePluginPatchManifestEntry[] = [\n' + entries + '\n]\n'
+}
+
+/**
+ * Measure the current bundled payload for every registered patch (the only writer input:
+ * a missing payload refuses the refresh instead of silently shrinking the manifest).
+ * @param {{ root?: string, vendorRoot?: string }} [options] - repo root + runtime vendor root.
+ * @returns {Promise<{ missing: string[], rows: Array<object> }>}
+ */
+export async function collectManifestRows({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT } = {}) {
+  const patchModule = await import(patchModuleUrl(root))
+  const resolvedRoot = resolve(root, vendorRoot)
+  const rows = []
+  const missing = []
+  for (const patch of patchModule.CLIENT_PLUGIN_PATCHES) {
+    const file = payloadPath(resolvedRoot, patch.packageId)
+    let raw
+    try { raw = readFileSync(file, 'utf8') } catch { missing.push(patch.packageId); continue }
+    const served = toServedComboText(raw)
+    const anchors = patch.anchorTexts
+    rows.push({
+      packageId: patch.packageId,
+      anchors,
+      anchorMiss: patch.anchorMiss,
+      rawBytes: raw.length,
+      servedBytes: served.length,
+      rawAnchorCounts: anchors.map((anchor) => countOccurrences(raw, anchor)),
+      servedAnchorCounts: anchors.map((anchor) => countOccurrences(served, anchor)),
+      applies: patch.apply(raw) !== null && patch.apply(served) !== null,
+      marker: patch.probe,
+      retire: patch.reason,
+    })
+  }
+  return { missing, rows }
+}
+
 /** CLI argument parser; problems are usage errors (exit 2). */
 export function parseArgs(argv) {
-  const flags = { require: false, help: false }
+  const flags = { require: false, check: false, refresh: false, help: false }
   const problems = []
   let vendorRoot = DEFAULT_VENDOR_ROOT
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     if (argument === '--help' || argument === '-h') { flags.help = true; continue }
     if (argument === '--require') { flags.require = true; continue }
+    if (argument === '--check') { flags.check = true; continue }
+    if (argument === '--refresh') { flags.refresh = true; continue }
     if (argument === '--vendor-root') {
       vendorRoot = argv[index + 1]
       if (vendorRoot === undefined || vendorRoot === '' || vendorRoot.startsWith('-')) {
@@ -205,10 +296,12 @@ export function parseArgs(argv) {
 }
 
 export const USAGE = [
-  'Usage: node scripts/upstream/verify/verify-runtime-plugin-patches.mjs [--vendor-root <path>] [--require] [--help]',
+  'Usage: node scripts/upstream/verify/verify-runtime-plugin-patches.mjs [--vendor-root <path>] [--require] [--check] [--refresh] [--help]',
   '',
   '  --vendor-root <path>  runtime vendor root (default ' + DEFAULT_VENDOR_ROOT + '); payload = <root>/node_modules/<packageId>/lib/client.js',
   '  --require             ANY missing payload is a failure (exit 1), not only when none is found',
+  '  --check               also fail when the generated manifest is stale (bundle:dsh tail)',
+  '  --refresh             regenerate the manifest from the real payload (pin-upgrade writer)',
   '  --help / -h           print this usage',
   '',
   'Verifies every registered runtime client-plugin patch against the real bundled payload:',
@@ -224,8 +317,9 @@ export const USAGE = [
  * @param {{ root?: string, vendorRoot?: string, requirePayload?: boolean }} options
  * @returns {Promise<{ code: number, lines: string[] }>}
  */
-export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, requirePayload = false } = {}) {
+export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, requirePayload = false, checkManifest = false } = {}) {
   const lines = []
+  const rows = []
   const resolvedRoot = resolve(root, vendorRoot)
   const patchModule = await import(patchModuleUrl(root))
   const patches = patchModule.CLIENT_PLUGIN_PATCHES
@@ -261,6 +355,18 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
     const served = toServedComboText(raw)
     const servedProblems = verifyPatchText(patch, served, patch.packageId + ' [served]')
     problems.push(...rawProblems.problems, ...servedProblems.problems)
+    rows.push({
+      packageId: patch.packageId,
+      anchors: patch.anchorTexts,
+      anchorMiss: patch.anchorMiss,
+      rawBytes: raw.length,
+      servedBytes: served.length,
+      rawAnchorCounts: patch.anchorTexts.map((anchor) => countOccurrences(raw, anchor)),
+      servedAnchorCounts: patch.anchorTexts.map((anchor) => countOccurrences(served, anchor)),
+      applies: rawProblems.patched !== null && servedProblems.patched !== null,
+      marker: patch.probe,
+      retire: patch.reason,
+    })
     verified += 1
     lines.push('  ' + patch.packageId + ': raw ' + raw.length + ' B, served ' + served.length + ' B, '
       + (patch.anchorTexts?.length ?? 0) + ' anchors, probe ' + patch.probe.token + ' x' + String(patch.probe.count)
@@ -270,6 +376,21 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
   // as none, otherwise a second entry could silently drop out of the pinned-artifact gate.
   if (requirePayload && skipped > 0) {
     problems.push('--require: ' + skipped + ' registered patch payload(s) missing (every entry must be verifiable)')
+  }
+  // Manifest freshness: the generated artifact evidence must equal a fresh rendering of the
+  // SAME payload. Only meaningful when every registered payload was read (a partial payload
+  // cannot reproduce the full manifest; --require decides whether that is fatal).
+  if (checkManifest && skipped === 0) {
+    const expected = renderManifest(rows)
+    let actual = null
+    try { actual = readFileSync(manifestPath(root), 'utf8') } catch { /* missing below */ }
+    if (actual === null) {
+      problems.push('generated manifest missing: ' + manifestPath(root) + ' (run --refresh and commit it with the pin)')
+    } else if (actual !== expected) {
+      problems.push('generated manifest is stale: ' + manifestPath(root) + ' differs from a fresh payload rendering (run --refresh and record the new evidence in the same change)')
+    }
+  } else if (checkManifest && skipped > 0) {
+    lines.push('! verify-runtime-plugin-patches: --check skipped the manifest freshness comparison (payload missing)')
   }
   if (problems.length > 0) {
     lines.push('x verify-runtime-plugin-patches: ' + problems.length + ' problem(s)')
@@ -298,8 +419,17 @@ if (isEntry) {
     for (const problem of parsed.problems) console.error('[verify-runtime-plugin-patches] ' + problem)
     console.error(USAGE)
     process.exitCode = 2
+  } else if (parsed.refresh) {
+    const collected = await collectManifestRows({ vendorRoot: parsed.vendorRoot })
+    if (collected.missing.length > 0) {
+      console.error('[verify-runtime-plugin-patches] --refresh refused: bundled payload missing for ' + collected.missing.join(', '))
+      process.exitCode = 1
+    } else {
+      writeFileSync(manifestPath(), renderManifest(collected.rows))
+      console.log('refreshed ' + manifestPath() + ' (' + collected.rows.length + ' row(s))')
+    }
   } else {
-    const outcome = await runGate({ vendorRoot: parsed.vendorRoot, requirePayload: parsed.require })
+    const outcome = await runGate({ vendorRoot: parsed.vendorRoot, requirePayload: parsed.require, checkManifest: parsed.check })
     for (const line of outcome.lines) console.log(line)
     process.exitCode = outcome.code
   }

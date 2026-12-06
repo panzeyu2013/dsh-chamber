@@ -28,6 +28,7 @@ const aliases = new Map([
   ['@deepseek-ai/dsh-error', vendor('util/error/src/index.ts')],
   ['@deepseek-ai/dsh-llm', vendor('llm/llm/src/assistant-stream.ts')],
   ['@deepseek-ai/dsh-session/surface', vendor('core/session/src/surface.ts')],
+  ['@deepseek-ai/dsh-session/types', vendor('core/session/src/types.ts')],
   ['@deepseek-ai/dsh-session', sourceModule(
     `export { SessionLogOffset } from ${JSON.stringify(vendor('core/session/src/types.ts'))}
      export { isAppendSurfaceEvent } from ${JSON.stringify(vendor('core/session/src/surface.ts'))}`,

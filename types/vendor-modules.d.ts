@@ -301,6 +301,12 @@ declare module '@deepseek-ai/dsh-client-ui-layout/client' {
   }
 }
 
+// ui-layout composition entry the layout fork RE-EXPORTS (patched vendor source; M04-C).
+declare module '@deepseek-ai/dsh-client-ui-layout/src/client/index.ts' {
+  export const inject: string[]
+  export function apply(ctx: import('@deepseek-ai/cordis').Context): void
+}
+
 // ui-layout deep source faces (the chamber fork replaces the official package).
 declare module '@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts' {
   /** Contract-frozen column geometry (mirrors the vendor columns.ts constants). */
@@ -313,35 +319,6 @@ declare module '@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts' {
   export function computeColumns(
     viewport: number, sidebar: number, rightbar: number,
   ): { sidebar: number; center: number; rightbar: number }
-}
-
-declare module '@deepseek-ai/dsh-client-ui-layout/src/client/AppFrame.tsx' {
-  /** 0.2.2-alpha.3 injected face: the frame reads the browser posture hook. */
-  export interface AppFrameInjected {
-    hooks: {
-      foldedLandscape: { getSnapshot(): boolean; subscribe(listener: () => void): () => void }
-    }
-  }
-  /** The vendor three-column shell frame (loose face). */
-  export const AppFrame: (props: any) => any
-}
-
-declare module '@deepseek-ai/dsh-client-ui-layout/src/client/service.ts' {
-  /** Identity shared by a sidebar panel entry and its main-slot occupant. */
-  export type MainPanelId = string & { readonly __brand?: 'MainPanelId' }
-  export interface PanelInfo { readonly activePanelId: MainPanelId | null }
-  /** The outward layout face (ctx.layout): panel transitions other plugins may trigger. */
-  export interface ILayout {
-    selectPanel(panelId: MainPanelId | null): void; beginNavigation(): AbortSignal
-    toggleSidebar(): void; openRightbar(track: boolean, fullscreen: boolean): void; closeRightbar(): void
-  }
-  export class LayoutController implements ILayout {
-    constructor(panels: any, hasMainPanel: (id: MainPanelId) => boolean, panelInfo: any)
-    readonly panelInfo: any; dispose(): void
-    selectPanel(panelId: MainPanelId | null): void; beginNavigation(): AbortSignal
-    toggleSidebar(): void; openRightbar(track: boolean, fullscreen: boolean): void; closeRightbar(): void
-  }
-  export type PanelActions = any
 }
 
 declare module '@deepseek-ai/dsh-client-ui-layout/src/client/theme-presenter.ts' {
@@ -602,6 +579,17 @@ declare module '@deepseek-ai/dsh-client-ui-conversation/client'
 declare module '@deepseek-ai/dsh-client-ui-deliverables/client'
 declare module '@deepseek-ai/dsh-client-ui-file-actions/client'
 declare module '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
+// 0.2.3-alpha.4 (M06-B): the composition root imports the vendored router/outlet SOURCE
+// files directly (never a chamber copy); the adaptive host row is not mounted, so there
+// is no page-global advertisement face in this program.
+declare module '@deepseek-ai/dsh-host-directory-picker-auto/src/client/flow.tsx' {
+  /** Unified renderless router Factory component (loose face; vendor source is the authority). */
+  export const DirectoryFlow: (props: any) => any
+}
+declare module '@deepseek-ai/dsh-host-directory-picker-auto/src/client/outlet.tsx' {
+  /** One directory-flow hole occupant forwarding to the unified Factory (loose face). */
+  export const DirectoryFlowOutlet: (props: any) => any
+}
 declare module '@deepseek-ai/dsh-client-ui-goal/client'
 declare module '@deepseek-ai/dsh-client-ui-input-trigger/client'
 declare module '@deepseek-ai/dsh-client-ui-jobs/client'

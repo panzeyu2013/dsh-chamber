@@ -14,6 +14,7 @@
   "chamberNamedForks": [
     "packages/dsh-chamber-client-ui-layout",
     "packages/dsh-chamber-client-ui-sidebar",
+    "packages/dsh-chamber-seed-git-worktree",
     "packages/dsh-chamber-seed-open-in"
   ],
   "excludedUpstreamDirs": [
@@ -121,72 +122,84 @@
   ],
   "patches": [
     {
+      "origin": "upstream-mirror",
       "spec": "@botiverse/oar@0.67.0",
       "file": "patches/@botiverse__oar@0.67.0.patch",
       "runtimeClosure": false,
       "note": "oar 委派（experimental subagent-oar）依赖；上游 build/dev 图依赖，不在运行期闭包（运行期安装不登记该补丁）；补丁随上游 pin 重锚"
     },
     {
-      "spec": "@earendil-works/pi-ai@1.3.0",
-      "file": "patches/@earendil-works__pi-ai@1.3.0.patch",
+      "origin": "upstream-mirror",
+      "spec": "@earendil-works/pi-ai@1.8.0",
+      "file": "patches/@earendil-works__pi-ai@1.8.0.patch",
       "runtimeClosure": true,
-      "note": "pi-ai 流式修复：delta 期间不解析参数（toolcall partial 保持 {}），并回放 Gemini thought_signature（写入 block.thoughtSignature + convertMessages 透传 extra_content.google.thought_signature）；运行期闭包内的依赖（runtime lock 记录 patch_hash）；补丁随上游 pin 重锚"
+      "note": "upstream-mirror：与 vendor pin 的 @earendil-works/pi-ai 补丁逐字节相同（openai-completions 单文件，回放 Gemini thought_signature：写入 block.thoughtSignature + convertMessages 透传 extra_content.google.thought_signature）；chamber 不加语义增量，dist 通道只收上游字节；运行期闭包内依赖（runtime lock 记录 patch_hash）；补丁随上游 pin 重锚"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@electron/osx-sign@1.3.3",
       "file": "patches/@electron__osx-sign@1.3.3.patch",
       "runtimeClosure": false,
       "note": "打包签名工具面；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@fortune-sheet/core@1.0.4",
       "file": "patches/@fortune-sheet__core@1.0.4.patch",
       "runtimeClosure": false,
       "note": "excel 预览依赖；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@fortune-sheet/react@1.0.4",
       "file": "patches/@fortune-sheet__react@1.0.4.patch",
       "runtimeClosure": false,
       "note": "excel 预览依赖；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@yao-pkg/pkg@6.21.0",
       "file": "patches/@yao-pkg__pkg@6.21.0.patch",
       "runtimeClosure": false,
       "note": "打包工具面；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "app-builder-lib@26.17.0",
       "file": "patches/app-builder-lib@26.17.0.patch",
       "runtimeClosure": false,
       "note": "打包工具面（DMG ULMO 格式校验，build host 执行）；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "exceljs@4.4.0",
       "file": "patches/exceljs@4.4.0.patch",
       "runtimeClosure": false,
       "note": "excel 载荷依赖；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "lexical@0.49.0",
       "file": "patches/lexical@0.49.0.patch",
       "runtimeClosure": false,
       "note": "ui-conversation 编辑器（Lexical）依赖，上游 devDependencies；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "mdast-util-gfm-autolink-literal@2.0.1",
       "file": "patches/mdast-util-gfm-autolink-literal@2.0.1.patch",
       "runtimeClosure": false,
       "note": "Markdown GFM 自动链接解析（client 面）；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "micromark-extension-gfm-autolink-literal@2.1.0",
       "file": "patches/micromark-extension-gfm-autolink-literal@2.1.0.patch",
       "runtimeClosure": false,
       "note": "Markdown GFM 自动链接扩展（client 面）；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "node-pty@1.2.0-beta.15",
       "file": "patches/node-pty@1.2.0-beta.15.patch",
       "runtimeClosure": true,
@@ -197,6 +210,7 @@
     "touchpoints.fork-mirror.api-gateway",
     "touchpoints.fork-mirror.client-web",
     "touchpoints.fork-mirror.connection",
+    "touchpoints.fork-mirror.git-worktree",
     "touchpoints.fork-mirror.layout",
     "touchpoints.fork-mirror.seed-open-in",
     "touchpoints.fork-mirror.ui-sidebar",
@@ -285,8 +299,8 @@
           "package.json": "[patch-mod] 描述/测试脚本/deps·peerDeps 面差异 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）；本代 pin delta = 新增 devDep @deepseek-ai/dsh-package-manifest（seed 静态 module-manifest 类型面）；deps 面不逐字镜像上游 host/dev 依赖集合",
           "src/boot.ts": "[patch-mod] N-ctx boot kernel（extraRows / __ModuleLoader__ / configureContext / 异步 dispose）；本代 pin：上游把 module system dispose 收进单壳 dispose，chamber 的 module system 是页面级共享（window.__DSH_MODULES__ 缓存、页面 teardown 才拥有生命周期）⇒ 单壳 dispose 不销毁 modules（:177 偏差注释 + boot-nctx-dispose.test.ts 源锁钉住）",
           "src/index.ts": "[patch-mod] 入口差异（module-system 宿主接线）",
-          "src/platform.ts": "[patch-mod] PLATFORM_MODULES 逐词镜像上游本代 pin 的 11 词（含三个 immediately 客户端包 ui-slots/ui-primitives/ui-dockkit）+ 重放上游 STATIC_MODULE_MANIFEST_EXPORT 常量；平台词表 ≠ seed 表：seed 只注册 8 个 staticLinked 词，三包由组合体 covered factory 应答（C3 偏差已被上游吸收而退役）",
-          "src/seed.ts": "[patch-mod] seed 只注册 8 个 staticLinked 词（satisfies Partial<Record<PlatformModule, …>>，与上游本代 pin 的 seed 面一致；三个 immediately 客户端包不 seed）+ compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
+          "src/platform.ts": "[patch-mod] PLATFORM_MODULES 11 词按上游顺序拆为 SEEDED（cordis/zod/client-store 3 词）、PROVIDED（react/jsx-runtime/react-dom/react-dom-client/@tanstack/react-virtual 5 词，ui-react provides 面）与 COMPOSITE（ui-slots/ui-primitives/ui-dockkit 3 词）；seed 词/供给词/组合词不再混为一张表",
+          "src/seed.ts": "[patch-mod] seed 与本代 pin 对齐为 3 个 staticLinked 词（cordis/zod/client-store）；React/ReactDOM/jsx-runtime/react-dom-client/@tanstack/react-virtual 不再静态 seed，由 ui-react immediate 行的 provides 供给（renderer react-provides.ts 三方锁）；compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
           "tsconfig.json": "[patch-mod] chamber 构面（vendor paths/检查面）"
         },
         "own": {
@@ -504,6 +518,78 @@
       "status": "aligned"
     },
     {
+      "id": "seed.dsh-chamber-seed-git-worktree",
+      "type": "seed",
+      "name": "git-worktree",
+      "ours": "packages/dsh-chamber-seed-git-worktree",
+      "upstream": "packages/experimental/worktree",
+      "versionAnchor": "chamber",
+      "classify": {
+        "patched": {
+          "README.md": "[own-divergent] chamber seed 包契约（职责/边界/模块；域语义见 design 08），非上游镜像",
+          "package.json": "[patch-mod] chamber seed package（自有名字/版本/构建入口；upstream 名与发布面不复制）",
+          "src/index.ts": "[patch-mod] chamber seed 入口：托管 worktree 域 + entered-record 互操作（不再注册上游 host 路由）",
+          "tsconfig.json": "[patch-mod] chamber 构面（seed base extends；vendor 源映射在共享 base）"
+        },
+        "own": {
+          "src/enter-record.ts": "chamber entered-record 纯载荷/记忆模块（不 import vendor；与上游 projection 的 record literal 对拍由契约测试承担）",
+          "src/host-api/session-records.ts": "唯一宿主 API seam：appendEnteredWorktreeRecord 的窄签名 + 唯一 cast；上游无公开 plugin-record API，退出口见 JSDoc"
+        },
+        "ownPrefix": [
+          "dist/",
+          "scripts/",
+          "src/",
+          "test/"
+        ],
+        "dropped": [
+          "README.i18n.yaml",
+          "README.zh.md",
+          "locale/",
+          "src/archive.ts",
+          "src/directory.ts",
+          "src/error.ts",
+          "src/name.ts",
+          "src/process.ts",
+          "src/projection.ts",
+          "src/removal.ts",
+          "src/types.ts",
+          "tests/"
+        ],
+        "droppedNotes": {
+          "README.i18n.yaml": "chamber seed 不携带上游 README 对的哈希记录（own README 以 [own-divergent] 登记）",
+          "README.zh.md": "上游中文 README 不镜像；chamber seed 只有一份 README.md",
+          "locale/": "seed 不发布界面文案，上游 locale 数据目录整体不镜像（该目录只承载发布面文案数据）",
+          "src/archive.ts": "归档清理域由 chamber seed-archive-cleanup 自有实现承担，不在本 seed 复制上游 archive 服务",
+          "src/directory.ts": "目录/路径工具由 chamber seed 自有 core-* 模块承担；上游 host 服务的目录策略不镜像",
+          "src/error.ts": "错误码/域载体由 chamber core-errors.ts 自有实现（wire 契约见 design 24）",
+          "src/name.ts": "分支/名称解析由 chamber core-parse.ts 自有实现",
+          "src/process.ts": "进程执行由 chamber core-git-runner.ts 自有实现（node 直测 seam）",
+          "src/projection.ts": "entered-record 投影由 chamber enter-record.ts + host-api seam 承担；上游 worktree 服务其它投影不镜像",
+          "src/removal.ts": "移除/清理由 chamber 自有 core-ops-* 与 seed-archive-cleanup 承担",
+          "src/types.ts": "wire/域类型由 chamber core-types.ts + dsh-chamber-wire 自有实现",
+          "tests/": "上游 worktree 测试不镜像；chamber seed 的 test/ 覆盖自有域契约与宿主 API seam"
+        }
+      },
+      "authority": "upstream",
+      "criteria": [
+        "C1",
+        "C2",
+        "C3",
+        "C5"
+      ],
+      "deviations": [],
+      "relatedGates": [
+        "packages/dsh-chamber-seed-git-worktree/test/seed-host-api-contract.test.ts",
+        "packages/dsh-chamber-seed-git-worktree/test/vendor-worktree-contract.test.ts"
+      ],
+      "symbols": [
+        "src/index.ts#GitWorktreeGateway"
+      ],
+      "evidence": "seed build/test；seed-host-api-contract 断言 dist import⊆peerDeps⊆runtime lock、唯一私有 seam、无 declare module；vendor-worktree-contract 断言上游 projection 记录名/载荷。",
+      "status": "accepted",
+      "rationale": "上游 alpha.4 无公开的只写一条 plugin-record API；seed 的 appendPluginRecord 依赖是实验包私有契约，登记为 accepted 的已知偏差，退出口 = 上游公开 API 或 worktree 服务 record-without-enter（见 design 08 §4.2 与 host-api seam JSDoc）。"
+    },
+    {
       "id": "seed.dsh-chamber-client-ui-layout",
       "type": "seed",
       "name": "layout",
@@ -514,15 +600,18 @@
         "patched": {
           "README.md": "[own-divergent] chamber fork 说明（动机/形状/深引 frame 面），非上游镜像",
           "package.json": "[patch-mod] chamber 自有包名/版本/测试脚本/deps·peerDeps 面（上游发布面与类型入口不复制；版本行不随上游）",
-          "src/client/index.ts": "[patch-mod] 上游 client index 逐字副本上的 chamber 增量：store 换本包 stores.ts（共享+持久侧栏宽度，design 06）+ 根 standard prop chamberFileApiBase（design 09 §3.6）+ 活动视图门控的文档级 theme 投影；frame/service/columns/theme-presenter 深引 vendor 源，inject 面、注册顺序与 priority 不变；本代 pin：页面级单例 ThemePresenter 创建处补 start?.()（MutationObserver 刷新 meta[name=theme-color]，仅创建时一次、永不 dispose；theme-presenter-lifecycle.test.ts 钉住，design 06 §4.6）",
+          "src/client/index.ts": "[patch-mod] 不再逐字副本：`export *` vendor 组合入口 + 相对 ABI seam（vendor-abi.ts）；chamber 差异（共享/持久 store、活动视图文档主题、根 props chamberFileApiBase/chamberStageWarmHistory）由 vendor-patches.mjs 的 dsh-client-ui-layout/src/client/index.ts entry 以 5 处锚 patch 重放；本包只保留 GlobalStandardProps 两个 chamber 扩展，注册/槽/服务/teardown 全部复用 vendor",
           "src/client/stores.ts": "[patch-mod] vendor 每 boot 未持久 store → 本包共享/持久 store：view-prefs 播种与写回（150ms 尾随去抖）+ 跨 boot 订阅采纳（关闭态不回开/同值不循环）；右栏与窄屏覆盖保持 transient（design 06）",
           "tsconfig.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + rootDir ../.. + 排除 vendor；上游 project references 不镜像"
         },
         "own": {
           "scripts/test.mjs": "chamber 自有测试清单（按域分组的显式 manifest；verify:test-wiring 校验可达性）",
+          "src/client/document-theme-install.ts": "页面级 ThemePresenter 单例 + active-view 门控 effect（从旧 fork index 的第二 effect 原样搬出；design 06 §4.6）",
           "src/client/document-theme.ts": "chamber 活动视图门控的文档级主题投影（design 06 §4.6；teardown 不回撤、未知活动源 fail-open）",
           "src/client/store-core.ts": "chamber 布局 store 纯核心工厂（注入式 env；八动作，node 可直测）",
           "src/client/theme-cache.ts": "chamber 页面级按源主题快照缓存 + 冷切换 prime 决策（design 06 §4.6）",
+          "src/client/vendor-abi.ts": "/client 的 plugin-loader ABI（apply/inject）经相对 re-export 暴露给 seam 诚实门；绑定是 vendor 模块自身（非 wrapper）",
+          "src/client/vendor-wiring.ts": "vendor patch 唯一 splice 面：store 工厂+实例注册、活动视图文档主题安装器（构建期 wiring，无公共 subpath）",
           "src/vendor-modules.d.ts": "repo 级共享 ambient vendor 面的 /// <reference> 存根；全部 dsh specifier 面已合并到 types/vendor-modules.d.ts（vendor 源树无构建类型输出）"
         },
         "ownPrefix": [
@@ -540,6 +629,7 @@
           "src/client/DocumentTitle.tsx",
           "src/client/columns.ts",
           "src/client/service.ts",
+          "src/client/shortcut-locales.ts",
           "src/client/theme-presenter.ts",
           "src/css-modules.d.ts",
           "tests/",
@@ -554,6 +644,7 @@
           "src/client/DocumentTitle.tsx": "上游同包文件，本 fork 不镜像（vendor 树内保留）",
           "src/client/columns.ts": "列几何不镜像：深引 vendor 源并以其常数钉 clamp 范围",
           "src/client/service.ts": "LayoutController/ILayout/PanelInfo 面深引 vendor 源",
+          "src/client/shortcut-locales.ts": "上游逐字副本已删：组合入口 re-export vendor index 后由 vendor 自身 ./shortcut-locales.ts 提供，chamber 无消费者",
           "src/client/theme-presenter.ts": "文档级投影深引 vendor ThemePresenter 并在 renderer 构建时差分写属性，本包持有活动视图门控",
           "src/css-modules.d.ts": "本包不编译 vendor CSS module；实际 specifier 的 ambient 面在 src/vendor-modules.d.ts",
           "tests/": "上游 tsdown spec 不镜像（本包 test/ 覆盖 store 与 theme 决策）",

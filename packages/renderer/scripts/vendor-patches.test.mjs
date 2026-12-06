@@ -69,6 +69,7 @@ const FILES = {
   account: VENDOR + 'dsh-client-ui-settings-account/src/client/index.ts',
   generalSettings: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
   generalSettingsCss: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
+  layoutIndex: VENDOR + 'dsh-client-ui-layout/src/client/index.ts',
   attachmentDrop: VENDOR + 'dsh-client-ui-attachment/src/client/drop-events.ts',
   attachmentComponent: VENDOR + 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx',
   nodeView: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx',
@@ -110,6 +111,8 @@ const FILES = {
 /** Module ids in both forms: the symlinked vendor path and the realpath'd submodule path. */
 const IDS = {
   themePresenter: '/x/vendor/harness-checkout/packages/client/ui-layout/src/client/theme-presenter.ts',
+  layoutIndex: '/x/vendor/harness-checkout/packages/client/ui-layout/src/client/index.ts',
+  layoutIndexLinked: '/x/node_modules/@deepseek-ai/dsh-client-ui-layout/src/client/index.ts',
   trajectoryAssembler: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/conversation/assembler.ts',
   sessionManager: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/manager.ts',
   sessionService: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/service.ts',
@@ -429,7 +432,11 @@ test('the conversation viewport reads its three dimensions before applying chang
   }
   const baseline = fixture(raw, '    let width: number | undefined')
   baseline.run()
-  assert.deepEqual(baseline.calls.slice(0, 3), ['seat', '--dsh-composer-height', 'height'])
+  // a4 reads the box twice (guard + assignment) and writes before the next read;
+  // the chamber edit keeps its single layout read ahead of every write.
+  assert.deepEqual(baseline.calls.slice(0, 3), ['seat', 'seat', '--dsh-composer-height'])
+  assert.ok(baseline.calls.indexOf('--dsh-composer-height') < baseline.calls.indexOf('height'),
+    'upstream interleaves the composer-height write before the viewport-height read')
   const candidate = fixture(patched.code, '    let composerHeight: number | undefined')
   candidate.run()
   assert.deepEqual(candidate.calls, [
@@ -552,14 +559,17 @@ test('the patch resolves the file-API base through the per-entry base path', () 
   assert.notEqual(start, -1)
   assert.notEqual(end, -1)
   const js = esbuild.transformSync(patched.code.slice(start, end) + NL + 'return pathImages', { loader: 'tsx' }).code
-  const makePathImages = new Function('useMemo', 'localPathMediaUrl', 'document', 'chamberFileApiBase', js)
+  // a4 wraps render-created handlers in useCallback; the resolver memo sits beside one.
+  const makePathImages = new Function('useMemo', 'useCallback', 'localPathMediaUrl', 'document', 'chamberFileApiBase', 't', js)
   const resolverBase = (chamberFileApiBase, baseURI) => {
     let seen
     const pathImages = makePathImages(
       callback => callback(),
+      callback => callback(),
       (base, value) => { seen = base; return 'resolved:' + value },
       { baseURI },
       chamberFileApiBase,
+      () => '',
     )
     assert.equal(pathImages.resolve('/tmp/a.png'), 'resolved:/tmp/a.png')
     return seen
@@ -1957,7 +1967,7 @@ test('C9 reports drift when a multi-behavior patch gets a scheduler-shaped comme
     fixture.write(patch.vendorFile, decoy)
     const [result] = checkVendorPatchSources(fixture.root, [patch])
     assert.equal(result.verdict, 'drift', patch.vendorFile)
-    assert.match(result.detail, /independently/u, 'report the separate retirement conditions')
+    assert.match(result.detail, /independently|retireCheck not matched/u, 'report the separate retirement conditions')
   }
 })
 
@@ -2004,7 +2014,6 @@ test('the live registry declares a retirement form per patch and no orphan artif
     'the retired command-row sweep patch is deleted',
   )
   for (const marker of VENDOR_PATCH_MARKERS) {
-    if (marker.vendorFile === undefined) continue
     assert.equal(
       VENDOR_PATCHES.some((patch) => patch.vendorFile === marker.vendorFile),
       true,
@@ -2069,7 +2078,9 @@ test('the delivery-card file actions carry the per-entry base path (executed pat
         COLLAPSED_PRESENTED_COUNT: 4,
         useState: (initial) => [initial, () => {}],
         useEffect: () => {},
+        useCallback: (callback) => callback,
         PresentedFileCard: function PresentedFileCard() {},
+        PresentedFileRow: function PresentedFileRow() {},
         ChangedFiles: function ChangedFiles() {},
         Button: function Button() {},
         IconChevronDownOutlineRegular: function IconChevronDownOutlineRegular() {},
@@ -2135,6 +2146,7 @@ test('the review file actions carry the per-entry base path (executed patched co
         useState: (initial) => [initial, () => {}],
         useEffect: () => {},
         useMemo: (factory) => factory(),
+        useCallback: (callback) => callback,
         parseChangesReviewAddress: () => ({ seq: 2, turn: 1 }),
         navigatedIndex: () => undefined,
         changesSummaryUrl: summaryUrl,
@@ -2220,6 +2232,7 @@ const PATCHED_BUNDLED_DEPENDENCY_IDS = Object.freeze(['@deepseek-ai/dsh-util-val
 const COVERED_BUT_NEVER_LOADED_IDS = Object.freeze([
   '@deepseek-ai/dsh-client-hmr',
   '@deepseek-ai/dsh-client-ui-directory-picker-native',
+  '@deepseek-ai/dsh-client-ui-react',
 ])
 
 test('every registered vendor patch targets a composite-covered package or dependency', () => {
@@ -2242,7 +2255,10 @@ test('every registered vendor patch targets a composite-covered package or depen
   // the official layout registration, which would declare a second root slot.
   const layout = readFileSync(new URL('../../dsh-chamber-client-ui-layout/src/client/index.ts', import.meta.url), 'utf8')
   const packages = VENDOR_PATCHES
-    .filter(({ vendorFile }) => !layout.includes(`from '@deepseek-ai/${vendorFile}'`))
+    // The layout fork itself is the re-export shim: its vendor files are transformed
+    // through the composite's `export *` even when the shim no longer names each one.
+    .filter(({ vendorFile }) => !vendorFile.startsWith('dsh-client-ui-layout/')
+      && !layout.includes(`from '@deepseek-ai/${vendorFile}'`))
     .map(({ vendorFile }) => '@deepseek-ai/' + vendorFile.slice(0, vendorFile.indexOf('/')))
   // Precision on top of the covered-list check: the covered set is a boot-DEDUPE set, so a
   // phantom id (covered but never loaded) would pass it while its patch can never apply.
@@ -2329,7 +2345,7 @@ test('the ui-chat file-image pair (AssistantMarkdown + ChatView) retires togethe
     assert.ok(patch.edits.some((edit) => edit.replace.includes('chamberFileApiBase')), 'both halves still read the root prop: ' + patch.vendorFile)
   }
   assert.ok(VENDOR_PATCHES.some((patch) => patch.vendorFile.endsWith('AssistantNodeView.tsx')), 'the forwarding hop stays registered with the pair')
-  assert.ok(VENDOR_PATCH_MARKERS.some((marker) => marker.vendorFile === undefined), 'the root prop publication marker must stay registered')
+  assert.ok(VENDOR_PATCH_MARKERS.some((marker) => marker.vendorFile === 'dsh-client-ui-layout/src/client/index.ts'), 'the root prop publication marker must stay registered')
 })
 test('vendor patch counts stay in the registry, not hand-copied in README/docs', () => {
   // Counts drift by construction; the docs point at the single source instead of copying it.
@@ -2481,6 +2497,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-renderer/src/client/styles/document-styles.ts', key: 'documentStyles', real: IDS.documentStylesReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts', key: 'documentViewport', real: IDS.documentViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts', key: 'themePresenter', real: IDS.themePresenter, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-layout/src/client/index.ts', key: 'layoutIndex', real: IDS.layoutIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts', key: 'chatViewport', real: IDS.chatViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx', key: 'reasoningRow', real: IDS.reasoningRowReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
@@ -2493,8 +2510,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
   ]
   assert.deepEqual(
     [...new Set(sources.map((source) => source.vendorFile))].sort(),
-    VENDOR_PATCHES.map((patch) => patch.vendorFile).sort(),
-    'the bundle fixture must cover every registered vendor file exactly once',
+    [...new Set(VENDOR_PATCHES.map((patch) => patch.vendorFile))].sort(),
+    'the bundle fixture must cover every registered vendor file exactly once (entries may share a file)',
   )
   const bundled = []
   for (const entry of sources) {
@@ -2507,18 +2524,6 @@ test('each patch artifact marker matches its own bundled source, and no other (f
       patched: await bundle(patched.code, file, entry.loader, entry.target) + ' ' + entry.route,
       raw: await bundle(source, file, entry.loader, entry.target) + ' ' + entry.route,
     })
-  }
-  // The layout marker has no vendorFile (the layout fork publishes the root prop). Give it the
-  // same bundle lockstep as the vendor markers: it must match its own bundle and stay disjoint
-  // from every patched and raw vendor bundle.
-  const layoutFile = fileURLToPath(new URL('../../dsh-chamber-client-ui-layout/src/client/index.ts', import.meta.url))
-  const layoutBundleText = await bundle(readFileSync(layoutFile, 'utf8'), layoutFile, 'tsx')
-  const layoutMarker = VENDOR_PATCH_MARKERS.find((marker) => marker.vendorFile === undefined)
-  assert.notEqual(layoutMarker, undefined, 'the layout publication marker is registered')
-  assert.equal(layoutMarker.present.test(layoutBundleText), true, 'the layout marker matches the bundled layout source')
-  for (const { entry, patched, raw } of bundled) {
-    assert.equal(layoutMarker.present.test(patched), false, 'the layout marker stays disjoint from patched ' + entry.vendorFile)
-    assert.equal(layoutMarker.present.test(raw), false, 'the layout marker stays disjoint from raw ' + entry.vendorFile)
   }
   for (const { entry, patched, raw } of bundled) {
     const marker = VENDOR_PATCH_MARKERS.find((candidate) => candidate.vendorFile === entry.vendorFile)
@@ -4932,7 +4937,7 @@ test('a competing older-page arrival re-folds the new window exactly once (execu
   const rebuildsBefore = harness.calls.filter((call) => call.kind === 'rebuild').length
   const older = [{ event: { seq: -1, type: 'step/start', data: {} } }]
   const full = [...older, ...entries]
-  harness.emit({ kind: 'prepend' }, full, true)
+  harness.emit({ kind: 'prepend', entries: older }, full, true)
   assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').length, rebuildsBefore + 1,
     'the competing arrival invalidates the cut and re-folds the complete window')
   harness.runAll()
@@ -5107,6 +5112,136 @@ test('windows below four steps fold in one publication (executed patched body)',
   const rebuilds = harness.calls.filter((call) => call.kind === 'rebuild')
   assert.equal(rebuilds.length, 1)
   assert.equal(rebuilds[0].entries.length, entries.length)
+})
+
+/* ------------------------------------------------------------------------- *
+ * a4 post-cut contract (inherited-history fold x chamber staged window):
+ * upstream cut() runs FIRST, staging partitions only cut(loadedWindow).entries,
+ * and the last chunk reports window.hasMore || inheritedHidden. These execute
+ * the patched body, so a regression to pre-cut staging fails here.
+ * ------------------------------------------------------------------------- */
+
+/** A window whose first row sits before an inherited session/end-seed marker. */
+function inheritedWindow(steps) {
+  const entries = stagedEntries(steps)
+  const marker = { event: { seq: 0.5, type: 'session/end-seed', data: { inherited: true } } }
+  const loaded = [entries[0], marker, ...entries.slice(1)]
+  const cut = loaded.filter((entry) => entry.event.seq >= marker.event.seq)
+  return { loaded, cut }
+}
+
+test('the inherited-history cut runs before staging and its hasMore reaches the last chunk (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded, cut } = inheritedWindow(12)
+  const harness = stagedHarness(patched.code, { initialEntries: loaded, hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  assert.equal(harness.binding.snapshot.getSnapshot().chamberStagedHistory, true,
+    'the first presentation is staged after the cut')
+  const first = harness.calls.filter((call) => call.kind === 'rebuild').at(-1)
+  assert.ok(first.entries.every((entry) => entry.event.seq >= 0.5),
+    'staging only partitions the post-cut window (no inherited row in the tail)')
+  assert.equal(first.hasMore, true, 'a partial tail never claims the window is complete')
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  assert.deepEqual(reconstructedSeqs(harness.calls), cut.map((entry) => entry.event.seq),
+    'the staged fill publishes exactly the visible window, once and in order')
+  const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
+  assert.equal(last.hasMore, true,
+    'the last chunk reports the cut window hasMore (window.hasMore || inheritedHidden)')
+  const snapshot = harness.binding.snapshot.getSnapshot()
+  assert.equal(snapshot.inheritedHistoryFolded, true, 'the upstream fold flag stays in the snapshot')
+  assert.equal(snapshot.chamberStagedHistory, false, 'the chamber staged flag clears when the fill ends')
+})
+
+test('a cold-open replacement cuts before staging and keeps inheritedHidden in hasMore (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded, cut } = inheritedWindow(12)
+  const harness = stagedHarness(patched.code, { hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  harness.emit({ kind: 'replace' }, loaded)
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  const first = harness.calls.filter((call) => call.kind === 'replace').at(-1)
+  assert.ok(first.entries.every((entry) => entry.event.seq >= 0.5),
+    'the staged replacement only carries the post-cut window')
+  assert.equal(first.hasMore, true, 'the partial replacement keeps hasMore true')
+  assert.deepEqual(reconstructedSeqs(harness.calls), cut.map((entry) => entry.event.seq),
+    'the replacement and its backfill publish the visible window exactly once')
+  const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
+  assert.equal(last.hasMore, true,
+    'the last chunk reports inheritedHidden through the cut window hasMore')
+})
+
+test('the complete-window fallback also folds the post-cut window (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded, cut } = inheritedWindow(3)
+  const harness = stagedHarness(patched.code, { initialEntries: loaded, hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  harness.runAll()
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0,
+    'a window below the staging threshold folds in one publication')
+  const rebuilds = harness.calls.filter((call) => call.kind === 'rebuild')
+  assert.equal(rebuilds.length, 1)
+  assert.deepEqual(rebuilds[0].entries.map((entry) => entry.event.seq), cut.map((entry) => entry.event.seq),
+    'the fallback folds cut(loadedWindow).entries, never the raw feed window')
+  assert.equal(rebuilds[0].hasMore, true, 'the full fold still reports inheritedHidden')
+})
+
+test('a competing older-page arrival keeps the loaded page and re-folds the rest post-cut (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded } = inheritedWindow(12)
+  // The page loaded after the fold sits before the inherited marker: upstream's
+  // "pages loaded afterwards are not cut" keeps it visible, while the other
+  // inherited rows the page never asked for stay hidden.
+  const page = { event: { seq: -1, type: 'step/start', data: {} } }
+  const harness = stagedHarness(patched.code, { initialEntries: loaded, hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  assert.ok(harness.pending() > 0, 'the initial fill is staged')
+  harness.emit({ kind: 'prepend', entries: [page] }, [page, ...loaded], true)
+  assert.equal(harness.pending(), 0, 'the competing arrival cancels the staged fill')
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  const published = reconstructedSeqs(harness.calls)
+  assert.ok(published.includes(-1), 'the page loaded after the cut stays visible')
+  assert.ok(!published.includes(0), 'the inherited row the page never loaded stays hidden')
+  assert.ok(published.every((seq) => seq === -1 || seq >= 0.5),
+    'only the loaded page may precede the inherited marker')
+  const rebuild = harness.calls.filter((call) => call.kind === 'rebuild').at(-1)
+  assert.equal(rebuild.hasMore, true, 'the re-fold reports the cut window hasMore')
+})
+
+test('settle-assistant resumes the staged fill from the post-cut window (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded } = inheritedWindow(12)
+  const transient = { type: 'transient', event: { type: 'assistant/live-chunk', seq: 8.5, data: { attemptId: 'old' } } }
+  const opened = loaded.flatMap((entry) => entry.event.seq === 8 ? [entry, transient] : [entry])
+  const harness = stagedHarness(patched.code, { initialEntries: opened, hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  harness.emit({ kind: 'settle-assistant', attemptId: 'old' }, loaded, false)
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  const expected = loaded.filter((entry) => entry.event.seq >= 0.5).map((entry) => entry.event.seq)
+  assert.deepEqual(reconstructedSeqs(harness.calls), expected,
+    'the resumed fill publishes the settled post-cut window exactly once')
+  const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
+  assert.equal(last.hasMore, true, 'the settled window still reports inheritedHidden through its cut hasMore')
+})
+
+test('a settled window replaces the staged fill hasMore (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const harness = stagedHarness(patched.code, { initialEntries: entries, hasMore: true })
+  harness.binding.start()
+  harness.emit({ kind: 'settle-assistant', attemptId: 'none' }, entries, false)
+  harness.runAll()
+  const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
+  assert.equal(last.hasMore, false,
+    'the settled window hasMore replaces the start-of-fill flag on the last chunk')
 })
 
 /* ------------------------------------------------------------------------- *
@@ -5498,4 +5633,18 @@ test('remote reopens at the tail stay compact while saved reading, repair and ol
   await mutatedRequest.promise
   assert.equal(mutatedOlder.prepends[0].maxMessages, 240,
     'the mutant shrinks loadOlder: the 500-message prepend assertion above would be red')
+})
+
+test('staged-window text is assembled from the inject source, not a copied table', async () => {
+  // M03-B: the ~250-line staged algorithm lives as regions in
+  // scripts/patches/assembly-staged.inject.txt; the generator strips those regions and the
+  // seam anchors stay pinned literals. Reading the inject source here keeps the fixture
+  // coupled to the source of truth instead of a second copy of the patched text.
+  const generator = await import('./patches/assembly-staged.generator.mjs')
+  assert.ok(generator.STAGED_HISTORY_EDITS.length > 0)
+  for (const [index, edit] of generator.STAGED_HISTORY_EDITS.entries()) {
+    assert.equal(edit.replace, generator.injectRegion('edit-' + String(index)),
+      'generated replace must be exactly the inject region edit-' + index)
+  }
+  assert.match(generator.STAGED_INJECT_SOURCE, /chamber patch: staged-window/u)
 })

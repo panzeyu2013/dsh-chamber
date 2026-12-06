@@ -15,7 +15,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PROBE_NAMES_WITHOUT_HOST_DOMAINS, REQUIRED_ACTIVATION_PROBES } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_PROBE_ROLE, PROBE_NAMES_WITHOUT_HOST_DOMAINS, REQUIRED_ACTIVATION_PROBES } from '../../src/activation-gate.ts'
 import { HOST_DOMAIN_PROBE_NAMES } from '../../src/activation-gate.ts'
 import { PROBE_TEXT_KEEP_TOKENS, SETTINGS_FILE_MAX_BYTES } from '../../src/runtime-probes.ts'
 import { PRUNE_RULES_REVISION } from '../../src/prune-runtime.mjs'
@@ -61,11 +61,11 @@ test('dist/index.js carries the CURRENT probe-contract and prune-rule constant v
   assert.equal(SETTINGS_FILE_MAX_BYTES, 16 * 1024 * 1024, 'the shared settings cap stays 16 MiB')
   assert.equal('SETTINGS_FILE_MAX_BYTES' in dist, false,
     'the committed dist still re-exports the internal probe cap - rebuild with pnpm run build:dsh-runtime')
-  // Behavioural marker: the identity probe name must be part of the closed
-  // activation set (a stale pre-migration bundle carries session/list +
-  // data.sessions instead).
+  // Behavioural marker: the host-identity ROLE must be part of the closed activation set
+  // (a stale pre-migration bundle carries session/list + data.sessions instead; a pre-leaf
+  // bundle carries the identity method name instead of the role).
   const required = dist.REQUIRED_ACTIVATION_PROBES as readonly string[]
-  assert.equal(required.includes('session/canOpenWorkspacePath'), true,
+  assert.equal(required.includes(HOST_IDENTITY_PROBE_ROLE), true,
     'the committed dist predates the identity probe — rebuild with `pnpm run build:dsh-runtime`')
   assert.equal(required.includes('session/list'), false,
     'the committed dist still probes session/list — rebuild with `pnpm run build:dsh-runtime`')

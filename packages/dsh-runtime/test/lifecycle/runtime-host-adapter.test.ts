@@ -10,7 +10,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { REQUIRED_ACTIVATION_PROBES } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_PROBE_ROLE, REQUIRED_ACTIVATION_PROBES } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_METHOD } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import type { RuntimeHostAdapter } from '../../src/runtime-host-adapter.ts'
 import { FakeHostAdapter } from '../support/fake-adapter.ts'
 
@@ -38,7 +39,7 @@ test('FakeHostAdapter records spawn calls and honors injectable probes + platfor
   const adapter = new FakeHostAdapter({ mutationsAllowed: false })
   assert.deepEqual(adapter.platformGate(), { mutationsAllowed: false, reason: 'windows-read-only' })
 
-  adapter.setProbeResults([{ name: 'session/canOpenWorkspacePath', ok: false, error: 'boom' }])
+  adapter.setProbeResults([{ name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: false, error: 'boom' }])
   const probes = await adapter.spawnAndProbe('2.0.0', true)
   assert.equal(probes.length, 1)
   assert.equal(probes[0]!.ok, false)

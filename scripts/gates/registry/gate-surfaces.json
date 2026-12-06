@@ -259,6 +259,26 @@
       "note": "Upstream touchpoint registry C1/C3-C16 (advisory mode: reads, never rebuilds artifacts). File-only, runs before the install for fail-fast."
     },
     {
+      "id": "upstream.pin",
+      "title": "Pin derivatives match the two-line pin (apply-pin --check)",
+      "command": "node scripts/upstream/pin/apply-pin-check.mjs",
+      "modes": [
+        "static"
+      ],
+      "tier": "upstream",
+      "surfaces": {
+        "local": true,
+        "ci": true,
+        "release": true
+      },
+      "workflow": {
+        "ciJob": "test-linux-checks",
+        "releaseJob": "validation",
+        "order": "pre"
+      },
+      "note": "One pin transaction: the tag is derived from the committed runtime lock at run time (no version literal), then every PIN_TARGETS derivative must equal it. A stale half pin fails here, before the install."
+    },
+    {
       "id": "upstream.capabilities",
       "title": "Upstream capability alignment (chamber-behind / upstream-landed)",
       "command": "node scripts/upstream/verify/verify-capabilities.mjs",

@@ -1,26 +1,20 @@
 /**
- * Initial module manifests: the ONLY entities the shell shares into the frozen table,
- * so fetch bundles resolve their externals against exactly this set. Keys come from
- * {@link ./platform.ts} (single source of truth with the tsdown client externals);
- * values stay shell-static imports so every bundle sees the same instance.
- *
- * Since alpha.3 the platform list and the seed table are NOT the same set: ui-slots,
- * ui-primitives and ui-dockkit are `immediately` dynamic client packages whose client
- * faces are answered by the composite's covered factories, so none of them is seeded
- * here (a seeded word that the host graph can also emit as a row is boot-fatal). The
- * `satisfies Partial<Record<...>>` pin only allows the eight seeded entries; the
- * tests lock the seed keys and the platform words separately.
- *
- * alpha.1 protocol: `staticModules` is an array of `DshClientModuleManifest`s
+ * Initial module manifests: the ONLY entities the shell seeds into the frozen table at
+ * module-system creation. `staticModules` is an array of `DshClientModuleManifest`s
  * ({ id, factory, meta? }), not a specifier→namespace record.
+ *
+ * 0.2.3-alpha.4 (M05-B′): the seed is upstream's 3-word table (cordis / zod / the
+ * staticLinked client-store). React, React DOM, jsx-runtime and TanStack Virtual moved
+ * OUT of the seed into the composite's `immediately` boot-row `provides` map
+ * (`packages/renderer/src/react-provides.ts`, mirrored by
+ * `platform.ts PROVIDED_PLATFORM_MODULES`), so there is exactly one page-level
+ * framework identity: the same bundled modules the composite and the shell import.
+ * The `immediately` client packages ui-slots/ui-primitives/ui-dockkit stay platform
+ * words answered by the composite's covered factories — never seeded: the seed resolves
+ * first and a word the host graph can also emit as a row is boot-fatal.
  */
-import * as React from 'react'
-import * as ReactJsxRuntime from 'react/jsx-runtime'
-import * as ReactDom from 'react-dom'
-import * as ReactDomClient from 'react-dom/client'
 import * as Cordis from '@deepseek-ai/cordis'
 import * as Zod from 'zod'
-import * as ReactVirtual from '@tanstack/react-virtual'
 import * as ClientStore from '@deepseek-ai/dsh-client-store'
 import type { DshClientModuleManifest } from '@deepseek-ai/dsh-package-manifest'
 import { STATIC_MODULE_MANIFEST_EXPORT, type PlatformModule } from './platform.ts'
@@ -52,20 +46,15 @@ function compiledModule(id: string, namespace: object): DshClientModuleManifest 
 }
 
 /**
- * Supply shared third-party identities and package-generated manifests through one protocol.
+ * Supply the shell seed's three shared identities through one protocol.
  * @returns Initial module registrations; JavaScript and metadata factories are not evaluated here.
  */
 export function getStaticModules(): readonly DshClientModuleManifest[] {
   // The satisfies pin is the projection contract: a word without a static import here
   // (or vice versa) fails to compile instead of drifting into a runtime require miss.
   return Object.values({
-    'react': platform('react', React),
-    'react/jsx-runtime': platform('react/jsx-runtime', ReactJsxRuntime),
-    'react-dom': platform('react-dom', ReactDom),
-    'react-dom/client': platform('react-dom/client', ReactDomClient),
     '@deepseek-ai/cordis': platform('@deepseek-ai/cordis', Cordis),
     'zod': platform('zod', Zod),
-    '@tanstack/react-virtual': platform('@tanstack/react-virtual', ReactVirtual),
     '@deepseek-ai/dsh-client-store': compiledModule('@deepseek-ai/dsh-client-store', ClientStore),
   } satisfies Partial<Record<PlatformModule, DshClientModuleManifest>>)
 }

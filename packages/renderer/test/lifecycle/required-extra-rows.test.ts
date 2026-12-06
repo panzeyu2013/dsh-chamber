@@ -174,6 +174,35 @@ function clientEntrySource(id: string): string {
   throw new Error(`no client entry source found for ${id} — check the vendor/in-repo layout this test resolves against`)
 }
 
+/** A registrar's client entry may REUSE a pinned composition (M04-C: the chamber
+ *  ui-layout fork re-exports the vendor client index) instead of declaring the
+ *  composition locally. The loaded namespace's `inject` then comes through one or
+ *  more re-export hops; resolve those hops so the audit still reads the literal
+ *  the loader actually receives. Relative re-exports resolve beside the declaring
+ *  file; `@deepseek-ai/` re-exports resolve into the pinned vendor source tree. */
+function reexportSourceFile(file: string, spec: string): string | undefined {
+  const candidates: string[] = []
+  if (spec.startsWith('.')) {
+    candidates.push(normalizePath(`${file.slice(0, file.lastIndexOf('/'))}/${spec}`))
+  } else if (spec.startsWith('@deepseek-ai/')) {
+    const vendor = `../../../../vendor/harness-packages/${spec}`
+    candidates.push(vendor, `${vendor}/src/index.ts`, `${vendor}/src/client/index.ts`)
+  }
+  return candidates.find(candidate => sourceExists(candidate))
+}
+
+/** Collapse `a/b/../c` while PRESERVING leading `..` segments (the audit's paths
+ *  are relative to the test file, so a leading `..` is part of the address). */
+function normalizePath(path: string): string {
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '.' || part === '') continue
+    if (part === '..' && parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop()
+    else parts.push(part)
+  }
+  return parts.join('/')
+}
+
 /** The module's inject face, read from its client entry source: the
  *  namespace-level `export const inject` (function plugins) or the service
  *  class's `static inject` (the default-class shortcuts provider).
@@ -182,7 +211,19 @@ function faceFromSource(id: string, file: string): unknown {
   const source = readSource(file)
   const match = /export const inject[^=]*=\s*(\[[\s\S]*?\]|\{[\s\S]*?\n\})/.exec(source)
     ?? /static inject[^=]*=\s*(\[[\s\S]*?\]|\{[\s\S]*?\n\})/.exec(source)
-  if (match === null) return undefined
+  if (match === null) {
+    // Reusable compositions re-export `inject` (and `apply`) through a relative
+    // seam and/or an absolute vendor subpath; follow at most three hops.
+    for (const reexport of source.matchAll(/export\s*\{([^}]*)\}\s*from\s*'([^']+)'/gu)) {
+      const names = reexport[1]!.split(',').map(name => name.trim())
+      if (!names.some(name => name === 'inject' || name.startsWith('inject as'))) continue
+      const resolved = reexportSourceFile(file, reexport[2]!)
+      if (resolved === undefined) continue
+      const face = faceFromSource(id, resolved)
+      if (face !== undefined) return face
+    }
+    return undefined
+  }
   try {
     return new Function(`return (${match[1]})`)() as unknown
   } catch (error) {
@@ -230,8 +271,10 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
   ['@deepseek-ai/dsh-client-ui-input-trigger', ['sessions', 'locale']],
   ['@deepseek-ai/dsh-client-ui-workspace',
     ['contextMenus', 'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'layout', 'shortcuts', 'remoteAccess', 'uiSession', 'uiSession.sessionStatus']],
+  // 0.2.3-alpha.4: the composer model directory reads its own generated Remote
+  // namespace (`remote.models`), provided by the api-remotes first-screen composite.
   ['@deepseek-ai/dsh-client-ui-model-selection',
-    ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.subagents', 'uiResponsive']],
+    ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.models', 'remote.subagents', 'uiResponsive']],
   ['@deepseek-ai/dsh-client-ui-session', ['sessions', 'slots', 'remoteAccess']],
   // alpha.1: the Session status table extracted from ui-session; the covered conversation/
   // workspace families and the chamber sidebar inject `uiSession.sessionStatus`.
@@ -241,6 +284,9 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
     ['slots', 'sessions', 'uiWorkspace', 'uiSession', 'uiConversation', 'locale', 'configForms', 'connection', 'remote', 'remote.session', 'sidebarRight', 'fileDrag']],
   ['@deepseek-ai/dsh-client-ui-approval', ['sessions', 'remote', 'uiSession', 'slots', 'locale']],
   ['@deepseek-ai/dsh-client-ui-directory-picker-browse', ['slots', 'uiWorkspace', 'locale']],
+  // M06-B: the directory-picker ROUTING is the composition root's own per-ctx
+  // registration (directory-picker-routing.ts), not a mounted plugin row, so it has no
+  // audited inject face here. The upstream adaptive host row stays covered/not mounted.
 ]
 
 /**

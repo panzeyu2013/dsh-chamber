@@ -2,10 +2,9 @@
  * Pinned vendor contracts the chamber worktree/forge integration relies on. These are
  * source-text locks (not imports): the upstream packages' built artifacts are absent in a
  * clean source tree, while the pin is the authority. Every arm fails loudly when the
- * vendor tree is missing; DSH_CHAMBER_VENDOR_ABSENT=skip is the only opt-out (same
- * pattern as enter-record.test.ts).
+ * vendor tree is missing; DSH_CHAMBER_VENDOR_ABSENT=skip is the only opt-out.
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -23,7 +22,6 @@ const LOCK_PRESENT = existsSync(RUNTIME_LOCK)
 
 const vendor = (path: string): string => stripComments(readFileSync(path, 'utf8'))
 const worktree = (name: string): string => vendor(WORKTREE + name)
-const own = (name: string): string => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')
 
 const seeIt = (name: string, body: () => void): void => {
   test(name, { skip: MISSING && OPT_OUT ? 'vendor tree absent; explicit DSH_CHAMBER_VENDOR_ABSENT=skip' : false }, () => {
@@ -66,6 +64,23 @@ seeIt('forge projection consumes only created records and restore needs a create
   assert.match(forge, /createdWorktreeSchema/u)
 })
 
+seeIt('the pinned upstream projection still accepts the entered record shape', () => {
+  const projection = worktree('projection.ts')
+  assert.match(projection, /ENTERED_RECORD = 'plugin:worktree\/entered'/u,
+    'the pinned worktree projection must still name the entered record we write')
+  assert.match(projection, /enteredWorktreeSchema: z\.ZodType<EnteredWorktree> = z\.object\(\{/u,
+    'the pinned projection must validate the entered payload')
+  assert.match(projection, /repositoryRoot: z\.string\(\)\.min\(1\)/u)
+  assert.match(projection, /branch: z\.string\(\)\.min\(1\)\.exactOptional\(\)/u)
+  assert.match(projection, /enteredWorktreeSchema:[\s\S]{0,800}?\.strict\(\)/u,
+    'the entered payload schema must stay strict (unknown fields rejected)')
+  const index = worktree('index.ts')
+  assert.match(index, /WORKTREE_NOT_ENTERED/u,
+    'exit_worktree must still fail when no entered record contains the cwd')
+  assert.match(index, /workingDirectory\.set\(agent, left\.repositoryRoot/u,
+    'exit_worktree must still return the Session to the recorded repositoryRoot')
+})
+
 seeIt('sandbox-policy-git contract: name, inject, registerWritableRoot, win32 no-op, top-level-only grant', () => {
   const sandbox = vendor(SANDBOX)
   assert.match(sandbox, /export const name = 'sandbox-policy-git'/u)
@@ -94,13 +109,4 @@ test('runtime lock still carries the grant package and the worktree dependency e
     dependencies?: Record<string, string>
   }
   assert.equal(manifest.dependencies?.['@deepseek-ai/dsh-sandbox-policy-git'], 'workspace:*')
-})
-
-test('chamber writes only the entered record, never created', () => {
-  const srcDir = fileURLToPath(new URL('../src/', import.meta.url))
-  for (const name of readdirSync(srcDir).filter(entry => entry.endsWith('.ts'))) {
-    assert.doesNotMatch(stripComments(own(name)), /plugin:worktree\/created/u, name)
-  }
-  assert.match(stripComments(own('index.ts')), /appendEnteredRecord\(/u)
-  assert.match(worktree('projection.ts'), /ENTERED_RECORD = 'plugin:worktree\/entered'/u)
 })

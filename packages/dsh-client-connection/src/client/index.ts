@@ -416,7 +416,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
           cancelOpening: () => { controller.cancelOpening() },
           stop: () => { releaseOwner(current) },
         })
-      } else if (carrier === 'remote') {
+      } else if (carrier === 'remote' && controller.followsBrowserNetwork) {
         current.detach = watchBrowserNetwork(controller)
       }
       if (ownsGeneration()) controller.start()

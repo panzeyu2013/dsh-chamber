@@ -105,6 +105,12 @@ export const GROUPS = {
     // 页面根接管安全网：外部 shell.overlay 置 0 #root 的检测 / 上报 / 释放。
     'test/lifecycle/root-takeover-watch.test.ts',
     'test/lifecycle/required-extra-rows.test.ts',
+    // M05-B′: the page's ONE framework supply row (vendored ui-react provides ↔
+    // dsh-client-web platform oracle ↔ composite PLATFORM_PROVIDES identity).
+    'test/lifecycle/react-provides.test.ts',
+    // 0.2.3-alpha.4 M06-A: adaptive directory-picker boot contract (page advertisement before
+    // boot / composite mount + covered dedupe / three-hole pin + bounded occupancy diagnostic).
+    'test/lifecycle/directory-picker-routing.test.ts',
     // 延迟簇每行的装载期限：悬挂 chunk 是逐行失败报告，不是整簇静默不挂。
     'test/lifecycle/deferred-rows.test.ts',
     // 页面级 chamberForward adapter（design 28）：wire（record/records、snake_case、

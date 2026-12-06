@@ -1,0 +1,346 @@
+/**
+ * Single source of the chamber staged-window replacement TEXT (the ~250-line algorithm that
+ * used to live as expect/replace strings in vendor-interaction-patches.mjs).
+ *
+ * This file is NOT imported as a module: assembly-staged.generator.mjs reads it as text and
+ * extracts each //#region block into the matching seam edit. The assembled module is then
+ * type-checked against the real vendor types by verify-vendor-types after the patch pass, so
+ * the spliced bodies are checked in place (a raw fragment file cannot be type-checked alone).
+ * Region ids are positional: edit-N corresponds to the Nth seam in assembly-staged.generator.mjs.
+ */
+
+//#region edit-0
+    private readonly retained: ObservableSnapshot<boolean>,
+    private readonly scheduleHistoryFill?: (run: () => void) => () => void,
+//#endregion edit-0
+
+//#region edit-1
+      this.retainedConversation(owner),
+      owner.ctx.get('chamberScheduleHistoryFill') as ((run: () => void) => () => void) | undefined,
+//#endregion edit-1
+
+//#region edit-2
+declare module '../contract/snapshot.ts' {
+  interface ConversationSnapshot {
+    readonly chamberStagedHistory?: boolean
+  }
+}
+
+class BoundConversation implements ConversationBinding {
+//#endregion edit-2
+
+//#region edit-3
+    if (changed || this.snapshot.getSnapshot().chamberStagedHistory !== (this.staged !== null)) {
+      this.snapshot.set(this.currentSnapshot())
+    }
+    this.openTurn.set(this.assembler.openTurn())
+//#endregion edit-3
+
+//#region edit-4
+      activeTargets: this.assembler.activityTargets(),
+      inheritedHistoryFolded: this.inheritedHidden,
+      chamberStagedHistory: this.staged !== null,
+    }
+//#endregion edit-4
+
+//#region edit-5
+  private folded = false
+  /** chamber patch: staged window fill state (open-time fold cost). */
+  private staged: { entries: SessionEventWindow['entries']; end: number; settled?: SessionEventWindow } | null = null
+  private stagedHasMore = false
+  private stagedTimer: ReturnType<typeof setTimeout> | undefined
+  private cancelHistoryFill: (() => void) | undefined
+  private stagedFrame: number | undefined
+//#endregion edit-5
+
+//#region edit-6
+    let hasHistory = this.feed.getSnapshot().entries.length > 0
+    this.disposeFeed = this.feed.subscribe(() => {
+      if (!this.following) return
+      const window = this.feed.getSnapshot()
+      const opening = !hasHistory
+      hasHistory ||= window.entries.length > 0
+      this.accept(window, opening)
+    })
+    this.foldWindow(true)
+//#endregion edit-6
+
+//#region edit-7
+  private foldWindow(opening: boolean): void {
+//#endregion edit-7
+
+//#region edit-8
+  private accept(window: SessionEventWindow, opening: boolean): void {
+    if (!this.folded) {
+      this.foldWindow(opening)
+//#endregion edit-8
+
+//#region edit-9
+      this.replace(window, opening)
+//#endregion edit-9
+
+//#region edit-10
+    const loaded = this.cut(this.feed.getSnapshot())
+    this.folded = false
+    this.cancelFrame()
+    this.cancelStaged()
+    // chamber patch: staged window (open-time fold cost). The upstream inherited-history
+    // cut runs FIRST, so staging only partitions the visible window and the last chunk
+    // reports the cut window's own hasMore (loadedWindow.hasMore || inheritedHidden).
+    // Fold the tail first so the first paint and the composer never wait for the whole
+    // window parse; the older steps follow in separate tasks after a paint opportunity.
+    // Kill switch: globalThis.__dshChamberStagedWindow = false (sampled per fold and
+    // per chunk).
+    const plan = opening && this.stagedEnabled() ? this.stagedPlan(loaded.entries) : null
+    if (plan === null) {
+      this.foldFullWindow()
+      return
+    }
+    this.startStaged(loaded.entries, plan, loaded.hasMore)
+    try {
+      this.publishing(() => {
+        this.assembler.rebuildRegistry(loaded.entries.slice(plan), true)
+        this.revision = loaded.revision
+        this.folded = true
+        return this.assembler.flush()
+      })
+    } catch (error) {
+      this.recoverFullWindow(error)
+    }
+  }
+  /** chamber patch: fold the complete window once (the upstream shape). */
+  private foldFullWindow(): void {
+    // The complete-window fallback still folds the POST-cut window: an inherited
+    // history cut may never be undone by disabling or skipping staging.
+    const loaded = this.cut(this.feed.getSnapshot())
+    this.publishing(() => {
+      this.assembler.rebuildRegistry(loaded.entries, loaded.hasMore)
+      this.revision = loaded.revision
+      this.folded = true
+      return this.assembler.flush()
+    })
+  }
+  /** chamber patch: a staged cut failed; restore the complete window, then rethrow the original failure. */
+  private recoverFullWindow(error: unknown): never {
+    this.cancelStaged()
+    this.folded = false
+    try {
+      this.foldFullWindow()
+    } catch (fallback) {
+      if (error instanceof Error) (error as { cause?: unknown }).cause = fallback
+    }
+    throw error
+  }
+  /** chamber patch: staged-window kill switch. */
+  private stagedEnabled(): boolean {
+    return (globalThis as { __dshChamberStagedWindow?: boolean }).__dshChamberStagedWindow !== false
+  }
+  /** chamber patch: rendered text characters of one entry (O(parts)). */
+  private stagedEntryChars(entry: SessionEventWindow['entries'][number]): number {
+    const event: { type?: string, data?: unknown } = entry.event
+    const data = event.data
+    if (data === null || typeof data !== 'object') return 0
+    const record: { message?: unknown, content?: unknown } = data
+    const message = record.message
+    const content = event.type === 'assistant/message' && message !== null && typeof message === 'object'
+      ? (message as { content?: unknown }).content
+      : record.content
+    if (!Array.isArray(content)) return 0
+    let length = 0
+    for (const part of content) {
+      if (part === null || typeof part !== 'object' || !('text' in part)) continue
+      if (typeof part.text === 'string') length += part.text.length
+    }
+    return length
+  }
+  /** Find just the initial tail. Older payloads stay untouched until their scheduled fill. */
+  private stagedPlan(entries: SessionEventWindow['entries']): number | null {
+    let steps = 0
+    let chars = 0
+    let tail: number | null = null
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const entry = entries[index]!
+      if (tail === null) chars += this.stagedEntryChars(entry)
+      if (entry.event.type !== 'step/start') continue
+      steps += 1
+      if (tail !== null && steps >= 4) return tail
+      if (tail === null && steps >= 2 && chars >= 16000) tail = index
+    }
+    return null
+  }
+  private stagedChunkStart(entries: SessionEventWindow['entries'], end: number): number {
+    let chars = 0
+    for (let index = end - 1; index >= 0; index--) {
+      const entry = entries[index]!
+      if (entry.event.type === 'step/start' && chars >= 20000) return index
+      chars += this.stagedEntryChars(entry)
+    }
+    return 0
+  }
+  /** chamber patch: publish staged chunks one task at a time, newest first. */
+  private startStaged(entries: SessionEventWindow['entries'], end: number, hasMore: boolean): void {
+    this.staged = { entries, end }
+    this.stagedHasMore = hasMore
+    this.scheduleStagedStep()
+  }
+  private scheduleStagedStep(): void {
+    const batch = this.staged
+    if (this.stagedTimer !== undefined || this.cancelHistoryFill !== undefined || batch === null) return
+    const run = (): void => {
+      if (this.staged !== batch) return
+      this.cancelStagedSchedule()
+      this.stepStaged()
+    }
+    if (this.scheduleHistoryFill !== undefined) {
+      this.cancelHistoryFill = this.scheduleHistoryFill(run)
+      return
+    }
+    if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {
+      this.stagedTimer = setTimeout(run, 0)
+      return
+    }
+    // Each older publication leaves room for already queued input and the current paint.
+    // WebKit can suspend rAF for a hidden window, so keep bounded progress there.
+    this.stagedTimer = setTimeout(run, 80)
+    this.stagedFrame = requestAnimationFrame(() => {
+      if (this.staged !== batch) return
+      this.stagedFrame = undefined
+      clearTimeout(this.stagedTimer)
+      this.stagedTimer = setTimeout(run, 0)
+    })
+  }
+  private stepStaged(): void {
+    const staged = this.staged
+    if (staged === null) return
+    if (!this.stagedEnabled()) {
+      this.cancelStaged()
+      this.folded = false
+      this.foldFullWindow()
+      return
+    }
+    if (!this.following || !this.folded) {
+      this.staged = null
+      return
+    }
+    let { entries, end } = staged
+    if (staged.settled !== undefined) {
+      // A settlement can remove transient rows from the not-yet-presented prefix.
+      // Resume from the newest authoritative window, strictly before our last cut.
+      const before = entries[end]!.event.seq
+      entries = staged.settled.entries
+      let low = 0
+      let high = entries.length
+      while (low < high) {
+        const mid = low + Math.floor((high - low) / 2)
+        if (entries[mid]!.event.seq < before) low = mid + 1
+        else high = mid
+      }
+      end = low
+    }
+    const start = this.stagedChunkStart(entries, end)
+    const last = start === 0
+    this.staged = last ? null : { entries, end: start }
+    try {
+      this.publishStagedWindow(this.assembler.prepend(entries.slice(start, end), last ? this.stagedHasMore : true))
+    } catch (error) {
+      this.recoverFullWindow(error)
+    }
+    this.scheduleStagedStep()
+  }
+  private publishStagedWindow(publication: ConversationPublication): void {
+    // A slice may contain no visible nodes and still finish the staged window.
+    if (publication === 'none') this.publishSnapshot(false)
+    else this.publish(publication)
+  }
+  private cancelStagedSchedule(): void {
+    this.cancelHistoryFill?.()
+    this.cancelHistoryFill = undefined
+    if (this.stagedTimer !== undefined) clearTimeout(this.stagedTimer)
+    if (this.stagedFrame !== undefined) cancelAnimationFrame(this.stagedFrame)
+    this.stagedTimer = undefined
+    this.stagedFrame = undefined
+  }
+  /** chamber patch: drop in-flight staging (replacement, teardown, competing prepend). */
+  private cancelStaged(): void {
+    this.cancelStagedSchedule()
+    this.staged = null
+  }
+//#endregion edit-10
+
+//#region edit-11
+  private replace(window: SessionEventWindow, opening = false): void {
+    // chamber patch: the cut runs before the staged plan (a4's window semantics);
+    // the staged replacement then partitions only the visible window and reports
+    // the cut window's hasMore on its last chunk. The opening flag defaults to false
+    // so the upstream fold toggle (setInheritedHistoryFolded -> replace) stays atomic.
+    const visible = this.cut(window)
+    this.cancelStaged()
+    this.revision = window.revision
+    // Preserve the visible window until its whole authoritative replacement is ready.
+    const plan = opening && this.stagedEnabled() ? this.stagedPlan(visible.entries) : null
+    if (plan === null) {
+      this.publishStagedWindow(this.assembler.replaceWindow(visible.entries, visible.hasMore))
+      return
+    }
+    this.startStaged(visible.entries, plan, visible.hasMore)
+    try {
+      const publication = this.assembler.replaceWindow(visible.entries.slice(plan), true)
+      this.folded = true
+      this.publishStagedWindow(publication)
+    } catch (error) {
+      this.recoverFullWindow(error)
+    }
+  }
+//#endregion edit-11
+
+//#region edit-12
+      this.disposeFeed()
+      this.disposeFeed = () => {}
+      this.cancelStaged()
+      this.folded = false
+//#endregion edit-12
+
+//#region edit-13
+  dispose(): void {
+    this.cancelStaged()
+    this.following = false
+//#endregion edit-13
+
+//#region edit-14
+      case 'settle-assistant':
+        if (this.staged !== null) {
+          // chamber patch: the settled window resumes the staged fill, so it must carry
+          // the same inherited-history cut the fill was staged from; its cut hasMore
+          // replaces the start-of-fill flag (the last chunk reports the settled window).
+          const visible = this.cut(window)
+          this.staged.settled = { ...window, entries: visible.entries, hasMore: visible.hasMore }
+          this.stagedHasMore = visible.hasMore
+        }
+        this.publish(this.assembler.settleAssistant(
+//#endregion edit-14
+
+//#region edit-15
+      case 'prepend':
+        // chamber patch: a competing older-page arrival invalidates the staged fill.
+        // Upstream's cut runs at fold/replace only, and pages loaded afterwards are not
+        // cut: the page that just arrived stays visible. A plain prepend cannot splice
+        // into an unfinished staged fill, and re-folding the raw window would also
+        // reveal inherited rows the page never loaded, so rebuild with the cut window
+        // plus the loaded page.
+        if (this.staged !== null) {
+          this.cancelStaged()
+          const visible = this.cut(window)
+          const loaded = window.change.entries
+          const loadedSeqs = new Set(loaded.map((entry) => entry.event.seq))
+          const entries = [...loaded, ...visible.entries.filter((entry) => !loadedSeqs.has(entry.event.seq))]
+          this.publishing(() => {
+            this.assembler.rebuildRegistry(entries, visible.hasMore)
+            this.revision = window.revision
+            this.folded = true
+            return this.assembler.flush()
+          })
+          return
+        }
+        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))
+        return
+//#endregion edit-15

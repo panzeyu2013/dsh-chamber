@@ -306,7 +306,8 @@ const KERNEL_ADOPTED_IDS: readonly string[] = [
  *  - the shell seed's platform words ({@link SEED_PLATFORM_IDS}), and
  *  - the kernel-adopted ids above.
  * Everything else covered is permanently unresolvable: the deliberate skips
- * (hmr / directory-picker-native) are never loaded; the deferred families
+ * (hmr / directory-picker-native / ui-react — the last one is skipped BECAUSE the
+ * composite provides its ids) are never loaded; the deferred families
  * (the desktop account family among them, its onboarding overlay gated off at build
  * time) are mounted with `ctx.plugin` but never register a module-table factory;
  * page-own and replaced official rows register nothing either.
@@ -314,9 +315,10 @@ const KERNEL_ADOPTED_IDS: readonly string[] = [
  * which is why every qualifying id is reported the same way. Only this merge knows
  * the covered/factory/kernel sets without a round trip, so it names the miss here.
  * Requests are matched suffix-stripped as the kernel does; first-screen factories, the
- * seed's platform words and kernel-adopted ids are satisfied, not reported, while kept
- * peers and every other non-covered id are OUTSIDE the domain. Seed ∩ factory = ∅, yet
- * a covered seed word stays satisfied via SEED_PLATFORM_IDS (pinned by test). Three
+ * seed's platform words, the composite boot row's provided ids and kernel-adopted ids
+ * are satisfied, not reported, while kept peers and every other non-covered id are
+ * OUTSIDE the domain. Seed ∩ factory = ∅, yet a covered seed word stays satisfied via
+ * SEED_PLATFORM_IDS (pinned by test). Three
  * boundaries: only the `external` WIRE form is judged (a bundle's bare `inject`-style
  * require was already dropped by toExtraRows and stays the kernel fix's failure face),
  * and the verdict assumes the composite entry EVALUATED — a failed prefetch is not re-derived.

@@ -6,7 +6,8 @@
  *
  * 用法：
  *   node scripts/release/preflight/release-preflight.mjs <version> [--fork-version <v>]
- *       默认 fork 副本基线见下方 FORK_VERSION。--fork-version 可覆盖。
+ *       默认 fork 副本基线从 vendor 树的 @deepseek-ai/dsh 包版本派生（见 fork-version.mjs）；
+ *       --fork-version 可覆盖。
  *   node scripts/release/preflight/release-preflight.mjs --actions-only   # CI 模式：只验
  *       证 .github/workflows/*.yml 的 action SHA（网络解析），其余跳过。
  *   node scripts/release/preflight/release-preflight.mjs <version> --versions-only
@@ -31,6 +32,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseReleaseVersion } from './release-semver.mjs'
+import { deriveForkVersion } from './fork-version.mjs'
 import { batteryPlan } from '../../gates/registry/gate-registry.mjs'
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
@@ -66,7 +68,11 @@ for (let i = 0; i < args.length; i++) {
 }
 
 const VERSION = positional[0]
-const FORK_VERSION = flags.forkVersion ?? '0.2.3-alpha.3'
+// Source baseline: the pinned vendor tree's @deepseek-ai/dsh package (fallback: the
+// committed runtime lock when the submodule is absent). --fork-version stops overriding
+// being a silent allowlist for a stale baseline: it is an explicit operator choice.
+const DERIVED_FORK_VERSION = flags.forkVersion === undefined ? deriveForkVersion(REPO_ROOT) : null
+const FORK_VERSION = flags.forkVersion ?? DERIVED_FORK_VERSION?.version
 
 /** `--help` 的用法文本：入口与可用旗标；检查项与既有约定见文件头注释。 */
 function printUsage() {
@@ -76,7 +82,7 @@ function printUsage() {
   node scripts/release/preflight/release-preflight.mjs --actions-only
 
 旗标：
-  --fork-version <v>  覆盖 fork 副本基线（默认 ${FORK_VERSION}）
+  --fork-version <v>  覆盖 fork 副本基线（默认 ${FORK_VERSION ?? '从 vendor 树 @deepseek-ai/dsh 派生（缺失时须显式给值）'}）
   --versions-only     只核对版本一致性（release.yml 早期门）
   --actions-only      只校验 .github/workflows/*.yml 的 action SHA（网络）
   --offline           跳过 action SHA 网络解析
@@ -173,10 +179,12 @@ function checkRuntimeSourceLine() {
       `源码线已是 ${FORK_VERSION} wire，旧 host 不提供斜杠方法（本地 spawn 探针必败/远端判非 dsh/gateway features 全灭）。` +
       `先 npm publish @deepseek-ai/dsh@${FORK_VERSION}，再 bundle:dsh -- --force --refresh-lockfile + release.yml env + install-gateway.sh 同步`)
   }
-  // The constant above is hand-maintained; bind it to the SOURCE pin so the three
-  // anchor copies (this constant, release.yml env, install-gateway.sh default) cannot
-  // drift together away from the checked-out upstream. Skip when the submodule is not
-  // materialised (the pin itself is asserted by verify-upstream-touchpoints C5).
+  // FORK_VERSION is derived from the vendor @deepseek-ai/dsh package (or an explicit
+  // --fork-version override); bind it to the SOURCE pin so that override and the anchor
+  // copies (release.yml env, install-gateway.sh default) cannot drift together away from
+  // the checked-out upstream. Skip when the submodule is not materialised (the pin itself
+  // is asserted by verify-upstream-touchpoints C5; the runtime-lock fallback keeps the
+  // create-release job runnable).
   const vendorPkg = join(REPO_ROOT, 'vendor', 'harness-checkout', 'package.json')
   if (existsSync(vendorPkg)) {
     const pinned = JSON.parse(readFileSync(vendorPkg, 'utf8')).version
@@ -513,6 +521,13 @@ function printFullBatteryNotice() {
 
 const IS_MAIN = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href
 
+/** Fail before any check when the source baseline cannot be derived (no vendor tree and no --fork-version). */
+function requireForkVersion() {
+  if (FORK_VERSION !== undefined) return
+  console.error('✗ cannot derive the fork/source baseline: materialise vendor/harness-checkout (git submodule) or pass --fork-version <v>')
+  process.exit(2)
+}
+
 async function runPreflight() {
   console.log(`release preflight for ${VERSION} (fork baseline ${FORK_VERSION}) — ${new Date().toISOString()}\n`)
   try {
@@ -577,6 +592,7 @@ if (IS_MAIN) {
       console.error('usage: node scripts/release/preflight/release-preflight.mjs <version> --versions-only')
       process.exit(2)
     }
+    requireForkVersion()
     runVersionsOnly()
   } else {
     if (VERSION === undefined) {
@@ -585,6 +601,7 @@ if (IS_MAIN) {
       console.error('       node scripts/release/preflight/release-preflight.mjs --actions-only')
       process.exit(2)
     }
+    requireForkVersion()
     await runPreflight()
   }
 }

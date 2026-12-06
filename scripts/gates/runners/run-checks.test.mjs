@@ -1057,7 +1057,7 @@ test('run-checks --list never runs the artifact pre-step', async () => {
   assert.equal(lines.length, MODES.tests.length + 1)
 })
 
-test('tests mode builds only the artifact groups its suites import', async () => {
+test('tests mode builds only the artifact groups its suites consume', async () => {
   let captured
   const run = await runMode('tests', {
     log: () => {},
@@ -1066,21 +1066,37 @@ test('tests mode builds only the artifact groups its suites import', async () =>
       return { ok: false, missing: [], built: false }
     },
   })
-  assert.deepEqual(captured?.groups?.map(group => group.name), ['dsh-runtime'],
-    'no test imports a seed package by name; only dsh-runtime/dist is resolved')
+  // dsh-runtime: the runtime suites resolve that bundle by package name.
+  // seed-git-worktree: its dist↔peerDeps contract test reads dist/index.js, and the
+  // explicit skip inside that test must not be the path the PR CI tests shards take.
+  assert.deepEqual(captured?.groups?.map(group => group.name), ['dsh-runtime', 'seed-git-worktree'],
+    'tests mode must ensure every artifact a test gate reads, and no packaging-only seed bundle')
   assert.equal(run.ran, 0)
+  // PR CI runs sharded tests jobs: the artifact scope must not depend on the shard, or the
+  // shard that owns the seed host-api contract test could take its artifact-absent skip.
+  await runMode('tests', {
+    shard: { index: 3, total: 4 },
+    log: () => {},
+    ensureArtifacts: options => {
+      captured = options
+      return { ok: false, missing: [], built: false }
+    },
+  })
+  assert.deepEqual(captured?.groups?.map(group => group.name), ['dsh-runtime', 'seed-git-worktree'],
+    'a sharded tests run ensures the same artifact scope as an unsharded one')
 })
 
 test('ensure-artifacts: a groups scope drives the verdict, not just the caller', () => {
   // A regression that ignores `groups` inside ensureArtifacts must fail here:
-  // a fixture root holding only the runtime bundle is whole for the tests scope
-  // and still missing the four seed bundles for the default scope.
+  // a fixture root holding only the selected groups is whole for the tests scope
+  // and still missing the packaging-only seed bundles for the default scope.
   const fixture = mkdtempSync(join(tmpdir(), 'dsh-ensure-artifacts-scope-'))
   try {
-    const runtime = TEST_ARTIFACT_GROUPS[0]
-    const runtimeFile = join(fixture, runtime.packageDir, ...runtime.outputs)
-    mkdirSync(dirname(runtimeFile), { recursive: true })
-    writeFileSync(runtimeFile, 'export {}\n')
+    for (const group of TEST_ARTIFACT_GROUPS) {
+      const artifactFile = join(fixture, group.packageDir, ...group.outputs)
+      mkdirSync(dirname(artifactFile), { recursive: true })
+      writeFileSync(artifactFile, 'export {}\n')
+    }
     const scoped = ensureArtifacts({ repoRoot: fixture, build: false, groups: TEST_ARTIFACT_GROUPS, log: () => {} })
     assert.deepEqual(scoped.missing, [], 'a present selected group is not reported missing')
     assert.equal(scoped.ok, true)

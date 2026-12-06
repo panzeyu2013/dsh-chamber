@@ -26,9 +26,15 @@ const GROUPS = {
     'test/create.test.ts',
     'test/removal.test.ts',
     'test/mutation-safety.test.ts',
-    // alpha.1 official entered-record interop (the exit_worktree return path):
-    // payload shape + record literal + gateway wiring, pinned to the vendored projection.
+    // alpha.1 official entered-record interop (the exit_worktree return path): host-free
+    // payload shape, record literal, and entered-memory unit tests.
     'test/enter-record.test.ts',
+    // M02-B host-API contract: built dist imports ⊆ peerDependencies ⊆ the committed
+    // runtime lock closure, plus the single private-API seam (`host-api/session-records.ts`).
+    // This file reads dist/index.js (an untracked build output): the tests-mode pre-step
+    // builds the seed-git-worktree group (TEST_ARTIFACT_GROUPS in run-checks.mjs), so CI
+    // and check:tests EXECUTE it; only a bare package test run skips with a named reason.
+    'test/seed-host-api-contract.test.ts',
     // Pinned upstream worktree/forge/sandbox contracts this rail consumes.
     'test/vendor-worktree-contract.test.ts',
   ],

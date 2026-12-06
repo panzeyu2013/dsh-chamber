@@ -28,8 +28,9 @@
  *   node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4
  *
  * Artifact pre-step: the untracked build artifacts (dsh-runtime / the four seed
- * packages) are ensured before a mode runs. tests only builds the groups its
- * suites import (`TEST_ARTIFACT_GROUPS`: just dsh-runtime); typecheck/full build
+ * packages) are ensured before a mode runs. tests builds the groups its suites
+ * consume (`TEST_ARTIFACT_GROUPS`: the dsh-runtime bundle plus the seed-git-worktree
+ * dist that the seed's dist↔peerDeps contract test reads); typecheck/full build
  * whatever is missing; static is read-only and fails loudly with the aggregate
  * command instead — a clean checkout bootstraps itself, and no mode silently
  * skips a gate because an artifact was absent.
@@ -80,13 +81,20 @@ export const MODES = deriveModes(GATE_REGISTRY)
 export const ARTIFACT_MODES = new Set(['static', 'typecheck', 'tests', 'full'])
 
 /**
- * Tests mode only resolves `dsh-runtime/dist` by package name (the runtime
- * suites import that bundle); the four seed bundles are packaging inputs and no
- * test imports them by name (seed package tests read `../src`). Building them in
- * every shard only duplicated work, so the tests-mode pre-step is narrowed to
- * this subset; static/typecheck/full keep the full manifest.
+ * Tests mode ensures the artifact groups its suites actually consume instead of
+ * the whole manifest:
+ *  - `dsh-runtime`: the runtime suites resolve/import that bundle by package name;
+ *  - `seed-git-worktree`: the seed's `test/seed-host-api-contract.test.ts` reads
+ *    `dist/index.js` to prove the built artifact's external imports are covered
+ *    by its peerDependencies (a missing artifact is an explicit SKIP inside the
+ *    test, so the pre-step is what makes the PR CI tests shards execute it).
+ * The other three seed bundles stay packaging inputs no test reads; building them
+ * in every shard only duplicated work. static/typecheck/full keep the full
+ * manifest (static checks only, never builds).
  */
-export const TEST_ARTIFACT_GROUPS = ARTIFACT_GROUPS.filter(group => group.name === 'dsh-runtime')
+export const TEST_ARTIFACT_GROUPS = ARTIFACT_GROUPS.filter(
+  group => group.name === 'dsh-runtime' || group.name === 'seed-git-worktree',
+)
 
 /**
  * Repository gates (the static and per-package typecheck steps). They are whole

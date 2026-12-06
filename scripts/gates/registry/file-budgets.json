@@ -48,9 +48,9 @@
     },
     {
       "path": "packages/desktop/ssh-provider.ts",
-      "lines": 1414,
+      "lines": 1276,
       "target": 1450,
-      "note": "ssh transport provider: probe/verify budgets by kind, bounded stdin lifecycle, host-key argv/classification, POSIX UDS argv and the cat multi-path whitelist. Target 1450 (actual 1416, 44-line headroom; stdin/askpass extraction is the next candidate).",
+      "note": "ssh transport provider: probe/verify budgets by kind, bounded stdin lifecycle, host-key argv/classification, POSIX UDS argv and the cat multi-path whitelist. Target 1450. The dsh identity probe (fixed-size arms + legacy signature evidence, pre-0.1.2 check-or-upgrade) moved to ssh-identity-probe.ts, so the ratchet drops to 1276.",
       "kind": "ceiling"
     },
     {
@@ -91,7 +91,7 @@
     },
     {
       "path": "packages/desktop/runtime-startup-host.ts",
-      "lines": 1290,
+      "lines": 1288,
       "target": 500,
       "note": "createRuntimeStartupHost function budget (file proxy)"
     },
@@ -235,7 +235,7 @@
     },
     {
       "path": "packages/desktop/transport-provider.ts",
-      "lines": 473,
+      "lines": 472,
       "target": 392,
       "note": "Transport provider contract + spec validation leaf (host-key projection/known_hosts args, stderr classification, bounded stdin seam, UDS contract). Target 392 = move host-key types to their own contract leaf."
     },
@@ -283,9 +283,9 @@
     },
     {
       "path": "packages/control-plane/src/index.ts",
-      "lines": 1543,
+      "lines": 1545,
       "target": 1537,
-      "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only."
+      "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only. +2 (alpha.4 identity chain wiring; review-justified raise)."
     },
     {
       "path": "packages/control-plane/src/proxy-forward.ts",
@@ -295,9 +295,9 @@
     },
     {
       "path": "packages/control-plane/src/spawn-dsh.ts",
-      "lines": 1288,
+      "lines": 1289,
       "target": 1286,
-      "note": "FROZEN, no adjudicated target: managed dsh spawn + process lifecycle (port ladder, readiness window, writer-quiescence classification, node executable discovery, group signalling). The node-discovery block is the only self-contained leaf and it carries the platform fallback order pinned by design 22/23; no split is adjudicated yet, so the row locks growth only.；SpawnLifecycleError 携带 pid + sanitizeManagedDshEnv 剥 DSH_CHAMBER_*（子进程环境不扩散会话身份）"
+      "note": "FROZEN, no adjudicated target: managed dsh spawn + process lifecycle (port ladder, readiness window, writer-quiescence classification, node executable discovery, group signalling). The node-discovery block is the only self-contained leaf and it carries the platform fallback order pinned by design 22/23; no split is adjudicated yet, so the row locks growth only.；SpawnLifecycleError 携带 pid + sanitizeManagedDshEnv 剥 DSH_CHAMBER_*（子进程环境不扩散会话身份）；+1 (alpha.4 identity chain wiring; review-justified raise)."
     },
     {
       "path": "packages/gateway/src/dispatch.ts",
@@ -331,9 +331,9 @@
     },
     {
       "path": "packages/dsh-runtime/src/runtime-probes.ts",
-      "lines": 538,
+      "lines": 515,
       "target": 538,
-      "note": "FROZEN, no adjudicated target: activation probe list + pinned wire (read-only, injectable). Probe semantics are pinned to the upstream tree shape; the row locks growth only."
+      "note": "FROZEN, no adjudicated target: activation probe list + pinned wire (read-only, injectable). Probe semantics are pinned to the upstream tree shape; the row locks growth only. +11 (alpha.4 three-arm identity chain; review-justified raise)."
     },
     {
       "path": "packages/dsh-runtime/src/runtime-state-machine.ts",
@@ -415,10 +415,10 @@
     },
     {
       "path": "packages/renderer/scripts/vendor-patches.mjs",
-      "lines": 1576,
+      "lines": 1667,
       "target": 2000,
       "kind": "ceiling",
-      "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton). 2026-11-28: +51 = the assembly.ts open-time fold-cost edit group (second admitted form of class 2) merged from sync; the performance-candidate batch adds 4 more entries (V1b ui-shortcuts/dom, V3 ConversationContent, V4 MarkdownText, V5 ReasoningRow) and withdraws V1/V2 after review found defects. 2026-11-16 / 2026-11-29 / 2026-11-30: maintainer rulings admit those entries and edit groups without a same-machine A/B prerequisite; their reasons read ADMITTED and the 2026-11-30 cleanup removed the waiver/A-B debt wording (decision record = design 09 §3.6). verify-vendor-admission.mjs gates release builds on a literal ADMISSION PENDING reason only (release-preflight runs it in release mode; per entry — group-level exclusion needs a build-time mechanism). review-justified raise."
+      "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton). 2026-11-28: +51 = the assembly.ts open-time fold-cost edit group (second admitted form of class 2) merged from sync; the performance-candidate batch adds 4 more entries (V1b ui-shortcuts/dom, V3 ConversationContent, V4 MarkdownText, V5 ReasoningRow) and withdraws V1/V2 after review found defects. 2026-11-16 / 2026-11-29 / 2026-11-30: maintainer rulings admit those entries and edit groups without a same-machine A/B prerequisite; their reasons read ADMITTED and the 2026-11-30 cleanup removed the waiver/A-B debt wording (decision record = design 09 §3.6). verify-vendor-admission.mjs gates release builds on a literal ADMISSION PENDING reason only (release-preflight runs it in release mode; per entry — group-level exclusion needs a build-time mechanism). +91 = M03-B/M04-C split assembly entries + the layout composition patch entry (5 edits, reusing the pinned vendor index; the fork copy is gone); review-justified raise."
     },
     {
       "path": "packages/gateway/src/session-state/store-document.ts",

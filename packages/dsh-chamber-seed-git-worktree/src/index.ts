@@ -19,7 +19,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { pickEffectiveCwd, readWorkingDirectory, type WorkingDirectoryReader } from './core-validation.ts'
 import { enteredWorktreeRecord, rememberEnteredPath } from './enter-record.ts'
-import { appendEnteredRecord } from './enter-record-write.ts'
+import { appendEnteredWorktreeRecord } from './host-api/session-records.ts'
 import {
   GitWorktreeCore,
   GitWorktreeError,
@@ -209,10 +209,12 @@ export class GitWorktreeGateway extends TypertRemoteService {
     // record a chamber-created Session in a checkout has NO way back (WORKTREE_NOT_ENTERED).
     // Only the ENTERED record is written — never `created`, which marks a checkout the
     // upstream service may reclaim on archive; chamber's seed owns pool deletions (design 08 §1 第 5 条).
-    // Remember only AFTER the append succeeds: appendPluginRecord can throw, and the
-    // retry must still write the record (remember-first would silently skip it forever).
+    // The host writer lives in the single private-API seam (host-api/session-records.ts).
+    // Remember only AFTER the append succeeds: the writer can throw (an unentered
+    // Session rejects), and the retry must still write the record (remember-first
+    // would silently skip it forever).
     if (this.lastEnteredPath.get(sessionId) !== entered.path) {
-      appendEnteredRecord(agent.session, enteredWorktreeRecord(entered.path, entered.repositoryRoot, entered.branch))
+      appendEnteredWorktreeRecord(agent.session, enteredWorktreeRecord(entered.path, entered.repositoryRoot, entered.branch))
       rememberEnteredPath(this.lastEnteredPath, sessionId, entered.path)
     }
     return { sessionId, path: entered.path }

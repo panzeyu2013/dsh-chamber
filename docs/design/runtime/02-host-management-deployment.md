@@ -48,7 +48,7 @@ web profile 的 `--port` 固定（非 0 随机）。起始端口本地默认 175
 参考实现 `managed-process-registry.js` 的安全模型（记录在案 → 重验身份 → 仅 owner 死亡才杀）原样移植；差异：身份 = 命令行含 `--profile web --port N` + `lsof -i :port` 监听者 pid；注册表 `<stateDir>/managed-dsh/<pid>.json`（缺省 `~/.dsh-chamber`，`$DSH_CHAMBER_STATE` 覆写，§3.3）；记录 `{pid, ownerPid, ownerInstanceId, port, binary, profile, source, startedAt}`（profile 固定 `'web'`）。每进程一个 JSON 文件（按 pid 命名，每实例只写/删自己的，零写竞争）。
 
 ### 2.4 健康监控共享失败计数，避免"重连风暴"误触发重启
-沿用 v2（移植 `lifecycle.js`）：周期探活与传输触发走同一 `runHealthCheck`；同一失败窗口（15s）至多计 1 次；探测结果 750ms 缓存与单飞槽归属**探针代**（`healthEpoch`）：start 换代、进入 restart、stop 三处拆代点各自 abort 在途探针、递增代并清缓存/定时器；探针在每个 await 后复检代际，迟到的判词、缓存写入、失败计数与状态迁移一律丢弃，单飞槽带发起代、只由自己的代释放；子进程已退出不计数、直接重启；任何一次成功即清零。**不保留"忙会话宽限"**——控制面不消费会话帧，探活载荷只有统一身份方法 `session/canOpenWorkspacePath`（小体积 boolean，§3.2），健康判定与会话数据量双向解耦；慢响应由请求侧超时面处理。
+沿用 v2（移植 `lifecycle.js`）：周期探活与传输触发走同一 `runHealthCheck`；同一失败窗口（15s）至多计 1 次；探测结果 750ms 缓存与单飞槽归属**探针代**（`healthEpoch`）：start 换代、进入 restart、stop 三处拆代点各自 abort 在途探针、递增代并清缓存/定时器；探针在每个 await 后复检代际，迟到的判词、缓存写入、失败计数与状态迁移一律丢弃，单飞槽带发起代、只由自己的代释放；子进程已退出不计数、直接重启；任何一次成功即清零。**不保留"忙会话宽限"**——控制面不消费会话帧，探活载荷只有固定小体积身份链 `desktopFiles/canOpen` → `session/canOpenWorkspacePath`（两条零参 boolean Remote，§3.2），健康判定与会话数据量双向解耦；慢响应由请求侧超时面处理。
 
 ### 2.5 instance-id 仲裁（多控制面实例并存）
 控制面首启以 no-follow `O_EXCL` 在状态目录生成 `instance-id`（规范 UUID、0600），完整写入并 fsync 文件与父目录后才返回；读取固定小体积 single-link 普通文件 + UUID 校验（并发首启 loser 对 winner 空/部分 UUID 有界重读，完整长度非法值立即 fail-loud）；构造 local connection 时捕获该身份，pid 记录携带同一 `ownerInstanceId`（不在 spawn 后重读）。各自 spawn 互不干扰：每实例自己的起始端口 + P+1 重试天然错开、记录按 pid 隔离；reaper 不杀活人（owner 存活即永不回收，两实例并发 reaper 安全）；同端口先就绪者占住，后来者按 P+1 或报冲突，不杀进程。
@@ -116,7 +116,7 @@ ready
 - 就绪成功：`dshPort = P` 写入进程记录，仅从当前 PlaneHandle 投影到 REST/SSE（status `ready`，03 §2.1）；不把运行态写回共享 catalog。
 - 浏览目录由文件夹选择器按需请求。本地宿主通过 TCP 和身份探针后即可服务。
 - 就绪失败（超时 / 进程退出 / 重试耗尽）：显式启动失败，附完整启动输出与 `--dump-config`建议（`dsh --profile web --dump-config` 检查组合树）。
-- **探针 = 统一身份契约（rpc-envelope.ts 单源；`probeHostIdentity`）**：POST `/api/session/canOpenWorkspacePath`（SessionController `session` namespace 零参 boolean Remote，钉住上游 dsh ≥ 0.1.2-rc.1；纯同步平台检测，不读会话数据、不激活 Agent、无 IO），200 + rpcId 回显 + `result.ok === true` + boolean value（**true/false 均健康**）即通过；响应上限 64 KiB（探针专用 per-call cap）。HTTP 404 = 部分 0.1.2-alpha.x 早期树 / dsh < 0.1.2-rc.1（无此方法）→ 自动回退 legacy `session/list`（默认 1 MiB 上限，与旧版语义逐位一致，老树不劣化）；**回退成功后**写 warning（双 404/transient 安静；每连续 legacy 期至多一条——§3.2 挂账⑦），使上游未来方法漂移可见、不静默；404 之外（401 认证门、5xx、超时、畸形）一律如实失败、不回退。
+- **探针 = 统一身份契约（链表单源 = 零依赖 `@dsh-chamber/dsh-chamber-wire/host-identity` 叶子；control-plane `rpc-envelope.ts` 仅兼容 re-export；`probeHostIdentity`）**：按序 POST `/api/desktopFiles/canOpen` 与 `/api/session/canOpenWorkspacePath`（两条零参 boolean Remote——前者是当前宿主 `DesktopFiles` 能力、后者是上一代 SessionController 身份方法；纯同步平台检测，不读会话数据、不激活 Agent、无 IO），单臂 200 + rpcId 回显 + `result.ok === true` + boolean value（**true/false 均健康**）即通过；响应上限 64 KiB（探针专用 per-call cap）。某个身份臂 HTTP 404 只表示**该臂缺席**（剖面未挂 workspace-files、注入缺失、旧树等），探索下一条；两条固定尺寸臂都 404 → 自动回退 legacy `session/list`（默认 1 MiB 上限，与旧版语义逐位一致，老树不劣化）；**回退成功后**写 warning（全 404/transient 安静；每连续 legacy 期至多一条——§3.2 挂账⑦），warning 只陈述方法缺席与 legacy 响应随会话增长，**不推断代次**；某个身份臂 200 但信封/形状坏 = terminal，绝不再下探。404 之外（401 认证门、5xx、超时、畸形）一律如实失败、不回退。
 - 身份探针响应为固定小体积 boolean，只用于就绪与健康探活，不作任何会话级消费（协议细节以 dsh wire /vendor 源码为权威）——探针体积与宿主会话数量彻底解耦；控制面 unary fetch carrier 对单个 JSON 响应实施流式字节上限（身份探针 64 KiB / legacy 回退 1 MiB），声明长度与实际流均受约束，异常宿主不能借探活把响应无界缓冲进控制面。
 
 **Rejected alternatives（重试节奏）**：① 统一去掉 500ms 退避——未就绪或端口被无关服务占用时会把有界重试变成热自旋，故只免「cookie 刚 mint」这一次；② 把退避降到 100ms——对 401 之外的真实失败（5xx/畸形）没有收益，只是把重试次数抬高一个量级。
@@ -209,7 +209,7 @@ stopped ──spawn──► starting ──ready(§3.2)──► ready ──fa
 
 | 通道 | 触发 | 实现 |
 |---|---|---|
-| 周期 | 定时器（缺省 30s，可配） | 统一身份探针 `session/canOpenWorkspacePath`（`probeHostIdentity`，§3.2），5s 超时；老树 404 → legacy `session/list` 回退，回退成功才 warn（每连续 legacy 期至多一条，§3.2 ⑦） |
+| 周期 | 定时器（缺省 30s，可配） | 统一身份探针 `desktopFiles/canOpen` → `session/canOpenWorkspacePath`（`probeHostIdentity`，§3.2），5s 超时；单臂 404 只表示该臂缺席，两条固定尺寸臂都 404 → legacy `session/list` 回退，回退成功才 warn（每连续 legacy 期至多一条，§3.2 ⑦） |
 | 传输触发 | （设计预留；反代侧连接异常触发健康检查**未实现**——`InstanceProxyDeps` 无健康回调，当前仅周期通道驱动） | — |
 
 - 单飞行探测：并发触发共享一个 in-flight promise，结果带 750ms 缓存；
@@ -333,7 +333,7 @@ systemd 单元完整示例（User/Group/PATH/Environment、gateway 单元形态�
 |---|---|---|
 | web profile 装配（webserver + `/api` 桥 + 前端 + 信任栅栏） | dsh `apps/cli`（`--profile web`、`--host/--port/--trusted-host`） | 拼命令行 + spawn；`--trusted-host 127.0.0.1:<port>` |
 | `/api` 浏览器信任栅栏 | dsh connection（loopback / trustedHosts） | 反代源 127.0.0.1 loopback 直连（03 §3） |
-| 统一身份握手（`session/canOpenWorkspacePath` boolean） | dsh SessionController `session` namespace（rpc-envelope.ts 单源契约；legacy `session/list` 404 回退） | 就绪探测第二段 + 健康探活（§3.2/§3.5） |
+| 统一身份握手（`desktopFiles/canOpen` → `session/canOpenWorkspacePath` boolean 链） | 当前宿主 `DesktopFiles` 能力 + 上一代 SessionController `session` namespace（链表单源 = 零依赖 `@dsh-chamber/dsh-chamber-wire/host-identity` 叶子；两条固定尺寸臂都 404 → legacy `session/list` 回退） | 就绪探测第二段 + 健康探活（§3.2/§3.5） |
 | 孤儿回收安全模型 | 参考实现 `managed-process-registry.js`（记录在案 → 重验 → owner 死才杀） | 移植 + 改造：命令串含 `--profile web`、lsof 端口归属校验（§3.4） |
 | 健康监控 / 重启 / 背压 | 参考实现 `lifecycle.js`（共享失败计数、节流、单飞行重启、端口释放） | 探活载荷换统一身份方法；删"忙会话宽限"（§2.4/§3.5） |
 | 优雅退出 | dsh profile-boot（SIGTERM dispose） | SIGTERM 进程组 → SIGKILL 兜底（§3.7） |

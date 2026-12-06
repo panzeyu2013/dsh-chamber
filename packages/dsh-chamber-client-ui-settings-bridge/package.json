@@ -49,7 +49,7 @@
     "@deepseek-ai/dsh-client-ui-theme": "workspace:^",
     "@dsh-chamber/dsh-chamber-client-ui-sidebar": "workspace:^",
     "@dsh-chamber/dsh-chamber-client-ui-settings-connections": "workspace:^",
-    "react": "^18.2.0",
+    "react": "^19.0.0",
     "@deepseek-ai/dsh-client-ui-renderer": "workspace:^"
   },
   "devDependencies": {
@@ -64,8 +64,8 @@
     "@deepseek-ai/dsh-client-ui-theme": "workspace:^",
     "@dsh-chamber/dsh-chamber-client-ui-sidebar": "workspace:^",
     "@dsh-chamber/dsh-chamber-client-ui-settings-connections": "workspace:^",
-    "@types/react": "~18.3.1",
-    "react": "^18.2.0"
+    "@types/react": "^19.2.18",
+    "react": "^19.0.0"
   },
   "scripts": {
     "test": "node ./scripts/test.mjs"

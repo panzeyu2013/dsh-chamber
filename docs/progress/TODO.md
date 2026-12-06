@@ -392,7 +392,7 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 #### 3.2 E2 首屏 markdown 家族按需化（mainGraph 唯一大池）
 
-**证据（结构实测，数值随构建漂移）**：mainGraph 当前实测值以 `packages/desktop/dist/web/perf-sizes.json` 为准（当前构建已越 warn；具体值以该文件为准，不在此写死）；结构面 = vendor `ui-primitives` 的 markdown 家族静态 import（shiki core/JS engine + boot grammar、katex + katex.min.css、micromark）占静态 `langs/vendor` chunk 的主体，katex + shiki 家族在 map sourcesContent 中占比最高；可移出面比例与 KB 数按本节方法在改动前用同一构建重算，不在此写死（docs/AGENTS 派生数字纪律）。次大 = zod。
+**证据（结构实测，数值随构建漂移）**：mainGraph / chamberEntry / headCss 的实测值以 `packages/desktop/dist/web/perf-sizes.json` 为准（不在此写死；阈值见 `packages/renderer/scripts/check-chunk-budgets.mjs`）；结构面 = vendor `ui-primitives` 的 markdown 家族静态 import（shiki core/JS engine + boot grammar、katex + katex.min.css、micromark）占静态 `langs/vendor` chunk 的主体，katex + shiki 家族在 map sourcesContent 中占比最高；可移出面比例与 KB 数按本节方法在改动前用同一构建重算，不在此写死（docs/AGENTS 派生数字纪律）。次大 = zod。
 
 **设计**：markdown 高亮/公式渲染改动态 import（首块先纯文本、空闲后升级，或按会话是否已出现代码块/公式预取）；zod 侧改 `zod/mini` 或把非 boot 路径（sidebar-right persistence 等）改惰性 import。shiki/katex 在 vendor 源内，需 vendor patch（第二类准入 = macOS 同机 A/B：首个代码块/公式 TTI + 帧成本）或上游接受；chamber 自有副本（connection/web）的 zod 可先改。
 
@@ -495,10 +495,13 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 ### 7. 本代 pin 基线后续（未排期）
 
+- **seed 私有 plugin-record API 上游化**：`packages/dsh-chamber-seed-git-worktree/src/host-api/session-records.ts` 仍调用上游实验包 `appendPluginRecord`；替代 = 上游公开 plugin-record API 或 worktree 服务提供 record-without-enter。退出口 = seam 删除、seed 不再依赖实验包私有函数。
 - **`ui-responsive` 双图行为测试**：现有覆盖 = covered/factory/register 的源文本锁 + `AUDITED_FIRST_SCREEN_FACES` + provider 表；缺「本代 pin 图与删除该行的降级图下 `ctx.get('uiResponsive')` 均非空」的运行期用例（需要能构造真 cordis ctx 的测试载体）。
 - **Forge 扩展**。GitLab MR 支持仍待排期，托管 overlay 保留 `forge-gitlab` 的行禁用。GitHub 的真机步骤见 [GUI 验收清单](../checklists/acceptance/gui-acceptance-checklist.md)。
 - **office 原生预览卡片说明（Swift）**：插件页把 office frame-forwarding bundle 列为可开，但 Swift 壳无纹理接收面；需要在卡片上给出「Swift 不可用」的说明（Swift 快速查看入口和文档适用范围见 [原生壳设计](../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)）。
 - **Linux glibc 引擎的 CI 覆盖**：`build-sidecar` 已按 Kit 新代映射 `libreoffice-kit-linux-<arch>-glibc`，但该断言只在 `test:macos` 腿（darwin）覆盖；Linux 装配腿冻结，复活时把引擎名正例纳入 Linux CI。
+
+- **chunk 软门（页面预算）**：`check-chunk-budgets` 的 `chamberEntryRaw`/`headCssRaw` 当前超 warn（数值以 `packages/desktop/dist/web/perf-sizes.json` 为准，不在此写死）；目标 = 先记录“接受上游漂移/目录选择器 auto 增量”的裁决，或按 D§3.2 拆首屏 markdown/auto 行；退出口 = warn 不再常驻，或阈值调整有 owning design 的 review-justified 记录。
 
 ### 8. 主栏滚动与输入
 

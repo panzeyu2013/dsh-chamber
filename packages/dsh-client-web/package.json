@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-web",
   "description": "Web shell kernel: AppWebEntry (module system holding + seed table + two-stage boot + framework-free boot page + pinned dsh uiRenderer mount), consumed by the apps/web vite entry",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },
@@ -24,18 +24,13 @@
     "@deepseek-ai/dsh-client-ui-primitives": "workspace:*",
     "@deepseek-ai/dsh-client-ui-slots": "workspace:*",
     "@deepseek-ai/dsh-client-ui-theme": "workspace:*",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
     "@deepseek-ai/dsh-client-ui-renderer": "workspace:*",
-    "zod": "4.4.3",
-    "@tanstack/react-virtual": "3.14.10"
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@deepseek-ai/cordis-plugin-loader": "workspace:*",
     "@deepseek-ai/dsh-client-store": "workspace:*",
     "@deepseek-ai/dsh-client-test-runtime": "workspace:*",
-    "@types/react": "~18.3.1",
-    "@types/react-dom": "~18.3.0",
     "@deepseek-ai/cordis": "workspace:*",
     "typescript": "^6.0.3",
     "@deepseek-ai/dsh-package-manifest": "workspace:*"

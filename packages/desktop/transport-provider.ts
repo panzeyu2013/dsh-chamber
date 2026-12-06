@@ -439,9 +439,9 @@ export interface TransportProvider {
    *  could echo path/credential-shaped text). Applied per chunk. Absent = no redaction. */
   redactOutput?(text: string): string
   /**
-   * Optional one-shot endpoint identity verification (dsh: the unified host-identity handshake —
-   * fixed-size session/canOpenWorkspacePath boolean; the legacy session/list arm only re-answers a
-   * pre-identity runtime tree on 404). Called once after the probe reports the endpoint up and
+   * Optional one-shot endpoint identity verification (dsh: the unified host-identity chain —
+   * fixed-size desktopFiles/canOpen then session/canOpenWorkspacePath booleans; the legacy
+   * session/list arm runs only when every identity arm answers 404). Called once after the probe reports the endpoint up and
    * BEFORE the phase may become ready — a port merely accepting TCP is not proof of a dsh instance.
    * Absent = the transport probe is trusted alone.
    * CONTRACT: every leg inside verifyUp is bounded by the provider; the ready-state
@@ -470,4 +470,3 @@ export interface TransportProvider {
     payload?: TransportRunPayload,
   ): Promise<TransportExecResult>
 }
-

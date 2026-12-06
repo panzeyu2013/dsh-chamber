@@ -26,6 +26,7 @@ import {
   config,
   fakePlane,
   runRoute,
+  answerProbe,
   probeResultsFor,
   writeOverrideRow,
   writeDshHome,
@@ -351,7 +352,7 @@ test('real manager: recoverMetadata finalizes on ok probes and brings the builti
       logger: silentLogger,
       probeCandidate: async ({ isBuiltin }) => {
         probed.push(isBuiltin ? 'builtin' : 'override')
-        return probeResultsFor(stateDir).map(name => ({ name, ok: true }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, true))
       },
     })
     await manager.recoverMetadata()

@@ -12,7 +12,7 @@
  */
 
 import { describeError } from './describe-error.ts';
-import { call, isLegacyHostProbeValue } from './control-plane-module.ts';
+import { call } from './control-plane-module.ts';
 import { DEFAULT_RUNTIME_LOGICAL_DISK_LIMIT_BYTES, DshRuntimeController } from './dsh-runtime-controller.ts';
 import type { RuntimeMetadataComponent, RuntimeMetadataHealthProjection } from './dsh-runtime-controller.ts';
 import { activationProbeNamesForDomains, fetchRegistryMetadata, installRuntimeVersion } from '@dsh-chamber/dsh-runtime';
@@ -341,10 +341,8 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
           // 期望集按**实际 seed 的宿主域**派生（host 包缺失时
           // 不按「全 3 域」裁决，否则 exact-set 必失败并回滚激活）。
           hostDomainNames: plane.seededProbeDomains(),
-          // legacy session/list 回退用 control-plane 的 canonical 谓词判定旧树形状
-          // （dsh-runtime 经自己的 legacyShape seam 注入，不依赖 control plane）。
+          // legacy session/list 回退由 dsh-runtime 按 wire leaf 的 accept 谓词判定旧树形状。
           warn: line => console.warn(`[${logTag}] ${line}`),
-          legacyShape: isLegacyHostProbeValue,
         });
       } finally {
         hostState.transactionWorkspace = null;

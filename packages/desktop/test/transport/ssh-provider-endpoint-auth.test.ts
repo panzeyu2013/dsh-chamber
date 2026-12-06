@@ -13,6 +13,7 @@ import type { GatewaySessionProviderHooks } from '../../gateway-provider.ts'
 import type { GatewaySessionOrigin } from '../../gateway-session.ts'
 import { completeGatewaySessionHooks as completeTestGatewaySessionHooks, GATEWAY_RUNTIME_STATUS } from '../support/gateway-session-test-hooks.ts'
 import { closeLoopbackServer, listenEphemeral } from '../support/loopback-http-test-server.ts'
+import { identityAnswerBody, identityPathFor } from '../support/host-identity-generation.ts'
 import type { TransportInstanceSpec } from '../../transport-provider.ts'
 
 // ---------------------------------------------------------------------------
@@ -80,14 +81,14 @@ test('probeDshSignature classifies the dsh identity signature (boolean value)', 
     assert.equal(await probeDshSignature({ host: '127.0.0.1', port }), 'none')
   })
 })
-test('probeDshSignature: an identity 404 re-answers the legacy session/list probe (old runtime tree)', async () => {
+test('probeDshSignature: all fixed-size identity arms 404 → the legacy session/list probe answers', async () => {
   let sessionListCalls = 0
   const server = createServer((req, res) => {
     let body = ''
     req.on('data', (chunk: Buffer) => { body += String(chunk) })
     req.on('end', () => {
-      if (req.url === '/api/session/canOpenWorkspacePath') {
-        // The runtime tree predates the identity method (dsh < 0.1.2-rc.1).
+      if (req.url === identityPathFor('current') || req.url === identityPathFor('previous')) {
+        // Neither fixed-size identity arm is registered: only the legacy probe is left.
         res.writeHead(404)
         res.end('nope')
         return
@@ -108,12 +109,163 @@ test('probeDshSignature: an identity 404 re-answers the legacy session/list prob
     assert.equal(sessionListCalls, 1, 'the legacy session/list arm is re-answered exactly once')
   })
 })
+test('probeDshSignature: the previous-generation identity arm is a positive signature (a3 host)', async () => {
+  let legacyCalls = 0
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => { body += String(chunk) })
+    req.on('end', () => {
+      if (req.url === identityPathFor('previous')) {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(identityAnswerBody('previous', String(envelope.rpcId), { value: false }))
+        return
+      }
+      if (req.url === identityPathFor('legacy')) legacyCalls += 1
+      res.writeHead(404)
+      res.end()
+    })
+  })
+  await withLoopbackServer(server, async port => {
+    assert.equal(await probeDshSignature({ host: '127.0.0.1', port }), 'dsh', 'false is a healthy arm value')
+    assert.equal(legacyCalls, 0, 'a fixed-size identity arm answered → the session-data probe is never reached')
+  })
+})
+test('verifyDshEndpoint: a damaged 200 on the current arm is terminal and never descends to the previous arm', async () => {
+  let previousCalls = 0
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => { body += String(chunk) })
+    req.on('end', () => {
+      if (req.url === identityPathFor('current')) {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        // ok:true but NOT the arm's boolean: a damaged host must never be washed clean by
+        // a later arm that would have answered.
+        res.end(JSON.stringify({ type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: { items: [] } } }))
+        return
+      }
+      if (req.url === identityPathFor('previous')) previousCalls += 1
+      res.writeHead(404)
+      res.end()
+    })
+  })
+  await withLoopbackServer(server, async port => {
+    const result = await verifyDshEndpoint({ host: '127.0.0.1', port })
+    assert.equal(result.ok, false)
+    if (!result.ok) {
+      assert.match(result.detail ?? '', /does not appear to be a dsh/)
+      assert.equal(result.terminal, true)
+    }
+    assert.equal(previousCalls, 0, 'a damaged 200 is terminal — the chain never descends')
+  })
+})
+test('verifyDshEndpoint: a pre-0.1.2 host answering only legacy session/list is terminal check-or-upgrade, never ready', async () => {
+  // The legacy probe is SIGNATURE EVIDENCE ONLY: a session/list-positive tree is proven to
+  // be a dsh, but it must not become ready (its identity handshake is obsolete). The terminal
+  // verdict carries terminalRetryable so the bounded self-heal cadence keeps re-checking for
+  // an upgrade.
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => { body += String(chunk) })
+    req.on('end', () => {
+      if (req.url === identityPathFor('legacy')) {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(identityAnswerBody('legacy', String(envelope.rpcId)))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+  })
+  await withLoopbackServer(server, async port => {
+    const result = await verifyDshEndpoint({ host: '127.0.0.1', port })
+    assert.equal(result.ok, false, 'a pre-0.1.2 tree must never attach as ready')
+    if (!result.ok) {
+      assert.match(result.detail ?? '', /is a dsh instance/)
+      assert.equal(result.terminal, true)
+      assert.equal(result.terminalRetryable, true, 'the bounded self-heal cadence keeps re-checking for an upgrade')
+    }
+  })
+})
+test('verifyDshEndpoint: a malformed 200 on the previous identity arm is terminal non-dsh and never reaches legacy', async () => {
+  let legacyCalls = 0
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => { body += String(chunk) })
+    req.on('end', () => {
+      if (req.url === identityPathFor('previous')) {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: { items: [] } } }))
+        return
+      }
+      if (req.url === identityPathFor('legacy')) legacyCalls += 1
+      res.writeHead(404)
+      res.end()
+    })
+  })
+  await withLoopbackServer(server, async port => {
+    const result = await verifyDshEndpoint({ host: '127.0.0.1', port })
+    assert.equal(result.ok, false)
+    if (!result.ok) {
+      assert.match(result.detail ?? '', /does not appear to be a dsh/)
+      assert.equal(result.terminal, true)
+    }
+    assert.equal(legacyCalls, 0, 'a damaged previous arm is terminal — legacy evidence is never consulted')
+  })
+})
+test('verifyDshEndpoint: a connection drop on the previous arm stays network-transient', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === identityPathFor('previous')) {
+      req.socket.destroy()
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await withLoopbackServer(server, async port => {
+    const result = await verifyDshEndpoint({ host: '127.0.0.1', port })
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.equal(result.failureKind, 'network')
+  })
+})
+test('verifyDshEndpoint: an oversized legacy session/list is not dsh evidence (1 MiB cap)', async () => {
+  // The pre-0.1.2 signature arm is bounded at 1 MiB because session/list grows with session
+  // data; an oversized answer is deterministically no signature, so verifyUp keeps the
+  // generic not-dsh verdict instead of claiming a dsh.
+  const padding = 'x'.repeat(1024 * 1024 + 1024)
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => { body += String(chunk) })
+    req.on('end', () => {
+      if (req.url === identityPathFor('legacy')) {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: { items: [{ sessionId: 's1', padding }] } } }))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+  })
+  await withLoopbackServer(server, async port => {
+    const result = await verifyDshEndpoint({ host: '127.0.0.1', port }, 5000)
+    assert.equal(result.ok, false)
+    if (!result.ok) {
+      assert.match(result.detail ?? '', /HTTP 404/)
+      assert.doesNotMatch(result.detail ?? '', /is a dsh instance/)
+      assert.equal(result.terminal, true)
+    }
+  })
+})
 test('probeDshSignature: a malformed legacy session/list answer is NOT a dsh signature (2.1 canonical predicate)', async () => {
   const server = createServer((req, res) => {
     let body = ''
     req.on('data', (chunk: Buffer) => { body += String(chunk) })
     req.on('end', () => {
-      if (req.url === '/api/session/canOpenWorkspacePath') {
+      if (req.url === identityPathFor('current') || req.url === identityPathFor('previous')) {
         res.writeHead(404)
         res.end('nope')
         return
@@ -137,7 +289,7 @@ test('probeDshSignature: a malformed legacy session/list answer is NOT a dsh sig
 test('probeDshSignature: a non-404 identity failure never re-answers the legacy probe', async () => {
   let sessionListCalls = 0
   const server = createServer((req, res) => {
-    if (req.url === '/api/session/canOpenWorkspacePath') {
+    if (req.url === identityPathFor('current')) {
       res.writeHead(503)
       res.end('down')
       return
@@ -159,8 +311,8 @@ test('probeDshSignature: a non-404 identity failure never re-answers the legacy 
 test('verifyDshEndpoint: a 401 answer is the 0.1.2 browser-auth gate — terminal with the honest reason', async () => {
   // A 0.1.2 web-profile host answers 401 without the signed cookie; the
   // launch token is unrecoverable over the tunnel, so the probe must fail loud
-  // with the auth-required reason (never "not a dsh"). The identity probe
-  // (session/canOpenWorkspacePath) AND the signature probe both hit the 401
+  // with the auth-required reason (never "not a dsh"). The identity chain's current
+  // arm (desktopFiles/canOpen) AND the signature probe both hit the 401
   // gate; a bare 401 from a NON-dsh server keeps the neutral message.
   const server = createServer((_req, res) => { res.writeHead(401); res.end('unauthorized') })
   await withLoopbackServer(server, async port => {
@@ -187,7 +339,7 @@ test('probeDshSignature: the identity arm cap is the 64 KiB default (a >64 KiB p
     let body = ''
     req.on('data', (chunk: Buffer) => { body += String(chunk) })
     req.on('end', () => {
-      if (req.url === '/api/session/canOpenWorkspacePath') {
+      if (req.url === identityPathFor('previous')) {
         const envelope = JSON.parse(body) as { rpcId?: unknown }
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify({
@@ -321,7 +473,7 @@ test('ssh provider verifyUp: a dsh target NEVER carries an auth header, even whe
       seenAuth = req.headers.authorization ?? null
       let rpcId: string | null = null
       try { rpcId = (JSON.parse(body) as { rpcId?: unknown }).rpcId as string | null } catch { /* ignore */ }
-      // A real dsh host answers the identity method (session/canOpenWorkspacePath)
+      // A real dsh host answers the current identity arm (desktopFiles/canOpen)
       // with a BOOLEAN value — ok:true alone is not a positive identity.
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ type: 'server-response', rpcId, result: { ok: true, value: true } }))

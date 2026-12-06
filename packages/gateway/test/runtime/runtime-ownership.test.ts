@@ -28,6 +28,7 @@ import {
   TEST_BUILTIN_VERSION,
   config,
   fakePlane,
+  answerProbe,
   probeResultsFor,
   armPendingSwitch,
 } from '../support/runtime-routes-harness.ts'
@@ -279,7 +280,7 @@ test('dispose() aborts and drains an apply-now probe before releasing runtime ow
         probeSignal = signal
         probeEntered()
         await probeGate
-        return probeResultsFor(stateDir).map(name => ({ name, ok: true }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, true))
       },
     })
     const ownerPath = leaseFile(stateDir)

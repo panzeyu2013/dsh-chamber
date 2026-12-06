@@ -41,6 +41,10 @@
       "types": "./src/json-guards.ts",
       "default": "./src/json-guards.ts"
     },
+    "./host-identity": {
+      "types": "./src/host-identity.ts",
+      "default": "./src/host-identity.ts"
+    },
     "./session-state": {
       "types": "./src/session-state.ts",
       "default": "./src/session-state.ts"

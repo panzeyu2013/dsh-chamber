@@ -9,8 +9,12 @@
  * seed answers it, the composite registers no factory for it).
  *
  * The deliberate extra ids — covered but never loaded — are the skips: hmr /
- * directory-picker-native. They are page-own rows the composite replaces
- * plus host rows the shell drops on purpose; each carries its own reason below,
+ * directory-picker-native / client-ui-react (alpha.4: the composite's own boot row
+ * PROVIDES React, so the host row must never load; see the id's comment) plus the
+ * adaptive directory-picker host row (the composition root owns the per-source routing,
+ * so the host row's page-global-based routing must never mount). They are page-own rows
+ * the composite replaces plus host rows the shell drops on purpose; each carries its own
+ * reason below,
  * and design 09 §3.5 有意跳过名单 owns their re-review. (settings-account left that
  * list in alpha.3: covered DEFERRED row, desktop overlay gated off by the
  * build-time vendor patch — design 09 §3.5 ③.)
@@ -23,21 +27,32 @@
  */
 
 /**
- * The shell seed's platform words (`packages/dsh-client-web/src/platform.ts` PLATFORM_MODULES):
- * the module system registers them at CREATION, before any bundle executes. The composite
- * must NEVER factory-register one — a second registration is boot-fatal — and the
- * unsatisfiable-external predicate treats them as answered. Pinned against the seed source
- * by test; the local copy keeps the renderer's pure modules importable under plain node.
+ * The shell seed's platform words (`packages/dsh-client-web/src/platform.ts`
+ * SEEDED_PLATFORM_MODULES): the module system registers them at CREATION, before any
+ * bundle executes. The composite must NEVER factory-register one — a second registration
+ * is boot-fatal — and the unsatisfiable-external predicate treats them as answered.
+ * Pinned against the seed source by test; the local copy keeps the renderer's pure
+ * modules importable under plain node.
  */
 export const SEED_PLATFORM_IDS: readonly string[] = [
+  '@deepseek-ai/cordis',
+  'zod',
+  '@deepseek-ai/dsh-client-store',
+]
+
+/**
+ * The ids the chamber composite PROVIDES from its `immediately` boot row
+ * (`packages/renderer/src/react-provides.ts`, locked against the vendored `ui-react`
+ * package's `provides` map and dsh-client-web's PROVIDED_PLATFORM_MODULES). The module
+ * system answers them once per page; a host-graph bundle requiring one is satisfied by
+ * this page's single identity, and the host `ui-react` row stays covered/skipped.
+ */
+export const PROVIDED_PLATFORM_IDS: readonly string[] = [
   'react',
   'react/jsx-runtime',
   'react-dom',
   'react-dom/client',
-  '@deepseek-ai/cordis',
-  'zod',
   '@tanstack/react-virtual',
-  '@deepseek-ai/dsh-client-store',
 ]
 
 export const CHAMBER_COVERED_IDS: readonly string[] = [
@@ -61,6 +76,15 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   // api controllers (ctx.sessions / ctx.workspaces), and the three conversation
   // families the web roster carries.
   '@deepseek-ai/dsh-client-store',
+  // 0.2.3-alpha.4 (M05-B′): the page's five framework module ids (React, React DOM,
+  // jsx-runtime, TanStack Virtual) are PROVIDED by the chamber composite's own
+  // `immediately` boot row (react-provides.ts, see PROVIDED_PLATFORM_IDS above), exactly
+  // as upstream provides them from its `ui-react` row. The host graph still emits that
+  // row on every alpha.4 instance; letting it load would make a SECOND provider register
+  // the same ids, which ClientModuleSystem rejects (`already provides that id`) and takes
+  // the whole page down. Covered skip: no factory, never loaded — the composite's row is
+  // the one provider. (A future pin that stops emitting the row may drop this id.)
+  '@deepseek-ai/dsh-client-ui-react',
   // alpha.3: ui-slots / ui-primitives / ui-dockkit are `immediately` dynamic client
   // packages (each carries `dsh.client`). The composite answers all three client faces
   // through covered factories, so the host rows are deduped here; nothing is seeded.
@@ -124,19 +148,29 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   // absolute upload URL that 404s under the N-ctx shell — only a composite-bundled
   // copy can carry the registered vendor patch.
   '@deepseek-ai/dsh-client-file-upload',
-  // Directory picking: the composite pins the `browse` interaction (the host pins
-  // the same per spawn), so the picker-auto-mounted browse row is covered too.
+  // Directory picking (M06-B): the composite mounts the browse provider first-screen and
+  // owns the per-source routing; its `directory.browser.web` Factory is the forward target
+  // of the unified `directory.browser` entry, so the covered factory stays here.
   '@deepseek-ai/dsh-client-ui-directory-picker-browse',
   '@deepseek-ai/dsh-client-ui-permission-presets',
   // The session-log export client is composite-covered (deferred) for the same
   // reason as file-upload: its vendor bundle builds a same-origin absolute export
   // URL that 404s under the N-ctx shell.
   '@deepseek-ai/dsh-session-log-export',
-  // chamber skips (covered, no factory, never loaded into the chamber shell):
-  // page-own rows plus the host rows the shell deliberately drops. The `native`
+  // chamber skips (covered, no factory, never loaded INTO the chamber shell from the
+  // graph): page-own rows, rows the shell deliberately drops, and rows the composite
+  // remounts from its own bundle (the adaptive directory picker). The `native`
   // directory-picker face can never win because the host's picker interaction is
   // pinned to `browse`.
   '@deepseek-ai/dsh-client-ui-directory-picker-native',
+  // 0.2.3-alpha.4 (M06-B): the adaptive picker's host row. It is NOT mounted any more —
+  // the composition root owns the routing per source (chamber-entry.ts +
+  // directory-picker-routing.ts: unified `directory.browser` Factory + three hole
+  // occupants from the vendored flow/outlet sources). The alpha.4 host graph still emits
+  // this row; loading it would register a SECOND routing surface (duplicate slot
+  // occupants / factory name) on the same page, so it stays a covered skip: no factory,
+  // never loaded. Its browser half's page-global advertisement is intentionally unused.
+  '@deepseek-ai/dsh-host-directory-picker-auto',
   // The official desktop account family is NOT skipped any more (alpha.3): the build-time
   // vendor patch gates its desktop-onboarding shell.overlay seat off (the overlay took
   // over #root and parked without desktop configForms), and chamber-entry loads the row

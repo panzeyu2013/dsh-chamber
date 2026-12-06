@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,6 +9,7 @@ import { NATIVE_BETA_ROLLING_TAG, NATIVE_STABLE_ZIP_PATTERN } from './release-ar
 import { CI_MACOS_VERIFICATION_STEP, CI_PACKAGE_CHECK_STEPS, REQUIRED_JOB_STEPS, REQUIRED_JOBS, judgeCandidates, judgeRun, pickCandidateRuns } from './verify-release-ci-proof.mjs'
 import { CI_PACKAGE_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
 import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
+import { deriveForkVersion } from './fork-version.mjs'
 
 
 /** Slice one job's text out of a workflow file (top-level job keys are 2-space indented). */
@@ -1549,4 +1550,41 @@ test('the preflight forces the vendor-admission gate into release mode (no manua
     'the step runs the single gate implementation')
   assert.match(validation, /DSH_CHAMBER_RELEASE: '1'/,
     'the CI step forces release mode (advisory mode would pass)')
+})
+
+test('the fork baseline derives from the vendored @deepseek-ai/dsh package, never a literal', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fork-version-'))
+  try {
+    mkdirSync(join(root, 'vendor/harness-checkout/apps/cli'), { recursive: true })
+    writeFileSync(join(root, 'vendor/harness-checkout/apps/cli/package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.2.3-alpha.4' }))
+    assert.deepEqual(deriveForkVersion(root), {
+      version: '1.2.3-alpha.4',
+      source: 'vendor/harness-checkout/apps/cli (@deepseek-ai/dsh)',
+    })
+    // A checkout without the submodule falls back to the committed runtime lock.
+    rmSync(join(root, 'vendor'), { recursive: true, force: true })
+    mkdirSync(join(root, 'packages/desktop/vendor/dsh'), { recursive: true })
+    writeFileSync(join(root, 'packages/desktop/vendor/dsh/pnpm-lock.yaml'),
+      "'@deepseek-ai/dsh':\n        specifier: 2.0.0-beta.1\n        version: 2.0.0-beta.1(hash)\n")
+    assert.deepEqual(deriveForkVersion(root), {
+      version: '2.0.0-beta.1',
+      source: 'packages/desktop/vendor/dsh/pnpm-lock.yaml',
+    })
+    // An unrelated vendor manifest never becomes the baseline.
+    rmSync(join(root, 'packages'), { recursive: true, force: true })
+    mkdirSync(join(root, 'vendor/harness-checkout/apps/cli'), { recursive: true })
+    writeFileSync(join(root, 'vendor/harness-checkout/apps/cli/package.json'), JSON.stringify({ name: '@deepseek-ai/something-else', version: '9.9.9' }))
+    assert.equal(deriveForkVersion(root), null)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('release-preflight derives the fork baseline (no literal default) and keeps --fork-version as override', () => {
+  assert.doesNotMatch(preflightSource, /const FORK_VERSION = flags\.forkVersion \?\? '[^']*'/u,
+    'the fork baseline must not be a hardcoded default')
+  assert.match(preflightSource, /deriveForkVersion\(REPO_ROOT\)/u, 'the preflight derives the baseline at run time')
+  assert.match(preflightSource, /flags\.forkVersion \?\? DERIVED_FORK_VERSION\?\.version/u,
+    '--fork-version stays the explicit override')
+  assert.match(preflightSource, /requireForkVersion\(\)/u, 'an underivable baseline must fail before any check')
+  const derived = deriveForkVersion(new URL('../../..', import.meta.url).pathname)
+  assert.ok(derived !== null && /^\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+$/u.test(derived.version))
 })

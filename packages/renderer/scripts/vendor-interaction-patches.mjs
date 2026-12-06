@@ -1,16 +1,31 @@
 /* Exact pinned edits for session opening, scrolling and transcript publication.
  * The owning registry retains the admission reasons for edit groups in existing files.
+ *
+ * The staged-window replace bodies are NOT authored here: they live as regions in
+ * patches/assembly-staged.inject.txt and are assembled by patches/assembly-staged.generator.mjs
+ * (the previous ~250-line hand-written expect/replace table was deleted).
  */
+export { STAGED_HISTORY_EDITS } from './patches/assembly-staged.generator.mjs'
 
 export const COMPOSER_OPENING_EDITS = Object.freeze([
   Object.freeze({
+    // a4 absorbed the per-measurement value-change guards upstream; the chamber
+    // edit keeps only the single-layout read (all three boxes before any write).
     expect: `    let width: number | undefined
+    // Each measurement is written only when its own value changes: the observer
+    // reports both boxes whenever either moves, and repeating a value would
+    // restyle every inheritor of it for nothing.
+    let seatHeight: number | undefined
+    let viewportHeight: number | undefined
     seatObserver.current = new ResizeObserver(() => {
-      scroller.style.setProperty('--dsh-composer-height', \`\${seat.offsetHeight}px\`)
-      scroller.style.setProperty(
-        '--dsh-conversation-viewport-height',
-        \`\${scroller.clientHeight}px\`,
-      )
+      if (seat.offsetHeight !== seatHeight) {
+        seatHeight = seat.offsetHeight
+        scroller.style.setProperty('--dsh-composer-height', \`\${seatHeight}px\`)
+      }
+      if (scroller.clientHeight !== viewportHeight) {
+        viewportHeight = scroller.clientHeight
+        scroller.style.setProperty('--dsh-conversation-viewport-height', \`\${viewportHeight}px\`)
+      }
       // The body is an ancestor of the whole transcript: write its property only when the width changes,
       // not on every report of the composer's height.
       if (scroller.clientWidth === width) return
@@ -21,7 +36,8 @@ export const COMPOSER_OPENING_EDITS = Object.freeze([
     let viewportHeight: number | undefined
     let viewportWidth: number | undefined
     seatObserver.current = new ResizeObserver(() => {
-      // Read a single layout before updating any of the inherited properties.
+      // chamber patch: read one layout before updating any of the inherited properties
+      // (the per-measurement change guards are upstream a4's own; only the read order is ours).
       const nextComposerHeight = seat.offsetHeight
       const nextHeight = scroller.clientHeight
       const nextWidth = scroller.clientWidth
@@ -145,317 +161,6 @@ export const STREAM_PUBLICATION_EDITS = Object.freeze([
   }),
 ])
 
-export const STAGED_HISTORY_EDITS = Object.freeze([
-  Object.freeze({
-    expect: '    private readonly retained: ObservableSnapshot<boolean>,',
-    replace: `    private readonly retained: ObservableSnapshot<boolean>,
-    private readonly scheduleHistoryFill?: (run: () => void) => () => void,`,
-  }),
-  Object.freeze({
-    expect: '      this.retainedConversation(owner),',
-    replace: `      this.retainedConversation(owner),
-      owner.ctx.get('chamberScheduleHistoryFill') as ((run: () => void) => () => void) | undefined,`,
-  }),
-  Object.freeze({
-    expect: 'class BoundConversation implements ConversationBinding {',
-    replace: `declare module '../contract/snapshot.ts' {
-  interface ConversationSnapshot {
-    readonly chamberStagedHistory?: boolean
-  }
-}
-
-class BoundConversation implements ConversationBinding {`,
-  }),
-  Object.freeze({
-    expect: `    if (changed) this.snapshot.set(this.currentSnapshot())
-    this.openTurn.set(this.assembler.openTurn())`,
-    replace: `    if (changed || this.snapshot.getSnapshot().chamberStagedHistory !== (this.staged !== null)) {
-      this.snapshot.set(this.currentSnapshot())
-    }
-    this.openTurn.set(this.assembler.openTurn())`,
-  }),
-  Object.freeze({
-    expect: `      activeTargets: this.assembler.activityTargets(),
-    }`,
-    replace: `      activeTargets: this.assembler.activityTargets(),
-      chamberStagedHistory: this.staged !== null,
-    }`,
-  }),
-  Object.freeze({
-    expect: `  private folded = false`,
-    replace: `  private folded = false
-  /** chamber patch: staged window fill state (open-time fold cost). */
-  private staged: { entries: SessionEventWindow['entries']; end: number; settled?: SessionEventWindow } | null = null
-  private stagedHasMore = false
-  private stagedTimer: ReturnType<typeof setTimeout> | undefined
-  private cancelHistoryFill: (() => void) | undefined
-  private stagedFrame: number | undefined`,
-  }),
-  Object.freeze({
-    expect: `    this.disposeFeed = this.feed.subscribe(() => {
-      if (this.following) this.accept(this.feed.getSnapshot())
-    })
-    this.foldWindow()`,
-    replace: `    let hasHistory = this.feed.getSnapshot().entries.length > 0
-    this.disposeFeed = this.feed.subscribe(() => {
-      if (!this.following) return
-      const window = this.feed.getSnapshot()
-      const opening = !hasHistory
-      hasHistory ||= window.entries.length > 0
-      this.accept(window, opening)
-    })
-    this.foldWindow(true)`,
-  }),
-  Object.freeze({
-    expect: '  private foldWindow(): void {',
-    replace: '  private foldWindow(opening: boolean): void {',
-  }),
-  Object.freeze({
-    expect: `  private accept(window: SessionEventWindow): void {
-    if (!this.folded) {
-      this.foldWindow()`,
-    replace: `  private accept(window: SessionEventWindow, opening: boolean): void {
-    if (!this.folded) {
-      this.foldWindow(opening)`,
-  }),
-  Object.freeze({
-    expect: '      this.replace(window)',
-    replace: '      this.replace(window, opening)',
-  }),
-  Object.freeze({
-    expect: `    const window = this.feed.getSnapshot()
-    this.folded = false
-    this.cancelFrame()
-    this.publishing(() => {
-      this.assembler.rebuildRegistry(window.entries, window.hasMore)
-      this.revision = window.revision
-      this.folded = true
-      return this.assembler.flush()
-    })
-  }`,
-    replace: `    const loaded = this.feed.getSnapshot()
-    this.folded = false
-    this.cancelFrame()
-    this.cancelStaged()
-    // chamber patch: staged window (open-time fold cost). Fold the tail first so
-    // the first paint and the composer never wait for the whole window parse; the
-    // older steps follow in separate tasks after a paint opportunity. Kill switch:
-    // globalThis.__dshChamberStagedWindow = false (sampled per fold and per chunk).
-    const plan = opening && this.stagedEnabled() ? this.stagedPlan(loaded.entries) : null
-    if (plan === null) {
-      this.foldFullWindow()
-      return
-    }
-    this.startStaged(loaded.entries, plan, loaded.hasMore)
-    try {
-      this.publishing(() => {
-        this.assembler.rebuildRegistry(loaded.entries.slice(plan), true)
-        this.revision = loaded.revision
-        this.folded = true
-        return this.assembler.flush()
-      })
-    } catch (error) {
-      this.recoverFullWindow(error)
-    }
-  }
-  /** chamber patch: fold the complete window once (the upstream shape). */
-  private foldFullWindow(): void {
-    const loaded = this.feed.getSnapshot()
-    this.publishing(() => {
-      this.assembler.rebuildRegistry(loaded.entries, loaded.hasMore)
-      this.revision = loaded.revision
-      this.folded = true
-      return this.assembler.flush()
-    })
-  }
-  /** chamber patch: a staged cut failed; restore the complete window, then rethrow the original failure. */
-  private recoverFullWindow(error: unknown): never {
-    this.cancelStaged()
-    this.folded = false
-    try {
-      this.foldFullWindow()
-    } catch (fallback) {
-      if (error instanceof Error) (error as { cause?: unknown }).cause = fallback
-    }
-    throw error
-  }
-  /** chamber patch: staged-window kill switch. */
-  private stagedEnabled(): boolean {
-    return (globalThis as { __dshChamberStagedWindow?: boolean }).__dshChamberStagedWindow !== false
-  }
-  /** chamber patch: rendered text characters of one entry (O(parts)). */
-  private stagedEntryChars(entry: SessionEventWindow['entries'][number]): number {
-    const event: { type?: string, data?: unknown } = entry.event
-    const data = event.data
-    if (data === null || typeof data !== 'object') return 0
-    const record: { message?: unknown, content?: unknown } = data
-    const message = record.message
-    const content = event.type === 'assistant/message' && message !== null && typeof message === 'object'
-      ? (message as { content?: unknown }).content
-      : record.content
-    if (!Array.isArray(content)) return 0
-    let length = 0
-    for (const part of content) {
-      if (part === null || typeof part !== 'object' || !('text' in part)) continue
-      if (typeof part.text === 'string') length += part.text.length
-    }
-    return length
-  }
-  /** Find just the initial tail. Older payloads stay untouched until their scheduled fill. */
-  private stagedPlan(entries: SessionEventWindow['entries']): number | null {
-    let steps = 0
-    let chars = 0
-    let tail: number | null = null
-    for (let index = entries.length - 1; index >= 0; index--) {
-      const entry = entries[index]!
-      if (tail === null) chars += this.stagedEntryChars(entry)
-      if (entry.event.type !== 'step/start') continue
-      steps += 1
-      if (tail !== null && steps >= 4) return tail
-      if (tail === null && steps >= 2 && chars >= 16000) tail = index
-    }
-    return null
-  }
-  private stagedChunkStart(entries: SessionEventWindow['entries'], end: number): number {
-    let chars = 0
-    for (let index = end - 1; index >= 0; index--) {
-      const entry = entries[index]!
-      if (entry.event.type === 'step/start' && chars >= 20000) return index
-      chars += this.stagedEntryChars(entry)
-    }
-    return 0
-  }
-  /** chamber patch: publish staged chunks one task at a time, newest first. */
-  private startStaged(entries: SessionEventWindow['entries'], end: number, hasMore: boolean): void {
-    this.staged = { entries, end }
-    this.stagedHasMore = hasMore
-    this.scheduleStagedStep()
-  }
-  private scheduleStagedStep(): void {
-    const batch = this.staged
-    if (this.stagedTimer !== undefined || this.cancelHistoryFill !== undefined || batch === null) return
-    const run = (): void => {
-      if (this.staged !== batch) return
-      this.cancelStagedSchedule()
-      this.stepStaged()
-    }
-    if (this.scheduleHistoryFill !== undefined) {
-      this.cancelHistoryFill = this.scheduleHistoryFill(run)
-      return
-    }
-    if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {
-      this.stagedTimer = setTimeout(run, 0)
-      return
-    }
-    // Each older publication leaves room for already queued input and the current paint.
-    // WebKit can suspend rAF for a hidden window, so keep bounded progress there.
-    this.stagedTimer = setTimeout(run, 80)
-    this.stagedFrame = requestAnimationFrame(() => {
-      if (this.staged !== batch) return
-      this.stagedFrame = undefined
-      clearTimeout(this.stagedTimer)
-      this.stagedTimer = setTimeout(run, 0)
-    })
-  }
-  private stepStaged(): void {
-    const staged = this.staged
-    if (staged === null) return
-    if (!this.stagedEnabled()) {
-      this.cancelStaged()
-      this.folded = false
-      this.foldFullWindow()
-      return
-    }
-    if (!this.following || !this.folded) {
-      this.staged = null
-      return
-    }
-    let { entries, end } = staged
-    if (staged.settled !== undefined) {
-      // A settlement can remove transient rows from the not-yet-presented prefix.
-      // Resume from the newest authoritative window, strictly before our last cut.
-      const before = entries[end]!.event.seq
-      entries = staged.settled.entries
-      let low = 0
-      let high = entries.length
-      while (low < high) {
-        const mid = low + Math.floor((high - low) / 2)
-        if (entries[mid]!.event.seq < before) low = mid + 1
-        else high = mid
-      }
-      end = low
-    }
-    const start = this.stagedChunkStart(entries, end)
-    const last = start === 0
-    this.staged = last ? null : { entries, end: start }
-    try {
-      this.publishStagedWindow(this.assembler.prepend(entries.slice(start, end), last ? this.stagedHasMore : true))
-    } catch (error) {
-      this.recoverFullWindow(error)
-    }
-    this.scheduleStagedStep()
-  }
-  private publishStagedWindow(publication: ConversationPublication): void {
-    // A slice may contain no visible nodes and still finish the staged window.
-    if (publication === 'none') this.publishSnapshot(false)
-    else this.publish(publication)
-  }
-  private cancelStagedSchedule(): void {
-    this.cancelHistoryFill?.()
-    this.cancelHistoryFill = undefined
-    if (this.stagedTimer !== undefined) clearTimeout(this.stagedTimer)
-    if (this.stagedFrame !== undefined) cancelAnimationFrame(this.stagedFrame)
-    this.stagedTimer = undefined
-    this.stagedFrame = undefined
-  }
-  /** chamber patch: drop in-flight staging (replacement, teardown, competing prepend). */
-  private cancelStaged(): void {
-    this.cancelStagedSchedule()
-    this.staged = null
-  }`,
-  }),
-  // chamber patch: staged-window (open-time fold cost) - staged-replace
-  Object.freeze({
-    expect: "  private replace(window: SessionEventWindow): void {\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n  }",
-    replace: `  private replace(window: SessionEventWindow, opening: boolean): void {
-    this.cancelStaged()
-    this.revision = window.revision
-    // Preserve the visible window until its whole authoritative replacement is ready.
-    const plan = opening && this.stagedEnabled() ? this.stagedPlan(window.entries) : null
-    if (plan === null) {
-      this.publishStagedWindow(this.assembler.replaceWindow(window.entries, window.hasMore))
-      return
-    }
-    this.startStaged(window.entries, plan, window.hasMore)
-    try {
-      const publication = this.assembler.replaceWindow(window.entries.slice(plan), true)
-      this.folded = true
-      this.publishStagedWindow(publication)
-    } catch (error) {
-      this.recoverFullWindow(error)
-    }
-  }`,
-  }),
-  // chamber patch: staged-window (open-time fold cost) - staged-follow-cancel
-  Object.freeze({
-    expect: "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.folded = false",
-    replace: "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.cancelStaged()\n      this.folded = false",
-  }),
-  // chamber patch: staged-window (open-time fold cost) - staged-dispose-cancel
-  Object.freeze({
-    expect: "  dispose(): void {\n    this.following = false",
-    replace: "  dispose(): void {\n    this.cancelStaged()\n    this.following = false",
-  }),
-  Object.freeze({
-    expect: "      case 'settle-assistant':\n        this.publish(this.assembler.settleAssistant(",
-    replace: "      case 'settle-assistant':\n        if (this.staged !== null) this.staged.settled = window\n        this.publish(this.assembler.settleAssistant(",
-  }),
-  // chamber patch: staged-window (open-time fold cost) - staged-accept-prepend
-  Object.freeze({
-    expect: "      case 'prepend':\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
-    replace: "      case 'prepend':\n        // chamber patch: a competing older-page arrival invalidates the staged cut.\n        if (this.staged !== null) {\n          this.cancelStaged()\n          this.foldWindow(false)\n          return\n        }\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
-  }),
-])
 
 export const BOTTOM_LANDING_EDITS = Object.freeze([
   Object.freeze({

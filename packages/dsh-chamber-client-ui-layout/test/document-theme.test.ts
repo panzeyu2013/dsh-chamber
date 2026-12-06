@@ -112,16 +112,24 @@ test('an unpublished active source or a boot without a chamber instance id fails
 test('the production wiring keeps one page-wide presenter and reads the instance id from the ctx', () => {
   // Source-level pin (the unit tests above cannot see the wiring): a rename of
   // `chamberInstanceId` would silently fail OPEN and restore the original
-  // N-ctx defect while every unit test above stays green.
-  const index = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
-  assert.match(index, /\.chamberInstanceId/, 'the instance id must come from the boot-installed ctx fact')
-  assert.match(index, /createDocumentThemeProjector\(/, 'the effect must build the gated projector')
-  assert.match(index, /let documentThemePresenter/, 'the presenter must be one page-wide module instance')
-  assert.doesNotMatch(index, /documentThemePresenter[^\n]*\.dispose\(\)/,
+  // N-ctx defect while every unit test above stays green. The wiring lives in the
+  // install module the vendor patch calls INSTEAD of the pinned per-instance
+  // theme effect; the fork entry itself is a pure re-export.
+  const install = readFileSync(new URL('../src/client/document-theme-install.ts', import.meta.url), 'utf8')
+  assert.match(install, /\.chamberInstanceId/, 'the instance id must come from the boot-installed ctx fact')
+  assert.match(install, /createDocumentThemeProjector\(/, 'the effect must build the gated projector')
+  assert.match(install, /let documentThemePresenter/, 'the presenter must be one page-wide module instance')
+  assert.doesNotMatch(install, /documentThemePresenter[^\n]*\.dispose\(\)/,
     'teardown must never dispose the shared presenter (it would strip the active view palette)')
   // Dropping the theme/change subscription would freeze the document on the
   // boot snapshot with every test above still green.
-  assert.match(index, /ctx\.on\('theme\/change'/, 'the projector must stay subscribed to theme changes')
+  assert.match(install, /ctx\.on\('theme\/change'/, 'the projector must stay subscribed to theme changes')
+  assert.match(install, /export function installChamberDocumentTheme/, 'the wiring is one installable effect')
+  // The composition is the pinned vendor entry; a theme effect pasted back into
+  // the fork entry would be a second writer (and the patch would replace only one).
+  const index = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(index, /ctx\.on\('theme\/change'/, 'the fork entry must not carry a second theme effect')
+  assert.doesNotMatch(index, /createDocumentThemeProjector\(/, 'the fork entry must not build its own projector')
 })
 // ---- source theme cache + cold-boot priming ----
 

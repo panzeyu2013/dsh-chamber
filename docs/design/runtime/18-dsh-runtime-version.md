@@ -65,7 +65,7 @@ reaper（回收孤儿实例）→ 快照 DSH_HOME（§3.7，断言无存活写�
 
 - `commands/execute` 以固定不存在 session 调用并精确期待 `session/not-found`，只验wire 解码、不
 
-进 CommandRuntime；**身份探针 `session/canOpenWorkspacePath`**（SessionController `session` namespace 零参 boolean Remote——纯同步平台检测，不读会话数据、不激活 Agent、无 IO，true/false 均健康；老 runtime 树（dsh <0.1.2-rc.1）对其答 HTTP 404 → 探针层自动回退 legacy `session/list`（1 MiB上限，行为与旧版逐位一致，老树激活/回退照常通过），回退经可选 `warn` sink 发warning（两生产 owner 未注入即静默，可见性由并行 control-plane `probeHostIdentity`的 logger 兜底，见
+进 CommandRuntime；**身份探针固定小体积身份链 `desktopFiles/canOpen` → `session/canOpenWorkspacePath`**（两条零参 boolean Remote——纯同步平台检测，不读会话数据、不激活 Agent、无 IO，true/false 均健康；链表由零依赖 `@dsh-chamber/dsh-chamber-wire/host-identity` 叶子单源拥有，方法名/顺序/代次/载荷/上限/accept 谓词都从该表派生；单臂 HTTP 404 只表示该臂缺席并尝试下一条；两条固定尺寸臂都 404 时才回退 legacy `session/list`（1 MiB上限，行为与旧版逐位一致，老树激活/回退照常通过），回退经 REQUIRED `warn` sink 发 warning（`RuntimeProbeOptions.warn` 由两生产 owner 注入 logger，见
 
 design 02 §3.5）；graph 通道 `clientGraph/graph`；host settings 只读 RPC `settings/describe`（**per-call 响应上限 = 16 MiB**，与 `SETTINGS_FILE_MAX_BYTES`对齐——合法大配置永不误伤；cap 经 seam `RuntimeProbeRpcOptions.maxResponseBytes`透传——desktop 直传 control-plane `call` 自动生效，gateway runtime-manager 两处call seam 同样转发，两
 
@@ -93,7 +93,7 @@ legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot +
 - **gateway staged selection 证明**：select/apply 分步。仅当 select 当下 `current`本就缺失（内建锚是权威）时写 `selectedOnly:true`，允许“已缓存/已安装但尚未 apply”的选择与空 pointer 共存；用户树 v1 正生效而只 stage v2 时必须写 false/省略，随后 v1 pointer 丢失仍 fail closed，绝不能借 staged v2 静默回落内建。apply/rollback 清除此证明并写 pending；解析器只接受完整、未失效的 staged 形态。
 
 - **失效规则（覆盖 override 与 pending）**：启动时 `shellVersion ≠ 当前壳版本`→ override 与 pending **一并失效**。**失效 = 标记失效（保留记录、版本树与快照）**而非删除——F4「自动恢复上一 override 树」依赖记录存活；「恢复内建」仅在内建锚探针通过后显式删除。
-- **回落保护（F4）**：回落内建树后跑数据可读性探测——用户曾用较新运行时并迁移过数据、内建 pin（`bundle-dsh` 兜底常量，从运行时锁派生，不随壳版本自动移动）可能读不了新格式数据；探测失败→ **自动恢复上一 override 树（受保护类，仍在）+ 响亮提示**。「单调向前」**仅对壳版本成立**（§7）。
+- **回落保护（F4）**：回落内建树后跑数据可读性探测——用户曾用较新运行时并迁移过数据、内建 pin（`bundle:dsh` 从已提交运行时锁派生，不随壳版本自动移动）可能读不了新格式数据；探测失败→ **自动恢复上一 override 树（受保护类，仍在）+ 响亮提示**。「单调向前」**仅对壳版本成立**（§7）。
   - **中断失效自愈（gateway/desktop 启动 F4 门）**：「durable 失效 = 回落裁决已提交」有一例外——F4 首事务被中断且其 intent journal 丢失（如安装器健康超时回滚旧壳、旧壳消费新壳 journal）会把 durable 状态卡在「current 指针仍在旧树 + override已失效 + 无 journal」：启动事务报干净、首个 startLocal 的解析却 fail-loud（gateway `resolveWorkspace` 抛 'current pointer has no matching active override'，进程崩溃循环且无 HTTP 恢复面；desktop 永久阻塞且无恢复动作）。指针-有效 + 已失效 +journal-缺失唯一对应「裁决已提交、事务从未持久启动」（settled 失效必为指针已清或记录已重新激活），故两 owner 的启动 F4 门在该指纹下重新武装 shell-invalidation事务（快照 + 探针门控回落内建；陈旧 lastOutcome/swapAttempted 按fresh-transaction-supersedes 清除；settled 不触发）。兄弟 fail-closed 状态（override 缺失 + 指针在、旧壳 builtin journal）不在自愈范围，保持各自的阻塞/恢复面。
   - **gateway F4 启动门（与 desktop 对齐）**：两 owner 判据同一——fresh mismatch（记录未失效 + shellVersion 失配）在 journal 为missing / applied-monitoring / intent（旧壳事务被 F4 intent 替换）时武装；仅 live 事务 phase（prepared/switched/restoring…）不武装——旧壳在途事务保持各自的 journal-mismatch 阻塞 / rollback-continuation 语义（writeActivationIntent亦拒绝覆盖）。回归测试：runtime-start-lease-invalidation.test.ts FRESH-shell 两例（稳态 journal+ intent 替换）。
 - **失效的用户可见记录**：壳更新导致运行时选择失效时，settings记录一行「因应用更新，dsh 运行时已回落内建 vX（原选择 vY 保留，可重新选用）」——用户的运行时选择**绝不无声消失**。

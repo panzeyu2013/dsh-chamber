@@ -18,13 +18,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyPendingVersion } from '../../src/apply-phase.ts'
-import { activationProbeNamesForDomains, REQUIRED_ACTIVATION_PROBES, type ProbeResult } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_PROBE_ROLE, activationProbeNamesForDomains, REQUIRED_ACTIVATION_PROBES, type ProbeResult } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_METHOD } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import { journalBuilder } from '../support/store-fixtures.ts'
 import { RunPhaseFixture, type RunPhaseEvent } from '../support/run-phase-fixture.ts'
 
-const pass = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => ({ name, ok: true }))
+const pass = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => name === HOST_IDENTITY_PROBE_ROLE
+  ? { name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
+  : { name, ok: true })
 const fail = (): ProbeResult[] =>
-  pass().map(probe => probe.name === 'session/canOpenWorkspacePath' ? { ...probe, ok: false } : probe)
+  pass().map(probe => (probe.role ?? probe.name) === HOST_IDENTITY_PROBE_ROLE ? { ...probe, ok: false } : probe)
 
 type ProbeScriptEntry = ProbeResult[] | 'pass' | 'fail'
 
@@ -109,7 +112,9 @@ test('P0: rollback verification probes also resolve the expectation after each r
     seededDomains = [...PARTIAL_SEED_DOMAINS]
     // Candidate observe (1) → confirm-fail (2); the third attempt is the
     // rollback verification and must pass.
-    return activationProbeNamesForDomains(seededDomains).map(name => ({ name, ok: calls >= 3 }))
+    return activationProbeNamesForDomains(seededDomains).map(name => name === HOST_IDENTITY_PROBE_ROLE
+      ? { name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: calls >= 3 }
+      : { name, ok: calls >= 3 })
   }
   deps.probeExpectedNames = () => {
     const names = activationProbeNamesForDomains(seededDomains)
@@ -133,7 +138,9 @@ test('P0 control: the stale pre-spawn (empty-table) expectation rolls the same h
   // negative control.
   const fixture = new RunPhaseFixture({ pointer: '0.1.1-rc.2' })
   const deps = fixture.makeApplyDeps()
-  deps.probe = async () => activationProbeNamesForDomains(FULL_SEED_DOMAINS).map(name => ({ name, ok: true }))
+  deps.probe = async () => activationProbeNamesForDomains(FULL_SEED_DOMAINS).map(name => name === HOST_IDENTITY_PROBE_ROLE
+    ? { name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
+    : { name, ok: true })
   deps.probeExpectedNames = () => activationProbeNamesForDomains([])
   const outcome = await apply(fixture, { deps, knownGoodVersion: '0.1.1-rc.2' })
   assert.equal(outcome.status, 'failed')
@@ -182,7 +189,7 @@ test('rollback target probe failure falls to builtin once and ends loud', async 
   assert.match(outcome.error ?? '', /内建运行时探针均失败/)
   // The verdict names the failing probe: "probe failed" with no name is an
   // invisible failure.
-  assert.match(outcome.error ?? '', /内建：session\/canOpenWorkspacePath/)
+  assert.match(outcome.error ?? '', /内建：desktopFiles\/canOpen/)
   assert.equal(outcome.retainPending, true)
   assert.equal(outcome.retryAction, 'apply')
   assert.equal(outcome.runtimeBlocked, true)
@@ -198,7 +205,7 @@ test('a resumed builtin fallback that fails again names the failing probe', asyn
   assert.equal(outcome.status, 'failed')
   assert.equal(outcome.failureKind, 'terminal')
   assert.match(outcome.error ?? '', /内建回退运行时探针失败/)
-  assert.match(outcome.error ?? '', /session\/canOpenWorkspacePath/)
+  assert.match(outcome.error ?? '', /desktopFiles\/canOpen/)
 })
 
 test('rollback target falls to known-good when source not trusted', async () => {

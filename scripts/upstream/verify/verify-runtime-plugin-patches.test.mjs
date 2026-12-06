@@ -25,6 +25,7 @@ const HERE = fileURLToPath(new URL('.', import.meta.url))
 const GATE = fileURLToPath(new URL('./verify-runtime-plugin-patches.mjs', import.meta.url))
 const PATCH_MODULE = pathToFileURL(join(HERE, '../../../packages/renderer/src/client-plugin-patches.ts')).href
 const PATCH_MODULE_PATH = fileURLToPath(PATCH_MODULE)
+const SOURCES_PATH = join(HERE, '../../../packages/renderer/src/runtime-plugin-patch-sources.ts')
 const patchModule = await import(PATCH_MODULE)
 const patch = patchModule.CLIENT_PLUGIN_PATCHES.find(entry => entry.packageId === patchModule.CHAT_IMPORT_PACKAGE_ID)
 
@@ -127,11 +128,13 @@ test('entry shape: anchorMiss/probe validation and the core-row degrade allowlis
  * gate imports, plus both fixture payloads at the vendor root it reads. This is a full
  * runGate fixture, not the pure helpers the other cases drive.
  */
-function gateFixtureRoot(patchSource) {
+function gateFixtureRoot(patchSource, sourcesSource = readFileSync(SOURCES_PATH, 'utf8')) {
   const root = mkdtempSync(join(tmpdir(), 'runtime-patch-gate-table-'))
   writeFileSync(join(root, 'package.json'), '{ "type": "module" }\n')
   mkdirSync(join(root, 'packages/renderer/src'), { recursive: true })
   writeFileSync(join(root, 'packages/renderer/src/client-plugin-patches.ts'), patchSource)
+  // The patch module imports the authored declaration list (explicit .ts specifier).
+  writeFileSync(join(root, 'packages/renderer/src/runtime-plugin-patch-sources.ts'), sourcesSource)
   for (const [packageId, text] of [[patch.packageId, positiveFixture()],
     [patchModule.DOCUMENT_PREVIEW_PACKAGE_ID, documentPreviewFixture()]]) {
     mkdirSync(join(root, 'vendor/node_modules', packageId, 'lib'), { recursive: true })
@@ -142,9 +145,10 @@ function gateFixtureRoot(patchSource) {
 
 test('runGate: the degrade allowlist is enforced at the gate call site (a bad table is red end-to-end)', async () => {
   const source = readFileSync(PATCH_MODULE_PATH, 'utf8')
+  const sourcesSource = readFileSync(SOURCES_PATH, 'utf8')
   // Control leg: the unmutated table passes through the SAME fixture root (exit 0), so a
   // red below cannot be an artifact of the fixture layout.
-  const healthyRoot = gateFixtureRoot(source)
+  const healthyRoot = gateFixtureRoot(source, sourcesSource)
   try {
     const healthy = await runGate({ root: healthyRoot, vendorRoot: 'vendor' })
     assert.equal(healthy.code, 0, healthy.lines.join('\n'))
@@ -156,9 +160,9 @@ test('runGate: the degrade allowlist is enforced at the gate call site (a bad ta
   // must be red: this is the only test that exercises the gate's validatePatchEntry call
   // site (the pure-function cases above pass with a bad table, and every CLI case runs the
   // real table).
-  const badSource = source.replace("anchorMiss: 'refuse',", "anchorMiss: 'degrade-unpatched',")
-  assert.notEqual(badSource, source, 'the fixture mutation must land on the chat-import row')
-  const badRoot = gateFixtureRoot(badSource)
+  const badSources = sourcesSource.replace("anchorMiss: 'refuse',", "anchorMiss: 'degrade-unpatched',")
+  assert.notEqual(badSources, sourcesSource, 'the fixture mutation must land on the chat-import row')
+  const badRoot = gateFixtureRoot(source, badSources)
   try {
     const outcome = await runGate({ root: badRoot, vendorRoot: 'vendor' })
     const output = outcome.lines.join('\n')
@@ -172,9 +176,11 @@ test('runGate: the degrade allowlist is enforced at the gate call site (a bad ta
 })
 
 test('parseArgs: default vendor root, --vendor-root, --require, usage errors', () => {
-  assert.deepEqual(parseArgs([]), { vendorRoot: 'packages/desktop/vendor/dsh', require: false, help: false, problems: [] })
+  assert.deepEqual(parseArgs([]), { vendorRoot: 'packages/desktop/vendor/dsh', require: false, check: false, refresh: false, help: false, problems: [] })
   assert.equal(parseArgs(['--vendor-root', '/tmp/x']).vendorRoot, '/tmp/x')
   assert.equal(parseArgs(['--require']).require, true)
+  assert.equal(parseArgs(['--check']).check, true)
+  assert.equal(parseArgs(['--refresh']).refresh, true)
   assert.equal(parseArgs(['--help']).help, true)
   assert.match(parseArgs(['--vendor-root']).problems[0], /needs a path/u)
   assert.match(parseArgs(['--bogus']).problems[0], /unknown argument/u)

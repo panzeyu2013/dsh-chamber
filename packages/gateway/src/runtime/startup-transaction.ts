@@ -12,7 +12,6 @@ import { join } from 'node:path'
 
 import {
   call as dshCall,
-  isLegacyHostProbeValue,
   type Logger,
 } from '@dsh-chamber/control-plane'
 import {
@@ -136,10 +135,9 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
             // the seed cache packages present: probe set and verdict-expected set
             // must agree, or exact-set drift fails a healthy activation.
             hostDomainNames,
-            // The legacy identity-method fallback must never be silent: a
-            // legacy answer proves this tree predates session/canOpenWorkspacePath.
+            // The legacy identity-probe fallback must never be silent: a legacy
+            // answer means every fixed-size identity arm was absent.
             warn: line => logger.warn(sanitizeErrorText(line, PROBE_TEXT_KEEP_TOKENS)),
-            legacyShape: isLegacyHostProbeValue,
             call: async (url, method, payload, opts) => {
               // Forward the per-call response cap (settings/describe widen to 16 MiB).
               const response = await dshCall(url, method, payload, {
@@ -193,7 +191,6 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
             hostDomainNames: syncedHostDomainProbeNames(stateDir),
             // Same never-silent legacy fallback contract as the managed-tree probe.
             warn: line => logger.warn(sanitizeErrorText(line, PROBE_TEXT_KEEP_TOKENS)),
-            legacyShape: isLegacyHostProbeValue,
             call: async (url, method, payload, opts) => {
               // Per-call response-cap forwarding, same as the managed-tree seam.
               const response = await dshCall(url, method, payload, {

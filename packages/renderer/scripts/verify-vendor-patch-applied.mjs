@@ -33,10 +33,10 @@ const WEB = join(ROOT, 'desktop', 'dist', 'web')
 
 /**
  * One minifier-stable present marker per registered patch file. `route` binds
- * the marker to the asset declaring that route literal (module identity); the
- * layout marker has no vendor file — it is the chamber half of the ui-chat
- * patch (the N-ctx layout fork publishes the prop the patched resolver reads).
- * @type {readonly { vendorFile?: string, what: string, present: RegExp, absent?: RegExp, route?: string }[]}
+ * the marker to the asset declaring that route literal (module identity).
+ * Every marker is bound to a vendor file; the layout entry patches the pinned
+ * ui-layout composition entry, which publishes the prop the ui-chat resolver reads.
+ * @type {readonly { vendorFile: string, what: string, present: RegExp, absent?: RegExp, route?: string }[]}
  */
 export const VENDOR_PATCH_MARKERS = [
   {
@@ -262,17 +262,19 @@ export const VENDOR_PATCH_MARKERS = [
     present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\([\w$]+\)[\s\S]{0,2400}?\.readerIntentPending[\s\S]{0,900}?\.beginReaderScroll\([\w$]+,/u,
   },
   {
+    vendorFile: 'dsh-client-ui-layout/src/client/index.ts',
     what: 'layout fork publishes the per-entry file API and history reveal root props',
-    // Chamber-package half of the ui-chat patch (not a vendor file): without
-    // the prop the patched resolver falls back to document.baseURI, which is
-    // correct for an official-layout deployment but means the N-ctx fix did
-    // not land. Presence-only: the prop has no unpatched token of its own.
+    // Patched vendor ui-layout entry publishes the root props the patched
+    // ui-chat resolver reads. Presence-only: the prop has no unpatched token of
+    // its own.
     present: /props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
   },
   {
     vendorFile: 'dsh-client-ui-file-actions/src/client/context-menus.tsx',
-    what: 'the saved-file feedback reveals the native receipt before consulting the host',
-    present: /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)/,
+    what: 'the saved-file feedback reveals the native receipt, then falls back to the a4 desktopFiles wire',
+    // Patched: the native short-circuit (chamber-only) precedes the upstream a4 reveal call;
+    // binding both keeps the marker off the unpatched component, which has no .dshDesktop.
+    present: /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)[\s\S]{0,260}?desktopFiles\s*\.\s*open\(/,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx',

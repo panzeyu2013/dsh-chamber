@@ -7,12 +7,12 @@
  * upload route to the management API (404 JSON). The chamber per-entry contract for
  * client plugins is `ctx.get('chamberBasePath')` (design 09 §4); a plugin that predates
  * that contract cannot be fixed in the shell's own packages without patching the
- * published bundle text. This module is the PURE declaration half of that mechanism
- * (zero imports, so the upgrade-time verifier imports this file directly): the patch
- * table (the chat-import upload base and the document-preview image and HTML adapters),
- * the URL classification, each entry's anchor rewriter and probe
- * declaration, the sourceURL sanitizer, and the per-entry anchor-miss policy decision
- * (`refuse` or `degrade-unpatched`). The loading half (page-budget text read, 30s loader
+ * published bundle text. This module is the runtime half of that mechanism: the authored
+ * source anchors/marker/retirement conditions live in the external
+ * `runtime-plugin-patch-sources.ts` list (the upgrade-time verifier imports this file and
+ * the generated manifest directly), and this module only holds the rewrite functions, the
+ * URL classification, the sourceURL sanitizer, and the per-entry anchor-miss policy it
+ * reads from that list (`refuse` or `degrade-unpatched`). The loading half (page-budget text read, 30s loader
  * contract, patched-text execution, the degrade script-path fallback) lives in
  * `patched-bundle-load.ts`; the shell only dispatches.
  *
@@ -54,6 +54,7 @@
  * Remove the HTML rewrite when the upstream renderer supports a supplied preview
  * carrier (design 09 §4).
  */
+import { RUNTIME_PLUGIN_PATCH_SOURCES, type RuntimePluginPatchSource } from './runtime-plugin-patch-sources.ts'
 
 /** One registered served-bundle patch. */
 export interface ClientPluginPatch {
@@ -92,19 +93,27 @@ export interface ClientPluginPatch {
  */
 export const PATCHED_UPLOAD_BASE_EXPRESSION = 'basePath===void 0?document.baseURI:new URL(basePath+`/`,document.baseURI).href'
 
+/** The authored source row for one stable patch key (the list is the single source). */
+function sourceOf(key: RuntimePluginPatchSource['key']): RuntimePluginPatchSource {
+  const found = RUNTIME_PLUGIN_PATCH_SOURCES.find(entry => entry.key === key)
+  if (found === undefined) throw new Error('dsh-chamber: runtime patch source missing for ' + key)
+  return found
+}
+
+const CHAT_IMPORT_SOURCE = sourceOf('chat-import')
+const DOCUMENT_PREVIEW_SOURCE = sourceOf('document-preview')
+
 /** The DeepSeek chat export importer (optional, enabled per instance). */
-export const CHAT_IMPORT_PACKAGE_ID = '@deepseek-ai/dsh-deepseek-chat-import'
+export const CHAT_IMPORT_PACKAGE_ID = CHAT_IMPORT_SOURCE.packageId
 
 /**
  * The uploaded URL construction in the published bundle (the upstream classic-script
- * bundle shape; this anchor is maintained with the pin): one occurrence, asserted by
- * the unit suite and by the upgrade-time verifier on the real published artifact.
+ * bundle shape; the anchor is authored in runtime-plugin-patch-sources.ts).
  */
-export const CHAT_IMPORT_UPLOAD_ANCHOR =
-  'function uploadArchive(file,workspaceId,onProgress,signal){const url=new URL(`${UPLOAD_ROUTE}?${new URLSearchParams({workspaceId}).toString()}`,document.baseURI)'
+export const CHAT_IMPORT_UPLOAD_ANCHOR = CHAT_IMPORT_SOURCE.source.anchors[0]
 
 /** The one call site inside `registerUi(ctx)`, where the per-entry Context is in scope. */
-export const CHAT_IMPORT_CALL_ANCHOR = 'const answer=await uploadArchive(file,workspaceId,onProgress,signal);'
+export const CHAT_IMPORT_CALL_ANCHOR = CHAT_IMPORT_SOURCE.source.anchors[1]
 
 /** Count non-overlapping literal occurrences of one anchor. */
 function anchorCount(text: string, anchor: string): number {
@@ -145,18 +154,18 @@ export function applyChatImportUploadBasePatch(text: string): string | null {
 }
 
 /** The right-sidebar document preview (official web-app row; instance-served bundle). */
-export const DOCUMENT_PREVIEW_PACKAGE_ID = '@deepseek-ai/dsh-client-ui-sidebar-documentpreview'
+export const DOCUMENT_PREVIEW_PACKAGE_ID = DOCUMENT_PREVIEW_SOURCE.packageId
 
 /**
  * The pinned published bundle's MarkdownBody signature (classic combo script). The
  * per-entry API base reaches the component as the slot root standard prop
  * `chamberFileApiBase`; the package's only document-relative producer is the path-images
- * resolver below.
+ * resolver below. Anchors are authored in runtime-plugin-patch-sources.ts.
  */
-export const DOCUMENT_PREVIEW_BODY_ANCHOR = 'function MarkdownBody({content,resourceAddress,useResource,t}){'
+export const DOCUMENT_PREVIEW_BODY_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.anchors[2]
 
 /** The single document-relative image producer in the package (the path-images resolver). */
-export const DOCUMENT_PREVIEW_RESOLVE_ANCHOR = 'markdownImageUrl(document.baseURI,absolutePath,value)'
+export const DOCUMENT_PREVIEW_RESOLVE_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.anchors[3]
 
 /**
  * The guarded base the patched resolver passes: the slot standard prop wins, and its
@@ -192,8 +201,8 @@ export function applyDocumentPreviewPathImagesBasePatch(text: string): string | 
 
 // Keep the upstream packer, resource subscriptions, static mode and messages.
 // Only creation and mounting of the interactive document are adapted.
-export const DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR = 'const html=createHtmlDocument(bundle);url=URL.createObjectURL(new Blob([html],{type:`text/html`}));setFrame({data,readRelated,url})'
-export const DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR = 'if(frame.url===void 0)return(0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});'
+export const DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.anchors[0]
+export const DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.anchors[1]
 export const DOCUMENT_PREVIEW_HTML_FRAME_BINDING = 'ChamberHtmlPreviewFrame'
 
 export function applyDocumentPreviewHtmlFramePatch(text: string): string | null {
@@ -216,27 +225,24 @@ export function applyDocumentPreviewHtmlFramePatch(text: string): string | null 
   return patched
 }
 
-/** The registered served-bundle patches, in bundle-url matching order. */
+/** The registered served-bundle patches, in bundle-url matching order (all facts from the source list). */
 export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze([
   {
     packageId: CHAT_IMPORT_PACKAGE_ID,
-    anchors: 2,
-    reason: 'chat-import resolves its owner-only upload route against document.baseURI; the N-ctx page needs the source-bound upload base (design 09 §4). Delete when upstream exposes a per-context host route with the same source ownership.',
-    anchorTexts: Object.freeze([CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR]) as readonly string[],
-    anchorMiss: 'refuse',
-    probe: Object.freeze({ token: 'chamberSourceBoundBasePath', count: 1 }),
+    anchors: CHAT_IMPORT_SOURCE.source.anchors.length,
+    reason: CHAT_IMPORT_SOURCE.retire.condition,
+    anchorTexts: CHAT_IMPORT_SOURCE.source.anchors,
+    anchorMiss: CHAT_IMPORT_SOURCE.source.anchorMiss,
+    probe: CHAT_IMPORT_SOURCE.marker,
     apply: applyChatImportUploadBasePatch,
   },
   {
     packageId: DOCUMENT_PREVIEW_PACKAGE_ID,
-    anchors: 4,
-    reason: 'ui-sidebar-documentpreview needs the per-entry Markdown image base and a sandboxed HTML document carrier under the Swift shell CSP. Retire each rewrite when upstream exposes its corresponding seam.',
-    anchorTexts: Object.freeze([
-      DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR, DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
-      DOCUMENT_PREVIEW_BODY_ANCHOR, DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
-    ]),
-    anchorMiss: 'degrade-unpatched',
-    probe: Object.freeze({ token: DOCUMENT_PREVIEW_HTML_FRAME_BINDING, count: 2 }),
+    anchors: DOCUMENT_PREVIEW_SOURCE.source.anchors.length,
+    reason: DOCUMENT_PREVIEW_SOURCE.retire.condition,
+    anchorTexts: DOCUMENT_PREVIEW_SOURCE.source.anchors,
+    anchorMiss: DOCUMENT_PREVIEW_SOURCE.source.anchorMiss,
+    probe: DOCUMENT_PREVIEW_SOURCE.marker,
     apply(text) {
       const imagePatched = applyDocumentPreviewPathImagesBasePatch(text)
       return imagePatched === null ? null : applyDocumentPreviewHtmlFramePatch(imagePatched)

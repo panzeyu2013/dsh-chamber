@@ -20,6 +20,7 @@ import { configureSshPasswordStore, probeChamberHostLive, purgeSshAuth, setSshPa
 import type { TransportInstanceInput, TransportInstanceSpec, TransportKind, TransportProvider, TransportVerifyResult } from '../../transport-provider.ts'
 import { GATEWAY_VERIFY_BUDGET_MS, gatewayProvider } from '../../gateway-provider.ts'
 import { reconnectStaleTransports } from '../../transport-reconnect.ts'
+import { identityAnswerBody, identityMethodFor, identityPathFor } from '../support/host-identity-generation.ts'
 import { silentLogger, FakeChild, fakeEnvProvider, makeManager, tempDir, sleep, waitFor, readyThenDrop, EXEC_INSTANCE, type StatusWithNoUrlLeak, type ManagerHarness } from '../support/transport-manager-harness.ts'
 
 /** Bind an ephemeral 127.0.0.1 server for one test and return its port. */
@@ -449,20 +450,21 @@ test('a throwing identity verification is contained: warn, never ready, bounded 
 })
 test('a real dsh identity handshake through the tunnel destination is required for ready', async t => {
   const dir = tempDir(t)
-  // A server that answers /api/session/canOpenWorkspacePath like a real dsh
-  // host: the client-request envelope is echoed as a valid server-response
-  // with the fixed-size BOOLEAN identity value.
+  // A server that answers the current identity arm like a real dsh host: the
+  // client-request envelope is echoed as a valid server-response with the
+  // fixed-size BOOLEAN identity value.
   let sessionListCalls = 0
   const port = await listen(t, (req, res) => {
     if (req.method === 'POST' && req.url === '/api/session/list') {
       sessionListCalls += 1
     }
-    if (req.method === 'POST' && req.url === '/api/session/canOpenWorkspacePath') {
+    if (req.method === 'POST' && req.url === identityPathFor('current')) {
       readBody(req, body => {
         let envelope: { type?: unknown; rpcId?: unknown; method?: unknown } | null = null
         try { envelope = JSON.parse(body) } catch { envelope = null }
-        if (envelope?.type === 'client-request' && envelope.method === 'session/canOpenWorkspacePath' && typeof envelope.rpcId === 'string') {
-          jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: true } })
+        if (envelope?.type === 'client-request' && envelope.method === identityMethodFor('current') && typeof envelope.rpcId === 'string') {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(identityAnswerBody('current', envelope.rpcId))
         } else {
           res.writeHead(400)
           res.end()
@@ -484,6 +486,31 @@ test('a real dsh identity handshake through the tunnel destination is required f
   assert.equal(sessionListCalls, 0, 'the attach probe never re-reads the session list')
   manager.dispose()
 })
+test('a pre-0.1.2 host answering only session/list is terminal check-or-upgrade and never ready', async t => {
+  // The legacy probe is signature evidence only: the destination IS a dsh, but its identity
+  // handshake is obsolete, so the transport must stay red with the upgrade hint — never
+  // present a ready URL.
+  const dir = tempDir(t)
+  const port = await listen(t, (req, res) => {
+    if (req.method === 'POST' && req.url === '/api/session/list') {
+      readBody(req, body => {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: { items: [] } } })
+      })
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  const manager = managerOn(dir, port)
+  saveCompleted(manager, [{ id: 's1', label: 'home', host: 'h.example.com', remotePort: 2222 }])
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')!.phase === 'error', 3000, 'terminal pre-0.1.2 old-host verdict')
+  assert.equal(manager.readyUrl('s1'), null, 'a session/list-only tree never becomes ready')
+  assert.ok(manager.logs('s1').some(entry => entry.message.includes('check or upgrade')),
+    'the terminal check-or-upgrade reason lands in the ring buffer')
+  manager.dispose()
+})
 test('a session-list-heavy dsh destination attaches via the fixed-size identity probe', async t => {
   // The endpoint's session/list answer grows with session data (here a 1 MiB+
   // list that would overflow the legacy probe cap). The identity probe never
@@ -500,7 +527,7 @@ test('a session-list-heavy dsh destination attaches via the fixed-size identity 
       })
       return
     }
-    if (req.method === 'POST' && req.url === '/api/session/canOpenWorkspacePath') {
+    if (req.method === 'POST' && req.url === identityPathFor('current')) {
       readBody(req, body => {
         const envelope = JSON.parse(body) as { rpcId?: unknown }
         jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: true } })
@@ -596,26 +623,31 @@ test('verifyDshEndpoint: an ok:true envelope with a non-boolean value is termina
     assert.equal(result.terminal, true)
   }
 })
-test('verifyDshEndpoint flags an old-version dsh destination (positive legacy signature)', async t => {
-  // The identity method call (session/canOpenWorkspacePath) answers 404 —
-  // the destination is an old-version dsh (dsh < 0.1.2-rc.1) — but the
-  // signature re-probe's LEGACY session/list arm answers the canonical
-  // legacy payload shape (a plain record carrying an items array, the
-  // single-sourced predicate): positive dsh evidence, so the detail tells the
-  // user the destination IS dsh ("check or upgrade") instead of claiming
-  // "not dsh".
+test('verifyDshEndpoint flags a dsh destination that answered inconsistently (positive signature)', async t => {
+  // The primary pass answers 403 on the current identity arm (not a 401/auth or 5xx/busy
+  // class), so verifyUp re-asks through probeDshSignature. That signature pass walks the
+  // whole chain and the legacy session/list arm answers the canonical payload shape (a
+  // plain record carrying an items array): positive dsh evidence, so the detail tells the
+  // user the destination IS dsh ("check or upgrade") instead of claiming "not dsh".
   let calls = 0
   const inconsistentDshPort = await listen(t, (req, res) => {
-    calls++
-    if (req.method === 'POST' && req.url === '/api/session/list' && calls > 1) {
+    calls += 1
+    if (calls === 1) {
+      // Primary pass: an answer that is neither the auth gate nor a busy/server class.
+      res.writeHead(403)
+      res.end('forbidden')
+      return
+    }
+    if (req.method === 'POST' && req.url === identityPathFor('legacy')) {
       readBody(req, body => {
         const envelope = JSON.parse(body) as { rpcId?: unknown }
-        jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: { items: [] } } })
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(identityAnswerBody('legacy', String(envelope.rpcId)))
       })
-    } else {
-      res.writeHead(404)
-      res.end()
+      return
     }
+    res.writeHead(404)
+    res.end()
   })
   const stale = await verifyDshEndpoint({ host: '127.0.0.1', port: inconsistentDshPort })
   assert.equal(stale.ok, false)
@@ -626,10 +658,9 @@ test('verifyDshEndpoint flags an old-version dsh destination (positive legacy si
   }
 })
 test('verifyDshEndpoint keeps the generic message when no dsh signature exists', async t => {
-  // 404 on the identity method (the primary probe) AND 404 on both signature
-  // arms (identity + legacy session/list re-answer): indistinguishable from
-  // a plain web server — honesty over guessing, the dsh claim must not be
-  // made without positive evidence.
+  // 404 on every arm (both fixed-size identity methods AND the legacy session/list
+  // probe): indistinguishable from a plain web server — honesty over guessing, the
+  // dsh claim must not be made without positive evidence.
   const plainPort = await listen(t, (_req, res) => { res.writeHead(404); res.end() })
   const result = await verifyDshEndpoint({ host: '127.0.0.1', port: plainPort })
   assert.equal(result.ok, false)

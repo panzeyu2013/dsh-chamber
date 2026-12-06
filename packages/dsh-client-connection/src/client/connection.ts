@@ -103,6 +103,11 @@ export class ConnectionController {
     this.config = resolveConnectionConfig(config)
   }
 
+  /** Whether browser offline/online reports pause automatic attempts (host-synced config). */
+  get followsBrowserNetwork(): boolean {
+    return this.config.followBrowserNetwork
+  }
+
   /** Idempotent: begin the connect/pump/reconnect loop. */
   start(): void {
     if (this.running) return

@@ -23,6 +23,8 @@ export const CHAMBER_SOURCE_ALIASES = Object.freeze(Object.fromEntries([
   }),
   ['@dsh-chamber/dsh-chamber-client-ui-settings-connections/section',
     join(repo, 'packages/dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx')],
+  ['@dsh-chamber/dsh-chamber-client-ui-layout/vendor-wiring',
+    join(repo, 'packages/dsh-chamber-client-ui-layout/src/client/vendor-wiring.ts')],
   ['@dsh-chamber/renderer/composer-control-layout',
     join(repo, 'packages/renderer/src/composer-control-layout.ts')],
   ['@dsh-chamber/renderer/settled-markdown',

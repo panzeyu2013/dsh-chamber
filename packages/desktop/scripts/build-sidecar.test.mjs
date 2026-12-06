@@ -837,10 +837,10 @@ test('G39b vendor/dsh 的 LibreOffice 引擎载荷断言：缺目标引擎即 fa
     // alpha.3 / Kit 0.2.4: a linux target resolves the glibc native engine package and
     // requires its declared executable to exist (the wasm engine is retired upstream).
     writeFileSync(path.join(vendor, 'package.json'), JSON.stringify({
-      name: 'dsh', dependencies: { '@deepseek-ai/dsh': '0.2.3-alpha.3' }, dsh: { platform: 'linux-x64' },
+      name: 'dsh', dependencies: { '@deepseek-ai/dsh': '9.9.9' }, dsh: { platform: 'linux-x64' },
     }))
     mkdirSync(path.join(vendor, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
-    writeFileSync(path.join(vendor, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.3-alpha.3' }))
+    writeFileSync(path.join(vendor, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '9.9.9' }))
     const linuxEngine = path.join(vendor, 'node_modules', '@deepseek-ai', 'libreoffice-kit-linux-x64-glibc')
     mkdirSync(path.join(linuxEngine, 'bin'), { recursive: true })
     writeFileSync(path.join(linuxEngine, 'prebuilds.json'), JSON.stringify({ engine: { kind: 'native', executable: 'bin/libreoffice-kit' } }))

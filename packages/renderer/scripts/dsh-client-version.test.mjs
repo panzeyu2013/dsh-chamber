@@ -170,17 +170,16 @@ test('range/workspace specifier → 回退到已安装纯版本（peer hash 去�
   }
 })
 
-test('双解析漂移护栏：helper 与 bundle-dsh lockfileDshVersion 在同一已提交 lockfile 上同版本', () => {
+test('双解析漂移护栏：helper 与 bundle-dsh lockfileDshVersion 在同一已提交 lockfile 上同版本，且无兜底字面量', () => {
   const { pattern, body } = bundleDshLockfilePattern()
   const lockfile = readFileSync(join(REPO_ROOT, DSH_RUNTIME_LOCKFILE_RELATIVE), 'utf8')
   const bundleParsed = pattern.exec(lockfile)
   assert.ok(bundleParsed !== null, 'bundle-dsh 正则应命中已提交 lockfile（同源版本面）')
   const helperVersion = resolveDshClientVersion()
   assert.equal(bundleParsed[1], helperVersion, '两处解析漂移：dsh-client-version.mjs 与 bundle-dsh.mjs lockfileDshVersion 必须同版本')
-  // C10 anchor：bundle-dsh 的兜底字面量必须与 pin 同步（该字面量是运行时锚，不是可漂移副本）。
-  const fallback = /return '([0-9][^']*)'/u.exec(body)
-  assert.ok(fallback !== null, 'bundle-dsh.mjs lockfileDshVersion 的兜底版本字面量抽不出来（C10 anchor）')
-  assert.equal(fallback[1], helperVersion, 'bundle-dsh 兜底字面量与 lockfile pin 漂移（C10 会红；本护栏提前暴露）')
+  // 0.2.3-alpha.4 M08-B：兜底字面量已删除；refresh 模式必须显式 env，非 refresh 只读已提交锁。
+  assert.equal(/return '([0-9][^']*)'/u.test(body), false,
+    'bundle-dsh 不得再保留兜底版本字面量（refresh 缺 env 应 fail loud）')
 })
 
 test('双解析语义差异 fixture：packages 区先出现其它 @deepseek-ai/dsh@ 版本时，helper 仍取根 importer', () => {
