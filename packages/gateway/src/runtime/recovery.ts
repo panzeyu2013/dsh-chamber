@@ -7,6 +7,7 @@
 import {
   completeInterruptedRestore,
   detectRuntimeMetadataHealth,
+  formatRuntimeFloorRefusal,
   inspectCorruptMetadataRecoveryMarker,
   isSafeVersion,
   listKnownGoodVersionsState,
@@ -14,6 +15,7 @@ import {
   projectMetadataRecoveryGate,
   recoverRuntimeMetadata,
   rescueCorruptMetadataRecoveryMarker,
+  runtimeMeetsCompatibilityFloor,
   restorePreRollback,
   writeOverride,
 } from '@dsh-chamber/dsh-runtime'
@@ -30,6 +32,8 @@ import type { RuntimeModuleContext } from './context.ts'
 export interface RuntimeRecoveryActionsDeps extends RuntimeModuleContext {
   dshHome: string
   shellVersion: string
+  /** Owner-supplied compatibility floor (gateway package dshAnchorVersion). */
+  compatibilityFloor: string | null
   assertMutationIdle(): void
   assertNoOrdinaryPending(): void
   getStartupBlockReason(): string | null
@@ -57,6 +61,7 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     baseDir,
     dshHome,
     shellVersion,
+    compatibilityFloor,
     envPath,
     facts,
     writeFence,
@@ -104,6 +109,10 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     if (builtin === null || !isSafeVersion(builtin)) {
       throw Object.assign(new Error('gateway builtin dsh anchor does not expose a stable version; metadata recovery refused'), { code: 'invalid_target' })
     }
+    const builtinFloor = runtimeMeetsCompatibilityFloor(builtin, compatibilityFloor)
+    if (!builtinFloor.ok) {
+      throw Object.assign(new Error(formatRuntimeFloorRefusal('metadata recovery builtin anchor below the gateway compatibility floor', builtinFloor)), { code: 'invalid_target' })
+    }
     const blockReason = getStartupBlockReason()
     if (blockReason !== null && !RECOVERABLE_METADATA_BLOCKS.has(blockReason)) {
       throw Object.assign(new Error(`runtime recovery ${blockReason} is required first; only the matching retry applies`), { code: 'runtime_recovery_required' })
@@ -122,6 +131,16 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     if (getStartupBlockReason() === 'metadata-start-failed') {
       // Metadata is healthy behind a failed resume start — recover retries the plain start.
       if (!writeFence.isDisposed()) {
+        let workspace: ReturnType<RuntimeRecoveryActionsDeps['facts']['resolveWorkspace']>
+        try {
+          workspace = facts.resolveWorkspace()
+        } catch (error) {
+          throw Object.assign(new Error(`cannot resolve the runtime for metadata-start retry: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`), { code: 'runtime_recovery_required' })
+        }
+        const retryFloor = runtimeMeetsCompatibilityFloor(workspace.version, compatibilityFloor)
+        if (!retryFloor.ok) {
+          throw Object.assign(new Error(formatRuntimeFloorRefusal('metadata-start retry runtime below the gateway compatibility floor', retryFloor)), { code: 'invalid_target' })
+        }
         await plane.startLocal()
         plane.refreshLocalExposure()
       }

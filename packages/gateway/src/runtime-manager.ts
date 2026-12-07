@@ -379,6 +379,7 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     ...runtimeContext,
     dshHome,
     shellVersion,
+    compatibilityFloor,
     assertMutationIdle,
     assertNoOrdinaryPending,
     getStartupBlockReason: () => startupBlockReason,

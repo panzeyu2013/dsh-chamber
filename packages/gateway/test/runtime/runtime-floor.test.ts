@@ -22,6 +22,8 @@ import {
   config,
   fakePlane,
   makeValidTree,
+  answerProbe,
+  probeResultsFor,
   readOverrideRow,
   runtimeManager,
   silentLogger,
@@ -221,6 +223,51 @@ test('T13e: an old builtin anchor plus a persisted rollback journal refuses the 
       assert.equal(existsSync(snapshotPath), true, 'the pre-swap snapshot survives the floor refusal')
     } finally {
       await boot.stop()
+    }
+  } finally {
+    rmSync(stateDir, { recursive: true, force: true })
+    rmSync(oldAnchor, { recursive: true, force: true })
+  }
+})
+
+test('T13f: metadata recovery refuses an old builtin anchor below the shipped floor', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'gw-floor-recover-'))
+  const oldAnchor = mkdtempSync(join(tmpdir(), 'gw-floor-recover-anchor-'))
+  try {
+    writeFileSync(join(oldAnchor, 'package.json'), JSON.stringify({
+      name: 'old-gateway-anchor', dependencies: { '@deepseek-ai/dsh': '0.2.0' },
+    }))
+    mkdirSync(join(oldAnchor, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
+    writeFileSync(join(oldAnchor, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({
+      name: '@deepseek-ai/dsh', version: '0.2.0',
+    }))
+    const cfg = config(stateDir)
+    cfg.plane.dshWorkspacePath = oldAnchor
+    // A FATAL metadata block is the recovery route's own precondition; it must still
+    // refuse before probeBuiltin/startLocal when the builtin anchor is below the floor.
+    mkdirSync(join(stateDir, 'dsh-runtime'), { recursive: true })
+    writeFileSync(join(stateDir, 'dsh-runtime', 'activation-journal.json'), '{corrupt', { mode: 0o600 })
+    writeDshHome(stateDir, '{"source":"preserved"}')
+    const order: string[] = []
+    const plane = fakePlane({
+      stopLocal: async () => { order.push('stop') },
+      startLocal: async () => { order.push('start') },
+    })
+    plane._state.connectionState = 'ready'
+    const manager = createGatewayRuntimeManager({
+      config: cfg,
+      plane,
+      logger: silentLogger,
+      probeCandidate: async () => probeResultsFor(stateDir).map(name => answerProbe(name, true)),
+    })
+    try {
+      await assert.rejects(
+        manager.recoverMetadata(),
+        /below the gateway compatibility floor|metadata recovery builtin anchor below the gateway compatibility floor/,
+      )
+      assert.equal(order.includes('start'), false, 'a below-floor old anchor is never spawned by metadata recovery')
+    } finally {
+      await manager.dispose()
     }
   } finally {
     rmSync(stateDir, { recursive: true, force: true })
