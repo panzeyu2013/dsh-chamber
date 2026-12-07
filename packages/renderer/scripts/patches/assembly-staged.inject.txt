@@ -113,6 +113,7 @@ class BoundConversation implements ConversationBinding {
     // The complete-window fallback still folds the POST-cut window: an inherited
     // history cut may never be undone by disabling or skipping staging.
     const loaded = this.cut(this.feed.getSnapshot())
+    this.cancelFrame()
     this.publishing(() => {
       this.assembler.rebuildRegistry(loaded.entries, loaded.hasMore)
       this.revision = loaded.revision
@@ -136,8 +137,13 @@ class BoundConversation implements ConversationBinding {
     return (globalThis as { __dshChamberStagedWindow?: boolean }).__dshChamberStagedWindow !== false
   }
   /** chamber patch: rendered text characters of one entry (O(parts)). */
-  private stagedEntryChars(entry: SessionEventWindow['entries'][number]): number {
+  private stagedEntryChars(entry: SessionEventWindow['entries'][number], bodyOnly = false): number {
+    if (bodyOnly && entry.type === 'transient') {
+      const { chunk } = entry.event.data
+      return chunk.type === 'text-delta' ? chunk.text.trim().length : 0
+    }
     const event: { type?: string, data?: unknown } = entry.event
+    if (bodyOnly && event.type !== 'assistant/message' && event.type !== 'user/message') return 0
     const data = event.data
     if (data === null || typeof data !== 'object') return 0
     const record: { message?: unknown, content?: unknown } = data
@@ -149,22 +155,47 @@ class BoundConversation implements ConversationBinding {
     let length = 0
     for (const part of content) {
       if (part === null || typeof part !== 'object' || !('text' in part)) continue
-      if (typeof part.text === 'string') length += part.text.length
+      if (bodyOnly && (!('type' in part) || part.type !== 'text')) continue
+      if (typeof part.text === 'string') length += (bodyOnly ? part.text.trim() : part.text).length
     }
     return length
   }
-  /** Find just the initial tail. Older payloads stay untouched until their scheduled fill. */
+  /** Keep the latest readable step and any newer control steps in the first fold. */
   private stagedPlan(entries: SessionEventWindow['entries']): number | null {
     let steps = 0
     let chars = 0
-    let tail: number | null = null
+    let hasBody = false
+    let readableTail: number | null = null
+    let longTail: number | null = null
+    let latestTurnBoundary: number | undefined
     for (let index = entries.length - 1; index >= 0; index--) {
       const entry = entries[index]!
-      if (tail === null) chars += this.stagedEntryChars(entry)
-      if (entry.event.type !== 'step/start') continue
+      const type = entry.event.type
+      if (latestTurnBoundary === undefined && (type === 'turn/start' || type === 'turn/end')) latestTurnBoundary = index
+      if (longTail === null) {
+        chars += this.stagedEntryChars(entry)
+        hasBody ||= this.stagedEntryChars(entry, true) > 0
+      }
+      if (type !== 'step/start') continue
       steps += 1
-      if (tail !== null && steps >= 4) return tail
-      if (tail === null && steps >= 2 && chars >= 16000) tail = index
+      if (readableTail === null && hasBody) readableTail = index
+      if (longTail !== null && steps >= 4) {
+        const first = readableTail ?? longTail
+        // Keep the start time that the running status reads from the active turn.
+        if (latestTurnBoundary !== undefined && latestTurnBoundary >= longTail && latestTurnBoundary < first
+          && entries[latestTurnBoundary]!.event.type === 'turn/start') return latestTurnBoundary
+        // Retain the question and the turn header when this body's step is
+        // the first in its turn. An older step still belongs to backfill.
+        for (let earlier = first - 1; earlier >= longTail; earlier--) {
+          const boundary = entries[earlier]!.event.type
+          if (boundary === 'turn/start') return earlier
+          if (boundary === 'step/start' || boundary === 'turn/end') break
+        }
+        return first
+      }
+      // Keep the existing staging eligibility for short windows and continue to
+      // size older slices on demand once a long window has been confirmed.
+      if (longTail === null && steps >= 2 && chars >= 16000) longTail = index
     }
     return null
   }
@@ -275,6 +306,7 @@ class BoundConversation implements ConversationBinding {
     // so the upstream fold toggle (setInheritedHistoryFolded -> replace) stays atomic.
     const visible = this.cut(window)
     this.cancelStaged()
+    this.cancelFrame()
     this.revision = window.revision
     // Preserve the visible window until its whole authoritative replacement is ready.
     const plan = opening && this.stagedEnabled() ? this.stagedPlan(visible.entries) : null
@@ -329,6 +361,7 @@ class BoundConversation implements ConversationBinding {
         // plus the loaded page.
         if (this.staged !== null) {
           this.cancelStaged()
+          this.cancelFrame()
           const visible = this.cut(window)
           const loaded = window.change.entries
           const loadedSeqs = new Set(loaded.map((entry) => entry.event.seq))

@@ -3939,7 +3939,7 @@ test('the patched staged history planner type-checks with TypeScript', (context)
   writeFileSync(input, [
     'interface SessionEventWindow { entries: { event: { type: string } }[] }',
     'class ConversationPublisher {',
-    '  private stagedEntryChars(_entry: SessionEventWindow["entries"][number]): number { return 0 }',
+    '  private stagedEntryChars(_entry: SessionEventWindow["entries"][number], _bodyOnly = false): number { return 0 }',
     patched.code.slice(start, end),
     '}',
   ].join('\n'))
@@ -4661,7 +4661,7 @@ test('a withheld warm history renders its composer before the Views slot (execut
  * @param {{ initialEntries?: readonly object[], hasMore?: boolean, queueFrames?: boolean, hooks?: { onRebuild?: Function, onPrepend?: Function } }} [options]
  */
 function stagedHarness(code, options = {}) {
-  const { initialEntries = [], hasMore = true, queueFrames = false, hooks = {} } = options
+  const { initialEntries = [], hasMore = true, queueFrames = false, appendPublication = 'none', hooks = {} } = options
   const start = code.indexOf('class BoundConversation')
   const end = code.indexOf('interface BindingRecord')
   assert.notEqual(start, -1)
@@ -4707,7 +4707,7 @@ function stagedHarness(code, options = {}) {
     rebuildRegistry: (loaded, nextHasMore) => { calls.push({ kind: 'rebuild', entries: loaded, hasMore: nextHasMore }); hooks.onRebuild?.(loaded); return 'none' },
     replaceWindow: (loaded, nextHasMore) => { calls.push({ kind: 'replace', entries: loaded, hasMore: nextHasMore }); return 'none' },
     prepend: (loaded, nextHasMore) => { calls.push({ kind: 'prepend', entries: loaded, hasMore: nextHasMore }); hooks.onPrepend?.(loaded); return 'none' },
-    append: event => { hooks.onAppend?.(event); return 'none' },
+    append: event => { hooks.onAppend?.(event); return appendPublication },
     settleAssistant: () => 'none',
   }
   let revision = 0
@@ -4886,7 +4886,7 @@ test('parking an older history fill preserves the visible tail and live events a
   assert.equal(queued.size, 0)
 })
 
-test('opening a parked long transcript reads only the visible tail payloads and sizes each older slice on demand', () => {
+test('opening a parked long transcript reads a bounded tail to decide staging and sizes older slices on demand', () => {
   const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const entries = stagedEntries(500, 28_000)
   const visited = new Set()
@@ -4897,8 +4897,9 @@ test('opening a parked long transcript reads only the visible tail payloads and 
   const harness = stagedHarness(code, { initialEntries: entries, queueFrames: true })
   harness.binding.start()
   const tail = harness.calls[0].entries
-  assert.equal(tail.length, 4)
-  assert.deepEqual([...visited].sort((a, b) => a - b), tail.map(({ event }) => event.seq))
+  assert.deepEqual(tail, entries.slice(-2), 'the first commit contains one complete readable step')
+  assert.deepEqual([...visited].sort((a, b) => a - b), entries.slice(-4).map(({ event }) => event.seq),
+    'the eligibility check does not read payloads outside its two-step proof')
   visited.clear()
   harness.runNext()
   const older = harness.calls[1].entries
@@ -4972,7 +4973,7 @@ function renderedChars(entry) {
   return content.reduce((sum, part) => sum + (typeof part?.text === 'string' ? part.text.length : 0), 0)
 }
 
-test('the tail keeps at least 16k rendered characters and backfill cuts at the 20k step-aligned target', () => {
+test('an eligible long window publishes one readable step and keeps the 20k step-aligned backfill target', () => {
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const small = stagedEntries(40, 1000)
   const smallHarness = stagedHarness(patched.code, { initialEntries: small })
@@ -4982,7 +4983,7 @@ test('the tail keeps at least 16k rendered characters and backfill cuts at the 2
   assert.ok(smallChunks.length > 0, 'a 40-step small window must still stage')
   const tailSmall = smallHarness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries
   const tailChars = tailSmall.reduce((sum, entry) => sum + renderedChars(entry), 0)
-  assert.ok(tailChars >= 16000, 'the first paint folds at least 16k rendered characters (tail lower bound), got ' + tailChars)
+  assert.equal(tailChars, 1000, 'a small readable step can paint without parsing older bodies')
   const stepChars = 12_000
   const big = stagedEntries(12, stepChars)
   const bigHarness = stagedHarness(patched.code, { initialEntries: big })
@@ -4990,8 +4991,68 @@ test('the tail keeps at least 16k rendered characters and backfill cuts at the 2
   bigHarness.runAll()
   const chunks = bigHarness.calls.filter((call) => call.kind === 'prepend')
   const chunkSizes = chunks.map((chunk) => chunk.entries.reduce((sum, entry) => sum + renderedChars(entry), 0))
-  assert.deepEqual(chunkSizes, Array(5).fill(2 * stepChars),
+  assert.deepEqual(chunkSizes, [...Array(5).fill(2 * stepChars), stepChars],
     'each backfill task publishes the smallest whole-step slice that reaches 20k')
+})
+
+test('a cold open first publishes the preceding readable body if the latest step has no visible text', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const bodies = stagedEntries(6, 7089)
+  const entries = [
+    ...bodies,
+    { event: { seq: 12, type: 'step/start', data: {} } },
+    { event: { seq: 13, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: ' \n ' }] } } } },
+  ]
+  const harness = stagedHarness(code)
+  harness.binding.start()
+  harness.emit({ kind: 'replace' }, entries, false)
+  assert.deepEqual(harness.calls.at(-1), { kind: 'replace', entries: entries.slice(-4), hasMore: true })
+  assert.equal(harness.binding.snapshot.getSnapshot().chamberStagedHistory, true)
+  harness.runAll()
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map(({ event }) => event.seq))
+  assert.equal(harness.binding.snapshot.getSnapshot().chamberStagedHistory, false)
+  assert.equal(harness.calls.at(-1).hasMore, false)
+})
+
+test('a cold open keeps the prompt and turn start with the first readable body of a new turn', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(6, 9_000)
+  const activeStart = { event: { seq: 9.25, type: 'turn/start', time: 5000, data: { turn: 6 } } }
+  const activePrompt = { event: { seq: 9.5, type: 'user/message', data: { content: [{ type: 'text', text: 'follow-up' }] } } }
+  const opened = [...entries.slice(0, -2), activeStart, activePrompt, ...entries.slice(-2)]
+  const settled = [...opened, { event: { seq: 12, type: 'turn/end', time: 6543, data: { turn: 6 } } }]
+  const waiting = [...settled,
+    { event: { seq: 13, type: 'turn/start', time: 7000, data: { turn: 7 } } },
+    { event: { seq: 14, type: 'step/start', data: { turn: 7, step: 1 } } },
+  ]
+  for (const [window, expected] of [[opened, opened.slice(-4)], [settled, settled.slice(-5)], [waiting, waiting.slice(-7)]]) {
+    const harness = stagedHarness(code, { initialEntries: window })
+    harness.binding.start()
+    assert.deepEqual(harness.calls[0].entries, expected, 'the prompt and control have their original turn context')
+    harness.runAll()
+    assert.deepEqual(reconstructedSeqs(harness.calls), window.map(({ event }) => event.seq))
+  }
+})
+
+test('replacing a staged window cancels the frame pending for its live text', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(6)
+  for (const replace of [true, false]) {
+    const harness = stagedHarness(code, { initialEntries: entries, queueFrames: true, appendPublication: 'animation-frame' })
+    harness.binding.start()
+    const live = { type: 'transient', event: { seq: 12, type: 'assistant/live-chunk', data: { attemptId: 'running' } } }
+    const withLive = [...entries, live]
+    harness.emit({ kind: 'append', entries: [live] }, withLive)
+    assert.equal(harness.pendingFrames(), 2, 'the staged fill and live publication both have pending frames')
+    if (replace) {
+      harness.emit({ kind: 'replace' }, stagedEntries(4), false)
+    } else {
+      const older = { event: { seq: -1, type: 'step/start', data: {} } }
+      harness.emit({ kind: 'prepend', entries: [older] }, [older, ...withLive])
+    }
+    assert.equal(harness.pendingFrames(), 0)
+    assert.equal(harness.pending(), 0)
+  }
 })
 
 test('the staged tail never claims the window is complete (fold and cold-open replace) (executed patched body)', () => {
