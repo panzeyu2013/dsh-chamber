@@ -71,11 +71,11 @@ test('the section memoizes its context value: stable actions + state-only deps',
   assert.match(ROOT, /function useStableHandlers<T extends object>\(handlers: T\): T \{/)
   assert.match(ROOT, /const actions = useStableHandlers\(\{/)
   assert.match(ROOT, /handlersRef\.current = handlers/)
-  // 关键回归（评审 blocker）：**每渲染重建**的 commit* 三兄弟必须走稳定包装，不得留在
+  // 关键回归（评审 blocker）：**每渲染重建**的拖拽入口必须走稳定包装，不得留在
   // ctxValue 字面量/依赖里——否则 Object.is 每渲染失败，memo(ServerSection/SessionRow) 全部失效。
   const actionsBlock = /const actions = useStableHandlers\(\{([\s\S]*?)\}\)/.exec(ROOT)
   assert.ok(actionsBlock !== null, 'the actions literal must exist')
-  for (const handler of ['commitSessionDrag', 'commitWorkspaceDrag', 'commitServerDrag']) {
+  for (const handler of ['beginSidebarDrag', 'hoverSidebarDrag', 'dropSidebarDrag']) {
     assert.ok(actionsBlock[1].includes(`    ${handler},`), `${handler} must ride the stable actions object`)
     assert.equal(block[1].includes(`    ${handler},`), false,
       `${handler} must NOT sit in the ctxValue literal (per-render identity defeats the memo)`)

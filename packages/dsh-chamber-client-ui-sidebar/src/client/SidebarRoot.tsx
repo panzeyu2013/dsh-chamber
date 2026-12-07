@@ -175,12 +175,10 @@ export function SidebarRoot({
   // per-shell 瞬态。servers 参与：断连来源的警示与其计时器一并清除（TTL 内重连不得弹回）。
   const { notices, showNotice } = useSidebarNotices(servers)
   const {
-    sessionDrag, setSessionDrag, workspaceDrag, setWorkspaceDrag,
-    checkoutDrag, setCheckoutDrag, serverDrag, setServerDrag,
-    commitSessionDrag, commitWorkspaceDrag, commitCheckoutDrag, commitServerDrag,
-    sessionDropCommitted, workspaceDropCommitted, checkoutDropCommitted, serverDropCommitted,
-    suppressClickRef, dragPressOnButtonRef,
+    sessionDrag, workspaceDrag, checkoutDrag, serverDrag,
+    beginSidebarDrag, hoverSidebarDrag, dropSidebarDrag, dragPressOnButtonRef,
   } = useSidebarDrags({
+    enabled: painted && !collapsed,
     servers, viewPrefs, sessionOrderOverride, setSessionOrderOverride,
     workspaceOrderOverride, setWorkspaceOrderOverride, runAction,
   })
@@ -216,8 +214,7 @@ export function SidebarRoot({
 
   // The sidebar's attention strip shares the row's navigation guards.
   const requestTodoOpen = (sourceId: string, sessionId: string): void => {
-    if (suppressClickRef.current || (dialogs.sessionRename?.sourceId === sourceId
-      && dialogs.sessionRename.sessionId === sessionId)) return
+    if (dialogs.sessionRename?.sourceId === sourceId && dialogs.sessionRename.sessionId === sessionId) return
     openSession(sourceId, sessionId)
   }
 
@@ -236,10 +233,9 @@ export function SidebarRoot({
     setOrderBy,
     setGroupBy,
     setArchivedFilter,
-    commitSessionDrag,
-    commitWorkspaceDrag,
-    commitCheckoutDrag,
-    commitServerDrag,
+    beginSidebarDrag,
+    hoverSidebarDrag,
+    dropSidebarDrag,
     onRenameSession,
     commitRename,
     onOpenArchiveManager,
@@ -275,19 +271,10 @@ export function SidebarRoot({
     sessionOrderOverride,
     workspaceOrderOverride,
     sessionDrag,
-    setSessionDrag,
     workspaceDrag,
-    setWorkspaceDrag,
     checkoutDrag,
-    setCheckoutDrag,
     serverDrag,
-    setServerDrag,
-    suppressClickRef,
     dragPressOnButtonRef,
-    sessionDropCommitted,
-    workspaceDropCommitted,
-    checkoutDropCommitted,
-    serverDropCommitted,
     rowErrors,
     useContextMenu,
     rowMenuOpener,
@@ -304,10 +291,7 @@ export function SidebarRoot({
     renderWorkspaceGit, renderSessionSeat, panels, selectPanel,
     usePanelInfo, renderFactorySlot, panelMore, viewPrefs, actions,
     sessionOrderOverride, workspaceOrderOverride,
-    sessionDrag, setSessionDrag, workspaceDrag, setWorkspaceDrag,
-    checkoutDrag, setCheckoutDrag, serverDrag, setServerDrag,
-    suppressClickRef,
-    dragPressOnButtonRef, sessionDropCommitted, workspaceDropCommitted, checkoutDropCommitted, serverDropCommitted,
+    sessionDrag, workspaceDrag, checkoutDrag, serverDrag, dragPressOnButtonRef,
     rowErrors, useContextMenu, rowMenuOpener, workspaceT, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
     openSession, notices, showNotice,
   ])

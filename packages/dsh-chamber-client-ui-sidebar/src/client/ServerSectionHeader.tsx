@@ -64,12 +64,8 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
     setArchivedFilter,
     openWorkspaceBrowser,
     onOpenArchiveManager,
-    suppressClickRef,
     dragPressOnButtonRef,
-    serverDrag,
-    setServerDrag,
-    commitServerDrag,
-    serverDropCommitted,
+    beginSidebarDrag,
     sortMenuOpen,
     setSortMenuOpen,
     useShortcuts,
@@ -221,8 +217,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                   // aria-describedby 指向说明行。
                   aria-label={headerActivatable ? headerTitle : undefined}
                   aria-describedby={!headerActivatable && sourceNote !== '' ? sourceNoteId : undefined}
-                  // 来源头部是服务器分组"显示顺序"拖拽的拖柄；与工作区头部同一尾随
-                  // click 抑制：拖拽结束落在头部（或其按钮）上不得误触发激活/切换/动作。
+                  // 来源头部是服务器分组显示顺序的拖柄。
                   draggable
                   // 来源头部 hover 的意图预热触点：React 的 pointerenter/leave 不因指针
                   // 移入子按钮而 leave（与 RowHoverCard 同款），移出 header 才 leave。
@@ -242,7 +237,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                       setKeyboardFocus(false)
                     }
                   }}
-                  onPointerDown={(event) => {
+                  onMouseDown={(event) => {
                     // dragstart 的 target 是拖拽源（header 本身）而非按下的元素，
                     // 故必须在此记录按压是否起于 header 按钮。
                     dragPressOnButtonRef.current = event.target instanceof Element && event.target.closest('button') !== null
@@ -257,32 +252,12 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                       event.preventDefault()
                       return
                     }
-                    dragPressOnButtonRef.current = false
-                    event.dataTransfer.effectAllowed = 'move'
-                    event.dataTransfer.setData('text/plain', server.id)
-                    suppressClickRef.current = true
-                    serverDropCommitted.current = false
-                    setServerDrag({ sourceId: server.id, over: null })
-                    dragPreview.start(event)
-                  }}
-                  onDragEnd={(event) => {
-                    dragPreview.clear()
-                    // ESC 取消的拖拽不得落盘最后的标记：dropEffect 'none' 表示用户明确取消；
-                    // dragend 时 dataTransfer 为 null 同样算取消（只用 `?.` 会让
-                    // undefined !== 'none' 误提交）。真实 drop 已由节段的 onDrop 先行提交。
-                    if (serverDrag !== null && serverDrag.over !== null
-                      && event.dataTransfer !== null && event.dataTransfer.dropEffect !== 'none') {
-                      commitServerDrag(serverDrag, serverDrag.over)
-                    } else {
-                      setServerDrag(null)
-                    }
-                    serverDropCommitted.current = false
-                    window.setTimeout(() => { suppressClickRef.current = false }, 0)
+                    beginSidebarDrag(event, { kind: 'server', sourceId: server.id, sourceFingerprint: server.sourceFingerprint, over: null }, dragPreview)
                   }}
                   onClick={() => {
                     // 点击（明确点开）消费本次 hover 周期；切换仍走 requestActivateSource，意图不得代行。
                     prewarmIntent().press()
-                    if (suppressClickRef.current) return
+
                     // 远程来源头部切换活动 N-ctx 视图，不打开会话（切换归 App 层）。
                     // 托管停机的 gateway 不可激活：boot 必然 503，头部不得承诺 App
                     // 自身已拒绝预热/收割的切换（就地说明解释原因）。
@@ -315,7 +290,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                     title={sourceFolded ? t('server.expand') : t('server.collapse')}
                     onClick={(event) => {
                       event.stopPropagation()
-                      if (suppressClickRef.current) return
+
                       clearPendingClick()
                       toggleSourceFold(server.id)
                     }}
@@ -375,7 +350,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                         usePanelInfo={usePanelInfo}
                         renderFactorySlot={renderFactorySlot}
                         onSelect={(id) => {
-                          if (suppressClickRef.current) return
+
                           clearPendingClick()
                           selectPanel(id)
                         }}
@@ -383,7 +358,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                     ))}
                     {server.id === chamberInstanceId && panelMore !== undefined && (
                       <PanelMoreMenu controls={panelMore} compact t={t} canOpen={() => {
-                        if (suppressClickRef.current) return false
+
                         clearPendingClick()
                         return true
                       }} />
@@ -402,7 +377,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                           label={entry.label}
                           glyph={glyph}
                           onSelect={() => {
-                            if (suppressClickRef.current) return
+
                             clearPendingClick()
                             chamberBridge.requestActivateSource(server.id)
                             requestPanelSelect({ sourceId: server.id, panelId: entry.id })
@@ -437,7 +412,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                               aria-expanded={sortMenuOpen === server.id}
                               onClick={(event) => {
                                 event.stopPropagation()
-                                if (suppressClickRef.current) return
+
                                 // stopPropagation 也停掉原生事件，document 级 pending-click
                                 // 监听看不见本次点击，故必须在此 clearPendingClick——
                                 // 否则残留 pending 会让之后同会话的点击误入重命名。
@@ -465,7 +440,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                           aria-keyshortcuts={shortcutAddWired && shortcutWiredHere ? addWorkspaceShortcut?.aria : undefined}
                           onClick={(event) => {
                             event.stopPropagation()
-                            if (suppressClickRef.current) return
+
                             clearPendingClick()
                             openWorkspaceBrowser(server.id)
                           }}
@@ -493,7 +468,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                           ref={searchButton}
                           onClick={(event) => {
                             event.stopPropagation()
-                            if (suppressClickRef.current) return
+
                             clearPendingClick()
                             if (search?.expanded === true) {
                               // 开关：空查询折叠胶囊，非空查询只失焦
@@ -527,7 +502,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                           aria-label={t('action.viewArchived')}
                           onClick={(event) => {
                             event.stopPropagation()
-                            if (suppressClickRef.current) return
+
                             clearPendingClick()
                             onOpenArchiveManager(server)
                           }}

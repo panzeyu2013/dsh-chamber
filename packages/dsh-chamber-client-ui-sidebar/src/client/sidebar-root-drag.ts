@@ -1,8 +1,7 @@
-/** In-source drag state machines and their commit helpers: session/workspace/
- *  server drags, native drag acceptance, trailing-click guards, wire commits. */
+/** Connect the sidebar's native drag lifetime to projection and order writes. */
 
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { useDragEdgeScroll } from './drag-edge-scroll.ts'
+import { useLayoutEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from 'react'
+import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { nextServerOrder, orderServersForDisplay, reconciledSessionOrder } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { checkoutOrderKey } from '@dsh-chamber/dsh-chamber-client-core/checkout-placement'
@@ -11,44 +10,36 @@ import { resolvePinnedOrder, savedPinOrder } from '@dsh-chamber/dsh-chamber-clie
 import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import { flushScheduledActivityWrites, getViewPrefs, updateViewPrefs, type ChamberSidebarViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { resolveWorkspaceDrop } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
+import { orderWorkspaceRows, workspaceDropEnv } from './sidebar-context.ts'
 import {
-  orderWorkspaceRows, workspaceDropEnv,
-  type CheckoutDragState, type ServerDragState, type SessionDragState, type WorkspaceDragState,
-} from './sidebar-context.ts'
+  createSidebarDrag, type CheckoutDrag, type DropOver, type ServerDrag, type SessionDrag,
+  type SidebarDrag, type SidebarDragPreview, type SidebarDrags, type SidebarDragSnapshot, type WorkspaceDrag,
+} from './sidebar-drag.ts'
+import { findConnectedSidebarSource } from './sidebar-row-menu.ts'
 import {
   checkoutFamilyMainOf, checkoutPathOf, isCheckoutRow, isRealWorkspaceRow, sessionFullOrder,
 } from './checkout-row.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
 
-/**
- * Accept the native drag at document level while any row drag is active: row
- * hover still owns the insertion marker, and a release outside the list must not
- * render as a rejected drop before dragend commits that marker.
- */
-function useNativeDragAcceptance(active: boolean): void {
-  useEffect(() => {
-    if (!active) return
-    const acceptDrag = (event: DragEvent): void => {
-      if (event.defaultPrevented) return
-      event.preventDefault()
-      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
-    }
-    const acceptDrop = (event: DragEvent): void => { event.preventDefault() }
-    document.addEventListener('dragover', acceptDrag)
-    document.addEventListener('drop', acceptDrop)
-    return () => {
-      document.removeEventListener('dragover', acceptDrag)
-      document.removeEventListener('drop', acceptDrop)
-    }
-  }, [active])
+function sourceHasDrag(servers: readonly ChamberServerAggregate[], drag: SidebarDrag): boolean {
+  const source = servers.find(server => server.id === drag.sourceId && server.sourceFingerprint === drag.sourceFingerprint)
+  if (source?.connected !== true) return false
+  switch (drag.kind) {
+    case 'session':
+      return source.workspaces.some(workspace => workspace.sessions.some(session =>
+        session.id === drag.sessionId && session.archived !== true && session.blank !== true))
+    case 'workspace': return source.workspaces.some(workspace => workspace.id === drag.workspaceId)
+    case 'checkout': return source.workspaces.some(workspace => workspace.id === drag.rowId)
+    case 'server': return true
+  }
 }
 
 /** Persist the new order only for the rendered placement targeted by the drop. */
 export function movePinnedSessionInPlacement(
   prefs: ChamberSidebarViewPrefs,
   server: Pick<ChamberServerAggregate, 'id' | 'pinnedSessionIds'>,
-  drag: Pick<SessionDragState, 'flat' | 'placementId' | 'accountKey' | 'sessionId'>,
-  over: NonNullable<SessionDragState['over']>,
+  drag: Pick<SessionDrag, 'flat' | 'placementId' | 'accountKey' | 'sessionId'>,
+  over: NonNullable<SessionDrag['over']>,
   memberIds: readonly string[],
 ): ChamberSidebarViewPrefs {
   const placementKey = drag.flat ? flatAccountKey(server.id) : `${server.id}/${drag.placementId}`
@@ -64,7 +55,8 @@ export function movePinnedSessionInPlacement(
   return next === null ? prefs : { ...prefs, pinnedOrder: { ...prefs.pinnedOrder, [placementKey]: next } }
 }
 
-export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride, runAction }: {
+export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride, runAction }: {
+  enabled: boolean
   servers: readonly ChamberServerAggregate[]
   viewPrefs: ChamberSidebarViewPrefs
   sessionOrderOverride: Readonly<Record<string, string[]>>
@@ -72,83 +64,39 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
   workspaceOrderOverride: Readonly<Record<string, string[]>>
   setWorkspaceOrderOverride: Dispatch<SetStateAction<Record<string, string[]>>>
   runAction: RunAction
-}) {
-  // In-source drag state: cross-source drops are structurally impossible (every
-  // target handler is gated on the drag's sourceId matching the hovered group).
-  const [sessionDrag, setSessionDrag] = useState<SessionDragState | null>(null)
-  const [workspaceDrag, setWorkspaceDrag] = useState<WorkspaceDragState | null>(null)
-  // Derived checkout-row drag state (in-family sub-order only; view-prefs, no wire).
-  const [checkoutDrag, setCheckoutDrag] = useState<CheckoutDragState | null>(null)
-  // Server-group drag state (display-order preference only; commit writes view-prefs, no wire).
-  const [serverDrag, setServerDrag] = useState<ServerDragState | null>(null)
-  const sessionDropCommitted = useRef(false)
-  const workspaceDropCommitted = useRef(false)
-  const checkoutDropCommitted = useRef(false)
-  const serverDropCommitted = useRef(false)
-  /** Per-source tail of workspace ORDER commits: overlapping family-block moves
-   *  must not interleave their per-member wire inserts on the host. */
-  const orderCommitTail = useRef(new Map<string, Promise<void>>())
-  // A trailing `click` after an aborted drag/drop would open the session the row
-  // no longer represents; the flag is set on dragstart, cleared after dragend.
-  const suppressClickRef = useRef(false)
-  // Whether the CURRENT press started on a header BUTTON: dragstart's `target` is
-  // the drag SOURCE (the header), not the pressed element, so the press target is
-  // recorded on pointerdown — a gesture begun on a button must never initiate a
-  // header drag (a >4px micro-drag on the fold toggle would swallow its click).
+}): SidebarDrags {
+  const [drag, setDrag] = useState<SidebarDragSnapshot | null>(null)
+  const applyDrop = useRef<(snapshot: SidebarDragSnapshot, over: DropOver) => void>(() => {})
+  const [owner] = useState(() => createSidebarDrag(setDrag, (snapshot, over) => applyDrop.current(snapshot, over)))
+  // Keep button presses on a draggable header as regular button presses.
   const dragPressOnButtonRef = useRef(false)
-  const dragActive = sessionDrag !== null || workspaceDrag !== null
-    || checkoutDrag !== null || serverDrag !== null
-  useNativeDragAcceptance(dragActive)
-  useDragEdgeScroll(dragActive)
+  /** Per-source tail of workspace order writes, so family-block moves cannot interleave. */
+  const orderCommitTail = useRef(new Map<string, Promise<void>>())
 
-  // 看门狗：拖拽期间源从投影消失 / 断连（行卸载、外部归档、来源停机）时，dragend 可能落在
-  // 已卸载的源节点上而不达 React 的根代理处理器——拖拽态与 suppressClickRef 会永久悬留，
-  // 侧栏所有受保护点击被静音。投影变化即清（含点击抑制的兜底清）。
-  useEffect(() => {
-    const sourceAlive = (sourceId: string): boolean =>
-      servers.some(server => server.id === sourceId && server.connected === true)
-    // 实体级：源健康但**被拖的行/工作区**已离开投影（外部归档、推送刷新、行卸载）同样算丢——
-    // 否则 dragend 不达 React 时点击抑制会永久卡死（第四轮 medium）。
-    const sessionAlive = (drag: SessionDragState): boolean =>
-      sourceAlive(drag.sourceId)
-      && (servers.find(server => server.id === drag.sourceId)?.workspaces
-        .some(workspace => workspace.sessions.some(session => session.id === drag.sessionId)) ?? false)
-    const workspaceAlive = (drag: WorkspaceDragState): boolean =>
-      sourceAlive(drag.sourceId)
-      && (servers.find(server => server.id === drag.sourceId)?.workspaces
-        .some(workspace => workspace.id === drag.workspaceId) ?? false)
-    // A derived checkout row is re-synthesized every projection: it counts as
-    // alive while a row with its id still renders (path identity).
-    const checkoutAlive = (drag: CheckoutDragState): boolean =>
-      sourceAlive(drag.sourceId)
-      && (servers.find(server => server.id === drag.sourceId)?.workspaces
-        .some(workspace => workspace.id === drag.rowId) ?? false)
-    const lost = (sessionDrag !== null && !sessionAlive(sessionDrag))
-      || (workspaceDrag !== null && !workspaceAlive(workspaceDrag))
-      || (checkoutDrag !== null && !checkoutAlive(checkoutDrag))
-      || (serverDrag !== null && !sourceAlive(serverDrag.sourceId))
-    if (!lost) return
-    suppressClickRef.current = false
-    setSessionDrag(null)
-    setWorkspaceDrag(null)
-    setCheckoutDrag(null)
-    setServerDrag(null)
-  }, [servers, sessionDrag, workspaceDrag, checkoutDrag, serverDrag])
+  useLayoutEffect(() => () => owner.cancel(), [owner])
+  useLayoutEffect(() => {
+    const current = owner.read()
+    if (current !== null && (!enabled || !sourceHasDrag(servers, current))) owner.cancel(current.dragId)
+  }, [owner, enabled, servers])
 
-  // While a SERVER drag is active, a pointer outside every source section clears
-  // the marker — releasing outside cancels instead of committing the last one.
-  // Session/workspace drags keep release-outside-commits; a whole-group move's
-  // blast radius warrants the stricter rule.
-  useEffect(() => {
-    if (serverDrag === null) return
-    const clearMarkerOutsideSections = (event: DragEvent): void => {
-      if (!(event.target instanceof Element)) return
-      if (event.target.closest('[data-chamber-section]') !== null) return
-      setServerDrag(current => (current === null || current.over === null ? current : { ...current, over: null }))
+  const beginSidebarDrag = (event: DragEvent<HTMLElement>, next: SidebarDrag, preview?: SidebarDragPreview): void => {
+    if (event.defaultPrevented || event.target !== event.currentTarget) return
+    if (!enabled || !sourceHasDrag(servers, next)) {
+      event.preventDefault()
+      return
     }
-    document.addEventListener('dragover', clearMarkerOutsideSections)
-    return () => document.removeEventListener('dragover', clearMarkerOutsideSections)
-  }, [serverDrag === null])
+    clearPendingClick()
+    const dragId = owner.begin(event.currentTarget, event.dataTransfer, next, preview?.clear)
+    if (dragId === undefined) {
+      event.preventDefault()
+      return
+    }
+    try { preview?.start(event) } catch (error) {
+      event.preventDefault()
+      owner.cancel(dragId)
+      throw error
+    }
+  }
 
   // Session-row drag commit. The anchor resolves from the CURRENT rendered order
   // (updated = the shared account order, manual = override-first), never the
@@ -157,12 +105,9 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
   // and real workspaces over the wire with an optimistic override.
   const commitSessionDrag = (
     server: ChamberServerAggregate,
-    activeDrag: SessionDragState,
-    over: NonNullable<SessionDragState['over']>,
+    activeDrag: SessionDrag,
+    over: NonNullable<SessionDrag['over']>,
   ): void => {
-    if (sessionDropCommitted.current) return
-    sessionDropCommitted.current = true
-    setSessionDrag(null)
     if (activeDrag.sourceId !== server.id) return
     const allSessions = server.workspaces.flatMap(workspace => workspace.sessions)
     const targetSession = allSessions.find(candidate => candidate.id === over.id)
@@ -285,12 +230,9 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
   // order untouched; a git family's main carries the whole family, one wire call per member.
   const commitWorkspaceDrag = (
     server: ChamberServerAggregate,
-    activeDrag: WorkspaceDragState,
-    over: NonNullable<WorkspaceDragState['over']>,
+    activeDrag: WorkspaceDrag,
+    over: NonNullable<WorkspaceDrag['over']>,
   ): void => {
-    if (workspaceDropCommitted.current) return
-    workspaceDropCommitted.current = true
-    setWorkspaceDrag(null)
     // Synthetic cwd-derived groups (`__cwd__:` ids) and derived checkout rows are
     // neither draggable nor a target on the WIRE: a checkout row has no host
     // workspace id (insertWorkspaceBefore would 404), and it reorders through its
@@ -349,12 +291,9 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
   // returns untouched.
   const commitCheckoutDrag = (
     server: ChamberServerAggregate,
-    activeDrag: CheckoutDragState,
-    over: NonNullable<CheckoutDragState['over']>,
+    activeDrag: CheckoutDrag,
+    over: NonNullable<CheckoutDrag['over']>,
   ): void => {
-    if (checkoutDropCommitted.current) return
-    checkoutDropCommitted.current = true
-    setCheckoutDrag(null)
     const target = server.workspaces.find(row => row.id === over.id)
     if (target === undefined || !isCheckoutRow(target)) return
     if (checkoutFamilyMainOf(target) !== activeDrag.mainId) return
@@ -384,12 +323,9 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
   // the write is skipped. The anchor math runs INSIDE the updateViewPrefs mutator
   // against the FRESHEST stored order — another ctx's commit must not be clobbered.
   const commitServerDrag = (
-    activeDrag: ServerDragState,
-    over: NonNullable<ServerDragState['over']>,
+    activeDrag: ServerDrag,
+    over: NonNullable<ServerDrag['over']>,
   ): void => {
-    if (serverDropCommitted.current) return
-    serverDropCommitted.current = true
-    setServerDrag(null)
     updateViewPrefs(prev => {
       const renderedOrder = orderServersForDisplay(servers, prev.serverOrder).map(server => server.id)
       const nextOrder = nextServerOrder(renderedOrder, activeDrag.sourceId, over)
@@ -397,11 +333,28 @@ export function useSidebarDrags({ servers, viewPrefs, sessionOrderOverride, setS
       return { ...prev, serverOrder: nextOrder }
     })
   }
+  useLayoutEffect(() => {
+    applyDrop.current = (snapshot, over) => {
+      if (!enabled) return
+      const source = findConnectedSidebarSource(snapshot.sourceId, snapshot.sourceFingerprint)
+      if (source === undefined) return
+      switch (snapshot.kind) {
+        case 'session': commitSessionDrag(source, snapshot, over); break
+        case 'workspace': commitWorkspaceDrag(source, snapshot, over); break
+        case 'checkout': commitCheckoutDrag(source, snapshot, over); break
+        case 'server': commitServerDrag(snapshot, over); break
+      }
+    }
+  })
+
   return {
-    sessionDrag, setSessionDrag, workspaceDrag, setWorkspaceDrag,
-    checkoutDrag, setCheckoutDrag, serverDrag, setServerDrag,
-    commitSessionDrag, commitWorkspaceDrag, commitCheckoutDrag, commitServerDrag,
-    sessionDropCommitted, workspaceDropCommitted, checkoutDropCommitted, serverDropCommitted,
-    suppressClickRef, dragPressOnButtonRef,
+    sessionDrag: drag?.kind === 'session' ? drag : null,
+    workspaceDrag: drag?.kind === 'workspace' ? drag : null,
+    checkoutDrag: drag?.kind === 'checkout' ? drag : null,
+    serverDrag: drag?.kind === 'server' ? drag : null,
+    beginSidebarDrag,
+    hoverSidebarDrag: owner.hover,
+    dropSidebarDrag: owner.drop,
+    dragPressOnButtonRef,
   }
 }

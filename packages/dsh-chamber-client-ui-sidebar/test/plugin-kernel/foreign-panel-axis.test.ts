@@ -237,8 +237,8 @@ test('the non-active header renders the two tiers: published entries first, defa
   assert.ok(!foreignBlock.includes('selectPanel('), 'the foreign form does not select THIS shell layout')
   // Click chain: switch first, then arm the one-shot intent for the target shell.
   assert.match(normalize(header),
-    /onSelect=\{\(\) => \{ if \(suppressClickRef\.current\) return clearPendingClick\(\) chamberBridge\.requestActivateSource\(server\.id\) requestPanelSelect\(\{ sourceId: server\.id, panelId: entry\.id \}\) \}\}/,
-    'the click rides the same suppress/pending gates as its sibling actions')
+    /onSelect=\{\(\) => \{ clearPendingClick\(\) chamberBridge\.requestActivateSource\(server\.id\) requestPanelSelect\(\{ sourceId: server\.id, panelId: entry\.id \}\) \}\}/,
+    'the click rides the same pending-click cleanup as its sibling actions')
   const activateAt = foreignBlock.indexOf('chamberBridge.requestActivateSource(server.id)')
   const intentAt = foreignBlock.indexOf('requestPanelSelect({ sourceId: server.id, panelId: entry.id })')
   assert.ok(activateAt !== -1 && intentAt > activateAt,

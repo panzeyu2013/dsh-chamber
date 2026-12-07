@@ -12,7 +12,7 @@ export function ServerSectionNewSessionButton({ sourceId, workspace, shortcut }:
   workspace: ChamberServerWorkspace
   shortcut: SidebarShortcutEntry | undefined
 }) {
-  const { onNewSession, suppressClickRef, t, setWorkspaceFold } = useSidebarSection()
+  const { onNewSession, t, setWorkspaceFold } = useSidebarSection()
   const creating = useSidebarWorkspaceSessionPending(sourceId, workspace.id)
   return (
     <Tooltip label={t('actions.newSession')} shortcutKeys={shortcut?.keys} side="bottom" align="end" delayMs={500}>
@@ -23,7 +23,6 @@ export function ServerSectionNewSessionButton({ sourceId, workspace, shortcut }:
         aria-label={t('action.newSession.aria', { name: workspace.title })}
         aria-busy={creating || undefined}
         onClick={() => {
-          if (suppressClickRef.current) return
           clearPendingClick()
           setWorkspaceFold(sourceId, workspace.id, false)
           onNewSession(sourceId, workspace.id)

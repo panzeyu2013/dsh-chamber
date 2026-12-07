@@ -36,14 +36,15 @@
 ### 2.2 交互（镜像官方 HTML5 DnD）
 
 - **可拖**：真实 workspace 组内会话行、未分组桶内会话行、真实 workspace 分组头。**不可拖**：未分组桶（无 wire 身份）、blank 占位行与归档行（上游 `Rows.tsx` 的 `!row.blank && !row.archived` 门）、跨来源（代码层阻断：`active = drag.sourceId === group.sourceId && drag.accountKey === group.key`）。
-- **机制**：`draggable` 属性 + HTML5 DnD 事件；拖起时 document 级 dragover/drop preventDefault（官方 `useNativeDragAcceptance` 移植）——拖出列表外不表现为拒绝；行半区（上/下半）即 marker 词汇（`rowHalf`：clientY 与行中线比较）。
-- **拖拽边缘自动滚动**：document capture 解析 `event.target.closest('[data-chamber-sidebar-scroll]')`，指针进入列表上下 48px 带时按 rAF 连续写 `scrollTop`（线性 0–1px/ms、单帧步长 ≤50ms、600ms 无 dragover 自停；drop/dragend/dragleave/列表卸载即停）。不使用 ref，列表重挂不丢监听；短列表/非滚动列表零开销。滚动器只管理滚动。会话和工作区拖拽沿用上游最后有效落点的收尾规则，已由复制目标消费的会话拖拽跳过重排。
-- **拖柄排除按钮**：workspace/source header 的 pointerdown 落在 header 内任意 button（折叠 / 排序 / 加工作区 / 搜索 / `+` / kebab / git 行内动作）上时，dragstart 即 preventDefault 取消拖拽（dragstart 的 target 是拖柄本身，故按压目标在 pointerdown 记录）——按钮保持纯点击语义，>4px 微拖不吞点击。会话行拖拽不受影响（行内动作沿用尾随 click 抑制）。
-- **状态机**（SidebarRoot 本地）：`SessionDragState { sourceId, accountKey, sessionId, over: { id, half } | null }`、`WorkspaceDragState { sourceId, workspaceId, over }`。同一账号组内 hover 行渲染 marker（`dropBefore`/`dropAfter` 2px 指示线）；drop/end 提交最后 marker。
-- **提交算法**。会话拖拽先按上游行为退出拖拽状态，再校验末次落点。目标行消失、变更分组或跨越置顶分区时，仍会释放页面级拖拽监听。有效落点用 `anchor = half==='before' ? over.id : nextId`（undefined = 末尾），位置未变时跳过写入。提交走乐观排序和 wire，成功后 `requestRefresh(sourceId)`，失败走行内 `rowErrors`。**Rejected alternatives**。先校验落点会在拒绝时留下活跃拖拽状态。
+- **拖拽归属**。屏上 `SidebarRoot` 持有一个 HTML5 DnD 手势。侧栏生成唯一拖拽 ID，写入本次私有的 `DataTransfer` 类型。`dragover` 按类型接收，`drop` 再核对 ID 与本次接收的目标。会话同时保留右栏使用的 `application/x-dsh-session` 和原有 `text/plain`。行半区用 `rowHalf` 选择 marker。
+- **落点与提交**。列表内以实际 `drop` 行计算落点。页面冒泡末端接收列表外未被消费的拖放，会话、workspace 和 checkout 按最后一条有效 marker 提交。右栏 `copy` 由右栏处理，外部文件由附件入口处理。只有侧栏已接收对应的 `dragover` 和匹配的 `drop` 才消费一次排序资格。macOS WKWebView 成功移动时也可能在 `drop` 中报告 `dropEffect === 'none'`，因此以本次已接收的目标和载荷判断归属。提交仍校验当前来源、目标行、置顶分区、放置和家族约束，再用 `anchor = half==='before' ? over.id : nextId`（undefined = 末尾）计算排序。位置未变时跳过写入。宿主排序走乐观覆盖与 wire，成功后刷新，失败走行内 `rowErrors`。
+- **手势收尾**。接受或拒绝本次 `drop` 后释放拖拽资格、预览和监听。别的目标消费 `drop` 时，捕获阶段记录释放，派发结束后清理同一个 ID。源节点的 `dragend`、原拖柄离开列表、来源失效、壳离屏、侧栏收起、页面隐藏或真实鼠标输入恢复时也可结束该 ID。点击、键盘激活与排序生命周期独立。拖起会话时清除本次标题按压留下的双击匹配。
+- **拖拽边缘自动滚动**。只滚动发起拖拽的列表。指针进入上下 48px 边缘带时按 rAF 连续写 `scrollTop`，线性速度为 0–1px/ms，单帧步长最多 50ms。600ms 无 `dragover`、离开列表或手势结束后停滚。非滚动列表直接略过此路径。
+- **拖柄排除按钮**。按压起于 workspace 或来源头内的按钮时取消排序手势，按钮照常处理点击。
+- **被否方案**。跨控件共用的点击抑制依赖 `dragend` 释放，漏发时会持续阻塞导航和键盘。由 `dragend` 或定时清理先后顺序决定是否提交，会让同一个 `drop` 的结果依赖引擎派发时序。
 - **未分组桶**：仅本地序（wire 无对应方法），提交后写入视图持久化模块（§3）的 `ungroupedOrder[sourceId]`。
 - **workspace 拖拽**：`insertBefore` + `requestRefresh`，同样 no-op 守卫与 inline 失败；列表首界渲染 drop 指示线。
-- **边界**：拖到折叠组无目标行（自然无 marker）；轮询刷新中途拖拽（状态引用 id 不引用下标，行仍存在则有效）；touch/键盘排序不支持（官方亦然，注明已知限制）。
+- **边界**。折叠组里没有会话落点。轮询刷新后以原拖柄、来源代际和成员 ID 校验当前手势。排序使用鼠标拖拽。
 - **会话排序模式（对齐官方）**：每来源排序偏好 manual（默认）| updated（§3.1 `orderBy`，来源头 hover 操作簇排序按钮打开**显式菜单**——官方 ViewOptionsMenu 模式，勾选标记当前模式）。**updated = 手动序 + 活动置顶（本仓 `nextUpdatedOrder` 的账号语义；本 pin 的上游 updated 是纯 recency 重排 + 账号序，差异见 B1，不存在上游同名函数）**：
   - 每个 account（真实 workspace 与未分组桶各一，键 `${sourceId}/${workspaceId}`）持有持久化活动序（`updatedOrder`）与上次观测时间戳簿记（`sessionUpdatedAtByAccount`），由侧边栏推导 effect 一起写回（diff 守卫，跨 shell 收敛）；
   - 首次观测 / 切回 updated（菜单动作清簿记 = 官方 switchedToUpdated）：整列一次 recency 排序；此后只把**自上次观测以来 updatedAt 增长的会话**置顶（互相 recency 排序），其余保持手动序——置顶会话被钉住（persisted account 序）直到更新的活动或手动拖拽取代；
@@ -59,14 +60,14 @@
 
 ### 2.3 代码落点
 
-- `SidebarRoot.tsx`：拖拽状态 + 事件 + marker 渲染；渲染期按 `reconciledSessionOrder`（§3 纯函数）对未分组会话排序。
+- [`sidebar-drag.ts`](../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-drag.ts) 持有拖拽与原生监听，`sidebar-root-drag.ts` 接投影和排序写入。侧栏渲染按 `reconciledSessionOrder`（§3 纯函数）对未分组会话排序。
 - `sidebar-chamber.module.css`：marker/指示线类。
 - `packages/dsh-chamber-client-core/src/derive.ts`：纯函数 `reconciledSessionOrder(stored, wireIds)`（stored 序优先、未知 id 按 wire 序追加——官方 `reconciledSessionOrder`/`orderedUngrouped` 移植），`test/session-rows/derive.test.ts` 补用例。
 
 ### 2.4 来源级收拢 + 来源显示序
 
 - **来源级收拢（server 折叠）**：来源头左侧折叠开关（与 workspace 头同款槽位：常态 **MONITOR 电脑字形**（folder = workspace、monitor = server；workspace 组头同槽的 folder 字形自带折叠状态——展开=开启 / 折叠=闭合，[08](../plugins/08-git-worktree-plugin.md) §3.2），行 hover/focus 换入折叠 chevron，16px 槽位无位移），点击收拢该来源**整个 workspace 列表**（搜索胶囊、来源级 git 告警与 workspace 列表一并隐藏；搜索状态本身不动，展开后原查询恢复）。**刻意独立于每 workspace 的 `folded`**——收拢服务器**不折叠 workspace 内的对话**，展开后各 workspace 及其会话原样恢复。
-- **来源拖拽排序（显示序偏好）**：来源头为拖柄（HTML5 DnD，镜像 §2.2 状态机——`ServerDragState { sourceId, over }`，section 边界渲染 `dropBefore`/`dropAfter` marker），提交把新序写入 §3 共享存储的 `serverOrder[sourceId…]`（**纯显示偏好，无 wire、不动 App 层 N-ctx 常驻/预热/注册表**——导航按 id 键控）；锚点数学为纯函数 `nextServerOrder`（no-op 返回 null，单测覆盖）；渲染期 `orderServersForDisplay(servers, stored)` 应用（存储序优先、未知 id 跳过、未列出 id 按投影序尾随——新来源出现在列表底部直到被拖走）。rail 来源按钮同序渲染（§7；rail 每来源一个具名可操作按钮，颜色点与活动环几何不变）。来源从注册表删除后其 id 由写时裁剪清出（与 orderBy 同规则）。**取消即放弃**：dragend 时 `dropEffect === 'none'`（ESC 取消）不提交最后 marker——§2.2"drop/end 提交最后 marker"在来源级收窄为"仅非取消的结束提交"。两条同向判据：① dragend 时 `dataTransfer` 为 null 同样视为取消——null 无法读取 dropEffect，`?.` 会把 `undefined !== 'none'` 误判为已提交；② 拖拽期间指针离开来源 section（document 级 dragover 目标不在 `[data-chamber-section]` 内）即清除 marker——**列表外释放 = 取消**。会话/workspace 拖拽保持 §2.2 语义不变（来源级拖拽移动整个分组、影响面大，故收窄；ESC 仍由 ① 覆盖）。
+- **来源拖拽排序（显示序偏好）**。来源头为拖柄，可在来源 section 上落放。section 边界渲染 `dropBefore` 或 `dropAfter`。拖出来源 section 后清除 marker，列表外释放和 ESC 均取消。有效的 `drop` 通过 `nextServerOrder` 算锚点，位置不变时跳过写入，结果写入 §3 共享存储的 `serverOrder`。`orderServersForDisplay` 按此偏好排列侧栏与 rail，未列出的来源保留投影序并置于末尾。来源从注册表删除后由写入裁剪旧 ID。
 
 ### 2.5 隐藏壳侧栏冻结（N-ctx 渲染放大器的闸）
 

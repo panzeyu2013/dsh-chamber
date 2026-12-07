@@ -5,7 +5,7 @@
  * 的 Git occupant 不渲染任何动作，目录被外部删除、Git
  * 记录也被 prune 的行**没有任何 Git 侧删除控件**，出口由下面的常驻清理钮承担。
  * 清理钮把出口显式化、常驻化，并与徽标
- * 共用 onDeleteWorkspace（同一 orphan 确认文案、同一层 Modal 门、同一条拖拽尾随 click 门）。
+ * 共用 onDeleteWorkspace（同一 orphan 确认文案、同一层 Modal 门）。
  *
  * 本包测试跑在 plain node 下、没有 DOM/React 渲染环境，因此用源码文本锁 +
  * 可独立导入的字典值（与 session-row-actions.test.ts 同款纪律）。
@@ -71,8 +71,6 @@ test('the orphan worktree row renders a RESIDENT cleanup control behind the orph
     'its own accessible name, parameterized with the ROW it acts on (repo row-action policy)')
   assert.match(block, /title=\{t\('confirm\.deleteOrphan', \{ title: workspace\.title \}\)\}/u,
     'one action, one confirm copy (the badge tooltip)')
-  assert.match(block, /if \(suppressClickRef\.current\) return/u,
-    'the drag-tail click guard comes first (a drop over the header must never arm a delete)')
   assert.match(block, /onDeleteWorkspace\(server, workspace\.id, workspace\.title\)/u,
     'it reuses the workspace-delete opener: orphan copy + single-Modal gate, no second funnel')
 })
@@ -82,8 +80,6 @@ test('the badge stays the status marker and the second (keyboard-resident) entry
   assert.notEqual(badgeAt, -1, 'the orphan badge must stay')
   const badge = SECTION.slice(badgeAt, SECTION.indexOf('</button>', badgeAt) + '</button>'.length)
   assert.match(badge, /onDeleteWorkspace\(server, workspace\.id, workspace\.title\)/u, 'the badge keeps its opener')
-  assert.match(badge, /if \(suppressClickRef\.current\) return/u,
-    'and gains the same drag-tail guard as every other header control')
   assert.ok(!badge.includes('cc.orphanCleanup'), 'the two entries stay distinct controls')
 })
 

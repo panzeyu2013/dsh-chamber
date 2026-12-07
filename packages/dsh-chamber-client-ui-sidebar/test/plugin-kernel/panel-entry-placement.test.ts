@@ -172,8 +172,8 @@ test('the wide entry keeps the list contract, the compact box and the header cli
   assert.match(chrome, /onClick=\{\(event\) => \{\s*event\.stopPropagation\(\)\s*onSelect\(id\)\s*\}\}/,
     'the click stops the header-activation bubble and forwards to the injected selector')
   assert.match(normalize(header),
-    /onSelect=\{\(id\) => \{ if \(suppressClickRef\.current\) return clearPendingClick\(\) selectPanel\(id\) \}\}/,
-    'the header passes the same trailing-click / pending-click gate its sibling actions use')
+    /onSelect=\{\(id\) => \{ clearPendingClick\(\) selectPanel\(id\) \}\}/,
+    'the header passes the same pending-click cleanup its sibling actions use')
 
   // The rail row keeps the upstream RAIL form (the wide half moved away with the
   // entry): 18px glyph, the 500ms tooltip, and no disabled/title branch left.

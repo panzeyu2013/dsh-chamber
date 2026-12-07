@@ -61,29 +61,19 @@ test('git flags reach the tree memo reactively (subscription + exact dep, painte
 test('drag commits stay in their pinned section and blank targets normalize to after', () => {
   assert.ok(ROWS.includes('pinned: session.pinned === true'))
   assert.ok(ROWS.includes('sessionDrag.pinned !== (session.pinned === true)'), 'dragover gate')
-  assert.equal((ROWS.match(/session\.blank === true \? 'after' : rowHalf\(event\)/g) ?? []).length, 2,
+  assert.equal((ROWS.match(/session\.blank === true \? 'after' as const : rowHalf\(event\)/g) ?? []).length, 2,
     'both half sites normalize a blank target to after')
   assert.ok(DRAG.includes('(sourceSession.pinned === true) !== activeDrag.pinned'),
     'the source row is re-read too (a mid-drag pin flip no-ops)')
   assert.ok(DRAG.includes("const half: 'before' | 'after' = targetSession.blank === true ? 'after' : over.half"))
 })
 
-test('a rejected session drop also clears drag state before checking the final target', () => {
-  const commit = DRAG.slice(DRAG.indexOf('const commitSessionDrag ='), DRAG.indexOf('const commitWorkspaceDrag ='))
-  assert.match(commit, /if \(sessionDropCommitted\.current\) return\s+sessionDropCommitted\.current = true\s+setSessionDrag\(null\)/)
-  assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (activeDrag.pinned'))
-  assert.ok(commit.indexOf('setSessionDrag(null)') < commit.indexOf('if (!activeDrag.flat && (rowOfSession(over.id)'))
-})
-
-test('a lost dragend cannot leave the click-suppress flag stuck', () => {
-  assert.ok(DRAG.includes('suppressClickRef.current = false'))
-  assert.ok(DRAG.includes('const sessionAlive = (drag: SessionDragState): boolean =>')
-    && DRAG.includes('!sessionAlive(sessionDrag))'), 'the dragged session itself must be alive, not only its source')
-  assert.ok(DRAG.includes('const workspaceAlive = (drag: WorkspaceDragState): boolean =>')
-    && DRAG.includes('!workspaceAlive(workspaceDrag))'), 'the dragged workspace itself must be alive')
-  // PR2 adds the derived checkout-row drag to the same watchdog (a vanished
-  // derived row must drop the suppression flag exactly like a vanished workspace).
-  assert.ok(DRAG.includes('}, [servers, sessionDrag, workspaceDrag, checkoutDrag, serverDrag])'))
+test('session rows route explicit drops to the drag owner and keep normal activation guards', () => {
+  assert.match(ROWS, /dropSidebarDrag\(event, sessionDrag\.dragId, over\)/u)
+  const click = ROWS.slice(ROWS.indexOf('onClick={(event) => {'), ROWS.indexOf('onPointerEnter={(event) => {'))
+  assert.match(click, /event\.button !== 0 \|\| event\.defaultPrevented \|\| menuOpenRow \|\| isBehindModal/u)
+  assert.match(click, /activate\(\)/u)
+  assert.doesNotMatch(ROWS + SECTION + DRAG, /suppressClickRef/u)
 })
 
 test('archived rows are unopenable, not merely styled', () => {
@@ -196,9 +186,10 @@ test('the motion rowKeys seed and the empty gate agree in flat mode', () => {
 })
 
 test('ctxValue covers every interface field and the stable wrapper is created once', () => {
-  const iface = /export interface SidebarSectionContextValue \{([\s\S]*?)\n\}/.exec(CTX)
-  assert.ok(iface !== null, 'SidebarSectionContextValue must exist')
-  const fields = [...iface[1].matchAll(/^\s{2}([A-Za-z_$][\w$]*)\??:/gm)].map(match => match[1])
+  const iface = /export interface SidebarSectionContextValue extends SidebarDrags \{([\s\S]*?)\n\}/.exec(CTX)
+  const drags = /export interface SidebarDrags \{([\s\S]*?)\n\}/.exec(read('../../src/client/sidebar-drag.ts'))
+  assert.ok(iface !== null && drags !== null, 'the section context and its drag interface both exist')
+  const fields = [...`${iface[1]}\n${drags[1]}`.matchAll(/^\s{2}([A-Za-z_$][\w$]*)\??:/gm)].map(match => match[1])
   assert.ok(fields.length >= 50, `interface fields parsed (${fields.length})`)
   const literal = /const ctxValue: SidebarSectionContextValue = useMemo\(\(\) => \(\{([\s\S]*?)\}\), \[([\s\S]*?)\]\)/.exec(ROOT)
   const actions = /const actions = useStableHandlers\(\{([\s\S]*?)\n  \}\)/.exec(ROOT)

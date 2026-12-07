@@ -250,13 +250,10 @@ test('flat renders no checkout row (its sessions ride the flat account)', () => 
   assert.ok(ORDER.includes('const flatMembers = flat ? orderedWorkspaces.flatMap(workspace => workspace.sessions) : []'), 'placed sessions still enter the flat account')
 })
 
-test('the shell threads the checkout drag state through one context', () => {
-  for (const key of ['checkoutDrag', 'setCheckoutDrag', 'commitCheckoutDrag', 'checkoutDropCommitted']) {
-    assert.ok(ROOT.includes(`    ${key},`), 'SidebarRoot destructures ' + key)
-    assert.ok(CONTEXT.includes(key + ':'), 'the section context declares ' + key)
-  }
-  assert.ok(DRAG.includes('const checkoutAlive = (drag: CheckoutDragState): boolean =>')
-    && DRAG.includes('checkoutDrag !== null && !checkoutAlive(checkoutDrag)'),
-  'a vanished checkout row is part of the drag watchdog (no stuck click suppression)')
-  assert.ok(DRAG.includes('setCheckoutDrag(null)'), 'the watchdog clears the checkout drag state')
+test('the checkout row uses the same sidebar drag owner for start, hover and drop', () => {
+  assert.ok(ROOT.includes('beginSidebarDrag, hoverSidebarDrag, dropSidebarDrag'))
+  assert.ok(CONTEXT.includes('SidebarSectionContextValue extends SidebarDrags'))
+  assert.match(SECTION, /beginSidebarDrag\(event, \{ \.\.\.source, kind: 'checkout'/u)
+  assert.match(SECTION, /hoverSidebarDrag\(event, checkoutDrag\.dragId, over\)/u)
+  assert.match(SECTION, /dropSidebarDrag\(event, checkoutDrag\.dragId, over\)/u)
 })

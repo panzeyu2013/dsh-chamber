@@ -30,6 +30,7 @@ export const GROUPS = {
   'session-rows': [
     // 三处拖拽闭包共用的 over-目标推进（纯叶子）。
     'test/session-rows/drag-over-state.test.ts',
+    'test/session-rows/sidebar-drag.test.ts',
     // P1-2 拖拽边缘滚动：纯速度/边界 + document capture/stop/padding suppress 源码锁。
     'test/session-rows/drag-edge-scroll.test.ts',
     'test/session-rows/derive.test.ts',
