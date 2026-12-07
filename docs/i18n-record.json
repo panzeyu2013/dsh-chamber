@@ -1,8 +1,8 @@
 {
   "files": {
     "docs/CHANGELOG.en-US.md": {
-      "en": "98cb87b896dd2eb8bf113a473e3e6a8f6f91a40a995a54c544938d92f0b0937e",
-      "zh": "a9d87133542853e9d6344201185ed1498c93bba52f7dd1169be8768b7562d9fb"
+      "en": "7d2385a06f3d8b2a4f55d1e33c7f2a5112d629145ea7f03297bfb870c0abc878",
+      "zh": "e71d619dfec55e39beb05c7f42c6e12cb049d57fc80cfd2b956b09db752a212a"
     },
     "docs/CONTRIBUTING.en-US.md": {
       "en": "1f9c577aba8e898c59a7af4d3ca529265d47f6cfe71eb3361b18f9be8dd0c991",
@@ -17,8 +17,8 @@
       "zh": "26e3fec9cd85f9d9513b144744851718a2337ded8477510632c0e793057e2710"
     },
     "docs/THIRD_PARTY_NOTICES.en-US.md": {
-      "en": "073ec909729f4147193493b8dd96cf8d7e76a1ba2699cf2873cc8ea16ca5bb14",
-      "zh": "996ba8cab3ea5dcee3322f969b0d5d4e328163037319582ff980c9fd3ab93b2f"
+      "en": "c0df1cbb8609a56d23e2afb56120e1efaecbc177d46dd22ddaba004c5106c812",
+      "zh": "a2d75914bb22f53739f03f384f03ea0cb703a1fcf71700f48648c3286922e028"
     },
     "docs/deploy/remote-dsh-instance.en-US.md": {
       "en": "e6f9ce9ef7f79cf27f41cd510a702babd167d4eb5ec174b55dccdb73702ed8d7",

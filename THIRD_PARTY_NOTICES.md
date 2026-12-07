@@ -23,10 +23,8 @@ dsh-chamber 重新分发以下第三方包。每个包的完整许可证文本�
 | `katex` | 0.16.47 | MIT |
 | `mdast-util-from-markdown` | 2.0.3 | MIT |
 | `mdast-util-gfm` | 3.1.0 | MIT |
-| `mdast-util-math` | 3.0.0 | MIT |
 | `micromark-core-commonmark` | 2.0.4 | MIT |
 | `micromark-extension-gfm` | 3.0.0 | MIT |
-| `micromark-extension-math` | 3.1.0 | MIT |
 | `micromark-factory-space` | 2.1.0 | MIT |
 | `micromark-util-character` | 2.1.1 | MIT |
 | `micromark-util-classify-character` | 2.0.1 | MIT |

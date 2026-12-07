@@ -10,6 +10,23 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.13] - 2026-12-07
+
+### Added
+
+- **Archive every session in a workspace.** The workspace menu offers “Archive all sessions”, which asks the owning source's host to archive the workspace's sessions in one request; while any session is still running the host archives none. The source reports archived, not archived, failed or unknown as a plain notice, and the view you are reading stays as it is.
+
+### Changed
+
+- **Bundled dsh updated to `0.2.3-alpha.4`.** The sidebar follows upstream with the IM bots panel entry; host identity handshakes use the zero-dependency identity chain, while older runtimes are still recognized through signature evidence.
+- **Streamed replies do less repeated rendering.** Transient assistant text publishes only through the conversation event source instead of notifying the unchanged session snapshot a second time; the sidebar rebuilds only affected rows, and ordinary tail growth lands with the size already measured, keeping scrolling and typing steady during long replies.
+- **A click on an inactive window takes effect.** The main window and the right-side browser accept the first mouse: one click both brings the window forward and performs the action under the pointer, without activating first and clicking again.
+- **Runtimes below the compatibility floor no longer start.** A locally managed dsh runtime below this build's compatibility floor is refused at startup with the exact version and floor.
+
+### Fixed
+
+- **Gateway recovery no longer exposes an outdated runtime.** When metadata is corrupt and the deployment anchor is below the compatibility floor, recovery refuses that runtime before probing or spawning it instead of exposing an incompatible dsh to requests.
+
 ## [0.4.6-beta.12] - 2026-12-05
 
 ### Fixed
