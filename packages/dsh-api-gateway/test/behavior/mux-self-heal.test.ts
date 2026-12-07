@@ -732,6 +732,25 @@ test('a synchronous construction failure is an ordinary carrier loss, never a so
   await client.close()
 })
 
+test('an initial connect failure is a socket loss carrying the stale generation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => t.mock.timers.reset())
+  installFakeSocket()
+  const source = switchableGeneration()
+  const client = new RemoteStreamMuxClient({
+    waitForReconnect: true,
+    generation: () => source.generation.getSnapshot(),
+  })
+  client.start()
+  const opening = client.open('session/follow', {}, new AbortController().signal).next()
+  await flushMicrotasks()
+  assert.equal(FakeSocket.instances.length, 1, 'the first connect attempt is in flight')
+  FakeSocket.instances[0].failNow()
+  await assert.rejects(opening, (error: unknown) => error instanceof RemoteStreamSocketLostError
+    && error.lostGeneration === source.generation.getSnapshot())
+  await client.close()
+})
+
 test('a silent socket is REPLACED when an opening item times out on it', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout'] })
