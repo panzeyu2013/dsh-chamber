@@ -492,8 +492,10 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const IconUnarchiveOutlineRegular: IconComponent
   export const IconNewChatOutlineMedium: IconComponent
   export const IconNewChatOutlineRegular: IconComponent
-  export const IconPanelLeftOutlineRegular: IconComponent
-  export const IconPersonalizationOutlineRegular: IconComponent
+ export const IconPanelLeftOutlineRegular: IconComponent
+  /** IM bots panel glyph (upstream BotsIcon uses the paper-plane primitive). */
+  export const IconPaperPlaneOutlineRegular: IconComponent
+ export const IconPersonalizationOutlineRegular: IconComponent
   export const IconPluginPinwheelOutlineRegular: IconComponent
   export const IconPinFillRegular: IconComponent
   export const IconPinOutlineRegular: IconComponent
