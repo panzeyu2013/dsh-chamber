@@ -22,7 +22,10 @@ import {
   type RuntimeStartupHostState,
 } from '../../runtime-startup-host.ts'
 
-const SHELL_VERSION = '0.4.6-beta.12'
+// The resolver compares the override's recorded shellVersion against this package's
+// real version, so the fixture derives it instead of pinning a literal that goes stale
+// on every release bump.
+const SHELL_VERSION = (JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string }).version
 const BUILTIN_VERSION = '0.2.0'
 
 interface Harness {
