@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -134,7 +134,7 @@ test('entry shape: anchorMiss/probe validation and the core-row degrade allowlis
  * runGate fixture, not the pure helpers the other cases drive.
  */
 function gateFixtureRoot(patchSource, sourcesSource = readFileSync(SOURCES_PATH, 'utf8')) {
-  const root = mkdtempSync(join(tmpdir(), 'runtime-patch-gate-table-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'runtime-patch-gate-table-')))
   writeFileSync(join(root, 'package.json'), '{ "type": "module" }\n')
   mkdirSync(join(root, 'packages/renderer/src'), { recursive: true })
   writeFileSync(join(root, 'packages/renderer/src/client-plugin-patches.ts'), patchSource)
@@ -159,6 +159,11 @@ function gateCliFixtureRoot(patchSource = readFileSync(PATCH_MODULE_PATH, 'utf8'
   mkdirSync(scriptDir, { recursive: true })
   const script = join(scriptDir, 'verify-runtime-plugin-patches.mjs')
   copyFileSync(GATE, script)
+  // The copied gate imports the shared CLI entry guard; materialize it inside the fixture root
+  // so the copy runs end-to-end without reaching back into the repository.
+  const libDir = join(root, 'scripts/lib')
+  mkdirSync(libDir, { recursive: true })
+  copyFileSync(join(HERE, '../../lib/cli.mjs'), join(libDir, 'cli.mjs'))
   return { root, script }
 }
 
@@ -224,7 +229,7 @@ function runGateCli(args, cwd = HERE) {
 }
 
 test('CLI: both real fixture payloads under --vendor-root verify raw+served and exit 0', () => {
-  const root = mkdtempSync(join(tmpdir(), 'runtime-patch-gate-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'runtime-patch-gate-')))
   try {
     for (const [packageId, text] of [[patch.packageId, positiveFixture()],
       [patchModule.DOCUMENT_PREVIEW_PACKAGE_ID, documentPreviewFixture()]]) {
@@ -244,7 +249,7 @@ test('CLI: both real fixture payloads under --vendor-root verify raw+served and 
 })
 
 test('CLI: a drifted document-preview payload is red (pin drift stays fail-closed for a degrade entry)', () => {
-  const root = mkdtempSync(join(tmpdir(), 'runtime-patch-gate-drift-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'runtime-patch-gate-drift-')))
   try {
     const payload = payloadPath(root, patchModule.DOCUMENT_PREVIEW_PACKAGE_ID)
     mkdirSync(join(root, 'node_modules', patchModule.DOCUMENT_PREVIEW_PACKAGE_ID, 'lib'), { recursive: true })
@@ -260,7 +265,7 @@ test('CLI: a drifted document-preview payload is red (pin drift stays fail-close
 })
 
 test('CLI: a missing payload is a loud skip by default and a failure under --require', () => {
-  const root = mkdtempSync(join(tmpdir(), 'runtime-patch-gate-empty-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'runtime-patch-gate-empty-')))
   try {
     const skip = runGateCli(['--vendor-root', root])
     assert.equal(skip.status, 0, skip.stdout + skip.stderr)
@@ -275,7 +280,7 @@ test('CLI: a missing payload is a loud skip by default and a failure under --req
 })
 
 test('CLI: --require fails when only ONE registered payload is missing (partial payload is fatal)', () => {
-  const root = mkdtempSync(join(tmpdir(), 'runtime-patch-gate-partial-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'runtime-patch-gate-partial-')))
   try {
     // Materialize only the chat-import payload: the document-preview entry stays missing.
     const payload = payloadPath(root, patch.packageId)
@@ -356,6 +361,26 @@ test('CLI fixture: --refresh writes a fresh manifest; --check then accepts it an
   }
 })
 
+test('CLI fixture: a symlinked-directory invocation still runs the gate (the imported guard never no-ops)', (t) => {
+  const { root, script } = gateCliFixtureRoot()
+  try {
+    const linkDir = join(root, 'linked-verify')
+    try {
+      symlinkSync(dirname(script), linkDir)
+    } catch {
+      t.skip('symlinks unavailable on this platform')
+      return
+    }
+    const linkedScript = join(linkDir, 'verify-runtime-plugin-patches.mjs')
+    const result = runFixtureGateCli(root, linkedScript, ['--help'])
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.match(result.stdout, /Usage: node scripts\/upstream\/verify\/verify-runtime-plugin-patches\.mjs/u,
+      'a symlinked invocation must execute the CLI; a bare URL comparison no-ops with exit 0 and empty output')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('CLI fixture: --refresh refuses a missing payload and leaves the committed manifest untouched', () => {
   const { root, script } = gateCliFixtureRoot()
   const manifest = manifestPath(root)
@@ -392,7 +417,7 @@ test('CLI fixture: --refresh refuses a drifted payload and leaves the committed 
 })
 
 test('manifest writer: a failed temp write leaves the committed manifest byte-identical', () => {
-  const root = mkdtempSync(join(tmpdir(), 'runtime-patch-gate-atomic-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'runtime-patch-gate-atomic-')))
   try {
     const target = manifestPath(root)
     mkdirSync(dirname(target), { recursive: true })

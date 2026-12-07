@@ -54,6 +54,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 // The C4 mount-order table is the single source for the generated artifact set
 // (shared with the upgrade touchpoint gate); the freshness gate imports it and
 // never re-types the roster names.
@@ -523,4 +524,4 @@ function main(argv) {
 }
 
 const entry = process.argv[1]
-if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) await main(process.argv.slice(2))
+if (isCliEntry(import.meta.url, entry)) await main(process.argv.slice(2))

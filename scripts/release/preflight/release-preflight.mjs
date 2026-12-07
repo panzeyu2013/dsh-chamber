@@ -29,18 +29,14 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseReleaseVersion } from './release-semver.mjs'
 import { deriveForkVersion } from './fork-version.mjs'
 import { batteryPlan } from '../../gates/registry/gate-registry.mjs'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
-// `git status --porcelain` always reports POSIX-separated paths, so the
-// self-exemption key must be POSIX too (a Windows run would otherwise never
-// match it).
-const SELF_PATH = relative(REPO_ROOT, fileURLToPath(import.meta.url)).split(sep).join('/')
-
 // ---------------------------------------------------------------------------
 // 命令行
 // ---------------------------------------------------------------------------
@@ -422,7 +418,7 @@ function checkFixmeMarkers() {
   fail(c, `${hits.length} FIXME marker(s) must be resolved before a release: ${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ', …' : ''} — fix them, or re-run with --allow-fixme to record the decision`)
 }
 
-/** (f) git 工作区健康：无已修改/未跟踪（排除本脚本自身路径），stash 为空。 */
+/** (f) git 工作区健康：无已修改/未跟踪，stash 为空。 */
 function checkGitStatus() {
   const c = check('git status clean + no untracked + empty stash')
   // porcelain v1 每行是 `XY PATH`（X/Y 各 1 字符含空格占位 + 1 空格分隔）。
@@ -432,7 +428,6 @@ function checkGitStatus() {
     .split('\n').filter(Boolean)
   const dirty = porcelain.filter((l) => {
     const path = l.slice(3).trim()
-    if (path === SELF_PATH) return false
     // vendor/harness-checkout 是 git submodule：其内部未跟踪内容（ensure
     // 建的 node_modules 解析 shim）是预期产物、不影响 gitlink。只有
     // gitlink（index）与 submodule HEAD 不一致（漂移/未物化）才算 dirty。
@@ -519,7 +514,7 @@ function printFullBatteryNotice() {
 // 的 CI SHA 校验）时只导出函数，不触发任何检查。
 // ---------------------------------------------------------------------------
 
-const IS_MAIN = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href
+const IS_MAIN = isCliEntry(import.meta.url)
 
 /** Fail before any check when the source baseline cannot be derived (no vendor tree and no --fork-version). */
 function requireForkVersion() {

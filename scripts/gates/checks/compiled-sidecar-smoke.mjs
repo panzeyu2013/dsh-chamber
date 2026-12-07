@@ -33,6 +33,7 @@ import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 import { resolveNodeBinary, resolveSidecarDir } from '../../lib/sidecar-assembly.mjs'
 import { SIDECAR_COMPILED_ENV, launchSidecarProbe, sidecarLaunchArgs } from '../../lib/sidecar-launch.mjs'
@@ -126,6 +127,5 @@ async function main() {
   }
 }
 
-const isEntry = process.argv[1] !== undefined
-  && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) process.exitCode = await main()

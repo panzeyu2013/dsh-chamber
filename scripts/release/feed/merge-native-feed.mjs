@@ -33,7 +33,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { argv, exit } from 'node:process'
-import { pathToFileURL } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import {
   APPCAST_ITEM_PATTERN,
   appcastItemIsFinal,
@@ -274,6 +274,6 @@ function main() {
   }
 }
 
-if (argv[1] !== undefined && import.meta.url === pathToFileURL(argv[1]).href) {
+if (isCliEntry(import.meta.url, argv[1])) {
   exit(main())
 }

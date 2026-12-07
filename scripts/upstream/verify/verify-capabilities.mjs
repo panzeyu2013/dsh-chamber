@@ -33,6 +33,7 @@ import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { parseAnchor, resolveAnchorInText } from '../anchors/check-anchors.mjs'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const REPO_ROOT = resolve(HERE, '../../..')
@@ -458,5 +459,5 @@ function main() {
   return shapeProblems.length === 0 && evaluation.ok ? 0 : 1
 }
 
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isMain = isCliEntry(import.meta.url)
 if (isMain) process.exitCode = main()

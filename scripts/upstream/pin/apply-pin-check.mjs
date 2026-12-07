@@ -23,9 +23,9 @@
  *
  * Exit codes: 0 aligned · 1 a derivative/precondition is pending · 2 usage error.
  */
-import { readFileSync, realpathSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import {
   HARNESS_COMMIT, ROOT, RUNTIME_LOCK, applyPin, readHarnessCommit, readRuntimeLock, renderResult,
 } from './apply-pin.mjs'
@@ -143,14 +143,6 @@ function main() {
   process.exitCode = result.ok && result.problems.length === 0 ? 0 : 1
 }
 
-/** Entry guard: realpath both sides so a symlinked invocation is not a silent no-op. */
-const isEntry = (() => {
-  const invoked = process.argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+/** Entry guard: shared isCliEntry (realpath both sides) so a symlinked invocation is not a silent no-op. */
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main()

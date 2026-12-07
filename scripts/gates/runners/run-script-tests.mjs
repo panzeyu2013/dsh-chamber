@@ -28,6 +28,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 import { walkFiles } from '../../lib/walk.mjs'
 // The shared bounded-pool runner: the scripts suite uses the same file-level
@@ -349,7 +350,7 @@ async function main() {
 }
 
 const entry = process.argv[1]
-if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) {
+if (isCliEntry(import.meta.url, entry)) {
   main().catch(error => {
     console.error('[script-tests] ' + error.message)
     process.exitCode = 1

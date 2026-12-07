@@ -48,10 +48,11 @@
  *
  * Exit codes: 0 aligned/written · 1 pending or a failed precondition · 2 usage error.
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -531,14 +532,6 @@ function main() {
   process.exitCode = result.ok && result.problems.length === 0 ? 0 : 1
 }
 
-/** Entry guard: realpath both sides so a symlinked invocation is not a silent no-op. */
-const isEntry = (() => {
-  const invoked = process.argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+/** Entry guard: shared isCliEntry (realpath both sides) so a symlinked invocation is not a silent no-op. */
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main()

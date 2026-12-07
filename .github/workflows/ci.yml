@@ -100,6 +100,14 @@ jobs:
       - name: Pin derivatives match the two-line pin (apply-pin --check)
         run: node scripts/upstream/pin/apply-pin-check.mjs
       # GENERATED:gates:ci.test-linux-checks.pre:end
+      # Source/runtime generation pairing arm: the runtime lock's @deepseek-ai/dsh version must
+      # equal the version the vendored pin tree reports. The apply-pin-check step above derives
+      # the tag from the runtime lock and the commit from harness.commit independently, so it
+      # cannot prove the two lines are the same generation; verify-pin-alignment closes that gap
+      # on the push path (release.yml's validation-metadata job runs the same check). File-only: the vendor tree is
+      # bootstrapped above and no install is needed.
+      - name: Pin alignment — source/runtime same generation (verify-pin-alignment)
+        run: node scripts/release/preflight/verify-pin-alignment.mjs
       - run: pnpm install --frozen-lockfile
         if: steps.classify.outputs.code == 'true'
       # 构建期产物不入 git：C8 默认模式先快照再就地重建-比对，clean checkout

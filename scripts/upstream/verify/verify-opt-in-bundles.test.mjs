@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -388,7 +388,7 @@ test('the committed ledger proves against the real vendor tree', (t) => {
 
 /** A fixture root that reaches the vendor policy read and stops at the missing file. */
 function repositoryRoot(t) {
-  const root = mkdtempSync(join(tmpdir(), 'chamber-opt-in-root-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'chamber-opt-in-root-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'scripts/upstream/registry'), { recursive: true })
   writeFileSync(join(root, 'scripts/upstream/registry/opt-in-bundles.json'), JSON.stringify({ bundles: [] }))
@@ -402,12 +402,40 @@ test('checkRepository fails closed when the vendor plugin-manager policy is miss
   assert.throws(() => checkRepository(repositoryRoot(t)), /plugin-manager\.ts/u)
 })
 
-test('the CLI reports unusable inputs as exit 2, not as a ledger violation', (t) => {
-  const root = repositoryRoot(t)
+/**
+ * Materialize the CLI gate and its shared entry-guard module inside one fixture root: the
+ * copied script imports \`../../lib/cli.mjs\`, so the guard must exist in the fixture too.
+ */
+function materializeCliGate(root) {
   const script = join(root, 'scripts/upstream/verify/verify-opt-in-bundles.mjs')
   mkdirSync(dirname(script), { recursive: true })
   copyFileSync(fileURLToPath(new URL('./verify-opt-in-bundles.mjs', import.meta.url)), script)
+  const lib = join(root, 'scripts/lib/cli.mjs')
+  mkdirSync(dirname(lib), { recursive: true })
+  copyFileSync(fileURLToPath(new URL('../../lib/cli.mjs', import.meta.url)), lib)
+  return script
+}
+
+test('the CLI reports unusable inputs as exit 2, not as a ledger violation', (t) => {
+  const root = repositoryRoot(t)
+  const script = materializeCliGate(root)
   const result = spawnSync(process.execPath, [realpathSync(script)], { encoding: 'utf8' })
   assert.equal(result.status, 2)
   assert.match(result.stderr, /cannot read its inputs/u)
+})
+
+test('a symlinked-directory invocation still executes the gate (the imported guard never no-ops)', (t) => {
+  const root = repositoryRoot(t)
+  const script = materializeCliGate(root)
+  const linkDir = join(root, 'linked-verify')
+  try {
+    symlinkSync(dirname(script), linkDir)
+  } catch {
+    t.skip('symlinks unavailable on this platform')
+    return
+  }
+  const result = spawnSync(process.execPath, [join(linkDir, 'verify-opt-in-bundles.mjs')], { encoding: 'utf8' })
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.match(result.stderr, /cannot read its inputs/u,
+    'a symlinked invocation must run the CLI; a bare URL comparison exits 0 with empty streams')
 })

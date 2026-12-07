@@ -49,6 +49,7 @@ import { createRequire } from 'node:module'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const SHIPPED_TEMPLATE = 'web'
@@ -468,4 +469,4 @@ function main() {
   process.exit(violations.length === 0 ? 0 : 1)
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) main()
+if (isCliEntry(import.meta.url)) main()

@@ -46,6 +46,7 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 export const ROOT = join(HERE, '../../..')
@@ -446,9 +447,7 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
   return { code: 0, lines, rows }
 }
 
-const isEntry = process.argv[1] !== undefined && (() => {
-  try { return fileURLToPath(import.meta.url) === process.argv[1] } catch { return false }
-})()
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) {
   const parsed = parseArgs(process.argv.slice(2))
   if (parsed.help) {

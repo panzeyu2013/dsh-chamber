@@ -65,6 +65,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import vm from 'node:vm'
 import { verifyPackagedMacLocales } from '../../../packages/desktop/scripts/after-pack-adhoc-sign.mjs'
 import { FACTORY_TO_NAMESPACE } from './verify-shim-payload-shape.mjs'
@@ -506,6 +507,5 @@ async function main() {
   return 0
 }
 
-const isEntry = process.argv[1] !== undefined
-  && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) process.exit(await main())

@@ -96,6 +96,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 import { walkFiles } from '../../lib/walk.mjs'
 
@@ -1291,5 +1292,5 @@ function main() {
     + (suffix === '' ? '' : '（' + suffix + '）'))
 }
 
-const isEntry = process.argv[1] !== undefined && process.argv[1].endsWith('verify-no-dead-exports.mjs')
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main()

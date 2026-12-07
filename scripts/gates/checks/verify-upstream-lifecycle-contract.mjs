@@ -26,6 +26,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '../../..')
@@ -190,4 +191,4 @@ function main() {
   process.exit(1)
 }
 
-if (process.argv[1] && process.argv[1].endsWith('verify-upstream-lifecycle-contract.mjs')) main()
+if (isCliEntry(import.meta.url)) main()

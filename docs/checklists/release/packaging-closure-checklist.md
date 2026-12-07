@@ -29,6 +29,8 @@
 
 ## 4. 闭包复核命令（发布前逐条跑）
 
+- [ ] 运行期装载补丁 manifest 新鲜度：PR CI 的 `check:full` **不覆盖**（payload 缺失用例显式 skip）；发布前按 [dsh-upgrade-checklist](../upgrade/dsh-upgrade-checklist.md) §5 在候选 runtime 根跑 `--check --require`，记录 `rawBytes`/`servedBytes`，清单与 pin 同提交。
+
 - [ ] Swift 安装态官方 bundle 清单。对 `.app` 运行 `node scripts/upstream/verify/verify-opt-in-bundles.mjs --app <App>.app`，核验 dsh 安装锚可解析的 bundle、声明的 patch 文件和可见性字段。Swift 发布和 dry-run 装配后都执行该命令。
 
 - [ ] SwiftPM Release 构建完成并准备好编译后的 control-plane 后，在本机内存盘临时目录执行 `pnpm run test:macos`（默认；需要观察真实磁盘字节时用 `DSH_PACK_TEST_RAM=0` 退回磁盘；入口先做前置快检，缺件时列出缺项与修复命令）。打包脚本套件要求零跳过，覆盖真实 DMG 往返、拷贝、签名和 dry-run 负例。用 `ls packages/desktop/*.ts | grep -v '\.test\.ts$' | wc -l` 复核 `build.files` 覆盖的非测试根模块，在所属设计登记增减。用 `node scripts/release/preflight/release-artifacts.mjs <版本> --check-dir macos/release` 核验产物清单。

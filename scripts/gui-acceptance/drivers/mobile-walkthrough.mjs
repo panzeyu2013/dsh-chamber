@@ -67,10 +67,9 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { CdpSession, discoverPageTarget } from './cdp.mjs'
-import { sleep } from '../../lib/cli.mjs'
+import { isCliEntry, sleep } from '../../lib/cli.mjs'
 import {
   KNOWN_UPSTREAM_BOOT_NOISE, TOLERATED_REQUEST_FAILURES, createRecorder, partitionFailures,
   renderMarkdown, summarize, summarizeNetFailures,
@@ -566,7 +565,7 @@ async function main(argv) {
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isCliEntry(import.meta.url)) {
   console.warn('ARCHIVED: CDP 移动走查随 Electron 冻结归档（仓库冻结登记）；现行移动验收见 docs/checklists。')
   await main(process.argv.slice(2))
 }

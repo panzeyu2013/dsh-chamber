@@ -23,9 +23,10 @@
  * 之间的内容）；只把"同一行里有且仅有一个可解析符号"的锚点写回行号，其余留给人工。
  * 写完必须重跑受影响的测试（部分 Swift/TS 测试注释引用这些行号）。
  */
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import { loadRegistry, validateRegistry } from '../registry/registry.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -475,14 +476,6 @@ export function runFix(files, apply, root = ROOT) {
   console.log((apply ? '已应用 ' : '拟改动 ') + proposals + ' 处；需人工判读 ' + manual + ' 处' + (apply ? '；请重跑受影响测试' : '（dry-run，加 --apply 写入）'))
 }
 
-/** 入口判定用 realpath 双侧比较：符号链接绝对路径调用时也不静默 no-op。 */
-const isEntry = (() => {
-  const invoked = process.argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+/** 入口判定：共享 isCliEntry 的 realpath 双侧比较（符号链接绝对路径调用时也不静默 no-op）。 */
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main(process.argv.slice(2))

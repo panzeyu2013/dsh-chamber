@@ -29,6 +29,7 @@ import { statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 import { ARTIFACT_GROUPS, ARTIFACTS, BUILD_ARTIFACTS_COMMAND, artifactEntriesForGroups } from '../../lib/build-artifacts.mjs'
 
@@ -131,5 +132,5 @@ function main() {
   }
 }
 
-const isEntry = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main()

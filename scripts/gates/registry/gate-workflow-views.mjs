@@ -12,7 +12,7 @@ const NL = String.fromCharCode(10)
  * Rendering is pure: no clock, no environment, no fs at import time.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import { gateInvocation, loadGateRegistry } from './gate-registry.mjs'
 
 /** Workflow surfaces the generator owns (extend when a new block is generated). */
@@ -86,7 +86,7 @@ export function writeViews(registry) {
 }
 
 /** CLI: --check (default) / --write. */
-const invokedDirectly = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]
+const invokedDirectly = isCliEntry(import.meta.url)
 if (invokedDirectly) {
   const registry = loadGateRegistry()
   if (process.argv.includes('--write')) {

@@ -45,12 +45,13 @@
  * Exit codes: 0 pass · 1 gate failure · 2 usage error.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadRegistry, validateRegistry } from '../../upstream/registry/registry.mjs'
 import { resolveRelativeSpecifier, sourceModuleSpecifiers } from '../../upstream/verify/verify-upstream-touchpoints-vendor.mjs'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 
@@ -604,13 +605,5 @@ function main(argv) {
   console.log('✓ verify-package-boundaries: A (no cross-package relative import) + B (exports allowlist) clean')
 }
 
-const isEntry = (() => {
-  const invoked = process.argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main(process.argv.slice(2))

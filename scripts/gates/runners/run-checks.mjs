@@ -41,10 +41,11 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { delimiter, dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import { WEB_DIST_REBUILD_COMMAND } from '../../../packages/desktop/scripts/build-manifest.mjs'
 import { inspectWebDist } from '../../../packages/desktop/scripts/pack-input-guards.mjs'
 import { ensureArtifacts } from '../../dev/bootstrap/ensure-artifacts.mjs'
@@ -767,16 +768,8 @@ async function main() {
   console.log(`\nrun-checks ${mode}: ${ran} step(s) passed`)
 }
 
-/** 入口判定：realpath 双侧比较（符号链接绝对路径调用时不静默 no-op）。 */
-const isEntry = (() => {
-  const invoked = process.argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+/** 入口判定：共享 isCliEntry 的 realpath 双侧比较（符号链接绝对路径调用时不静默 no-op）。 */
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) {
   main().catch((error) => {
     console.error('run-checks: ' + String(error?.stack ?? error))

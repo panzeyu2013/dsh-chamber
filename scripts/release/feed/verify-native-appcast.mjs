@@ -35,7 +35,7 @@ import { createPublicKey, verify as cryptoVerify } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { argv, exit } from 'node:process'
-import { pathToFileURL } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import { bundleVersionFor } from '../../../macos/scripts/build-swift-app.mjs'
 import { assertAppcastAdvertises, nativeMacArtifacts } from '../preflight/release-artifacts.mjs'
 
@@ -203,6 +203,6 @@ function main() {
   }
 }
 
-if (argv[1] !== undefined && import.meta.url === pathToFileURL(argv[1]).href) {
+if (isCliEntry(import.meta.url, argv[1])) {
   exit(main())
 }

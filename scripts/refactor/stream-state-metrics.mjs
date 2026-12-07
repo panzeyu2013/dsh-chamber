@@ -28,6 +28,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../lib/cli.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const REPO_ROOT = resolve(HERE, '..', '..')
@@ -390,4 +391,4 @@ function main() {
   console.log('Swift shell hits: ' + String(metrics.swiftShellMarkerHits))
 }
 
-if (process.argv[1] && process.argv[1].endsWith('stream-state-metrics.mjs')) main()
+if (isCliEntry(import.meta.url)) main()
