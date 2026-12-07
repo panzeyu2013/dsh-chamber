@@ -8,9 +8,10 @@
  * 确认；确认后带 stopActivity 重发，停止由宿主自己的 provider 完成。
  */
 import {
-  sessionArchiveRefusal,
+  MutationOutcomeUnknownError, sessionArchiveRefusal,
   type SessionArchiveActivity,
 } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { isWorkspaceSessionsActiveRefusal } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import type { SidebarKey } from './locales.ts'
 
 /** 首次归档调用的结局：可确认的拒绝（列出活动）或原样上报。 */
@@ -26,6 +27,18 @@ export type SessionArchiveAttempt =
 export function classifyArchiveFailure(error: unknown): SessionArchiveAttempt {
   const activity = sessionArchiveRefusal(error)
   return activity === undefined ? { kind: 'reject' } : { kind: 'confirm', activity }
+}
+
+/** Bulk-archive failure class: the upstream active refusal, a lost mutation answer,
+ *  or a definite failure. `{mutation:true}` makes ResponseLostError unreachable
+ *  here (the instance client maps a lost mutation answer to
+ *  MutationOutcomeUnknownError). */
+export type ArchiveAllFailure = 'active' | 'unknown' | 'failed'
+
+export function classifyArchiveAllFailure(error: unknown): ArchiveAllFailure {
+  if (error instanceof MutationOutcomeUnknownError) return 'unknown'
+  if (isWorkspaceSessionsActiveRefusal(error)) return 'active'
+  return 'failed'
 }
 
 /** 一行「将被停止的工作」：字典 key 与已解析的参数。 */

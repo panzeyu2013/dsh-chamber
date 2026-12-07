@@ -133,15 +133,15 @@ final class ShellOverscrollPolicyTests: XCTestCase {
         let installRange = try XCTUnwrap(
             code.range(of: "ShellOverscrollPolicy.install(config: configuration)"),
             "MainWindowController 必须调用 ShellOverscrollPolicy.install(config:)")
-        let webViewRange = try XCTUnwrap(code.range(of: "WKWebView(frame:"),
-                                         "找不到 WKWebView(frame:configuration:) 构造点")
+        let webViewRange = try XCTUnwrap(code.range(of: "FirstMouseWebView(frame:"),
+                                         "找不到 FirstMouseWebView(frame:configuration:) 构造点（alpha.4 首击 WebView）")
         XCTAssertEqual(
             code.components(separatedBy: "ShellOverscrollPolicy.install(config: configuration)").count - 1,
             1, "装配点必须唯一（不得散落多处）")
         XCTAssertLessThan(configRange.lowerBound, installRange.lowerBound,
                           "install 必须落在 configuration 段")
         XCTAssertLessThan(installRange.lowerBound, webViewRange.lowerBound,
-                          "install 必须在 WKWebView 构造前——页面创建后再注册不生效")
+                          "install 必须在 FirstMouseWebView 构造前——页面创建后再注册不生效")
     }
 
     // MARK: - 源码锁工具（注释剥离，与 ShellIdentityTests 同款纪律）

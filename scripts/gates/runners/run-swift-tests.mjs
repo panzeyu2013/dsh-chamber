@@ -47,6 +47,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import { resolveJobs, spawnCaptured } from '../../lib/test-manifest.mjs'
 import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
 
@@ -109,6 +110,10 @@ export const SWIFT_TEST_MANIFEST = [
   'macos/Tests/DSHChamberTests/BrowserGuestKeyboardTests.swift',
   'macos/Tests/DSHChamberTests/BrowserGuestLeaseTests.swift',
   'macos/Tests/DSHChamberTests/BrowserGuestPolicyTests.swift',
+  'macos/Tests/DSHChamberTests/BrowserGuestFileUploadTests.swift',
+  'macos/Tests/DSHChamberTests/BrowserGuestPresentationTests.swift',
+  'macos/Tests/DSHChamberTests/FirstMouseWebViewTests.swift',
+  'macos/Tests/DSHChamberTests/HiddenPageStatePushesTests.swift',
   'macos/Tests/DSHChamberTests/CrashDiagnosticsTests.swift',
   'macos/Tests/DSHChamberTests/CrossLanguageLockstepTests.swift',
   'macos/Tests/DSHChamberTests/DownloadDestinationTests.swift',
@@ -576,8 +581,7 @@ async function main() {
   return 0
 }
 
-const isEntry = process.argv[1] !== undefined
-  && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+const isEntry = isCliEntry(import.meta.url)
 // process.exit 会丢掉管道尾部（runner 自己的摘要行）；用 exitCode 让事件循环自然退出。
 if (isEntry) {
   try {

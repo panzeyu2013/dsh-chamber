@@ -171,7 +171,7 @@ export function SidebarRoot({
     if (opener != null && !isBehindModal(opener)) focusWithoutRing(opener, { preventScroll: true })
   }, [drawer, collapsed])
   const { rowErrors, setRowErrors, runAction, runActionWithOutcome } = useSidebarActions(t)
-  // 来源级普通警示（点击归档行不可打开，upstream RowActionToast 的 N-ctx 实例化）：
+  // 来源级普通警示（归档行不可打开、复制反馈、批量归档四态；upstream RowActionToast 的 N-ctx 实例化）：
   // per-shell 瞬态。servers 参与：断连来源的警示与其计时器一并清除（TTL 内重连不得弹回）。
   const { notices, showNotice } = useSidebarNotices(servers)
   const {
@@ -193,8 +193,8 @@ export function SidebarRoot({
   // 那里执行一次），行级归档入口只在宿主拒绝后代 dialogs.openArchiveConfirm 武装它。
   const dialogs = useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation })
   const { onOpenArchiveManager, openWorkspaceBrowser, onDeleteWorkspace, openArchiveConfirm, onRenameSession } = dialogs
-  const { onForkSession, onNewSession, onArchiveSession, onUnarchiveSession, onPinSession, onMarkSessionRead } =
-    useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation })
+  const { onForkSession, onNewSession, onArchiveSession, onArchiveAllSessions, onUnarchiveSession, onPinSession, onMarkSessionRead } =
+    useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation, showNotice })
 
   // Page-level shortcut requests: only this shell when it is the painted source. The
   // bridge publishes from ANY instance's command store (a hidden shell may consume the
@@ -247,6 +247,7 @@ export function SidebarRoot({
     onDeleteWorkspace,
     onNewSession,
     onArchiveSession,
+    onArchiveAllSessions,
     onPinSession,
     onForkSession,
     onUnarchiveSession,

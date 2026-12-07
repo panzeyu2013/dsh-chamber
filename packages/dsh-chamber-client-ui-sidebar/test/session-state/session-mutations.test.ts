@@ -15,12 +15,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
-  getInstanceClient, MutationOutcomeUnknownError, releaseInstanceClient, type UnaryResult,
+  getInstanceClient, InstanceRpcError, MutationOutcomeUnknownError, releaseInstanceClient, type UnaryResult,
 } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import {
+  archiveAllSessionsForSource,
   archiveSessionForSource,
   createSessionForSource,
   forkSessionForSource,
+  isWorkspaceSessionsActiveRefusal,
   pinSessionForSource,
   unarchiveSessionForSource,
   unpinSessionForSource,
@@ -29,6 +31,7 @@ import { onSessionRestored } from '@dsh-chamber/dsh-chamber-client-core/session-
 import { createWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 import { beginSessionNavigation, cancelSessionNavigation } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { startSidebarWorkspaceSession } from '../../src/client/sidebar-root-sessions.ts'
+import { classifyArchiveAllFailure } from '../../src/client/session-archive-confirm.ts'
 import { session as sessionRow, snapshot as instanceSnapshot, server as serverFixture } from '../support/derive-fixtures.ts'
 
 interface SessionFacts {
@@ -787,4 +790,41 @@ test('fork title skip-taken: at 401s the reservation retires and the number is r
     assert.equal((stubs.renames[1] as { title?: string }).title, '排障 (1)',
       'the expired reservation no longer blocks the number')
   } finally { Date.now = originalNow; facts.off(); probe() }
+})
+
+test('classifyArchiveAllFailure: active refusal, lost mutation answer, definite failure', () => {
+  assert.equal(classifyArchiveAllFailure(new InstanceRpcError('workspace/sessions-active', 'running')), 'active')
+  assert.equal(classifyArchiveAllFailure(new MutationOutcomeUnknownError('workspace/archiveAllSessions')), 'unknown')
+  assert.equal(classifyArchiveAllFailure(new Error('nope')), 'failed')
+  const hook = readFileSync(new URL('../../src/client/sidebar-root-sessions.ts', import.meta.url), 'utf8')
+  assert.ok(hook.includes('classifyArchiveAllFailure(error)') && hook.includes("failure === 'unknown'"),
+    'the hook must classify the failure and keep the unknown notice/refresh branch')
+})
+
+test('archiveAllSessionsForSource: tombstones exactly the newly archived ids; active refusal publishes none', async () => {
+  const sourceId = 'archive-all-funnel'
+  const client = getInstanceClient(sourceId)
+  const calls: Array<{ endpoint: string; args: unknown; options: unknown }> = []
+  client.callUnary = async (endpoint: string, args: unknown, _signal?: AbortSignal, options?: unknown): Promise<UnaryResult<unknown>> => {
+    calls.push({ endpoint, args, options })
+    return { ok: true, value: { archivedSessionIds: ['a', 'b'], newlyArchivedSessionIds: ['b'] } }
+  }
+  const facts = collectFacts(sourceId)
+  try {
+    const value = await archiveAllSessionsForSource(sourceId, 'w1')
+    assert.deepEqual(calls, [{
+      endpoint: 'workspace/archiveAllSessions', args: { request: { workspaceId: 'w1' } }, options: { mutation: true },
+    }])
+    assert.deepEqual(value.newlyArchivedSessionIds, ['b'])
+    assert.deepEqual(facts.removed.map(fact => fact.sessionId), ['b'],
+      'the complete archive set is not tombstoned; only the ids this call archived')
+
+    client.callUnary = async (): Promise<UnaryResult<unknown>> => ({
+      ok: false,
+      error: { code: 'workspace/sessions-active', message: 'running', details: { sessions: [] } },
+    })
+    await assert.rejects(archiveAllSessionsForSource(sourceId, 'w1'),
+      (error: unknown) => isWorkspaceSessionsActiveRefusal(error))
+    assert.equal(facts.removed.length, 1, 'a refusal publishes no tombstone')
+  } finally { facts.off(); releaseInstanceClient(sourceId) }
 })

@@ -220,6 +220,8 @@
   3. **闩锁退役**：侧栏 `verificationExhausted`（4 次失败后整页生命周期不再校验基线）改为有界 defer 下限（30 s）+ 事件驱动重臂（下一次真实 list 变更或 `connection/reset`）。
   4. **Rejected alternatives**：① **抬高 deadline / 增加重试**——throttle 窗口是秒级到分钟级，抬到多少都可能先到期，且真故障的发现时间被同步拉长；要判的是「这条观测是否有效」，不是「等更久」。② **只静默重试、不落账**——事后无法回答「刚才那 5 s 是来源没答还是页面没被调度」，正是本次排查看不到的东西。③ **只信 `document.visibilityState`**——WKWebView 失焦时它仍是 `visible`，那正是旧判定失效的根因；rAF 心跳缺口才是正面证据。④ **壳侧总预算 / 超时照常载入**——时间的所有者只能是控制面状态机，壳不设第二时基（前一轮裁决）。⑤ **调大 5s/30s 期限或新增verdict 词**——期限调大只把假事实推迟；新增词不带来任何判定差异（`unscheduled` 的既有契约就是"这不是来源事实"），却要多维护一份词表。能证明「未派发」的只有自有派发队列，故队列与证据维度同批落地。
 
+- **上游 session-auto-resume（alpha.4 OPTIONAL）关系**：chamber 的恢复链只负责传输/会话事实（本节 §D4、design 14 的 stream-state/session-open-recovery/source-recovery），不负责 Turn 续跑。上游 `@deepseek-ai/dsh-session-auto-resume` 是 OPTIONAL/MORE/EXPERIMENTAL bundle，随运行时交付但默认关闭；chamber 不设默认、不接管，用户可在复用的官方插件管理器页显式开启。开启后 Host 重启可续跑被中断的 Turn，恢复卡注册在 **per-source** `shell.overlay`（N-ctx 下只在对应来源壳可见），不与通知边聚合；chamber 的自动重启（5 次窗口）可能触发它，需实机按 GUI 验收清单的 session-auto-resume kill-host 条目验收。
+
 ### D5 keep-awake（v1 设置项，默认关）
 
 - 行为契约：设置项 `keepAwake`（默认关，settings 壳「通用」入口，设计 15）在**开启且窗口可见**（visible 且未遮挡 = 相位门，**不含** `active` 注意力门，见 §D1）时防应用挂起；orderOut/最小化/Cmd+H/切 Space 遮挡期间释放，恢复可见重新持有；退出/停用即释放。仅防应用挂起，不阻止显示器关闭，不引入后台任务。隐藏期长任务可睡 = 当前取舍（是否新增「无条件保持」显式选项待产品裁决，登记见本文件 §D5 的 Rejected alternatives ③ 与 §5 的 v1 范围边界）。**Swift 落点**：`ProcessInfo.processInfo.beginActivity`（`SwiftEdgeHostLegs.swift` 的 `desired = keepAwakeRequested && windowVisible`；design 25 §5 E7）；**Electron 归档面**：`powerSaveBlocker.start('prevent-app-suspension')`。

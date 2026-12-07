@@ -231,9 +231,9 @@ test('the archived row is the upstream form: grayed, unopenable, unpinnable, arc
   // 恢复漏斗：与归档同一条 keyed 行动作。
   assert.ok(SESSIONS.includes('const key = `${server.id}/session/${sessionId}/unarchive`'))
   assert.ok(SESSIONS.includes('await unarchiveSessionForSource(server.id, sessionId)'))
-  // 警示只有 not-openable 一态：归档成功与「停止并归档」不弹提示条。
-  assert.ok(SECTION.includes("'toast.archivedNotOpenable'"),
-    'the not-openable warning survives (kind ternary: the literal must stay reachable)')
+  // 来源警示的本地化 owner 已迁到 noticeLocaleKey；字面量由通知模型测试锁定。
+  assert.ok(SECTION.includes('noticeLocaleKey(notice)'),
+    'the source notice renders through the shared notice-locale table')
   assert.ok(SECTION.includes("t('empty.noneArchived')") && SECTION.includes("t('empty.viewOthers')"), 'the only-mode empty state')
   // 搜索结果命中行跟随（归档行不可开 + 行后恢复入口）。
   assert.ok(SEARCH.includes('const archived = projectedArchived(item.sessionId)'))

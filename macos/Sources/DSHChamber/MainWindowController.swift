@@ -549,7 +549,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // ProMotion 120Hz（design 25 §5.1）：WKWebView 默认把页面渲染更新
         // 压到「靠近 60fps」（PreferPageRenderingUpdatesNear60FPSEnabled 缺省 true；只在
         // nominal > 60 且整数商 > 1 时才有影响——61–119Hz 屏本就不受限），低电量模式下 WebKit
-        // 再把帧间隔 ×2（→30fps）。**必须在下面 WKWebView(frame:configuration:) 之前关掉该偏好**：
+        // 再把帧间隔 ×2（→30fps）。**必须在下面 FirstMouseWebView(frame:configuration:) 之前关掉该偏好**：
         // 页面创建后再改实测不生效（稳态：未换屏/未发生节流原因变化/未重启 WebContent；
         // 同进程内 rAF 仍为 60fps）；实测 60 → 120fps（120Hz 显示器）。
         // 低电量模式的 ×2 是 WebKit 在 WebContent 进程内直读系统状态的系统级策略：应用侧没有
@@ -722,8 +722,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
 
         // WebView
-        let webView = WKWebView(frame: NSRect(origin: .zero, size: Self.windowSize),
-                                configuration: configuration)
+        let webView = FirstMouseWebView(frame: NSRect(origin: .zero, size: Self.windowSize),
+                                        configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         // 开发者工具：#if DEBUG 构建仍默认开（开发便利，保持原行为）；**发布包

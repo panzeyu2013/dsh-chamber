@@ -18,7 +18,9 @@ import {
   archiveSession, callAndThrow, createSession, forkSession, getInstanceClient, MutationOutcomeUnknownError,
   pinSession, renameSession, ResponseLostError, unpinSession,
 } from './instance-api.ts'
+import { InstanceRpcError } from './instance-rpc-error.ts'
 import { reportSessionRestored } from './session-restore.ts'
+import { archiveAllSessions, type WorkspaceArchiveAllSessionsValue } from './workspace-mutations.ts'
 import { assertSingletonModule } from './singleton.ts'
 
 // The title-reservation ledger below is page-wide cross-boundary state (the sidebar
@@ -319,6 +321,38 @@ export async function archiveSessionForSource(
   await archiveSession(client, sessionId, options)
   client.signal.throwIfAborted()
   chamberBridge.reportSessionRemoved({ sourceId, sessionId })
+}
+
+/** Result of one `workspace/archiveAllSessions` mutation over a source (same wire shape). */
+export type ArchiveAllSessionsForSourceResult = WorkspaceArchiveAllSessionsValue
+
+/** True when the Host refused `workspace/archiveAllSessions` because a member is running. */
+export function isWorkspaceSessionsActiveRefusal(error: unknown): boolean {
+  return error instanceof InstanceRpcError && error.code === 'workspace/sessions-active'
+}
+
+/**
+ * Archive every unarchived Session of one Workspace through the official
+ * `workspace/archiveAllSessions` wire, then publish the local tombstone for each
+ * id the Host said it archived. The authoritative archive set still arrives on
+ * the mounted follow push; this half only makes newly archived rows disappear
+ * immediately on unmounted sources (same role as {@link archiveSessionForSource}).
+ *
+ * A `workspace/sessions-active` refusal archives nothing and throws; the caller
+ * surfaces it (the upstream contract never stops running work for this verb).
+ */
+export async function archiveAllSessionsForSource(
+  sourceId: string,
+  workspaceId: string,
+  expectedFingerprint?: string,
+): Promise<ArchiveAllSessionsForSourceResult> {
+  const client = getInstanceClient(sourceId, expectedFingerprint)
+  const value = await archiveAllSessions(client, workspaceId)
+  client.signal.throwIfAborted()
+  for (const sessionId of value.newlyArchivedSessionIds) {
+    chamberBridge.reportSessionRemoved({ sourceId, sessionId })
+  }
+  return value
 }
 
 /** 对 `sourceId` 执行官方 `workspace/unarchiveSession`（0.1.7，幂等），并发布恢复

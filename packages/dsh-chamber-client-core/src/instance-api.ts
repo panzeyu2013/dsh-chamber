@@ -149,7 +149,7 @@ const MUTATION_ENDPOINTS = new Set([
   'workspace/unarchiveSession',
   'workspace/pinSession',
   'workspace/unpinSession',
-  'directoryPicker/createDirectory',
+  'directoryPicker/createDirectory', 'workspace/archiveAllSessions',
 ])
 
 /**

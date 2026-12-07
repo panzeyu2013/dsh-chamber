@@ -5,13 +5,14 @@
 
 import { useRef } from 'react'
 import { chamberBridge, createChannel, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { archiveSessionForSource, createSessionForSource, forkSessionForSource, pinSessionForSource, sessionCreateStarted, unarchiveSessionForSource, unpinSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
+import { archiveAllSessionsForSource, archiveSessionForSource, createSessionForSource, forkSessionForSource, pinSessionForSource, sessionCreateStarted, unarchiveSessionForSource, unpinSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { rememberCrossSourceBlankEntrance } from './rows/blank-row-entrance.ts'
-import { classifyArchiveFailure, type SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
+import { classifyArchiveAllFailure, classifyArchiveFailure, type SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
 import { usePaintedExternalStore } from './sidebar-painted.ts'
 import { markSessionForSource } from './session-status-marks.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
+import type { SourceNoticeKind } from './sidebar-notices-model.ts'
 
 /** A pending claim can be adopted by a newer click, including from another source shell. */
 const pendingSessions = new Map<string, { navigation: AbortSignal }>()
@@ -62,12 +63,14 @@ export function startSidebarWorkspaceSession(
   })
 }
 
-export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation }: {
+export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation, showNotice }: {
   runAction: RunAction
   beginSessionNavigation: () => AbortSignal
   /** Arms the archive-active confirmation (owner: useSidebarDialogs). Returns
    *  false when the single-dialog-layer rule refused the arm. */
   openArchiveConfirm: (request: SessionArchiveConfirmRequest) => boolean
+  /** Per-source transient notice (the archive-all success/refusal feedback). */
+  showNotice: (sourceId: string, kind?: SourceNoticeKind) => void
 }) {
   /** 归档的每会话 in-flight 守卫：行菜单选中即关天然防连点，
    *  常驻图标钮没有——快速双击会发两次 workspace/archiveSession（活跃会话时第二次
@@ -124,6 +127,37 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginS
     void task.finally(() => {
       if (archiveActionRef.current.get(key) === task) archiveActionRef.current.delete(key)
     })
+  }
+  /** Workspace-level bulk archive (alpha.4 `workspace/archiveAllSessions`). The
+   *  upstream verb never stops work: while any member runs, the Host archives
+   *  none and refuses as `workspace/sessions-active`; we surface that as a
+   *  notice instead of inventing a stop-all. Success publishes the tombstone for
+   *  each newly archived id and refreshes the source. */
+  const archiveAllActionRef = useRef(new Set<string>())
+  const onArchiveAllSessions = (server: ChamberServerAggregate, workspaceId: string): void => {
+    const key = `${server.id}/workspace/${workspaceId}/archive-all`
+    if (archiveAllActionRef.current.has(key)) return
+    archiveAllActionRef.current.add(key)
+    const task = runAction(key, async () => {
+      try {
+        await archiveAllSessionsForSource(server.id, workspaceId, server.sourceFingerprint)
+        showNotice(server.id, 'workspaceSessionsArchived')
+        chamberBridge.requestRefresh(server.id)
+      } catch (error) {
+        const failure = classifyArchiveAllFailure(error)
+        if (failure === 'unknown') {
+          showNotice(server.id, 'workspaceSessionsArchiveUnknown')
+          chamberBridge.requestRefresh(server.id)
+        } else {
+          showNotice(server.id, failure === 'active'
+            ? 'workspaceSessionsActive'
+            : 'workspaceSessionsArchiveFailed')
+        }
+        console.warn('[chamber] workspace archive-all failed for ' + server.id + '/' + workspaceId
+          + ': ' + (error instanceof Error ? error.message : String(error)))
+      }
+    })
+    void task.finally(() => { archiveAllActionRef.current.delete(key) })
   }
   /** 置顶的每会话 in-flight 守卫（同 `archiveActionRef`）：悬停钮常驻，快速双击会连发两次
    *  **同向**的幂等调用（无回声 ⇒ 行标记不会被本地翻转；宿主对重复/不存在都是 no-op）。守卫真正
@@ -184,5 +218,5 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginS
       if (markActionRef.current.get(key) === task) markActionRef.current.delete(key)
     })
   }
-  return { onForkSession, onNewSession, onArchiveSession, onUnarchiveSession, onPinSession, onMarkSessionRead }
+  return { onForkSession, onNewSession, onArchiveSession, onArchiveAllSessions, onUnarchiveSession, onPinSession, onMarkSessionRead }
 }

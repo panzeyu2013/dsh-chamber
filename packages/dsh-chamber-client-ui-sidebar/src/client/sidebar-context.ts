@@ -273,6 +273,8 @@ export interface SidebarSectionContextValue {
   openSession: (serverId: string, sessionId: string) => void
   onNewSession: (sourceId: string, workspaceId: string) => Promise<void> | undefined
   onArchiveSession: (server: ChamberServerAggregate, sessionId: string, displayTitle: string) => void
+  /** Workspace-level bulk archive (alpha.4 `workspace/archiveAllSessions`); refuses while any member runs. */
+  onArchiveAllSessions: (server: ChamberServerAggregate, workspaceId: string) => void
   /** `currentlyPinned` 是点击那一刻行的置顶事实（true = 该退出 unpin），不是目标方向。 */
   onPinSession: (server: ChamberServerAggregate, sessionId: string, currentlyPinned: boolean) => void
   /**
@@ -285,7 +287,7 @@ export interface SidebarSectionContextValue {
   onForkSession: (server: ChamberServerAggregate, session: { id: string; title: string }) => void
   /** 归档行的「恢复」出口（design 06 §3.4）。 */
   onUnarchiveSession: (server: ChamberServerAggregate, sessionId: string) => void
-  /** 来源级普通警示（点击归档行不可打开）：per-shell 瞬态，按 sourceId 键控（design 06 §3.4）。 */
+  /** 来源级普通警示（归档行不可打开、复制反馈、批量归档四态）：per-shell 瞬态，按 sourceId 键控（design 06 §3.4）。 */
   notices: SourceNotices
   showNotice: (sourceId: string, kind?: SourceNoticeKind) => void
   onDeleteWorkspace: (server: ChamberServerAggregate, workspaceId: string, title: string) => void

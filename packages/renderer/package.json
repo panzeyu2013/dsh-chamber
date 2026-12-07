@@ -24,12 +24,12 @@
     "@dsh-chamber/dsh-chamber-client-ui-settings-plugin-manager": "workspace:^",
     "@dsh-chamber/dsh-chamber-wire": "workspace:^",
     "@dsh-chamber/dsh-stream-state": "workspace:^",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@shikijs/langs": "^4.3.1",
-    "@tanstack/react-virtual": "^3.14.9",
+    "@tanstack/react-virtual": "^3.14.10",
     "@vitejs/plugin-react": "^4.3.0",
     "anser": "^2.3.5",
     "clsx": "^2.1.1",

@@ -264,6 +264,11 @@ test('the foreign entry form, the fallback axis table and the transcribed dictio
   assert.match(axis, /schedules: <IconClockOutlineRegular size=\{14\} \/>/)
   assert.match(axis, /'forge-review': <IconBranchOutlineRegular size=\{14\} \/>/,
     'a published review entry gets its own glyph while the cold default remains schedules')
+  assert.match(axis, /'im-bots': <IconPaperPlaneOutlineRegular size=\{14\} \/>/,
+    'the upstream IM bots panellist keeps its own paper-plane glyph (upstream BotsIcon)')
+  assert.ok(packageImports(axis, '@deepseek-ai/dsh-client-ui-primitives/client')
+    .some(names => names.includes('IconPaperPlaneOutlineRegular')),
+    'the paper-plane glyph rides the shared primitives client face')
   assert.match(normalize(axis),
     /export function foreignPanelGlyph\(id: string\): ReactNode \| undefined \{ return FOREIGN_PANEL_GLYPHS\[id\] \}/,
     'unknown ids resolve to undefined (not rendered)')

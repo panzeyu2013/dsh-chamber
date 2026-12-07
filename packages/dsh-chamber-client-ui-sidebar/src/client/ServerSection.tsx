@@ -18,6 +18,7 @@ import {
   IconFolderCloseRegular, IconFolderOpenOutlineRegular, IconTrashOutlineRegular, isBehindModal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { RowHoverCard } from './RowHoverCard.tsx'
+import { noticeLocaleKey } from './sidebar-notices-model.ts'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
 import { chamberBridge, type ChamberServerAggregate, type ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
@@ -86,6 +87,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     renaming,
     setRenaming,
     onDeleteWorkspace,
+    onArchiveAllSessions,
     setArchivedFilter,
     notices,
   } = useSidebarSection()
@@ -472,15 +474,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                     <div key={failure.sessionId} className={cc.rowError} role="alert">{failure.message}</div>
                   ))}
                   {/* 来源级普通警示（上游 RowActionToast 的 section 内实例化，design 06 §3.4）：
-                      点击归档行不可打开 → 纯提示，自动过期，per-shell 瞬态。归档成功 /
-                      停止并归档的就地提示条已按用户裁决移除（§3.4 Rejected alternatives）。 */}
-                  {notice !== undefined && (
-                    <div className={cc.archiveNotice} role="alert">
-                      <span className={cc.archiveNoticeText}>{t(notice === 'archivedNotOpenable'
-                        ? 'toast.archivedNotOpenable'
-                        : notice === 'sessionIdCopied' ? 'toast.sessionIdCopied' : 'toast.sessionIdCopyFailed')}</span>
-                    </div>
-                  )}
+                      点击归档行不可打开、SessionId 复制反馈与批量归档四态；纯提示、自动过期、
+                      per-shell 瞬态。上游 archived/stoppedAndArchived 两态就地条仍不在此面。 */}
+                  {notice !== undefined && (<div className={cc.archiveNotice} role="alert"><span className={cc.archiveNoticeText}>{t(noticeLocaleKey(notice))}</span></div>)}
                   {merged !== undefined ? (
                     // An active query (query !== '', the only branch that builds
                     // 'merged') replaces the whole workspace list (header/status
@@ -656,6 +652,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                   id: 'rename', label: t('action.rename'), icon: { key: 'workspace.rename' },
                                   run: () => { if (!suppressClickRef.current) armWorkspaceRename(target.title) },
                                 },
+                                { id: 'archiveAll', label: t('menu.archiveAllSessions'), icon: { key: 'workspace.archive' }, disabled: target.hasUnarchivedMember !== true, run: () => { if (!suppressClickRef.current) onArchiveAllSessions(menuServer, target.id) } },
                                 {
                                   id: 'delete', label: t('delete.workspace'), icon: { key: 'workspace.delete' },
                                   danger: true, separatorBefore: true,

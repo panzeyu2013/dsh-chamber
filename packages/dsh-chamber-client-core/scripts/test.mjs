@@ -41,9 +41,10 @@ const GROUPS = {
   'panel-axis': [
     'test/panel-axis.test.ts',
   ],
-  // runtime: the unary producer's workingDirectory fact (unmounted/cold source).
+  // runtime: unary producers — the workingDirectory fact and workspace archive-all extraction.
   runtime: [
     'test/instance-api-working-directory.test.ts',
+    'test/archive-all.test.ts',
   ],
   // runtime-facts: the completion-failure bit's formal contract — the official
   // `sessionStatus.completionFailed` set as projectRuntimeFacts' 7th argument

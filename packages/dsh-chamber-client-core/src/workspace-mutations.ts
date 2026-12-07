@@ -19,9 +19,10 @@
  */
 import { chamberBridge } from './aggregate-store.ts'
 import {
-  createWorkspace, deleteWorkspace, getInstanceClient, renameWorkspace,
+  callAndThrow, createWorkspace, deleteWorkspace, getInstanceClient, renameWorkspace,
   type CreateWorkspaceResult,
 } from './instance-api.ts'
+import { InstanceRpcError } from './instance-rpc-error.ts'
 
 export interface WorkspaceCreationPlacement {
   /** 该新建工作区在投影里紧跟其后的宿主 workspace id（Git 插件主 checkout）；缺省 = 追加到列表尾部。 */
@@ -111,4 +112,44 @@ export async function renameWorkspaceForSource(
   await renameWorkspace(client, workspaceId, title)
   client.signal.throwIfAborted()
   chamberBridge.reportWorkspaceRenamed({ sourceId, workspaceId, title })
+}
+
+/** Result of the official `workspace/archiveAllSessions` unary Remote (alpha.4+). */
+export interface WorkspaceArchiveAllSessionsValue {
+  /** Complete archive set after the mutation, in the Host's archive order. */
+  readonly archivedSessionIds: readonly string[]
+  /** Sessions this call archived; empty when every member was already archived. */
+  readonly newlyArchivedSessionIds: readonly string[]
+}
+
+function decodeSessionIdList(value: unknown, field: string): readonly string[] {
+  if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || id === '')) {
+    throw new InstanceRpcError('invalid-response', 'workspace.archiveAllSessions 未返回 ' + field)
+  }
+  return [...value] as string[]
+}
+
+/**
+ * Archive every unarchived Session of one Workspace through the OFFICIAL
+ * `workspace/archiveAllSessions` wire. The Host archives none and refuses as
+ * `workspace/sessions-active` while any member has running work; the caller
+ * surfaces that refusal. The response carries the complete archive set plus the
+ * ids this call archived. The call is a non-idempotent mutation (`mutation:true`)
+ * so a lost answer is never retried as a read.
+ */
+export async function archiveAllSessions(
+  client: ReturnType<typeof getInstanceClient>,
+  workspaceId: string,
+): Promise<WorkspaceArchiveAllSessionsValue> {
+  const result = await callAndThrow(() => client.callUnary(
+    'workspace/archiveAllSessions',
+    { request: { workspaceId } },
+    undefined,
+    { mutation: true },
+  ))
+  const value = result.value as { archivedSessionIds?: unknown; newlyArchivedSessionIds?: unknown } | null | undefined
+  return {
+    archivedSessionIds: decodeSessionIdList(value?.archivedSessionIds, 'archivedSessionIds'),
+    newlyArchivedSessionIds: decodeSessionIdList(value?.newlyArchivedSessionIds, 'newlyArchivedSessionIds'),
+  }
 }

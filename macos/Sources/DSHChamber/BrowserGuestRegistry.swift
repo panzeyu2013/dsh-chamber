@@ -755,7 +755,7 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.allowsAirPlayForMediaPlayback = false
         if let ruleList { configuration.userContentController.add(ruleList) }
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = FirstMouseWebView(frame: .zero, configuration: configuration)
         // allowsLinkPreview 是 WKWebView 实例属性（不是 WKWebViewConfiguration 的）。
         webView.allowsLinkPreview = false
         if #available(macOS 13.3, *) { webView.isInspectable = inspectable }

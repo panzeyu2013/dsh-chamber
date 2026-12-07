@@ -67,6 +67,12 @@ export interface ChamberServerWorkspace {
    * (post-placement) subset. Participates in the publish signature.
    */
   allSessionIds?: string[]
+  /** Raw host membership has at least one NON-archived session, independent of the
+   *  `archivedFilter` projection; the workspace menu's archive-all enablement uses
+   *  this unfiltered fact (upstream checks unfiltered members). Absent =
+   *  older/synthetic/checkout projection; the menu treats unknown as disabled
+   *  (fail-closed). */
+  hasUnarchivedMember?: boolean
   sessions: {
     id: string
     /** Durable title projection — '' when the session has none. Rename/fork copy uses THIS. */

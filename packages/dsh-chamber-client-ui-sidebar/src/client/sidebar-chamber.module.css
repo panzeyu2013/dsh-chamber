@@ -2169,7 +2169,7 @@
 }
 
 /* ===== 归档行与普通警示（design 06 §3.4，上游 Rows.module.css 的 .archived 与
-   RowActionToast 的 archivedNotOpenable section 内实例化；归档成功两态提示条已移除）===== */
+   RowActionToast 的 section 内实例化；archived/stoppedAndArchived 两态就地条已移除）===== */
 
 /* 归档行：占原槽位、置灰；标题落到 caption 墨色（上游同一步阶）。 */
 .sessionArchived .sessionTitle {

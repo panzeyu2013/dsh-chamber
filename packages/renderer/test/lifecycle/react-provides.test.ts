@@ -53,6 +53,27 @@ test('the three supply declarations agree on the provided ids', () => {
     'the composite supply factories drifted from the vendored ui-react provides map')
 })
 
+test('the page framework ranges track the vendored ui-react declaration', () => {
+  const vendor = JSON.parse(readFileSync(
+    join(ROOT, 'vendor/harness-checkout/packages/client/ui-react/package.json'), 'utf8')) as {
+      devDependencies?: { react?: string; 'react-dom'?: string; '@tanstack/react-virtual'?: string }
+    }
+  const renderer = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+    dependencies?: { react?: string; 'react-dom'?: string }
+    devDependencies?: { '@tanstack/react-virtual'?: string }
+  }
+  assert.equal(renderer.dependencies?.react, vendor.devDependencies?.react,
+    'the page React range drifted from the vendored ui-react declaration')
+  assert.equal(renderer.dependencies?.['react-dom'], vendor.devDependencies?.['react-dom'],
+    'the page ReactDOM range drifted from the vendored ui-react declaration')
+  // The virtual package is a build-time/dev dependency in both trees and is one of
+  // the five provided ids; compare the version floor, not the range operator.
+  const floor = (range: string | undefined): string | undefined => range?.replace(/^[~^]/u, '')
+  assert.equal(floor(renderer.devDependencies?.['@tanstack/react-virtual']),
+    floor(vendor.devDependencies?.['@tanstack/react-virtual']),
+    'the page TanStack Virtual range drifted from the vendored ui-react declaration')
+})
+
 test('every provided id materializes the SAME bundled module instance on every call', () => {
   const ids = Object.keys(PLATFORM_PROVIDES) as Array<keyof typeof PLATFORM_PROVIDES>
   assert.deepEqual([...ids].sort(), [...PROVIDED_MODULE_IDS].sort())

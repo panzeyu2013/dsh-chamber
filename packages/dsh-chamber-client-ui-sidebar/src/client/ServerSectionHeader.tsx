@@ -5,7 +5,7 @@
  * per-source source-note live region and the folded open-failure hoist. Shell
  * state comes from useSidebarSection().
  */
-import { useMemo, useState, type RefObject } from 'react'
+import { useCallback, useMemo, useState, type RefObject } from 'react'
 import { usePaintedExternalStore } from './sidebar-painted.ts'
 import clsx from 'clsx'
 import {
@@ -88,6 +88,19 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
    * 类上——同一个类、同一条揭示路径；只认 `:focus-visible`，指针点击不触发常驻揭示。
    */
   const [keyboardFocus, setKeyboardFocus] = useState(false)
+  // 视图选项菜单的关闭回调与上游 ui-sidebar 同形包 useCallback：Menu 的 document 监听
+  // effect 依赖 onClose 身份，局部状态重渲染不应每次重建监听。
+  const closeSortMenu = useCallback((): void => { setSortMenuOpen(null) }, [setSortMenuOpen])
+  // 与上游 WorkspaceBrowser 同批：onSelect 也包 useCallback，避免父级重渲染时
+  // Menu 的选中回调身份变化（无行为差，纯身份稳定）。
+  const selectOption = useCallback((id: string): void => {
+    setSortMenuOpen(null)
+    if (id === 'manual' || id === 'updated') setOrderBy(server, id)
+    else if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') setGroupBy(server, id)
+    else if (id === 'hide-archived') setArchivedFilter(server, 'default')
+    else if (id === 'show-archived') setArchivedFilter(server, 'show')
+    else if (id === 'only-archived') setArchivedFilter(server, 'only')
+  }, [setSortMenuOpen, setOrderBy, setGroupBy, setArchivedFilter, server])
   const dragPreview = useRowDragPreview(cc.rowDragPreview)
   // 头部动作的键帽来自页面快捷键目录（上游 WorkspaceBrowser 同款选择）：
   // 搜索 session.search、添加工作区 workspace.add；命令未注册时行缺席。
@@ -410,15 +423,8 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                         portal
                         align="end"
                         open={sortMenuOpen === server.id}
-                        onClose={() => { setSortMenuOpen(null) }}
-                        onSelect={(id: string) => {
-                          setSortMenuOpen(null)
-                          if (id === 'manual' || id === 'updated') setOrderBy(server, id)
-                          else if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') setGroupBy(server, id)
-                          else if (id === 'hide-archived') setArchivedFilter(server, 'default')
-                          else if (id === 'show-archived') setArchivedFilter(server, 'show')
-                          else if (id === 'only-archived') setArchivedFilter(server, 'only')
-                        }}
+                        onClose={closeSortMenu}
+                        onSelect={selectOption}
                         items={viewOptionsItems}
                         selectedIds={[groupByMode, orderByMode, archivedSelection]}
                         anchor={(
