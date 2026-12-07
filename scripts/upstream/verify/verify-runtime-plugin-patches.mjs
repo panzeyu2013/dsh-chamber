@@ -25,17 +25,25 @@
  * runtime leg exists. --require turns EVERY skip into a hard failure (even when other entries
  * were verified): a partially materialized payload must not pass the packaging/release leg.
  *
- * Usage: node scripts/upstream/verify/verify-runtime-plugin-patches.mjs [--vendor-root <path>] [--require] [--help]
+ * Usage: node scripts/upstream/verify/verify-runtime-plugin-patches.mjs [--vendor-root <path>] [--require] [--check] [--refresh] [--help]
  *   --vendor-root <path>  runtime vendor root (default packages/desktop/vendor/dsh); the payload
  *                         is resolved as <root>/node_modules/<packageId>/lib/client.js
  *   --require             a missing payload is a failure (exit 1) instead of a loud skip
  *   --help / -h           print this usage
  * Exit codes: 0 pass (or loud skip) - 1 red - 2 usage error.
  *
- * The gate never writes. CI/pin-upgrade-pipeline run it after the runtime leg (bundle:dsh); the
- * per-pin procedure also names it (upstream-touchpoints section 7).
+ * WRITER SEMANTICS. Read-only by default. --refresh is the only writer (the pin-upgrade step
+ * that regenerates the committed manifest from the real payload); it re-runs the same anchor/
+ * apply/probe/wiring gate first, so a drifted or partially materialized payload can never be
+ * written as committed evidence. The manifest write is atomic (same-directory temp + rename):
+ * a failed or interrupted write leaves the committed file byte-identical. --refresh and --check
+ * are mutually exclusive (usage error); the manual upgrade order is
+ * --require -> --refresh -> --check --require.
+ *
+ * CI/pin-upgrade-pipeline run it after the runtime leg (bundle:dsh); the per-pin procedure also
+ * names it (upstream-touchpoints section 7).
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -238,8 +246,53 @@ export function renderManifest(rows) {
 }
 
 /**
- * Measure the current bundled payload for every registered patch (the only writer input:
- * a missing payload refuses the refresh instead of silently shrinking the manifest).
+ * Write the generated manifest atomically: a same-directory temp file plus rename, so a crash
+ * or a failed write can never leave a truncated committed manifest. The temp name is
+ * per-process; the optional third argument is the test seam for the failure path.
+ * @param {string} file - committed manifest path
+ * @param {string} content - complete generated module text
+ * @param {string} [tempFile] - temp path (defaults to <file>.tmp-<pid>)
+ */
+export function writeFileAtomic(file, content, tempFile = file + '.tmp-' + process.pid) {
+  try {
+    writeFileSync(tempFile, content)
+    renameSync(tempFile, file)
+  } catch (error) {
+    try { rmSync(tempFile, { force: true }) } catch { /* the original failure is the one to report */ }
+    throw error
+  }
+}
+
+/**
+ * One generated-manifest row. SINGLE FIELD SOURCE: runGate returns these rows for --refresh
+ * and collectManifestRows returns the same shape, so adding a payload-evidence field cannot
+ * update one writer path and miss the other (see the UTF-8 byteLength change).
+ * @param {object} patch - one CLIENT_PLUGIN_PATCHES entry
+ * @param {string} raw - raw published bundle text
+ * @param {string} served - upstream served combo-script text
+ * @param {boolean} applies - the patch applied on both raw and served text
+ * @returns {object} generated-manifest row
+ */
+function manifestRow(patch, raw, served, applies) {
+  const anchors = patch.anchorTexts
+  return {
+    packageId: patch.packageId,
+    anchors,
+    anchorMiss: patch.anchorMiss,
+    rawBytes: Buffer.byteLength(raw, 'utf8'),
+    servedBytes: Buffer.byteLength(served, 'utf8'),
+    rawAnchorCounts: anchors.map((anchor) => countOccurrences(raw, anchor)),
+    servedAnchorCounts: anchors.map((anchor) => countOccurrences(served, anchor)),
+    applies,
+    marker: patch.probe,
+    retire: patch.reason,
+  }
+}
+
+/**
+ * Measure the current bundled payload for every registered patch without running the anchor
+ * contract (the unit suite's evidence collector; runGate shares the same manifestRow fields
+ * for --refresh). A missing payload is reported, never silently shrunk away.
  * @param {{ root?: string, vendorRoot?: string }} [options] - repo root + runtime vendor root.
  * @returns {Promise<{ missing: string[], rows: Array<object> }>}
  */
@@ -253,19 +306,7 @@ export async function collectManifestRows({ root = ROOT, vendorRoot = DEFAULT_VE
     let raw
     try { raw = readFileSync(file, 'utf8') } catch { missing.push(patch.packageId); continue }
     const served = toServedComboText(raw)
-    const anchors = patch.anchorTexts
-    rows.push({
-      packageId: patch.packageId,
-      anchors,
-      anchorMiss: patch.anchorMiss,
-      rawBytes: raw.length,
-      servedBytes: served.length,
-      rawAnchorCounts: anchors.map((anchor) => countOccurrences(raw, anchor)),
-      servedAnchorCounts: anchors.map((anchor) => countOccurrences(served, anchor)),
-      applies: patch.apply(raw) !== null && patch.apply(served) !== null,
-      marker: patch.probe,
-      retire: patch.reason,
-    })
+    rows.push(manifestRow(patch, raw, served, patch.apply(raw) !== null && patch.apply(served) !== null))
   }
   return { missing, rows }
 }
@@ -292,6 +333,11 @@ export function parseArgs(argv) {
     }
     problems.push('unknown argument ' + argument)
   }
+  // --refresh writes the committed manifest; --check only compares it. Accepting both would
+  // silently prefer one branch (the old behaviour ignored --check), so this is a usage error.
+  if (flags.check && flags.refresh) {
+    problems.push('--check and --refresh are mutually exclusive (--refresh writes the manifest, --check compares it)')
+  }
   return { vendorRoot, ...flags, problems }
 }
 
@@ -301,7 +347,8 @@ export const USAGE = [
   '  --vendor-root <path>  runtime vendor root (default ' + DEFAULT_VENDOR_ROOT + '); payload = <root>/node_modules/<packageId>/lib/client.js',
   '  --require             ANY missing payload is a failure (exit 1), not only when none is found',
   '  --check               also fail when the generated manifest is stale (bundle:dsh tail)',
-  '  --refresh             regenerate the manifest from the real payload (pin-upgrade writer)',
+  '  --refresh             regenerate the manifest from the real payload (pin-upgrade writer;',
+  '                        mutually exclusive with --check; runs the anchor/apply gate first)',
   '  --help / -h           print this usage',
   '',
   'Verifies every registered runtime client-plugin patch against the real bundled payload:',
@@ -309,13 +356,15 @@ export const USAGE = [
   'per-entry probe token/count, patched text compiles, and mutated/duplicated anchors are',
   'refused. Entry shape is checked too: invalid anchorMiss/probe, or degrade-unpatched on a',
   'package outside the core allowlist, is a failure. Pin drift is fail-closed for every entry.',
-  'Read-only.',
+  'Read-only except --refresh (the pin-upgrade writer).',
 ].join('\n')
 
 /**
  * Run the gate (I/O boundary; unit suites drive the pure helpers instead).
- * @param {{ root?: string, vendorRoot?: string, requirePayload?: boolean }} options
- * @returns {Promise<{ code: number, lines: string[] }>}
+ * @param {{ root?: string, vendorRoot?: string, requirePayload?: boolean, checkManifest?: boolean }} options
+ * @returns {Promise<{ code: number, lines: string[], rows: Array<object> }>} rows are the
+ *   generated-manifest rows measured for the SAME payload reads (--refresh renders these,
+ *   so it never re-reads the payload).
  */
 export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, requirePayload = false, checkManifest = false } = {}) {
   const lines = []
@@ -325,7 +374,7 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
   const patches = patchModule.CLIENT_PLUGIN_PATCHES
   if (!Array.isArray(patches) || patches.length === 0) {
     lines.push('x verify-runtime-plugin-patches: the patch table is empty (registry shape drift)')
-    return { code: 1, lines }
+    return { code: 1, lines, rows }
   }
   const problems = []
   for (const patch of patches) problems.push(...validatePatchEntry(patch, 'entry ' + String(patch?.packageId)))
@@ -355,20 +404,9 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
     const served = toServedComboText(raw)
     const servedProblems = verifyPatchText(patch, served, patch.packageId + ' [served]')
     problems.push(...rawProblems.problems, ...servedProblems.problems)
-    rows.push({
-      packageId: patch.packageId,
-      anchors: patch.anchorTexts,
-      anchorMiss: patch.anchorMiss,
-      rawBytes: raw.length,
-      servedBytes: served.length,
-      rawAnchorCounts: patch.anchorTexts.map((anchor) => countOccurrences(raw, anchor)),
-      servedAnchorCounts: patch.anchorTexts.map((anchor) => countOccurrences(served, anchor)),
-      applies: rawProblems.patched !== null && servedProblems.patched !== null,
-      marker: patch.probe,
-      retire: patch.reason,
-    })
+    rows.push(manifestRow(patch, raw, served, rawProblems.patched !== null && servedProblems.patched !== null))
     verified += 1
-    lines.push('  ' + patch.packageId + ': raw ' + raw.length + ' B, served ' + served.length + ' B, '
+    lines.push('  ' + patch.packageId + ': raw ' + Buffer.byteLength(raw, 'utf8') + ' B, served ' + Buffer.byteLength(served, 'utf8') + ' B, '
       + (patch.anchorTexts?.length ?? 0) + ' anchors, probe ' + patch.probe.token + ' x' + String(patch.probe.count)
       + ', policy ' + patch.anchorMiss + ', apply ok')
   }
@@ -395,17 +433,17 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
   if (problems.length > 0) {
     lines.push('x verify-runtime-plugin-patches: ' + problems.length + ' problem(s)')
     for (const problem of problems) lines.push('  - ' + problem)
-    return { code: 1, lines }
+    return { code: 1, lines, rows }
   }
   if (verified === 0 && skipped > 0) {
     lines.push(requirePayload
       ? 'x verify-runtime-plugin-patches: --require set but no payload was found'
       : '~ verify-runtime-plugin-patches: skipped (no bundled payload in this checkout; run bundle:dsh then re-run)')
-    return { code: requirePayload ? 1 : 0, lines }
+    return { code: requirePayload ? 1 : 0, lines, rows }
   }
   lines.push('OK verify-runtime-plugin-patches: ' + verified + ' patch(es) x raw+served verified; anchors exact, apply ok,'
     + ' drift/duplicate refused, per-entry probe/policy shape valid')
-  return { code: 0, lines }
+  return { code: 0, lines, rows }
 }
 
 const isEntry = process.argv[1] !== undefined && (() => {
@@ -420,13 +458,22 @@ if (isEntry) {
     console.error(USAGE)
     process.exitCode = 2
   } else if (parsed.refresh) {
-    const collected = await collectManifestRows({ vendorRoot: parsed.vendorRoot })
-    if (collected.missing.length > 0) {
-      console.error('[verify-runtime-plugin-patches] --refresh refused: bundled payload missing for ' + collected.missing.join(', '))
+    // The writer path runs the SAME gate first (without the manifest comparison): anchors,
+    // apply, probe shape and registry wiring must pass before any evidence is committed.
+    // The gate returns the manifest rows themselves, so the payload is read exactly once.
+    const gate = await runGate({ vendorRoot: parsed.vendorRoot, requirePayload: true, checkManifest: false })
+    if (gate.code !== 0) {
+      for (const line of gate.lines) console.log(line)
+      console.error('[verify-runtime-plugin-patches] --refresh refused: payload/anchor/apply contract failed (see gate output above); the committed manifest was left untouched')
       process.exitCode = 1
     } else {
-      writeFileSync(manifestPath(), renderManifest(collected.rows))
-      console.log('refreshed ' + manifestPath() + ' (' + collected.rows.length + ' row(s))')
+      try {
+        writeFileAtomic(manifestPath(), renderManifest(gate.rows))
+        console.log('refreshed ' + manifestPath() + ' (' + gate.rows.length + ' row(s))')
+      } catch (error) {
+        console.error('[verify-runtime-plugin-patches] --refresh write failed: ' + (error?.message ?? String(error)) + '; the committed manifest was left untouched')
+        process.exitCode = 1
+      }
     }
   } else {
     const outcome = await runGate({ vendorRoot: parsed.vendorRoot, requirePayload: parsed.require, checkManifest: parsed.check })

@@ -40,7 +40,11 @@ import {
 
 test('restore-pre-rollback complete keeps an env-probe-failed resume verdict (MAJOR-1 regression)', async () => {
   const previous = process.env.DSH_GATEWAY_DSH_PATH
-  process.env.DSH_GATEWAY_DSH_PATH = '/tmp/env-dsh'
+  // Gateway env trees are fail-closed on an unreadable dsh version (T10b), so this
+  // fixture carries a readable >= floor version; the injected probe still decides.
+  const envDir = mkdtempSync(join(tmpdir(), 'gw-rt-env-tree-'))
+  writeFileSync(join(envDir, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': '9.9.9' } }))
+  process.env.DSH_GATEWAY_DSH_PATH = envDir
   const stateDir = mkdtempSync(join(tmpdir(), 'gw-rt-restore-resume-env-'))
   const home = join(stateDir, 'dsh-home')
   try {
@@ -81,6 +85,7 @@ test('restore-pre-rollback complete keeps an env-probe-failed resume verdict (MA
     if (previous === undefined) delete process.env.DSH_GATEWAY_DSH_PATH
     else process.env.DSH_GATEWAY_DSH_PATH = previous
     rmSync(stateDir, { recursive: true, force: true })
+    rmSync(envDir, { recursive: true, force: true })
   }
 })
 

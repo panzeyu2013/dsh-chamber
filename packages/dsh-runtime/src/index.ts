@@ -339,6 +339,11 @@ export {
   compareSemverAsc,
   isSafeVersion,
 } from './version-safety.ts'
+export {
+  assertRuntimeMeetsCompatibilityFloor,
+  formatRuntimeFloorRefusal,
+  runtimeMeetsCompatibilityFloor,
+} from './runtime-floor.ts'
 export type {
   RuntimeStatusProjection,
 } from './runtime-host-adapter.ts'

@@ -182,8 +182,8 @@ export const zh = {
   dshRuntimeNoVersions: '暂无可用版本（检查更新或更换版本源）',
   dshRuntimeCachedTag: '已缓存',
   dshRuntimeBelowBaselineTag: '低于兼容基线',
-  // 设计 18 §3.4 隐式兼容下限：提示（不禁止）——启动门仍是首屏 fatal 覆盖层。
-  dshRuntimeBelowBaselineHint: '所选版本 v{version} 低于兼容基线：探针兼容性不保证，启动后可能无法 boot（chamber 支持面以外）。',
+  // 设计 18 §3.4 硬性兼容下限：低于基线的版本不可选用（版本选择器与启动事务双重拒绝）。
+  dshRuntimeBelowBaselineHint: '所选版本 v{version} 低于兼容基线：不可选用，请选择不低于基线的版本（内建版本即基线）。',
   dshRuntimeActionUpdate: '更新到',
   dshRuntimeActionSwitch: '切换到',
   dshRuntimeInstalling: '正在安装…',
@@ -528,7 +528,7 @@ export const en: Record<keyof typeof zh, string> = {
   dshRuntimeNoVersions: 'No versions available (check for updates or switch the registry source)',
   dshRuntimeCachedTag: 'cached',
   dshRuntimeBelowBaselineTag: 'below baseline',
-  dshRuntimeBelowBaselineHint: 'The selected version v{version} is below the compatibility baseline: probe compatibility is not guaranteed and it may fail to boot (outside the chamber support surface).',
+  dshRuntimeBelowBaselineHint: 'The selected version v{version} is below the compatibility baseline: it cannot be used — choose a version at or above the baseline (the builtin version is the baseline).',
   dshRuntimeActionUpdate: 'Update to',
   dshRuntimeActionSwitch: 'Switch to',
   dshRuntimeInstalling: 'Installing…',

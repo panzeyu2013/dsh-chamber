@@ -57,6 +57,7 @@ function applyPending(
   return applyPendingVersion({
     pendingVersion: '0.2.0',
     builtinVersion: fixture.builtinVersion,
+    compatibilityFloor: fixture.compatibilityFloor,
     sourceVersion: '0.1.0',
     sourceWasKnownGood: true,
     knownGoodVersion: '0.1.0',

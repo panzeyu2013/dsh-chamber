@@ -17,6 +17,7 @@ import {
   DEFAULT_REGISTRY_ORIGIN,
   downloadVerifiedRegistryTarball,
   fetchRegistryMetadata,
+  formatRuntimeFloorRefusal,
   installRuntimeVersion,
   isProtectedVersion,
   isSafeVersion,
@@ -28,6 +29,7 @@ import {
   readOverrideState,
   recordExplicitInstall,
   restoreMarkerAuthorityStatus,
+  runtimeMeetsCompatibilityFloor,
   runStartupPhase,
   sanitizeErrorText,
   shouldInvalidate,
@@ -52,6 +54,8 @@ import type { RuntimeModuleContext } from './context.ts'
 export interface RuntimeVersionActionsDeps extends RuntimeModuleContext {
   shellVersion: string
   builtinVersion: string | null
+  /** Shipped dsh floor (gateway package.json#dshAnchorVersion); absent = the anchor version. */
+  compatibilityFloor?: string | null
   diskLimitBytes: number
   dshPackageName: string
   fetchMetadata: typeof fetchRegistryMetadata | undefined
@@ -116,6 +120,8 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     setStartOutcome,
     setInstallProgress,
   } = deps.hooks
+  // Owner floor resolved ONCE: the version list baseline and select's refusal share it.
+  const compatibilityFloor = deps.compatibilityFloor ?? builtinVersion
 
   /** Cleanup candidates for the settings UI: the explicit-install ledger minus
    *  everything the deletion-point protection set would refuse. Fail-closed: a
@@ -153,7 +159,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
         versions: buildVersionList(meta, {
           active,
           cachedVersions,
-          compatibilityBaseline: null,
+          compatibilityBaseline: compatibilityFloor,
         }),
         removableVersions: removable.versions,
         removableVersionsError: removable.error,
@@ -212,6 +218,18 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     assertMutationIdle()
     refuseOnEnvPinned(envPath, 'version mutations')
     assertNoPending()
+
+    // Floor before the no-op/install branches: a below-floor version can never become
+    // a selection (or a pending activation) under this gateway's shipped anchor.
+    const floorVerdict = runtimeMeetsCompatibilityFloor(version, compatibilityFloor)
+    if (!floorVerdict.ok) {
+      const error = Object.assign(
+        new Error(`${formatRuntimeFloorRefusal('runtime selection below the gateway compatibility floor', floorVerdict)}; select a version at or above the floor`),
+        { code: 'invalid_target' },
+      )
+      setOperationError(sanitizeRouteError(error.message))
+      throw error
+    }
 
     // The selector lists the active version first, so selecting the builtin
     // anchor's version is a true no-op and must never fetch the registry.

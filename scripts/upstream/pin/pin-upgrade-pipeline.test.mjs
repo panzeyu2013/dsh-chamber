@@ -276,19 +276,40 @@ test('renderPlanSummary names the pending derivative count', () => {
 })
 
 test('parseArgs accepts one tag plus flags and aggregates usage problems', () => {
-  const parsed = parseArgs(['dsh-v9.9.9-alpha.9', '--check', '--no-artifact-rebuild', '--strict', '--apply'])
+  const parsed = parseArgs(['dsh-v9.9.9-alpha.9', '--check', '--no-artifact-rebuild', '--strict'])
   assert.equal(parsed.tag, 'dsh-v9.9.9-alpha.9')
   assert.equal(parsed.version, '9.9.9-alpha.9')
   assert.equal(parsed.check, true)
   assert.equal(parsed.noArtifactRebuild, true)
   assert.equal(parsed.strict, true)
-  assert.equal(parsed.apply, true)
+  assert.equal(parsed.apply, false)
   assert.deepEqual(parsed.problems, [])
   assert.equal(parseArgs(['--help']).help, true)
   assert.match(parseArgs([]).problems[0], /缺少 <tag>/u)
   assert.match(parseArgs(['dsh-v9.9-alpha.9']).problems[0], /不合法/u)
   assert.match(parseArgs(['dsh-v9.9.9-alpha.9', '--wirte']).problems[0], /未知参数 --wirte/u)
   assert.match(parseArgs(['dsh-v9.9.9-alpha.9', 'extra']).problems[0], /多余的位置参数/u)
+  const contradictory = parseArgs(['dsh-v9.9.9-alpha.9', '--check', '--apply'])
+  assert.ok(contradictory.problems.some((problem) => problem.includes('互斥')))
+  assert.ok(parseArgs(['dsh-v9.9.9-alpha.9', '--check']).problems.length === 0)
+  assert.ok(parseArgs(['dsh-v9.9.9-alpha.9', '--apply']).problems.length === 0)
+})
+
+test('runPipeline refuses --check with --apply even without parseArgs', () => {
+  const current = currentRuntimeVersion()
+  const fixture = anchorFixture({ target: current })
+  let applied = 0
+  let ran = 0
+  const code = runPipeline({
+    parsed: parsedFor(current, { check: true, apply: true }),
+    io: capturingIo().io,
+    readFile: fixture.readFile,
+    applyPinImpl: () => { applied += 1; return { ok: true, problems: [] } },
+    runCommand: () => { ran += 1; return 0 },
+  })
+  assert.equal(code, 2)
+  assert.equal(applied, 0, 'the contradictory combination must never reach apply-pin')
+  assert.equal(ran, 0, 'the contradictory combination must not run the mechanical batch')
 })
 
 test('pipelineSteps keeps the mechanical batch order and the write/check modes', () => {
@@ -297,13 +318,30 @@ test('pipelineSteps keeps the mechanical batch order and the write/check modes',
   assert.deepEqual(write[0].args, ['--write'])
   assert.deepEqual(write[1].args, ['--write'])
   assert.deepEqual(write[2].args, [])
-  assert.deepEqual(write[3].args, [])
+  assert.deepEqual(write[3].args, ['--check'])
   const check = pipelineSteps({ check: true })
   assert.deepEqual(check[0].args, ['--check'])
   assert.deepEqual(check[1].args, [])
   assert.deepEqual(check[2].args, ['--no-artifact-rebuild'])
-  assert.deepEqual(check[3].args, [], 'the runtime patch anchor gate is read-only in both modes')
+  assert.deepEqual(check[3].args, ['--check'], 'the runtime patch anchor gate is read-only in both modes and always checks manifest freshness')
+  assert.deepEqual(pipelineSteps({ payloadPresent: true })[3].args, ['--check', '--require'], 'a materialized payload is verified strictly')
+  assert.deepEqual(pipelineSteps({ payloadPresent: true, check: true })[3].args, ['--check', '--require'])
   assert.deepEqual(pipelineSteps({ noArtifactRebuild: true })[2].args, ['--no-artifact-rebuild'])
+})
+
+test('runPipeline passes payload presence through to the runtime-patch gate', () => {
+  const current = currentRuntimeVersion()
+  const fixture = anchorFixture({ target: current })
+  const calls = []
+  const code = runPipeline({
+    parsed: parsedFor(current),
+    io: capturingIo().io,
+    readFile: fixture.readFile,
+    payloadPresent: true,
+    runCommand: (step) => { calls.push(step.id + '|' + step.args.join(' ')); return 0 },
+  })
+  assert.equal(code, 0)
+  assert.equal(calls.at(-1), 'verify-runtime-plugin-patches|--check --require')
 })
 
 test('runPipeline prints the aligned plan then runs the mechanical batch in order', () => {
@@ -317,6 +355,7 @@ test('runPipeline prints the aligned plan then runs the mechanical batch in orde
     io,
     readFile: fixture.readFile,
     applyPinImpl: () => { applied += 1; return { ok: true, problems: [] } },
+    payloadPresent: false,
     runCommand: (step) => {
       calls.push(step.id + '|' + step.args.join(' '))
       return 0
@@ -324,7 +363,7 @@ test('runPipeline prints the aligned plan then runs the mechanical batch in orde
   })
   assert.equal(code, 0)
   assert.equal(applied, 0, 'dry-run must never call apply-pin')
-  assert.deepEqual(calls, ['registry-views|--write', 'verify-i18n|--write', 'verify-upstream-touchpoints|', 'verify-runtime-plugin-patches|'])
+  assert.deepEqual(calls, ['registry-views|--write', 'verify-i18n|--write', 'verify-upstream-touchpoints|', 'verify-runtime-plugin-patches|--check'])
   const text = lines.join('\n')
   assert.match(text, /派生物汇总：8\/8 已是目标值/u)
   assert.match(text, /全部派生物已对齐目标 pin/u)

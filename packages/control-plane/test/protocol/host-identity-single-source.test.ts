@@ -11,12 +11,14 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   HOST_IDENTITY_ARMS,
+  HOST_IDENTITY_COMPATIBLE_ARMS,
   HOST_IDENTITY_FIXED_ARMS,
   HOST_IDENTITY_METHODS,
   HOST_IDENTITY_PROBE_ROLE,
   LEGACY_HOST_IDENTITY_METHOD,
   LEGACY_HOST_PROBE_METHOD,
   hostIdentityArm,
+  isCompatibleHostIdentityArm,
 } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import { REQUIRED_ACTIVATION_PROBES } from '../../../dsh-runtime/src/activation-gate.ts'
 import { answerIdentity } from '../support/host-identity-generation.ts'
@@ -83,6 +85,13 @@ test('the wire leaf owns the ordered identity chain and its generations', () => 
   assert.equal(hostIdentityArm('legacy').fixedSize, false)
   assert.equal(LEGACY_HOST_IDENTITY_METHOD, hostIdentityArm('previous').method)
   assert.equal(LEGACY_HOST_PROBE_METHOD, hostIdentityArm('legacy').method)
+})
+
+test('the readiness compatibility floor is current-only (previous/legacy are diagnostic arms)', () => {
+  assert.deepEqual([...HOST_IDENTITY_COMPATIBLE_ARMS], ['current'])
+  assert.equal(isCompatibleHostIdentityArm('current'), true)
+  assert.equal(isCompatibleHostIdentityArm('previous'), false)
+  assert.equal(isCompatibleHostIdentityArm('legacy'), false)
 })
 
 test('the activation gate requires the hostIdentity ROLE, never a concrete identity method', () => {

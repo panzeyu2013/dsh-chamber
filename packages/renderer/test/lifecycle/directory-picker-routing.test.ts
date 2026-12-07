@@ -172,6 +172,11 @@ test('the pinned vendor routing contract still matches the chamber wiring', () =
   assert.match(vendorIndex, /name: 'directory\.browser'/u, 'the unified Factory name changed')
   assert.match(vendorIndex, /case 'browse': return 'directory\.browser\.web'/u,
     'the browse surface mapping changed')
+  const vendorFactoryName = /name:\s*'([^']+)'/u.exec(
+    vendorIndex.slice(vendorIndex.indexOf('registerFactory')),
+  )?.[1]
+  assert.equal(vendorFactoryName, DIRECTORY_BROWSER_FACTORY,
+    'the routing Factory must register under the vendored adaptive row name')
   const flow = stripComments(readRoot(VENDOR_AUTO + 'flow.tsx'))
   assert.match(flow, /export function DirectoryFlow/u, 'the vendored unified router export changed')
   const outlet = stripComments(readRoot(VENDOR_AUTO + 'outlet.tsx'))

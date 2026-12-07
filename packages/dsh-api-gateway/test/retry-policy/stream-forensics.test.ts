@@ -133,7 +133,9 @@ test('the fork reports the transitions the investigation needed', () => {
   const service = source('src/client/index.ts')
   assert.match(client, /this\.forensics\?\.\('socket-reconnect'/u)
   assert.match(client, /this\.forensics\?\.\('socket-disposed'/u)
-  assert.match(client, /this\.forensics\?\.\('socket-lost', error\.message\)/u)
+  // The teardown diagnostic names the classified failure (auth passes through unchanged;
+  // every other physical loss is the socket-loss wrapper with the generation snapshot).
+  assert.match(client, /this\.forensics\?\.\('socket-lost', failure\.message\)/u)
   // The ONE opening diagnostic is the non-terminal `opening-timeout`, published
   // through the bounded opening reporter (endpoint, attempt id, wait).
   assert.match(client, /reportOpening\(\s*'opening-timeout'/u)

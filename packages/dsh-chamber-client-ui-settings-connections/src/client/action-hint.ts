@@ -15,8 +15,9 @@
  * - transport 'http' → directActionHint (URL / reachability / dsh web profile);
  * - transport 'ssh'  → `userActionKind === 'instance-auth'` ? browserAuthAttachHint (the remote
  *   dsh is behind its browser-auth gate — HTTP 401 — so the SSH attach cannot fetch the launch
- *   token; deploy/attach a Gateway) : `userActionKind === 'endpoint'` ? endpointActionHint (SSH is
- *   fine — an old/incompatible dsh or a non-dsh port) : authActionHint (auth class or unknown).
+ *   token; deploy/attach a Gateway) : an endpoint-class evidence of a previous-generation host
+ *   ? generationActionHint : `userActionKind === 'endpoint'` ? endpointActionHint (SSH is fine —
+ *   an old/incompatible dsh or a non-dsh port) : authActionHint (auth class or unknown).
  * Returns null when no hint applies (requiresUserAction false, or a non-terminal phase).
  */
 
@@ -52,5 +53,8 @@ export function actionHintKey(
   // is the remote dsh browser-auth gate (401) — the fix is to deploy/attach a Gateway; an
   // endpoint-class failure means the tunnel worked (version/non-dsh). Never an SSH auth hint.
   if (status.userActionKind === 'instance-auth') return 'browserAuthAttachHint'
+  // A previous-generation host is a generation mismatch only while the class stays 'endpoint';
+  // a stale arm on another class must never overrule that class's repair hint.
+  if (status.userActionKind === 'endpoint' && status.hostArm === 'previous') return 'generationActionHint'
   return status.userActionKind === 'endpoint' ? 'endpointActionHint' : 'authActionHint'
 }

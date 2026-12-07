@@ -23,6 +23,7 @@ import {
   DEFAULT_REGISTRY_ORIGIN,
   ensureRuntimeRootNoFollow,
   fetchRegistryMetadata,
+  isSafeVersion,
   RUNTIME_LOGICAL_DISK_LIMIT_BYTES,
   readAnchorVersion,
   type RuntimeInstallProgress,
@@ -51,6 +52,11 @@ import { createRuntimeRecoveryActions } from './runtime/recovery.ts'
 const gatewayRequire = nodeCreateRequire(import.meta.url)
 
 const GATEWAY_PACKAGE_VERSION: string = gatewayRequire('../package.json').version as string
+/** Shipped dsh floor (single source with install-gateway.sh / release-preflight). */
+const GATEWAY_DSH_ANCHOR_VERSION: string | null = (() => {
+  const value = (gatewayRequire('../package.json') as { dshAnchorVersion?: unknown }).dshAnchorVersion
+  return typeof value === 'string' && isSafeVersion(value) ? value : null
+})()
 const DSH_PACKAGE_NAME = '@deepseek-ai/dsh'
 /** 10 GiB logical disk soft-limit — the shared core value; desktop projects the same constant. */
 const GATEWAY_RUNTIME_LOGICAL_DISK_LIMIT_BYTES = RUNTIME_LOGICAL_DISK_LIMIT_BYTES
@@ -194,6 +200,9 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
   const envPath = process.env.DSH_GATEWAY_DSH_PATH?.trim() || null
   const shellVersion = GATEWAY_PACKAGE_VERSION
   const builtinVersion = readAnchorVersion(anchor)
+  // Shipped floor resolved once: the startup runner and the version actions must see
+  // the same value (one place to change when its source moves).
+  const compatibilityFloor = GATEWAY_DSH_ANCHOR_VERSION ?? builtinVersion
   const nowMs = options.nowMs ?? Date.now
 
   // State-root writer lease: production adopts the createGateway handle
@@ -302,6 +311,7 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     anchor,
     shellVersion,
     builtinVersion,
+    compatibilityFloor,
     nowMs,
     probeCandidate: options.probeCandidate,
     waitBeforeRetry: options.waitBeforeRetry,
@@ -341,6 +351,7 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     ...runtimeContext,
     shellVersion,
     builtinVersion,
+    compatibilityFloor,
     diskLimitBytes: GATEWAY_RUNTIME_LOGICAL_DISK_LIMIT_BYTES,
     dshPackageName: DSH_PACKAGE_NAME,
     fetchMetadata: options.fetchMetadata,

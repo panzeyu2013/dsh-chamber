@@ -12,10 +12,13 @@
  * detailed report; this wrapper only supplies the pin input and the exit code.
  *
  * Usage:
- *   node scripts/upstream/pin/apply-pin-check.mjs [<tag>] [--commit <sha>] [--help]
+ *   node scripts/upstream/pin/apply-pin-check.mjs [<tag>] [--commit <sha>] [--require-tag] [--help]
  *
  *   <tag>            explicit tag for an upgrade rehearsal (default: derived from the lock)
  *   --commit <sha>   explicit source commit (default: harness.commit)
+ *   --require-tag    require the tag to resolve locally and match the source commit (local/release
+ *                    rehearsal). CI (fetch-depth: 1, tags live in the submodule) does not verify
+ *                    the tag by default: a real CI check needs an explicit submodule-tag fetch.
  *   --help / -h      print this usage
  *
  * Exit codes: 0 aligned · 1 a derivative/precondition is pending · 2 usage error.
@@ -58,10 +61,10 @@ export function deriveCheckInput({ root = ROOT, readFile = (rel) => readFileSync
 
 /**
  * Run the read-only pin check with the derived (or explicitly overridden) pin input.
- * @param {{root?: string, readFile?: (rel: string) => string, tag?: string, commit?: string}} [options] - overrides.
+ * @param {{root?: string, readFile?: (rel: string) => string, tag?: string, commit?: string, requireTag?: boolean, applyPinImpl?: Function}} [options] - overrides.
  * @returns {object} apply-pin's result plus the derived tag/commit and their source.
  */
-export function runPinCheck({ root = ROOT, readFile, tag, commit } = {}) {
+export function runPinCheck({ root = ROOT, readFile, tag, commit, requireTag = false, applyPinImpl = applyPin } = {}) {
   const derived = deriveCheckInput({ root, ...(readFile === undefined ? {} : { readFile }) })
   const resolvedTag = tag ?? derived.tag
   const resolvedCommit = commit ?? derived.commit
@@ -73,10 +76,11 @@ export function runPinCheck({ root = ROOT, readFile, tag, commit } = {}) {
       derivedTag: resolvedTag ?? '', derivedCommit: resolvedCommit ?? '', source: derived.source,
     }
   }
-  const result = applyPin({
+  const result = applyPinImpl({
     tag: resolvedTag,
     commit: resolvedCommit,
     write: false,
+    requireTag,
     root,
     ...(readFile === undefined ? {} : { readFile }),
   })
@@ -84,25 +88,28 @@ export function runPinCheck({ root = ROOT, readFile, tag, commit } = {}) {
 }
 
 export const USAGE = [
-  '用法: node scripts/upstream/pin/apply-pin-check.mjs [<tag>] [--commit <sha>] [--help]',
+  '用法: node scripts/upstream/pin/apply-pin-check.mjs [<tag>] [--commit <sha>] [--require-tag] [--help]',
   '',
   '<tag>           升级演练用显式 tag（默认从已提交运行期锁派生 dsh-v<version>）',
   '--commit <sha>  显式源码提交（默认 harness.commit）',
+  '--require-tag   要求 tag 在本地可解析并校验 tag↔提交（本地/发布演练）；不给时 tag 不可解析只记 warning',
   '--help / -h     打印本用法',
   '',
   '只读门：tag↔提交、运行期锁已刷新、PIN_TARGETS 每个派生物都等于目标 pin；任一 pending 即 exit 1。',
+  'CI（fetch-depth:1，且 tag 在 submodule）默认不验 tag；要 CI 真验需先 fetch submodule tags 再开 --require-tag。',
 ].join('\n')
 
 /**
  * Parse CLI arguments; problems aggregate so main can exit 2 before any read.
  * @param {string[]} argv - process arguments.
- * @returns {{tag: string | undefined, commit: string | undefined, help: boolean, problems: string[]}}
+ * @returns {{tag: string | undefined, commit: string | undefined, requireTag: boolean, help: boolean, problems: string[]}}
  */
 export function parseArgs(argv) {
-  const parsed = { tag: undefined, commit: undefined, help: false, problems: [] }
+  const parsed = { tag: undefined, commit: undefined, requireTag: false, help: false, problems: [] }
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     if (argument === '--help' || argument === '-h') { parsed.help = true; continue }
+    if (argument === '--require-tag') { parsed.requireTag = true; continue }
     if (argument === '--commit') {
       const value = argv[index + 1]
       if (value === undefined || value.startsWith('-')) { parsed.problems.push('--commit 需要一个 40-hex 提交'); continue }
@@ -129,6 +136,7 @@ function main() {
   const result = runPinCheck({
     ...(parsed.tag === undefined ? {} : { tag: parsed.tag }),
     ...(parsed.commit === undefined ? {} : { commit: parsed.commit }),
+    requireTag: parsed.requireTag,
   })
   console.log('[apply-pin-check] tag ' + result.derivedTag + '（来源：' + result.source + '）· 源码提交 ' + result.derivedCommit)
   renderResult(result)

@@ -15,7 +15,7 @@
  *
  *   <tag>                形如 dsh-vX.Y.Z-<stage>.N（与 update-vendor.mjs 同一形态）；
  *                        目标版本 = tag 去掉 `dsh-v` 前缀。
- *   --check              只读模式：不写盘；生成视图走 --check 保鲜、i18n 走只读校验、
+ *   --check              只读模式：不写盘（禁止与 --apply 同用）；生成视图走 --check 保鲜、i18n 走只读校验、
  *                        触点门强制 --no-artifact-rebuild（C8 退回 advisory）。
  *   --no-artifact-rebuild 触点门传 --no-artifact-rebuild（跳过 C8 产物重建-比对）。
  *   --strict             派生物未全部对齐时红（exit 1）；默认把「待写」当正常输出。
@@ -36,12 +36,17 @@
  *   - 默认 **不写派生物**：diff 只打印，落笔由 `--apply`（apply-pin 单事务）完成；
  *   - 派生锚（运行时锁文件）由 `bundle:dsh` 拥有，只报当前/目标与重生成命令；
  *   - 机械面收尾步骤只在 `--check` 下退化为只读，其余情况写生成视图；
+ *   - 运行期补丁锚点门恒为只读；已物化 bundled payload（bundle:dsh 已跑）时加 `--require`，
+ *     未 bundle 的源码检出按该门自己的 loud skip 通过；
+ *   - 失败重跑规则：用**同一 tag** 重跑整条管线；`apply-pin --write` 幂等、
+ *     `registry-views --write` / `verify-i18n --write` 可重入；中断后先核对已写派生物，
+ *     不手改 GENERATED 块。
  *   - 前提：`update-vendor.mjs <tag>` 已把源码线（submodule gitlink + harness.commit +
  *     vendor 链 + 根锁文件）切到该 tag，且 `@deepseek-ai/dsh@<version>` 已发布 npm、
  *     `bundle:dsh` 已刷新运行时锁（双线互斥窗口见 dsh-upgrade-checklist.md §2/§5）。
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -58,6 +63,9 @@ export const ROOT = join(HERE, '../../..')
 /** tag 命名：与 scripts/upstream/pin/update-vendor.mjs 的 TAG_RE 同一形态——两处都是
  *  升级入口的独立守卫；单测把两份规则逐样例锁步，改一处必须同批改另一处。 */
 export const TAG_RE = /^dsh-v(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)$/u
+
+/** Module-private: the bundled runtime root (bundle:dsh owns its node_modules payload; presence gates --require). */
+const RUNTIME_VENDOR_ROOT = dirname(RUNTIME_LOCK)
 
 /** C10 的运行时版本形态（verify-upstream-touchpoints.mjs）。稳定版 tag（无预发布后缀）
  *  不在其中：本管线只点名提醒，不擅自放宽判据（改判据不在本脚本范围内）。 */
@@ -203,8 +211,13 @@ export function renderPlanSummary(plan) {
   return lines.join('\n')
 }
 
-/** 机械面收尾步骤（顺序固定：生成视图 → 双语记录 → 触点门 → 运行期补丁锚点门）。 */
-export function pipelineSteps({ check = false, noArtifactRebuild = false } = {}) {
+/**
+ * 机械面收尾步骤（顺序固定：生成视图 → 双语记录 → 触点门 → 运行期补丁锚点门）。
+ * @param {{ check?: boolean, noArtifactRebuild?: boolean, payloadPresent?: boolean }} [options]
+ *   payloadPresent = bundled runtime payload already materialized (bundle:dsh ran); the
+ *   runtime-patch gate then runs --check with --require so a partial payload is fatal.
+ */
+export function pipelineSteps({ check = false, noArtifactRebuild = false, payloadPresent = false } = {}) {
   return [
     {
       id: 'registry-views',
@@ -228,9 +241,10 @@ export function pipelineSteps({ check = false, noArtifactRebuild = false } = {})
       id: 'verify-runtime-plugin-patches',
       label: '运行期插件补丁真实锚点门（bundled payload；无 payload 时 loud skip）',
       script: 'scripts/upstream/verify/verify-runtime-plugin-patches.mjs',
-      // Read-only in both modes (no write leg); missing payload is the script's own loud skip
-      // (source-only checkout), so --require is deliberately NOT passed here.
-      args: [],
+      // Read-only in both modes (no write leg). --check fails when the generated manifest is
+      // stale; --require only once the bundled payload exists (a source-only checkout keeps
+      // the gate's own loud skip, so the pipeline stays runnable before the runtime leg).
+      args: ['--check', ...(payloadPresent ? ['--require'] : [])],
     },
   ]
 }
@@ -249,7 +263,7 @@ export const USAGE = [
   '用法: node scripts/upstream/pin/pin-upgrade-pipeline.mjs <tag> [--check] [--no-artifact-rebuild] [--strict] [--apply]',
   '',
   '<tag>                  形如 dsh-vX.Y.Z-<stage>.N（与 update-vendor.mjs 同一形态）',
-  '--check                只读模式：不写盘（生成视图 --check、i18n 只读、触点门 --no-artifact-rebuild）',
+  '--check                只读模式：不写盘（生成视图 --check、i18n 只读、触点门 --no-artifact-rebuild）；禁止与 --apply 同用',
   '--no-artifact-rebuild  触点门跳过 C8 产物重建-比对（advisory）',
   '--strict               派生物未全部对齐时 exit 1；默认把「待写」当正常输出',
   '--apply                调 apply-pin 单事务写入全部派生物（默认 dry-run 只打印 diff）',
@@ -257,7 +271,8 @@ export const USAGE = [
   '',
   '行为：由 tag 推导 PIN_TARGETS（apply-pin 单表）的应改值并打印 diff（默认不落笔）。',
   '随后跑 registry-views --write → verify-i18n --write → verify-upstream-touchpoints →',
-  'verify-runtime-plugin-patches（只读；尚未 bundle 的检出 loud skip 通过）。',
+  'verify-runtime-plugin-patches --check（只读；有 bundled payload 时再加 --require，否则 loud skip）。',
+  '失败重跑：用同一 tag 重跑整条管线（apply-pin --write 幂等、生成视图/i18n 可重入；先核对已写派生物，不手改生成块）。',
 ].join('\n')
 
 /**
@@ -280,6 +295,7 @@ export function parseArgs(argv) {
     tag = argument
   }
   const version = tag === null ? null : versionFromTag(tag)
+  if (flags.check && flags.apply && !flags.help) problems.push('--check 与 --apply 互斥：--check 只读，--apply 写盘')
   if (tag === null && !flags.help) problems.push('缺少 <tag> 参数（形如 dsh-vX.Y.Z-alpha.N）')
   if (tag !== null && version === null) {
     problems.push(`tag 命名不合法: ${tag}（须为 dsh-vX.Y.Z 或 dsh-vX.Y.Z-(alpha|beta|rc).N）`)
@@ -289,13 +305,21 @@ export function parseArgs(argv) {
 
 /**
  * 跑完整批处理：锚点推导/打印 → 机械面步骤 → 收尾判定。
- * @param {object} input - { parsed, io?, readFile?, runCommand?, applyPinImpl?, root? }
- * @returns {number} 退出码（0 通过 / 1 红；用法错误由调用方在 main 里判 2）
+ * @param {object} input - { parsed, io?, readFile?, runCommand?, applyPinImpl?, root?, payloadPresent? }
+ * @param {boolean} [input.payloadPresent] - bundled runtime payload materialized (default: probe the runtime vendor root)
+ * @returns {number} 退出码（0 通过 / 1 红 / 2 用法错误；parseArgs 问题由 main 判 2）
  */
-export function runPipeline({ parsed, io = console, readFile, runCommand = defaultRunCommand, applyPinImpl = applyPin, root = ROOT }) {
+export function runPipeline({
+  parsed, io = console, readFile, runCommand = defaultRunCommand, applyPinImpl = applyPin, root = ROOT,
+  payloadPresent = existsSync(join(root, RUNTIME_VENDOR_ROOT, 'node_modules')),
+}) {
   const log = (line = '') => io.log(line)
   const error = (line) => io.error(line)
   const { tag, version, check, noArtifactRebuild, strict, apply } = parsed
+  if (check && apply) {
+    error('[pin-upgrade-pipeline] --check 与 --apply 互斥：--check 只读，--apply 写盘')
+    return 2
+  }
   log(`[pin-upgrade-pipeline] tag ${tag} → 目标版本 ${version}${check ? '（check 模式：不写盘）' : ''}${apply ? '（--apply：apply-pin 单事务写入派生物）' : ''}`)
   log('前提：update-vendor.mjs 已把源码线切到该 tag；本管线不改 pin、不改判据、不自动提交。')
   if (!RUNTIME_VERSION_SHAPE.test(version)) {
@@ -324,7 +348,7 @@ export function runPipeline({ parsed, io = console, readFile, runCommand = defau
   log('')
 
   let failed = null
-  for (const step of pipelineSteps({ check, noArtifactRebuild })) {
+  for (const step of pipelineSteps({ check, noArtifactRebuild, payloadPresent })) {
     const command = `node ${step.script}${step.args.length > 0 ? ' ' + step.args.join(' ') : ''}`
     log(`[pin-upgrade-pipeline] ▶ ${step.label}: ${command}`)
     if (runCommand({ ...step, root }) !== 0) { failed = { step, command }; break }

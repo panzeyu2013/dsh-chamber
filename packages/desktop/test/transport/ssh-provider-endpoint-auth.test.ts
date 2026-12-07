@@ -131,6 +131,64 @@ test('probeDshSignature: the previous-generation identity arm is a positive sign
     assert.equal(legacyCalls, 0, 'a fixed-size identity arm answered → the session-data probe is never reached')
   })
 })
+test('verifyDshEndpoint: a previous-generation host is terminal check-or-upgrade with hostArm previous', async () => {
+  // An alpha.3 host answers ONLY the previous fixed-size identity arm (the current arm 404s).
+  // It is a real dsh but a cross-generation peer: readiness must stay terminal, the verdict is
+  // retryable on the rolling-upgrade cadence, and the proven arm rides the failure for the
+  // connection card's generation hint (and M07's seed defense). The legacy session/list arm is
+  // never consulted — a fixed-size arm answered.
+  let legacyCalls = 0
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => { body += String(chunk) })
+    req.on('end', () => {
+      if (req.url === identityPathFor('previous')) {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(identityAnswerBody('previous', String(envelope.rpcId)))
+        return
+      }
+      if (req.url === identityPathFor('legacy')) legacyCalls += 1
+      res.writeHead(404)
+      res.end()
+    })
+  })
+  await withLoopbackServer(server, async port => {
+    const result = await verifyDshEndpoint({ host: '127.0.0.1', port })
+    assert.equal(result.ok, false, 'a previous-generation host must never become ready')
+    if (!result.ok) {
+      assert.equal(result.failureKind, 'protocol', 'the wire-generation mismatch is the endpoint/protocol class')
+      assert.equal(result.terminal, true, 'the answer is deterministic')
+      assert.equal(result.terminalRetryable, true, 'the 5m/15m/45m/60m rolling-upgrade cadence keeps re-checking')
+      assert.equal(result.hostArm, 'previous', 'the proven generation arm rides the failure')
+      assert.match(result.detail ?? '', /previous-generation host identity/)
+      assert.doesNotMatch(result.detail ?? '', /upgrade the remote dsh/,
+        'the repair instruction lives in the localized hint — logSummary stays diagnostic (no duplicate advice)')
+    }
+    assert.equal(legacyCalls, 0, 'an answered fixed-size arm never descends to the legacy session-data probe')
+  })
+})
+test('verifyDshEndpoint: a current-generation host keeps the exact {ok:true} shape', async () => {
+  // The success shape is a locked contract (deepEqual consumers): the diagnostic hostArm field
+  // must appear on failures only.
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => { body += String(chunk) })
+    req.on('end', () => {
+      if (req.url === identityPathFor('current')) {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(identityAnswerBody('current', String(envelope.rpcId)))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+  })
+  await withLoopbackServer(server, async port => {
+    assert.deepEqual(await verifyDshEndpoint({ host: '127.0.0.1', port }), { ok: true })
+  })
+})
 test('verifyDshEndpoint: a damaged 200 on the current arm is terminal and never descends to the previous arm', async () => {
   let previousCalls = 0
   const server = createServer((req, res) => {

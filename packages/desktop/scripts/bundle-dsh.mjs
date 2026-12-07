@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commitBundleSwap, recoverBundleSwap } from './bundle-swap.mjs';
 import { BUNDLE_PNPM_INSTALL_ATTEMPTS, bundlePnpmLaunch, isTransientPnpmEagain, mergePnpmInstallOutput, pnpmInstallRetryEnv } from './bundle-pnpm-launcher.mjs';
+import { RUNTIME_PATCH_GATE_FILE, missingRuntimePatchPayloads, runtimePatchGateArgs, runtimePatchGateFailurePlan } from './bundle-dsh-gate.mjs';
 import { PRUNE_RULES_REVISION, collectDeclaredDetailFiles, collectRuntimeSkillFiles, judgeRuntimeMarkdownRetention, renderAllowBuildsBlock, pruneRuntimeArtifacts } from '@dsh-chamber/dsh-runtime';
 import { assertPatchesApplied, hasCurrentRuntimePatchFiles, renderRuntimeWorkspace, runtimePatchedDependencies, stageUpstreamPatches, upstreamPatchedDependencies } from './upstream-patches.mjs';
 
@@ -36,6 +37,9 @@ const dest = path.join(pkgDir, 'vendor', 'dsh');
 const backup = path.join(pkgDir, 'vendor', '.dsh-backup');
 const force = process.argv.includes('--force');
 const refreshLockfile = process.argv.includes('--refresh-lockfile');
+// --refresh-lockfile keeps the materialized payload root when the runtime-plugin gate fails
+// (set below); declared here so the idempotent-skip gate call cannot hit it in the TDZ.
+let preserveWorkOnExit = false;
 
 /**
  * Derive the default dsh version from the COMMITTED runtime lockfile — the
@@ -145,7 +149,11 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 // Synchronous exit cleanup covers normal failures and explicit process.exit().
 // A hard kill is recovered by cleanStaleWorkspaces() on the next invocation.
-process.on('exit', () => rmSync(work, { recursive: true, force: true }));
+// --refresh-lockfile keeps the materialized tree when the runtime-plugin gate fails: the
+// manual --require -> --refresh -> --check --require regeneration needs its payload.
+process.on('exit', () => {
+  if (!preserveWorkOnExit) rmSync(work, { recursive: true, force: true });
+});
 
 writeFileSync(
   path.join(work, 'package.json'),
@@ -349,20 +357,24 @@ async function runtimePluginPatchPackages() {
  * `--require` makes every registered payload mandatory, so a bundle cannot ship while
  * a runtime patch anchor is missing, duplicated or shape-drifted (design 09 §4: the
  * gate is the packaging-closure proof, never a remembered checklist step). A runtime
- * that carries NO payload is the only loud skip. Read-only.
+ * that carries NONE of the registered payloads is fail-closed (the pin dropped/renamed
+ * them); a partial payload is left to `--require`. Read-only.
  * @param vendorRoot - materialized runtime root (its `node_modules` holds the payloads).
  */
 async function verifyRuntimePluginPatches(vendorRoot) {
   const patches = await runtimePluginPatchPackages();
-  const hasPayload = patches.some((patch) => existsSync(path.join(vendorRoot, 'node_modules', patch.packageId, 'lib', 'client.js')));
-  if (!hasPayload) {
-    console.log('[bundle-dsh] 运行期插件补丁锚点门：无 payload（loud skip）');
-    return;
+  const missing = missingRuntimePatchPayloads(patches, vendorRoot);
+  if (patches.length > 0 && missing.length === patches.length) {
+    // A fully materialized runtime carrying NONE of the registered payloads means the pin
+    // dropped/renamed them or the install tree is incomplete: a loud skip would ship an
+    // unpatched runtime, so this is fail-closed (design 09 §4 packaging closure).
+    console.error('[bundle-dsh] 运行期插件补丁锚点门：注册补丁的 payload 全部缺失（' + missing.map((patch) => patch.packageId).join(', ') + '）：上游删包/改名或安装树不完整，封装未完成');
+    process.exit(1);
   }
   const repoRoot = path.resolve(pkgDir, '..', '..');
-  const gate = path.join(repoRoot, 'scripts', 'upstream', 'verify', 'verify-runtime-plugin-patches.mjs');
+  const gate = path.join(repoRoot, RUNTIME_PATCH_GATE_FILE);
   console.log('[bundle-dsh] 运行期插件补丁锚点门：verify-runtime-plugin-patches --check --require（清单保鲜 + 真实锚）');
-  const result = spawnSync('node', [gate, '--check', '--require', '--vendor-root', vendorRoot], {
+  const result = spawnSync('node', [gate, ...runtimePatchGateArgs(vendorRoot)], {
     cwd: repoRoot,
     stdio: 'inherit',
     shell: process.platform === 'win32',
@@ -372,6 +384,18 @@ async function verifyRuntimePluginPatches(vendorRoot) {
     process.exit(1);
   }
   if (result.status !== 0) {
+    // D2: the bundler never writes tracked evidence itself. The plan records the retention
+    // BEFORE anything is printed, so the exit cleanup keeps the payload root alive for the
+    // manual regeneration; the next bundle run cleans the stale work tree.
+    const plan = runtimePatchGateFailurePlan({ refreshLockfile, gatePath: gate, vendorRoot });
+    preserveWorkOnExit = plan.preserveWorkOnExit;
+    if (plan.preserveWorkOnExit) {
+      console.error(`[bundle-dsh] 运行期插件补丁门失败（exit code ${result.status}）：pin 升级需要重生成清单；已保留 payload 根 ${vendorRoot}（work 树会在下一次 bundle:dsh 启动时清理）`);
+      console.error('[bundle-dsh] 人工按顺序重跑（写出的清单与 pin 更新同一提交）：');
+      for (const step of plan.steps) console.error('[bundle-dsh]   node ' + step.join(' '));
+      console.error('[bundle-dsh] 封装未完成：旧 dest/backup 保持不变；清单刷新通过后重新运行 bundle:dsh。');
+      process.exit(1);
+    }
     console.error(`[bundle-dsh] 运行期插件补丁门失败（exit code ${result.status}）：补丁锚点缺失/重复/形态漂移，封装未完成`);
     process.exit(1);
   }

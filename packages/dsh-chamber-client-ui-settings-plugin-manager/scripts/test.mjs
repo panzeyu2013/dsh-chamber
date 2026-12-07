@@ -20,6 +20,9 @@ const GROUPS = {
   'dom-seam': [
     'test/dom-seam/vendor-page-dom-seam.test.ts',
     'test/dom-seam/containment-selectors.test.ts',
+    // design 05 §6: the reused upstream page face is exactly the registered ten
+    // deep source imports (bidirectional set lock + vendor-tree existence).
+    'test/dom-seam/vendor-source-imports.test.ts',
   ],
   // trigger: 本页插件管理器的动作结算边沿 + 收敛接线锁（纯函数/源文本，不加载 vendor），
   // 以及 vendor 三参 inject 的源锁（读 pin 住的源码，缺树响亮失败）。

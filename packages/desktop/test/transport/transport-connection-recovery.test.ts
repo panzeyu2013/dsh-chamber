@@ -13,7 +13,7 @@ import type { AddressInfo } from 'node:net'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SpawnOptions } from 'node:child_process'
-import { AUTH_READY_TIMEOUT_MS, connectVerifyBudgetMs, createTransportManager, jitteredBackoffMs, READY_TIMEOUT_MS, RING_BUFFER_LIMIT, RING_LOG_MESSAGE_MAX_CHARS, slowRetryDelayMs, terminalRetryDelayMs, VERIFY_BUDGET_CUSHION_MS } from '../../transport-manager.ts'
+import { AUTH_READY_TIMEOUT_MS, connectVerifyBudgetMs, createTransportManager, jitteredBackoffMs, READY_TIMEOUT_MS, RING_BUFFER_LIMIT, RING_LOG_MESSAGE_MAX_CHARS, slowRetryDelayMs, terminalRetryDelayMs, VERIFY_BUDGET_CUSHION_MS, type TransportManagerOptions } from '../../transport-manager.ts'
 import { CHAMBER_HOST_PACKAGES } from '../../control-plane-module.ts'
 import { CHILD_LINE_MAX_CHARS } from '../../bounded-lines.ts'
 import { configureSshPasswordStore, probeChamberHostLive, purgeSshAuth, setSshPassword, sshProvider, VERIFY_UP_TIMEOUT_MS, verifyDshEndpoint } from '../../ssh-provider.ts'
@@ -73,12 +73,12 @@ async function exhaustBurst(harness: Pick<ManagerHarness, 'manager' | 'children'
 
 /** A manager whose allocated local port IS the given identity server (TCP
  *  tunnel shape — the UDS listener cannot be pointed at a test server). */
-function managerOn(dir: string, port: number) {
+function managerOn(dir: string, port: number, options: TransportManagerOptions = {}) {
   return createTransportManager({
     provider: { ...sshProvider, transportSocketPath: () => null },
     spawnFn: () => new FakeChild(), instancesFile: join(dir, 'ssh-instances.json'),
     logger: silentLogger, portProbe: async () => true, allocatePort: async () => port,
-    options: { readyTimeoutMs: 100, probeIntervalMs: 5, retryBaseMs: 10, retryMaxMs: 40, maxRetryAttempts: 3 },
+    options: { readyTimeoutMs: 100, probeIntervalMs: 5, retryBaseMs: 10, retryMaxMs: 40, maxRetryAttempts: 3, ...options },
   })
 }
 /** kind+transport are required inputs since the pre-v2 normalization was
@@ -510,6 +510,98 @@ test('a pre-0.1.2 host answering only session/list is terminal check-or-upgrade 
   assert.ok(manager.logs('s1').some(entry => entry.message.includes('check or upgrade')),
     'the terminal check-or-upgrade reason lands in the ring buffer')
   manager.dispose()
+})
+test('a previous-generation host is terminal with hostArm previous and the ready re-check clears it', async t => {
+  // An alpha.3 host answers ONLY the previous fixed-size identity arm. It is a real dsh but a
+  // cross-generation peer: the connection stays red with the endpoint class, the proven arm rides
+  // the status projection (M07's seed defense reads sm.status(id).hostArm), and the terminal
+  // re-check cadence auto-recovers once the remote is upgraded — the ready edge drops the arm.
+  const dir = tempDir(t)
+  let generation: 'previous' | 'current' = 'previous'
+  const port = await listen(t, (req, res) => {
+    if (req.method !== 'POST') {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    const arm = generation === 'previous' ? 'previous' : 'current'
+    if (req.url === identityPathFor(arm)) {
+      readBody(req, body => {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(identityAnswerBody(arm, String(envelope.rpcId)))
+      })
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  const manager = managerOn(dir, port, { terminalRetryBaseMs: 150, terminalRetryMaxMs: 300 })
+  saveCompleted(manager, [{ id: 's1', label: 'home', host: 'h.example.com', remotePort: 2222 }])
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')!.phase === 'error', 3000, 'previous-generation terminal error')
+  const failed = manager.status('s1')!
+  assert.equal(failed.requiresUserAction, true, 'the user must upgrade the remote first')
+  assert.equal(failed.userActionKind, 'endpoint', 'the wire mismatch is the instance-level endpoint class')
+  assert.equal(failed.hostArm, 'previous', 'the proven generation arm rides the status projection')
+  assert.match(failed.logSummary, /previous-generation host identity/)
+  assert.match(failed.logSummary, /auto re-check \d+ in \d+ms/, 'the rolling-upgrade re-check cadence is armed')
+  assert.equal(manager.readyUrl('s1'), null, 'a previous-generation host never presents as connected')
+  assert.ok(manager.logs('s1').some(entry => entry.message.includes('previous-generation host identity')),
+    'the mismatch reason lands in the ring buffer')
+  // The remote is upgraded while the terminal re-check window runs: the next re-check proves the
+  // current generation and the ready edge must drop the stale mismatch fact.
+  generation = 'current'
+  await waitFor(() => manager.status('s1')!.phase === 'ready', 3000, 'terminal re-check recovers after the remote upgrade')
+  const ready = manager.status('s1')!
+  assert.equal(ready.requiresUserAction, false)
+  assert.equal(ready.userActionKind, null)
+  assert.equal('hostArm' in ready, false, 'ready means the current generation — the mismatch fact is cleared')
+  manager.dispose()
+})
+test('a stale previous-generation arm never survives another class, a plain endpoint verdict, or a disconnect', async t => {
+  // hostArm is evidence for ONE terminal class: every non-generation failure (auth, plain
+  // endpoint) and every idle edge must clear it, or the card keeps claiming an upgrade when the
+  // real repair surface is different.
+  let outcome: TransportVerifyResult = {
+    ok: false, terminal: true, terminalRetryable: true, failureKind: 'protocol',
+    detail: 'previous-generation host identity', hostArm: 'previous',
+  }
+  const harness = makeManager(t, {
+    options: { terminalRetryBaseMs: 60, terminalRetryMaxMs: 120, readyTimeoutMs: 100, probeIntervalMs: 5 },
+    verifyProbe: async () => outcome,
+  })
+  harness.setProbe(true)
+  harness.manager.connect('s1')
+  await waitFor(() => harness.manager.status('s1')!.phase === 'error', 3000, 'previous terminal error')
+  assert.equal(harness.manager.status('s1')!.hostArm, 'previous')
+
+  // 1) The re-check proves the remote dsh browser-auth gate (401): instance-auth wins and must
+  // clear the stale arm — browserAuthAttachHint owns that repair surface.
+  outcome = { ok: false, terminal: true, failureKind: 'auth', detail: 'the destination answered HTTP 401 — a browser-auth-gated dsh' }
+  await waitFor(() => harness.manager.status('s1')!.userActionKind === 'instance-auth', 3000, 'auth class wins the re-check')
+  assert.equal(harness.manager.status('s1')!.hostArm, undefined, 'a non-generation terminal failure clears the arm')
+  await sleep(150)
+  assert.equal(harness.spawnCalls.length, 2, 'the non-retryable auth verdict ends the terminal cadence')
+
+  // 2) A fresh previous verdict followed by a plain endpoint verdict clears it again.
+  outcome = { ok: false, terminal: true, terminalRetryable: true, failureKind: 'protocol', detail: 'previous-generation host identity', hostArm: 'previous' }
+  harness.manager.connect('s1')
+  await waitFor(() => harness.manager.status('s1')!.phase === 'error' && harness.manager.status('s1')!.hostArm === 'previous', 3000, 'second previous verdict')
+  outcome = { ok: false, terminal: true, failureKind: 'protocol', detail: 'the destination answered HTTP 404 to the dsh identity probe — it does not appear to be a dsh instance' }
+  await waitFor(
+    () => harness.manager.status('s1')!.userActionKind === 'endpoint' && harness.manager.status('s1')!.hostArm === undefined,
+    3000,
+    'plain endpoint verdict replaces the generation arm',
+  )
+
+  // 3) A disconnect back to idle drops it too.
+  outcome = { ok: false, terminal: true, terminalRetryable: true, failureKind: 'protocol', detail: 'previous-generation host identity', hostArm: 'previous' }
+  harness.manager.connect('s1')
+  await waitFor(() => harness.manager.status('s1')!.hostArm === 'previous', 3000, 'third previous verdict')
+  harness.manager.disconnect('s1')
+  assert.equal(harness.manager.status('s1')!.phase, 'idle')
+  assert.equal(harness.manager.status('s1')!.hostArm, undefined, 'idle carries no stale generation fact')
 })
 test('a session-list-heavy dsh destination attaches via the fixed-size identity probe', async t => {
   // The endpoint's session/list answer grows with session data (here a 1 MiB+

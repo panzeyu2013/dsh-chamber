@@ -23,7 +23,7 @@ export interface LinkLoopDeps {
   bus: { listeners: (event: string) => Function[] }
   isDisposed: () => boolean
   isCurrentState: (id: string, state: InstanceState) => boolean
-  failTerminal: (id: string, state: InstanceState, message: string, requiresUserAction?: boolean, userActionKind?: 'auth' | 'endpoint' | 'instance-auth' | 'hostkey' | 'environment' | null, retryableTerminal?: boolean) => void
+  failTerminal: (id: string, state: InstanceState, failure: { message: string; requiresUserAction?: boolean; userActionKind?: InstanceState['userActionKind']; retryableTerminal?: boolean; hostArm?: InstanceState['hostArm'] }) => void
   scheduleReconnect: (id: string, state: InstanceState, reason: string) => void
   appendLogInternal: (state: InstanceState, level: 'info' | 'warn' | 'error', message: string) => void
   resolveProvider: (entry: { kind?: unknown; transport?: unknown }) => any
@@ -236,7 +236,7 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       // repair surface is a Gateway deployment. Version/non-dsh stays 'endpoint', and a
       // gateway target's 401/403 stays 'endpoint' (its UI hint is selected by spec.kind).
       const userActionKind = spec.kind === 'dsh' && failureClass === 'auth' ? 'instance-auth' : 'endpoint'
-      failTerminal(id, state, reason, true, userActionKind, verification.terminalRetryable === true)
+      failTerminal(id, state, { message: reason, userActionKind, retryableTerminal: verification.terminalRetryable === true, hostArm: verification.hostArm ?? null })
       return
     }
     // Our own bulk upload owns the tunnel's single TCP: a probe timeout inside

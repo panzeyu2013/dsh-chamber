@@ -8,7 +8,7 @@
 
 在远端 loopback 上启动 dsh web profile。Chamber 由本地前端提供界面，经 SSH 与 `/api/i/dsh-<id>/*` 同源反代访问远端 API。
 
-> **BrowserAuth 兼容性**：官方 dsh web profile 的宿主启用 browser-auth 门——每个 `/api` 请求与 `/api/remote.mux` 升级都必须携带启动期签发的签名 cookie，换取它的 launch token 只出现在宿主进程的启动输出里，桌面只在同机 spawn 时捕获、SSH 附着没有取得面。桌面经 SSH 的身份探测（首臂 `POST /api/desktopFiles/canOpen`；上一代宿主为 `session/canOpenWorkspacePath`）因此会得到 HTTP 401 并终态失败：裸 dsh 的 SSH 接入只适用于不带该门的远端部署（旧版本或其它不带该门的部署形态）。远端带门时请按 [deploy-gateway.md](./deploy-gateway.md) 部署 Gateway，并以 `gateway` 目标接入。
+> **BrowserAuth 兼容性**：官方 dsh web profile 的宿主启用 browser-auth 门——每个 `/api` 请求与 `/api/remote.mux` 升级都必须携带启动期签发的签名 cookie，换取它的 launch token 只出现在宿主进程的启动输出里，桌面只在同机 spawn 时捕获、SSH 附着没有取得面。桌面经 SSH 的身份探测（首臂 `POST /api/desktopFiles/canOpen`；上一代宿主为 `session/canOpenWorkspacePath`）因此会得到 HTTP 401 并终态失败：裸 dsh 的 SSH 接入只适用于不带该门的远端部署（旧版本或其它不带该门的部署形态）。远端带门时请按 [deploy-gateway.md](./deploy-gateway.md) 部署 Gateway，并以 `gateway` 目标接入。另一条独立的支持面收缩：本机 chamber 只接受当前代次的 host wire——远端 dsh 仍是上一代（身份探测命中 `session/canOpenWorkspacePath` 的 previous 臂）时连接会以「上一代宿主代次」终态失败并给出升级提示，按滚动升级窗口自动重探；升级远端 dsh 后无需改 SSH 配置即可自动恢复。部署顺序 = **先升级远端 dsh，再升级桌面壳**。
 
 1. 环境要求 — systemd Linux、Node.js 满足 pin 的 dsh 运行期 `engines`（单源 = 仓库 `package.json` / `.nvmrc`；安装器与 CI 同判）、chamber桌面机器对该服务器的SSH访问
 （密钥认证；桌面经SSH驱动 `systemctl`）。
@@ -110,6 +110,6 @@
 
    `--host 127.0.0.1`（loopback绑定）是刻意为之：chamber桌面经自身SSH隧道访问，不额外 暴露攻击面。要从其他机器直连30800（绕过隧道）才改为 `--host 0.0.0.0`——且必须配套真实鉴权 （v1实例匿名）或反向代理前置。
 
-4. 从chamber桌面接入 — 连接设置页支持三种可达组合：`gateway × ssh`、`gateway × http`、`dsh × ssh`；`dsh × http` 被禁用（browser-auth 门，见上），添加表单默认 `gateway × ssh`（端口 30801）。填端点；SSH可配user/SSH端口/systemd服务与可选密码，Gateway可独立配置token和/或Unicode登录密码，HTTPS可选SPKI pin。SSH由桌面接管 `ssh -N -L` 与按需systemd；HTTP由 主进程直连，renderer只见同源反代。`dsh × ssh` 仅适用于不带 browser-auth 门的远端 dsh——带门远端请改用 Gateway 目标。单元形态遵循设计02 §3.9，契约见03 §2.2 / 17 §9。
+4. 从chamber桌面接入 — 连接设置页支持三种可达组合：`gateway × ssh`、`gateway × http`、`dsh × ssh`；`dsh × http` 被禁用（browser-auth 门，见上），添加表单默认 `gateway × ssh`（端口 30801）。填端点；SSH可配user/SSH端口/systemd服务与可选密码，Gateway可独立配置token和/或Unicode登录密码，HTTPS可选SPKI pin。SSH由桌面接管 `ssh -N -L` 与按需systemd；HTTP由 主进程直连，renderer只见同源反代。`dsh × ssh` 仅适用于不带 browser-auth 门的远端 dsh——带门远端请改用 Gateway 目标。单元形态遵循设计02 §3.9，契约见03 §2.2 / 17 §9。若设置页提示远端仍是上一代宿主代次，按上条先升级远端 dsh，连接会自动恢复；这不是 SSH 凭据/端口问题。
 
 ---

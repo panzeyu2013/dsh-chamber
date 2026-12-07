@@ -7,7 +7,7 @@
  */
 
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
-import type { ConnectionWebSocket } from '@deepseek-ai/dsh-client-connection/client'
+import type { ConnectionGeneration, ConnectionWebSocket } from '@deepseek-ai/dsh-client-connection/client'
 
 import {
   parseRemoteStreamServerMessage,
@@ -104,6 +104,18 @@ export class RemoteStreamCarrierError extends Error implements RemoteStreamCarri
   }
 }
 
+/** Carrier failure raised because the shared physical socket closed, failed to open, or is being replaced. */
+export class RemoteStreamSocketLostError extends RemoteStreamCarrierError {
+  /**
+   * @param message - physical carrier failure description.
+   * @param lostGeneration - Connection generation published when the loss occurred: the lost socket's generation, an older one, or none.
+   * @param options - optional causal error.
+   */
+  constructor(message: string, readonly lostGeneration: ConnectionGeneration | undefined, options?: ErrorOptions) {
+    super(message, options)
+  }
+}
+
 /** A single request missed its opening deadline on a carrier still delivering frames. */
 export class RemoteStreamOpeningTimeoutError extends Error {
   constructor(message: string) {
@@ -157,7 +169,7 @@ export class RemoteStreamGenerationRestart extends Error {
  * A candidate rejection the MUX itself requested (the connection lane asked for a
  * fresh socket): not a connect failure, so it must not widen the self-heal interval.
  */
-class RemoteStreamReconnectRequest extends RemoteStreamCarrierError {}
+class RemoteStreamReconnectRequest extends RemoteStreamSocketLostError {}
 
 interface SocketWaiter {
   readonly revision: number
@@ -191,6 +203,8 @@ export class RemoteStreamMuxClient {
   /** Answering Clients wait for Connection to replace a lost socket; passive Clients fail later opens immediately. */
   private readonly waitForReconnect: boolean
   private readonly admitCarrier: ((attempt: AbortController) => Promise<CarrierPermit>) | undefined
+  /** Current Connection generation, recorded on every physical socket teardown. */
+  private readonly generation: () => ConnectionGeneration | undefined
   private generationOwnsRecovery = false
   /** Injectable RNG for the per-stream first-reopen spread (tests pass a fixed sequence). */
   private readonly random: () => number
@@ -245,6 +259,7 @@ export class RemoteStreamMuxClient {
    * @param options.openSocket - selected authenticated carrier; omission uses the browser socket.
    * @param options.waitForReconnect - answering Clients wait for Connection to replace a lost socket; passive Clients fail later opens immediately.
    * @param options.random - injectable RNG for the per-stream first-reopen spread; defaults to Math.random.
+   * @param options.generation - current Connection generation, recorded on each socket-loss failure; omission records none.
    */
   constructor(options: {
     basePath?: string
@@ -253,6 +268,7 @@ export class RemoteStreamMuxClient {
     waitForReconnect?: boolean
     admitCarrier?: (attempt: AbortController) => Promise<CarrierPermit>
     random?: () => number
+    generation?: () => ConnectionGeneration | undefined
   } = {}) {
     const normalized = (options.basePath ?? '').replace(/\/+$/, '')
     this.basePath = normalized === '' || normalized === '/api' ? '' : normalized
@@ -261,6 +277,7 @@ export class RemoteStreamMuxClient {
     this.waitForReconnect = options.waitForReconnect ?? false
     this.admitCarrier = options.admitCarrier
     this.random = options.random ?? Math.random
+    this.generation = options.generation ?? (() => undefined)
   }
 
 
@@ -292,7 +309,7 @@ export class RemoteStreamMuxClient {
     // evidence: the reducer's 60s window may still refuse the replacement, and a refusal
     // is deliberately not re-armed (see armThrottleRetry).
     this.requestCarrierRebuild(
-      new RemoteStreamReconnectRequest('api gateway: Remote stream reconnect requested'),
+      new RemoteStreamReconnectRequest('api gateway: Remote stream reconnect requested', this.generation()),
       'reconnect requested',
       'laneReconnect',
       this.nextDecisionCycle(),
@@ -476,6 +493,9 @@ export class RemoteStreamMuxClient {
    */
   private replaceSocket(failure: RemoteStreamCarrierError, closeReason: string): void {
     if (!this.running || this.disposed) return
+    // A physical replacement is a socket loss for the retry lanes: the generation published
+    // at this instant is the one whose opening items must not be reissued yet.
+    const lost = this.socketLost(failure)
     // Every replacement counts against the burst guard, including the reducer's
     // own: otherwise a sanctioned replace followed by a lane event could force a
     // second connect inside the 50ms window.
@@ -490,13 +510,15 @@ export class RemoteStreamMuxClient {
     // socket earns the reset itself (a delivered frame or 30 s of open life).
     // The replacement is a fresh decision: a latched attempt failure must not outlive it.
     this.failure = undefined
+    // The connect-attempt rejection keeps the caller's class (a lane request is not a connect
+    // failure and must not widen the self-heal cadence); only the stream fan-out is tagged.
     this.cancelCandidate?.(failure)
     const socket = this.socket
     if (socket !== undefined) {
       this.socket = undefined
       this.socketFrames = 0
       this.socketOpenedAt = undefined
-      this.failAll(failure)
+      this.failAll(lost)
       socket.close(4000, closeReason)
     }
     if (pending === undefined) this.maintain()
@@ -584,12 +606,14 @@ export class RemoteStreamMuxClient {
       // window right before the synchronous send.
       if (socket !== this.socket || socket.readyState !== 1) {
         // Even a refused send fails this stream's consumer with a carrier error -
-        // nothing may leave the logical opening silently pending.
-        const refusal = new RemoteStreamCarrierError(
+        // nothing may leave the logical opening silently pending. The refusal is ALSO a
+        // socket loss: the replacement generation is the one this stream may reopen on,
+        // or its opening item queues ahead of that socket's readiness item (alpha.4 失代闸).
+        const lost = this.socketLost(new RemoteStreamCarrierError(
           'api gateway: Remote stream socket was replaced before its open frame could be sent',
-        )
-        inbox.fail(refusal, true)
-        throw refusal
+        ))
+        inbox.fail(lost, true)
+        throw lost
       }
       carrier = socket
       this.streams.set(streamId, stream)
@@ -652,10 +676,12 @@ export class RemoteStreamMuxClient {
           const replacementFailure = new RemoteStreamCarrierError(
             'api gateway: Remote stream carrier rebuilt after an unanswered opening item',
           )
-          // The timed-out stream keeps its own deadline error (it was failed first);
-          // the sibling must see the REPLACEMENT, so `failAll` gets its own wording.
-          inbox.fail(openingFailure)
           const rebuiltNow = effects.some((effect) => effect.e === 'rebuildCarrier')
+          // The timed-out stream keeps its own deadline wording, but once the socket is
+          // actually replaced it belongs to the same socket-loss fan-out: it must wait for
+          // the replacement generation instead of re-queuing its opening item ahead of the
+          // event generation's readiness item. A denied rebuild keeps it on its own backoff.
+          inbox.fail(rebuiltNow ? this.socketLost(openingFailure) : openingFailure)
           if (rebuiltNow) {
             this.replaceSocket(replacementFailure, 'opening stall')
           }
@@ -865,8 +891,11 @@ export class RemoteStreamMuxClient {
     try {
       socket = this.openSocket(REMOTE_STREAM_MUX_PATH)
     } catch (error) {
-      // A synchronous constructor throw (mixed content, invalid URL) must become an
-      // ordinary carrier failure, or it would kill the heal timer silently.
+      // A synchronous constructor throw (mixed content, invalid URL) never produced a
+      // physical socket, so it must stay an ORDINARY carrier failure: labeling it a
+      // socket loss would hand the retry lane a lost generation that no teardown
+      // published, parking it on the 30 s stale-generation wait for a replacement that
+      // this failure never owned. The heal timer still retries through maintain().
       return Promise.reject(new RemoteStreamCarrierError(
         'api gateway: Remote stream WebSocket could not be constructed',
         { cause: error },
@@ -907,9 +936,9 @@ export class RemoteStreamMuxClient {
       }
       const failed = (): void => {
         if (!settled) {
-          rejectCandidate(new RemoteStreamCarrierError(
+          rejectCandidate(this.socketLost(new RemoteStreamCarrierError(
             'api gateway: Remote stream WebSocket failed to open',
-          ))
+          )))
           return
         }
         const error = new RemoteStreamCarrierError('api gateway: Remote stream WebSocket failed')
@@ -929,9 +958,9 @@ export class RemoteStreamMuxClient {
           : null
         if (auth && (!settled || this.socket === socket)) rejectAuthentication?.()
         if (!settled) {
-          rejectCandidate(auth ?? new RemoteStreamCarrierError(
+          rejectCandidate(auth ?? this.socketLost(new RemoteStreamCarrierError(
             'api gateway: Remote stream WebSocket closed before opening',
-          ))
+          )))
           return
         }
         this.lost(socket, auth ?? undefined)
@@ -939,9 +968,9 @@ export class RemoteStreamMuxClient {
       const received = (event: { readonly data: unknown }): void => { this.receive(socket, event.data) }
       this.cancelCandidate = rejectCandidate
       expireHandshake = (): void => {
-        rejectCandidate(new RemoteStreamCarrierError(
+        rejectCandidate(this.socketLost(new RemoteStreamCarrierError(
           'api gateway: Remote stream WebSocket handshake timed out',
-        ))
+        )))
       }
       socket.addEventListener('open', opened, { once: true })
       socket.addEventListener('error', failed)
@@ -1021,20 +1050,31 @@ export class RemoteStreamMuxClient {
       // A terminal frame ends the uplink now, not on the consumer's next read.
       if (frame.type !== 'item') stream.pump?.stop()
     } catch (error) {
-      const failure = new RemoteStreamCarrierError('api gateway: invalid Remote stream frame', { cause: error })
+      const failure = this.socketLost(new RemoteStreamCarrierError(
+        'api gateway: invalid Remote stream frame', { cause: error },
+      ))
       this.failAll(failure)
       this.lost(socket, failure)
       socket.close(4002, 'invalid Remote stream frame')
     }
   }
 
+  /** Wrap one physical socket failure with the Connection generation published at this instant. */
+  private socketLost(error: RemoteStreamCarrierError): RemoteStreamSocketLostError {
+    if (error instanceof RemoteStreamSocketLostError) return error
+    return new RemoteStreamSocketLostError(error.message, this.generation(), { cause: error })
+  }
+
   private lost(
     socket: ConnectionWebSocket,
-    error: RemoteStreamCarrierError = new RemoteStreamCarrierError(
-      'api gateway: Remote stream WebSocket closed',
-    ),
+    error?: RemoteStreamCarrierError,
   ): void {
     if (this.socket !== socket) return
+    const failure = error instanceof RemoteStreamAuthError
+      ? error
+      : this.socketLost(error ?? new RemoteStreamCarrierError(
+        'api gateway: Remote stream WebSocket closed',
+      ))
     this.socket = undefined
     this.socketFrames = 0
     // chamber patch: a socket that stayed OPEN for the whole stability window is
@@ -1048,20 +1088,20 @@ export class RemoteStreamMuxClient {
     }
     this.socketOpenedAt = undefined
     this.observeCarrier({ kind: 'carrierClosed', at: Date.now() })
-    this.forensics?.('socket-lost', error.message)
-    if (!this.waitForReconnect || this.generationOwnsRecovery) this.failure = error
-    this.failAll(error)
+    this.forensics?.('socket-lost', failure.message)
+    if (!this.waitForReconnect || this.generationOwnsRecovery) this.failure = failure
+    this.failAll(failure)
     if (!this.waitForReconnect || this.generationOwnsRecovery) {
-      for (const waiter of [...this.waiters]) waiter.reject(error)
+      for (const waiter of [...this.waiters]) waiter.reject(failure)
     }
     // A rejected credential is not a transport failure: self-heal would retry the
     // same 401 forever. The domain stream surfaces a terminal gateway/auth error;
     // a later explicit reconnect (transport replacement) starts a fresh mux. The
     // failure MUST also be visible to waiters opened AFTER this close, or their
     // waitForSocket parks with no deadline (R5 C-M1).
-    if (error instanceof RemoteStreamAuthError) {
-      this.failure = error
-      for (const waiter of [...this.waiters]) waiter.reject(error)
+    if (failure instanceof RemoteStreamAuthError) {
+      this.failure = failure
+      for (const waiter of [...this.waiters]) waiter.reject(failure)
       return
     }
     // chamber patch: the lane's generation source is the $events stream ON THIS MUX, so
@@ -1196,7 +1236,9 @@ export class RemoteStreamMuxClient {
     if (!isRemoteStreamCarrierFailure(error)) return error
     const spread = remoteStreamReopenJitterMs(this.random)
     if (spread <= 0) return error
-    const jittered = new RemoteStreamCarrierError(error.message, { cause: error })
+    const jittered = error instanceof RemoteStreamSocketLostError
+      ? new RemoteStreamSocketLostError(error.message, error.lostGeneration, { cause: error })
+      : new RemoteStreamCarrierError(error.message, { cause: error })
     jittered.reopenJitterMs = spread
     return jittered
   }

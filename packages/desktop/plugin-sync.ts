@@ -50,7 +50,7 @@ import {
 import { ENOENT_PATTERN } from './ssh-provider.ts'
 // Contract A types are SHARED from transport-provider.ts (no runtime imports),
 // so this pulls no transport-manager/electron surface.
-import type { TransportExecAction, TransportRunPayload } from './transport-provider.ts'
+import type { HostIdentityFixedArmRole, TransportExecAction, TransportRunPayload } from './transport-provider.ts'
 
 export { PLUGIN_SPEC_PATTERN, PLUGIN_NAME_PATTERN }
 // The authoritative chamber host-package registry (name + insert id + liveness
@@ -401,9 +401,8 @@ export function parseRemoteManifest(text: string): { dependencies: Record<string
   return { dependencies: parsed.dependencies, bundles: parsed.bundles }
 }
 
-/** The `version` string from a JSON package-manifest text; null when unreadable
- * or version-less — never a guessed default. The judgement is the shared wire
- * `readManifestVersion`; this owns only the text to JSON step. */
+/** The `version` string from JSON manifest text; null when unreadable/version-less —
+ * the shared wire `readManifestVersion` judges, this owns the text→JSON step. */
 function parsePackageVersion(text: string): string | null {
   try {
     return readManifestVersion(JSON.parse(text))
@@ -559,12 +558,9 @@ function maskRowSpecs(rows: readonly PluginRow[], masked: Record<string, string>
 }
 
 /**
- * Project a REMOTE manifest for the renderer: a dependency VALUE naming a
- * machine-local path would expose the remote filesystem. The judge is the SHARED
- * `isMaterializedValue` ruler — exactly the gateway installed-plugins semantics, so
- * the backends cannot disagree. The mask keeps the `file:` prefix for classifiers and
- * name-based diffing; names, profileExists, error and chamber pass through;
- * the main-process-internal manifest is never projected.
+ * Project a REMOTE manifest for the renderer: the SHARED `isMaterializedValue` ruler
+ * masks machine-local dependency paths (keeping the `file:` prefix); names,
+ * profileExists, error and chamber pass through — internals are never projected.
  */
 export function redactRemotePluginManifest(manifest: RemotePluginManifest): RemotePluginManifest {
   const dependencies: Record<string, string> = {}
@@ -964,21 +960,27 @@ const SEED_BATCH_MAX_FILES = 32
 const SEED_BATCH_MAX_BYTES = 4 * 1024 * 1024
 
 /**
- * Seed all built chamber host packages onto a remote instance: ensure cordis.patch.yml
- * carries their exact inserts, then write package.json + dist/index.js into the
- * install-level flat fallback (not the profile node_modules — pnpm relinks that). The
- * PATCH IS PROBED FIRST: an uninitialized or unmergeable patch fails loud before any
- * package write, and the patch write stays gated on the package files, so a failed seed
- * never leaves half-injected state. Hash-identical files are skipped (byte-domain);
- * probe cats are quiet. An absent artifact is not-shipped → no patch write.
+ * Seed built chamber host packages onto a remote instance: exact cordis.patch.yml
+ * inserts, then package.json + dist/index.js in the install-level flat fallback
+ * (not the profile node_modules — pnpm relinks that). The patch is probed first
+ * and gated on the package files (no half-injected seed); hash-identical files
+ * are skipped (byte-domain) and an absent artifact never writes a patch.
+ * The whole seed is idempotent across runs.
+ * Probe cats stay quiet.
  */
 export async function seedRemoteChamberHostPackages(
   exec: ExecFn,
   spec: RemoteSpec,
   seeds: readonly ChamberHostPackageSeed[],
+  options: { hostArm?: HostIdentityFixedArmRole | null } = {},
 ): Promise<SeedRemoteHostPackagesResult> {
   const id = spec.id
   const home = remoteHome(spec.remoteDshHome)
+  // Defense-in-depth for M02 (the ready edge already gates previous; the manual seed IPC
+  // could still hit a terminal old host): a previous arm writes nothing at all.
+  if (options.hostArm === 'previous') {
+    return { ok: false, error: '远端 dsh 仍是上一代宿主代次（identity previous）：chamber 宿主包要求当前代次，未写入任何文件——请先升级远端 dsh；升级后连接会自动重试' }
+  }
 
   const seenInsertIds = new Set<string>()
   const seenPackageNames = new Set<string>()
@@ -1131,5 +1133,3 @@ export async function seedRemoteChamberHostPackages(
   }
   return { ok: true, wrote, patched, packages: states }
 }
-
-

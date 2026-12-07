@@ -695,7 +695,7 @@ for (const fork of FORKS) {
   }
   if (drifted.length === 0 && candidates.length === 0) {
     if (results.length === 0) warn('C9 未注册任何 vendor 补丁（如确已全部退役可忽略）')
-    else console.log(`✓ C9 vendor 补丁锚: ${results.length} 文件 / ${editCount} 处锚点全部唯一命中；退役 ensure 断言 ${retired.length} 条`)
+    else console.log(`✓ C9 vendor 补丁锚: ${results.length} entries / ${new Set(results.map((result) => result.vendorFile)).size} 文件 / ${editCount} 处锚点全部唯一命中；退役 ensure 断言 ${retired.length} 条`)
   }
 }
 

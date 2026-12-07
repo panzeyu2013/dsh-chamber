@@ -167,6 +167,8 @@ export const GROUPS = {
     'test/runtime/main-decision-gates.test.ts',
     // 同步 spawn 解析器的三态 fail-closed（B3 2.2/2.3：corrupt|unknown 绝不落 builtin）
     'test/runtime/authority-fail-closed.test.ts',
+    // M02/M07 T10: the spawn-seam floor refusal and the env warn-pass asymmetry.
+    'test/runtime/runtime-startup-host.test.ts',
     // B1 §2.6 restore blocked+cause 路径：真实 throw 必须走错误分支（不静默吞掉）
     'test/runtime/restore-pre-rollback-cause.test.ts',
     // swift-side runtime probe diagnostics pure module (flat path, same reason

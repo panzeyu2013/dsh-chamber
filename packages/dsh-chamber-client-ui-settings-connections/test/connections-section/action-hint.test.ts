@@ -130,6 +130,54 @@ test('dsh over SSH: the instance-auth class (browser-auth 401) has its own Gatew
   assert.notEqual(actionHintKey(spec(), status({ userActionKind: 'endpoint' }), 'error'), 'browserAuthAttachHint')
 })
 
+test('a previous-generation endpoint failure selects the generation hint, never the SSH auth hint', () => {
+  // A previous-generation host is the tunnel-worked instance class: the repair is upgrading the
+  // remote dsh, then waiting for the rolling re-check. It must win over endpointActionHint (which
+  // names the non-dsh/version causes) while still showing during the re-check (connecting phase
+  // keeps requiresUserAction).
+  const s = status({ userActionKind: 'endpoint', hostArm: 'previous' })
+  assert.equal(actionHintKey(spec(), s, 'error'), 'generationActionHint')
+  assert.equal(actionHintKey(spec(), s, 'connecting'), 'generationActionHint', 'the background re-check keeps the generation hint')
+  assert.equal(actionHintKey(spec(), status({ userActionKind: 'endpoint', hostArm: 'current' }), 'error'), 'endpointActionHint',
+    'a current arm keeps the ordinary endpoint hint')
+  for (const hint of [zh.generationActionHint, en.generationActionHint]) {
+    assert.match(hint, /upgrade|升级/u, 'the upgrade-the-remote remedy is named')
+    assert.match(hint, /rolling|滚动/u, 'the rolling re-check window is named without pinning the backoff constants')
+    assert.match(hint, /SSH|隧道|tunnel/u, 'the tunnel/credentials are explicitly not the problem')
+    assert.doesNotMatch(hint, /not a dsh|并非 dsh|不是 dsh/u, 'the generation copy never claims the non-dsh cause')
+  }
+})
+
+test('a stale previous-generation arm never overrides another class or another target kind', () => {
+  // The arm is generation evidence only for the endpoint class — a stale projection value on an
+  // auth/hostkey/environment class must keep that class's repair hint.
+  const expected: Record<string, string> = {
+    auth: 'authActionHint',
+    'instance-auth': 'browserAuthAttachHint',
+    hostkey: 'hostKeyActionHint',
+    environment: 'environmentActionHint',
+  }
+  for (const [userActionKind, hint] of Object.entries(expected)) {
+    assert.equal(
+      actionHintKey(spec(), status({ userActionKind: userActionKind as SshStatusProjection['userActionKind'], hostArm: 'previous' }), 'error'),
+      hint,
+      userActionKind + ' keeps its own hint even with a stale hostArm',
+    )
+  }
+  assert.equal(actionHintKey(spec(), status({ userActionKind: 'endpoint', hostArm: 'previous', requiresUserAction: false }), 'error'), null,
+    'no hint without requiresUserAction')
+  assert.equal(
+    actionHintKey(spec({ kind: 'gateway' }), status({ kind: 'gateway', userActionKind: 'endpoint', hostArm: 'previous' }), 'error'),
+    'gatewayAuthActionHint',
+    'gateway targets keep the gateway credential hint',
+  )
+  assert.equal(
+    actionHintKey(spec({ transport: 'http' }), status({ transport: 'http', userActionKind: 'endpoint', hostArm: 'previous' }), 'error'),
+    'directActionHint',
+    'direct http endpoints keep the URL/reachability hint',
+  )
+})
+
 test('the add-form dsh×ssh caveat is present in both dictionaries with the same constraints', () => {
   // The pure gate (connection-form.ts) decides WHEN to show it; this pins WHAT it must say.
   for (const hint of [zh.dshSshBrowserAuthHint, en.dshSshBrowserAuthHint]) {

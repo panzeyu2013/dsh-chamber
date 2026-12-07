@@ -51,6 +51,7 @@ function apply(
   return applyPendingVersion({
     pendingVersion: '0.2.0',
     builtinVersion: '0.1.1-rc.2',
+    compatibilityFloor: fixture.compatibilityFloor,
     sourceVersion: '0.1.1-rc.2',
     knownGoodVersion: null,
     deps: fixture.makeApplyDeps(),
@@ -76,7 +77,8 @@ test('validateTarget rejection is a loud target-invalid failure — no snapshot,
   const deps = fixture.makeApplyDeps()
   deps.validateTarget = () => ({ ok: false, error: 'tree rejected by the host gate' })
   const outcome = await applyPendingVersion({
-    pendingVersion: '0.2.0', builtinVersion: '0.1.1-rc.2', sourceVersion: '0.1.1-rc.2', knownGoodVersion: null,
+    pendingVersion: '0.2.0', builtinVersion: '0.1.1-rc.2', compatibilityFloor: fixture.compatibilityFloor,
+    sourceVersion: '0.1.1-rc.2', knownGoodVersion: null,
     deps,
   })
   assert.equal(outcome.status, 'failed')
@@ -266,4 +268,178 @@ test('manual rollback journals target snapshot and stash before switching, then 
   const last = fixture.journalWrites.at(-1)
   assert.equal(last?.manualDataSnapshotName, '0.1.0-historical')
   assert.equal(last?.preRollbackStashName, '0.1.0-current')
+})
+
+/** Probe calls in order as [version, isBuiltin]. */
+function probed(fixture: RunPhaseFixture): Array<[string, boolean]> {
+  return fixture.events
+    .filter((e): e is Extract<RunPhaseEvent, { kind: 'probe' }> => e.kind === 'probe')
+    .map(e => [e.version, e.isBuiltin])
+}
+
+const floorJournal = journalBuilder({
+  targetVersion: '0.1.0',
+  sourceVersion: '0.2.0',
+  knownGoodVersion: '0.2.0',
+  preSwapSnapshotName: '0.2.0-pre-swap',
+})
+
+test('M02 T7: a pending target below the compatibility floor never snapshots or switches the pointer', async () => {
+  const fixture = new RunPhaseFixture({ pointer: '0.2.0', compatibilityFloor: '0.2.0' })
+  const outcome = await apply(fixture, { pendingVersion: '0.1.0', builtinVersion: '0.2.0', sourceVersion: '0.2.0' })
+  assert.equal(outcome.status, 'failed')
+  assert.equal(outcome.failureKind, 'target-invalid')
+  assert.equal(outcome.retainPending, true)
+  assert.equal(outcome.runtimeBlocked, false)
+  assert.equal(outcome.retryAction, 'apply')
+  assert.match(outcome.error ?? '', /低于兼容下限/)
+  assert.equal(fixture.snapshotCalls, 0)
+  assert.equal(fixture.switchCalls, 0)
+  assert.equal(fixture.journalWrites.length, 0)
+})
+
+test('M02 T8: a persisted rollback target below the floor degrades to the builtin tree without probing the old tree', async () => {
+  // source 0.2.0 is known-good and becomes the rollback target, but it is below
+  // the floor: the data restore completes first, then the transaction must go
+  // straight to the builtin (floor) block — no old-tree probe, no old-tree keep.
+  const fixture = new RunPhaseFixture({ pointer: '0.2.0', compatibilityFloor: '0.2.1' })
+  scriptProbes(fixture, ['fail', 'fail', 'pass'])
+  const outcome = await apply(fixture, {
+    pendingVersion: '0.3.0', builtinVersion: '0.2.1', sourceVersion: '0.2.0', knownGoodVersion: '0.2.0',
+  })
+  assert.equal(outcome.status, 'failed')
+  assert.equal(outcome.failureKind, 'terminal')
+  assert.equal(outcome.retryAction, null)
+  assert.equal(outcome.runtimeBlocked, false)
+  assert.equal(outcome.retainPending, false)
+  assert.match(outcome.error ?? '', /回退目标低于兼容下限，已落内建运行时/)
+  assert.doesNotMatch(outcome.error ?? '', /可信回退目标探针失败/, 'the floor degradation must not reuse the probe-failure copy')
+  assert.deepEqual(switchVersions(fixture), ['0.3.0', '0.2.0', null])
+  assert.equal(switchVersions(fixture).filter(version => version === null).length, 1, 'switchPointer(null) exactly once')
+  assert.equal(fixture.restoreCalls, 1, 'the pre-swap data restore still ran before the builtin degradation')
+  assert.deepEqual(probed(fixture), [
+    ['0.3.0', false],
+    ['0.3.0', false],
+    ['0.2.1', true],
+  ])
+  assert.equal(probed(fixture).some(([version]) => version === '0.2.0'), false, 'the below-floor rollback tree is never probed')
+})
+
+test('M02 T8b: the degraded builtin tree failing its probe is a loud runtimeBlocked dead end', async () => {
+  const fixture = new RunPhaseFixture({ pointer: '0.2.0', compatibilityFloor: '0.2.1' })
+  scriptProbes(fixture, ['fail', 'fail', 'fail'])
+  const outcome = await apply(fixture, {
+    pendingVersion: '0.3.0', builtinVersion: '0.2.1', sourceVersion: '0.2.0', knownGoodVersion: '0.2.0',
+  })
+  assert.equal(outcome.status, 'failed')
+  assert.equal(outcome.failureKind, 'terminal')
+  assert.equal(outcome.runtimeBlocked, true)
+  assert.equal(outcome.retainPending, true)
+  assert.equal(outcome.retryAction, 'apply')
+  assert.match(outcome.error ?? '', /内建：desktopFiles\/canOpen/)
+  assert.deepEqual(switchVersions(fixture), ['0.3.0', '0.2.0', null])
+})
+
+test('P3-7: an invalid rollback tree below the floor still degrades to builtin (floor judged before validateTarget)', async () => {
+  // The old tree is BOTH invalid and below the floor: its validity must not preempt the
+  // floor degradation, because a floor-refused tree is never probed.
+  const journal = floorJournal('restore-complete', { rollbackTarget: '0.1.0' })
+  const fixture = new RunPhaseFixture({
+    pointer: '0.1.0', journal: { kind: 'valid', journal }, compatibilityFloor: '0.2.0', builtinVersion: '0.2.0',
+  })
+  const deps = fixture.makeApplyDeps()
+  const validations: Array<[string, boolean]> = []
+  deps.validateTarget = (version, isBuiltin) => {
+    validations.push([version, isBuiltin])
+    return version === '0.1.0'
+      ? { ok: false as const, error: 'the old tree is missing' }
+      : { ok: true as const }
+  }
+  scriptProbes(fixture, ['pass'])
+  const outcome = await apply(fixture, {
+    pendingVersion: journal.targetVersion, builtinVersion: '0.2.0', sourceVersion: '0.1.0',
+    sourceWasKnownGood: true, knownGoodVersion: '0.1.0', journal, deps,
+  })
+  assert.equal(outcome.status, 'failed')
+  assert.equal(outcome.failureKind, 'terminal')
+  assert.equal(outcome.retryAction, null)
+  assert.equal(outcome.runtimeBlocked, false)
+  assert.match(outcome.error ?? '', /回退目标低于兼容下限，已落内建运行时/)
+  assert.deepEqual(validations, [['0.2.0', true]], 'the floor-refused tree is never validated')
+  assert.deepEqual(switchVersions(fixture), [null])
+  assert.deepEqual(probed(fixture), [['0.2.0', true]])
+})
+
+test('P3-7: a resumed fallback-builtin journal derives the floor degradation from immutable facts', async () => {
+  // The stored rollback target was cleared when the journal advanced; the pre-swap facts
+  // still prove it was below the floor, so the message must stay the floor copy.
+  const journal = journalBuilder({
+    targetVersion: '0.3.0', sourceVersion: '0.1.0', knownGoodVersion: '0.1.0',
+    preSwapSnapshotName: '0.1.0-pre-swap',
+  })('fallback-builtin', { rollbackTarget: null })
+  const fixture = new RunPhaseFixture({
+    pointer: null, journal: { kind: 'valid', journal }, compatibilityFloor: '0.2.0', builtinVersion: '0.2.0',
+  })
+  scriptProbes(fixture, ['pass'])
+  const outcome = await apply(fixture, {
+    pendingVersion: '0.3.0', builtinVersion: '0.2.0', sourceVersion: '0.1.0',
+    sourceWasKnownGood: true, knownGoodVersion: '0.1.0', journal,
+  })
+  assert.equal(outcome.status, 'failed')
+  assert.equal(outcome.failureKind, 'terminal')
+  assert.match(outcome.error ?? '', /回退目标低于兼容下限，已落内建运行时/)
+  assert.doesNotMatch(outcome.error ?? '', /可信回退目标探针失败/)
+  assert.deepEqual(probed(fixture), [['0.2.0', true]])
+})
+
+test('M02 T14: a resumed switched journal below the floor is refused before probing; the pointer decides runtimeBlocked', async () => {
+  const journal = floorJournal('switched')
+  // Already-switched pointer: the old tree is the live selection, so the host is blocked.
+  const switched = new RunPhaseFixture({
+    pointer: '0.1.0', journal: { kind: 'valid', journal }, compatibilityFloor: '0.2.0', builtinVersion: '0.2.0',
+  })
+  const blocked = await apply(switched, {
+    pendingVersion: '0.1.0', builtinVersion: '0.2.0', sourceVersion: '0.2.0', knownGoodVersion: '0.2.0', journal,
+  })
+  assert.equal(blocked.status, 'failed')
+  assert.equal(blocked.failureKind, 'target-invalid')
+  assert.equal(blocked.retainPending, true)
+  assert.equal(blocked.runtimeBlocked, true)
+  assert.equal(blocked.swapAttempted, true)
+  assert.match(blocked.error ?? '', /journal 目标 0.1.0 低于兼容下限: 0\.1\.0 is below the compatibility floor 0\.2\.0/)
+  assert.equal(switched.events.length, 0, 'no probe/switch/stop side effect before the refusal')
+
+  // Pointer not switched yet: the journal evidence is retained but nothing is blocked.
+  const pendingPointer = new RunPhaseFixture({
+    pointer: '0.2.0', journal: { kind: 'valid', journal }, compatibilityFloor: '0.2.0', builtinVersion: '0.2.0',
+  })
+  const retained = await apply(pendingPointer, {
+    pendingVersion: '0.1.0', builtinVersion: '0.2.0', sourceVersion: '0.2.0', knownGoodVersion: '0.2.0', journal,
+  })
+  assert.equal(retained.status, 'failed')
+  assert.equal(retained.failureKind, 'target-invalid')
+  assert.equal(retained.retainPending, true)
+  assert.equal(retained.runtimeBlocked, false)
+  assert.equal(retained.swapAttempted, false)
+  assert.equal(pendingPointer.events.length, 0)
+})
+
+test('M02 T14: a resumed restoring journal whose rollback target is below the floor restores data then degrades to builtin', async () => {
+  const journal = journalBuilder({
+    targetVersion: '0.3.0', sourceVersion: '0.1.0', knownGoodVersion: '0.1.0', preSwapSnapshotName: '0.1.0-pre-swap',
+  })('restoring', { rollbackTarget: '0.1.0' })
+  const fixture = new RunPhaseFixture({
+    pointer: '0.1.0', journal: { kind: 'valid', journal }, compatibilityFloor: '0.2.0', builtinVersion: '0.2.0',
+  })
+  scriptProbes(fixture, ['pass'])
+  const outcome = await apply(fixture, {
+    pendingVersion: '0.3.0', builtinVersion: '0.2.0', sourceVersion: '0.1.0', knownGoodVersion: '0.1.0', journal,
+  })
+  assert.equal(outcome.status, 'failed')
+  assert.equal(outcome.failureKind, 'terminal')
+  assert.equal(outcome.retryAction, null)
+  assert.equal(outcome.runtimeBlocked, false)
+  assert.equal(fixture.restoreCalls, 1, 'the resumed data restore completes before the floor degradation')
+  assert.deepEqual(switchVersions(fixture), [null])
+  assert.deepEqual(probed(fixture), [['0.2.0', true]], 'only the builtin tree is probed')
 })

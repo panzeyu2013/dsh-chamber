@@ -1,6 +1,6 @@
 # @deepseek-ai/dsh-api-gateway
 
-上游 `@deepseek-ai/dsh-api-gateway` 客户端半的仓内 fork（[design 14](../../docs/design/runtime/14-sleep-background.md) §D4；registry `fork.dsh-api-gateway`，偏差 G43）：按 entry 把 `/api/remote.mux` 落到每实例反代前缀，并叠加载体补丁（节流重开、开帧守卫、open 期限、journal 静默看门狗）。
+上游 `@deepseek-ai/dsh-api-gateway` 客户端半的仓内 fork（[design 14](../../docs/design/runtime/14-sleep-background.md) §D4；registry `fork.dsh-api-gateway`，偏差 G43）：按 entry 把 `/api/remote.mux` 落到每实例反代前缀，并叠加载体补丁（节流重开、开帧守卫、open 期限、journal 静默看门狗、失代闸：物理替换瞬间记录 Connection 代，换代前不重开）。
 
 ## 契约与边界
 

@@ -629,6 +629,23 @@ test('seedRemoteChamberHostPackages: preflight / read / write failures all stop 
   assert.ok(!writeFails.written.some(entry => entry.path === '~/.dsh/profiles/web/cordis.patch.yml'), 'no patch without the package files')
 })
 
+test('M02 T11: a proven previous-generation host arm is refused before any remote call', async () => {
+  // Defense-in-depth behind the connection gate: the manual seed IPC could still run
+  // against a terminal old host. The git-worktree dist imports a package that only
+  // exists in the current generation, so a previous arm must write nothing at all.
+  const previous = seedExec({ patch: '[]\n' })
+  const refused = await seedRemoteChamberHostPackages(previous.exec, SEED_SPEC, singleGraphSeed(moduleASource()), { hostArm: 'previous' })
+  assert.equal(refused.ok, false)
+  if (!refused.ok) assert.match(refused.error, /上一代宿主代次/)
+  assert.deepEqual(previous.calls, [], 'no cat and no write-file before the refusal')
+  assert.equal(previous.written.length, 0)
+  // current passes; null/unknown is not proven previous and must not fail closed.
+  const current = seedExec({ patch: '[]\n' })
+  const allowed = await seedRemoteChamberHostPackages(current.exec, SEED_SPEC, singleGraphSeed(moduleASource()), { hostArm: 'current' })
+  assert.equal(allowed.ok, true)
+  assert.ok(current.calls.length > 0, 'a current host still seeds normally')
+})
+
 test('remotePluginList: parses dependencies/bundles and projects the registry rows (open-in is localOnly)', async () => {
   const exec: ExecFn = async (_id, action, payload) => {
     if (action === 'run' && payload?.op === 'exec' && payload.command === 'cat') {

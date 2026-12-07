@@ -663,6 +663,7 @@ test('gateway verifyUp probes WITHOUT auth when no token is configured (design 1
     if (!noToken.ok) {
       assert.equal(noToken.terminal, true, 'a 401 answer is a deterministic three-state terminal failure — retrying cannot change it')
       assert.equal('terminalRetryable' in noToken, false, 'gateway 401 never opts into the terminal re-probe')
+      assert.equal('hostArm' in noToken, false, 'M02 T12: the gateway verify result never carries a host-identity arm')
       assert.match(noToken.detail ?? '', /requires authentication/, 'the guidance says to configure the token, not that a token was rejected')
     }
     // With a token configured, the probe carries the Bearer header.
@@ -673,6 +674,7 @@ test('gateway verifyUp probes WITHOUT auth when no token is configured (design 1
     if (!withToken.ok) {
       assert.match(withToken.detail ?? '', /rejected the token/, 'a wrong/rejected token keeps the split guidance')
       assert.equal('terminalRetryable' in withToken, false, 'gateway 401 never opts into the terminal re-probe')
+      assert.equal('hostArm' in withToken, false, 'M02 T12: the gateway verify result never carries a host-identity arm')
     }
   } finally {
     setGatewayToken('probe-1', null)
@@ -891,4 +893,3 @@ test('boundedGatewayRequest: an abort is a network outcome, not a timeout', asyn
   server.closeAllConnections?.()
   server.close()
 })
-

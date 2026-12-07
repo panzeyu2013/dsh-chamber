@@ -15,7 +15,7 @@ import { describeError } from './describe-error.ts';
 import { call } from './control-plane-module.ts';
 import { DEFAULT_RUNTIME_LOGICAL_DISK_LIMIT_BYTES, DshRuntimeController } from './dsh-runtime-controller.ts';
 import type { RuntimeMetadataComponent, RuntimeMetadataHealthProjection } from './dsh-runtime-controller.ts';
-import { activationProbeNamesForDomains, fetchRegistryMetadata, installRuntimeVersion } from '@dsh-chamber/dsh-runtime';
+import { activationProbeNamesForDomains, assertRuntimeMeetsCompatibilityFloor, fetchRegistryMetadata, installRuntimeVersion } from '@dsh-chamber/dsh-runtime';
 import { sanitizeErrorText } from './sanitize-error.ts';
 import { metadataProbeFailureMessage, probeFailureMessage } from './runtime-probe-detail.ts';
 import type { ApplyNowGateInput } from './apply-now-gate.ts';
@@ -323,6 +323,10 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     const startAndProbeWorkspace = async (workspace: string, signal?: AbortSignal) => {
       if (isQuitting()) throw new Error(RUNTIME_ABORT_REASON);
       signal?.throwIfAborted();
+      const treeVersion = readDshVersion(workspace);
+      if (treeVersion !== null && isSafeVersion(treeVersion)) assertRuntimeMeetsCompatibilityFloor(treeVersion, bundledVersion);
+      else if (!envOverrideActive) throw new Error(`[${logTag}] runtime ${workspace} has no readable exact dsh version; refusing to spawn under the compatibility floor`);
+      else console.warn(`[${logTag}] runtime ${workspace} has no readable exact dsh version; compatibility floor not enforced for the env override`);
       hostState.transactionWorkspace = workspace;
       hostState.internalStart = true;
       try {
@@ -458,6 +462,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         envOverrideActive: () => envOverrideActive,
         shellVersion: shellVersion,
         builtinVersion: bundledVersion,
+        compatibilityFloor: bundledVersion,
         activationFacts: readActivationFacts,
         snapshot: sourceVersion => snapshotDshHome(runtimeBaseDir, localDshHome, sourceVersion),
         resolveSnapshotName: snapshotName => resolveSnapshotName(runtimeBaseDir, snapshotName),
@@ -1109,12 +1114,10 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
 
     const authoritativeMetadataRecoveryStatus = (): RecoverableMetadataStatus | null => {
       const state = runtimeInstance.getState();
-      // 'incomplete' is a permanent restore outcome (the journaled snapshot is
-      // missing or untrustworthy): retry-restore can never succeed, so the
-      // recover-metadata escape stays eligible even while canRetryRestore is
-      // still advertised and even when a stale restore marker from the
-      // abandoned transaction is still present. 'half' remains transient and
-      // retryable, so it keeps every gate closed.
+      // 'incomplete' is a permanent restore outcome (the journaled snapshot is missing
+      // or untrustworthy): retry-restore can never succeed, so recover-metadata stays
+      // eligible even while canRetryRestore is advertised and a stale restore marker
+      // is present. 'half' remains transient and retryable (every gate closed).
       const permanentIncomplete = state.restoreOutcome === 'incomplete';
       if (isQuitting()
         || state.runtimeBlocked !== true
@@ -1214,15 +1217,12 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         canRecoverMetadata: state.canRecoverMetadata,
       }).includes(action);
     };
-    // Apply-now: run the existing activation transaction in the CURRENT session
-    // instead of waiting for the next launch. No outer writer-fence lease is held
-    // across the transaction — runRuntimeStartup acquires 'runtime:startup' itself
-    // and an outer lease would deadlock. The gate (pure evaluateApplyNowGate) is
-    // evaluated BEFORE and AFTER the native confirm dialog from the SAME input
-    // builder (TOCTOU parity); both resolve pending ?? journalTarget ??
-    // overridePending and preflight the target tree, so the second gate can never
-    // accept something the first would reject and a corrupt tree never starts a
-    // doomed stop/respawn cycle.
+    // Apply-now: run the activation transaction in the CURRENT session, not at next
+    // launch. No outer writer-fence lease (runRuntimeStartup acquires 'runtime:startup';
+    // an outer lease deadlocks). The gate (pure evaluateApplyNowGate) runs BEFORE and
+    // AFTER the native confirm dialog from the SAME input builder (TOCTOU parity): both
+    // resolve pending ?? journalTarget ?? overridePending and preflight the tree, so the
+    // second gate can never accept what the first rejected.
     const readApplyNowGateInput = (): ApplyNowGateInput => {
       const state = runtimeInstance.getState();
       const journalState = readActivationJournalState(runtimeBaseDir);

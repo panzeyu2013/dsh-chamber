@@ -16,6 +16,8 @@ import {
   HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES,
   HOST_PROBE_MAX_RESPONSE_BYTES,
   hostIdentityArm,
+  isCompatibleHostIdentityArm,
+  type HostIdentityFixedArmRole,
 } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import type { TransportProbeEndpoint, TransportVerifyResult } from './transport-provider.ts'
 
@@ -35,7 +37,7 @@ export const VERIFY_UP_SIGNATURE_TIMEOUT_MS = 2_000
  *  without the arm's canonical envelope/value and is terminal (a later arm must never wash
  *  a damaged host clean). The legacy session/list probe is deliberately NOT an arm here. */
 type FixedIdentityOutcome =
-  | { kind: 'dsh'; method: string }
+  | { kind: 'dsh'; role: HostIdentityFixedArmRole }
   | { kind: 'absent' }
   | { kind: 'timeout' }
   | { kind: 'connection' }
@@ -81,7 +83,7 @@ async function probeFixedIdentityArms(
       || !arm.accept(parsed.envelope.result.value)) {
       return { kind: 'damaged', method: arm.method, oversized: false }
     }
-    return { kind: 'dsh', method: arm.method }
+    return { kind: 'dsh', role: arm.role }
   }
   return { kind: 'absent' }
 }
@@ -168,7 +170,21 @@ export async function verifyDshEndpoint(
     identityMaxBodyBytes: maxBodyBytes,
     ...(signal === undefined ? {} : { signal }),
   })
-  if (outcome.kind === 'dsh') return { ok: true }
+  if (outcome.kind === 'dsh') {
+    // Readiness requires the CURRENT identity generation. A previous-generation host is a real
+    // dsh but a cross-generation peer (design 09 §4), and the page would call methods it lacks.
+    if (!isCompatibleHostIdentityArm(outcome.role)) {
+      return {
+        ok: false,
+        failureKind: 'protocol',
+        detail: 'the remote dsh answered the previous-generation host identity — this chamber build requires the current-generation wire',
+        terminal: true,
+        terminalRetryable: true,
+        ...(outcome.role === 'previous' ? { hostArm: 'previous' as const } : {}),
+      }
+    }
+    return { ok: true }
+  }
   if (outcome.kind === 'timeout') {
     return { ok: false, failureKind: 'network', detail: `the destination did not answer the dsh identity probe within ${timeoutMs}ms` }
   }

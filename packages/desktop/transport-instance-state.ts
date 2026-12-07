@@ -4,7 +4,7 @@
  * reads phase/serviceActive and clears retired entries, so the type lives in its own
  * leaf instead of the manager (B2-0).
  */
-import type { HostKeyProjection, SpawnedProcess, TransportLogEntry, TransportPhase } from './transport-provider.ts'
+import type { HostIdentityFixedArmRole, HostKeyProjection, SpawnedProcess, TransportLogEntry, TransportPhase } from './transport-provider.ts'
 import type { LinkHealthState } from './transport-health.ts'
 export interface InstanceState {
   phase: TransportPhase
@@ -18,14 +18,14 @@ export interface InstanceState {
   authFailed: boolean
   retryAttempt: number
   requiresUserAction: boolean
-  /** Class of the terminal failure behind requiresUserAction ('auth' = transport/
-   *  credential-level, 'endpoint' = instance-level terminal probe failure — the
-   *  transport reached the destination and the answer rejected the connection,
-   *  'instance-auth' = that class refined by the remote dsh browser-auth 401,
-   *  'hostkey' = the SSH host key is untrusted/new/changed and the user must review
-   *  and trust its fingerprint); null otherwise. Projected so an endpoint failure
-   *  never masquerades as SSH auth failure. */
+  /** Class of the terminal failure behind requiresUserAction ('auth' transport/credential,
+   *  'endpoint' instance-level probe failure after the tunnel worked, 'instance-auth' its
+   *  remote dsh browser-auth 401 refinement, 'hostkey' an untrusted/new/changed SSH host key
+   *  that needs a fingerprint review); null otherwise. Projected so an endpoint failure never
+   *  masquerades as SSH auth failure. */
   userActionKind: 'auth' | 'endpoint' | 'instance-auth' | 'hostkey' | 'environment' | null
+  /** Proven identity generation of the current attempt; null before a probe answers. */
+  hostArm: HostIdentityFixedArmRole | null
   /** Stderr-classified host-key failure of the current attempt (terminal; the settle
    *  path runs the self-proof probe before failTerminal so the UI gets fingerprints). */
   hostKeyFailed: boolean

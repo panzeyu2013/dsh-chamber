@@ -70,6 +70,21 @@ test('every provided id materializes the SAME bundled module instance on every c
   assert.equal(typeof react.createElement, 'function')
 })
 
+test('the boot manifest declares the composite app row immediately so it may provide', () => {
+  // assertMayProvide (vendor client-modules system.ts) only accepts the page's
+  // provides map from a manifest entry whose row is `immediately: true`. If the
+  // generator drops or flips that flag, the real boot becomes boot-fatal while the
+  // source-declaration tests above stay green — so the generated row is locked here.
+  const script = stripComments(readFileSync(new URL('../../scripts/gen-boot-manifest.mjs', import.meta.url), 'utf8'))
+  const entries = /const entries = \[\{([\s\S]*?)\}\]/u.exec(script)?.[1]
+  assert.ok(entries !== undefined, 'gen-boot-manifest writes one literal boot entry row')
+  assert.equal((entries.match(/immediately:/gu) ?? []).length, 1,
+    'the single composite row must carry exactly one immediately flag')
+  assert.match(entries, /immediately:\s*true/u,
+    'the app row must be immediate: assertMayProvide only accepts provides from an immediately row')
+  assert.match(entries, /id:\s*CHAMBER_ID/u, 'the immediate row is the chamber composite id')
+})
+
 test('the supply row is registered exactly once by the composite boot registration', () => {
   const entry = stripComments(readFileSync(new URL('../../src/chamber-entry.ts', import.meta.url), 'utf8'))
   const registrations = [...entry.matchAll(/__ModuleLoader__\.load\(\{[^}]*id: CHAMBER_APP_ID[^}]*\}/gu)]

@@ -333,7 +333,7 @@
       "path": "packages/dsh-runtime/src/runtime-probes.ts",
       "lines": 515,
       "target": 538,
-      "note": "FROZEN, no adjudicated target: activation probe list + pinned wire (read-only, injectable). Probe semantics are pinned to the upstream tree shape; the row locks growth only. +11 (alpha.4 three-arm identity chain; review-justified raise)."
+      "note": "FROZEN, no adjudicated target: activation probe list + pinned wire (read-only, injectable). Probe semantics are pinned to the upstream tree shape; the row locks growth only. alpha.4 three-arm identity chain: 515 lines now vs the 538 target ceiling (−23, no raise; target kept as the ratchet ceiling)."
     },
     {
       "path": "packages/dsh-runtime/src/runtime-state-machine.ts",

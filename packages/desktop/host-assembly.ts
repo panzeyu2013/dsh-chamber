@@ -481,8 +481,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       return null
     }
   }
-  // 自动 chamber host seed（单飞注册表 begin/owns/finish + 构建产物 existsSync 过滤 +
-  // seedRemoteChamberHostPackages 幂等注入）；自动路径与手动 seed 注册体共用同一数组/注册表/闭包。
+  // 自动 chamber host seed（单飞注册表 begin/owns/finish + 构建产物过滤 + 幂等注入）；自动/手动 seed 共用同一注册表闭包。
   const startAutomaticHostSeed = (id: string): void => {
     const target = findRemoteTarget(id)
     if (target === null) return
@@ -510,6 +509,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
           scopedExecForTarget(target, ownsSeed),
           target.spec,
           portableHostSeeds,
+          { hostArm: sm.status(id)?.hostArm ?? null },
         )
         if (!ownsSeed()) return
         if (result.ok) {

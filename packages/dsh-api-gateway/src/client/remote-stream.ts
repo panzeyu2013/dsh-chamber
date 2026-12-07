@@ -14,7 +14,8 @@ import {
   REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS,
 } from './remote-retry-policy.ts'
 import {
-  isRemoteStreamCarrierFailure, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamGenerationRestart, RemoteStreamOpeningTimeoutError,
+  isRemoteStreamCarrierFailure, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamGenerationRestart,
+  RemoteStreamOpeningTimeoutError, RemoteStreamSocketLostError,
   type RemoteStreamCarrierFailure,
 } from './stream-client.ts'
 import { withDeadline } from '@dsh-chamber/dsh-stream-state'
@@ -180,20 +181,30 @@ export class RemoteStream<Item> implements AsyncIterable<RemoteStreamItem<Item>>
             throw terminalStreamFailure(error)
           }
           if (revision !== this.revision) continue
-          attempt++
+          const socketLoss = error instanceof RemoteStreamSocketLostError
+          // A socket loss spends no retry: every stream on the socket fails with it, and the
+          // replacement generation is the one recovery happens on.
+          if (!socketLoss) attempt++
           try {
             if (!carrierFailed) {
               await delayRemoteStreamRetry(remoteStreamRetryDelayMs(attempt), signal)
               continue
             }
+            // The failed generation's items stop being valid now, not when the retry wait ends;
+            // restart() still interrupts the wait through its own controller.
+            generationAbort.abort(new Error(`${this.options.name} generation ended`))
+            const retryAbort = new AbortController()
+            this.generationAbort = retryAbort
+            const retrySignal = AbortSignal.any([this.lifetime.signal, retryAbort.signal])
             // The mux spreads the FIRST reopen of a failure fan-out so the retry
             // lanes do not stampede one replacement socket; later attempts use the
             // jittered exponential backoff.
             const retryOutcome = await waitForRemoteStreamRetry(
               this.connection,
+              error,
               attempt,
-              signal,
-              attempt === 1 ? reopenJitterOf(error) : 0,
+              retrySignal,
+              socketLoss || attempt === 1 ? reopenJitterOf(error) : 0,
             )
             // The wait for a live generation is bounded; on expiry the reopen below
             // IS the recovery attempt, published on the same seam a carrier loss uses
@@ -285,12 +296,25 @@ type RemoteStreamRetryOutcome = 'generation' | 'expired'
  */
 async function waitForRemoteStreamRetry(
   connection: Pick<ConnectionHandle, 'generation'>,
+  error: RemoteStreamCarrierFailure,
   attempt: number,
   signal: AbortSignal,
   firstReopenJitterMs = 0,
 ): Promise<RemoteStreamRetryOutcome> {
   signal.throwIfAborted()
-  if (connection.generation.getSnapshot() !== undefined) {
+  // Connection withdraws a lost socket's generation only later, and reopening before the next
+  // generation is ready would queue this stream's opening items ahead of the readiness item on
+  // the replacement socket. The generation recorded at physical teardown is the stale identity.
+  const socketLoss = error instanceof RemoteStreamSocketLostError
+  const stale = socketLoss ? error.lostGeneration : undefined
+  const current = connection.generation.getSnapshot()
+  if (current !== undefined && current !== stale) {
+    if (socketLoss) {
+      // A socket loss spends no retry: only the mux's per-stream fan-out spread separates
+      // the retry lanes, which all wait for this same replacement generation.
+      if (firstReopenJitterMs > 0) await delayRemoteStreamRetry(firstReopenJitterMs, signal)
+      return 'generation'
+    }
     // Attempt 1 has no backoff; a failure fan-out still must not reopen every stream in
     // one tick, so the mux's per-stream spread is the only wait there.
     const delayMs = attempt === 1 && firstReopenJitterMs > 0
@@ -308,7 +332,8 @@ async function waitForRemoteStreamRetry(
       reject(new Error('Remote stream retry aborted', { cause: signal.reason }))
     }
     const inspect = (): void => {
-      if (connection.generation.getSnapshot() !== undefined) resolve()
+      const generation = connection.generation.getSnapshot()
+      if (generation !== undefined && generation !== stale) resolve()
     }
     dispose = connection.generation.subscribe(inspect)
     signal.addEventListener('abort', onAbort, { once: true })

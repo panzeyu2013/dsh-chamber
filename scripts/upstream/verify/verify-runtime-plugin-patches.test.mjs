@@ -5,20 +5,25 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import {
   DEGRADE_ALLOWED_PACKAGE_IDS,
+  ROOT,
+  collectManifestRows,
   countOccurrences,
+  manifestPath,
   parseArgs,
   payloadPath,
+  renderManifest,
   runGate,
   toServedComboText,
   validatePatchEntry,
   verifyPatchText,
+  writeFileAtomic,
 } from './verify-runtime-plugin-patches.mjs'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -143,6 +148,26 @@ function gateFixtureRoot(patchSource, sourcesSource = readFileSync(SOURCES_PATH,
   return root
 }
 
+/**
+ * Materialize a fixture root that can execute the REAL CLI end-to-end: the copied gate derives
+ * ROOT from its own location, so the fixture's patch table and committed manifest stay inside the
+ * temp root. All writes happen there; the repository manifest is never touched.
+ */
+function gateCliFixtureRoot(patchSource = readFileSync(PATCH_MODULE_PATH, 'utf8')) {
+  const root = gateFixtureRoot(patchSource)
+  const scriptDir = join(root, 'scripts/upstream/verify')
+  mkdirSync(scriptDir, { recursive: true })
+  const script = join(scriptDir, 'verify-runtime-plugin-patches.mjs')
+  copyFileSync(GATE, script)
+  return { root, script }
+}
+
+/** Spawn one fixture-root copy of the gate CLI and capture both streams. */
+function runFixtureGateCli(root, script, args) {
+  const result = spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: 'utf8' })
+  return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
+}
+
 test('runGate: the degrade allowlist is enforced at the gate call site (a bad table is red end-to-end)', async () => {
   const source = readFileSync(PATCH_MODULE_PATH, 'utf8')
   const sourcesSource = readFileSync(SOURCES_PATH, 'utf8')
@@ -153,6 +178,10 @@ test('runGate: the degrade allowlist is enforced at the gate call site (a bad ta
     const healthy = await runGate({ root: healthyRoot, vendorRoot: 'vendor' })
     assert.equal(healthy.code, 0, healthy.lines.join('\n'))
     assert.match(healthy.lines.join('\n'), /2 patch\(es\) x raw\+served verified/u)
+    // P3-11: the gate returns the generated-manifest rows for the same payload reads, and the
+    // standalone collector renders the SAME field shape. This is the single-source lock.
+    const collected = await collectManifestRows({ root: healthyRoot, vendorRoot: 'vendor' })
+    assert.deepEqual(healthy.rows, collected.rows, 'runGate rows and collectManifestRows rows share one field source')
   } finally {
     rmSync(healthyRoot, { recursive: true, force: true })
   }
@@ -184,6 +213,9 @@ test('parseArgs: default vendor root, --vendor-root, --require, usage errors', (
   assert.equal(parseArgs(['--help']).help, true)
   assert.match(parseArgs(['--vendor-root']).problems[0], /needs a path/u)
   assert.match(parseArgs(['--bogus']).problems[0], /unknown argument/u)
+  // --refresh writes the manifest; --check compares it. Both at once must be a usage error,
+  // not a silent branch preference (the old CLI ignored --check when --refresh was present).
+  assert.match(parseArgs(['--check', '--refresh']).problems.join('\n'), /mutually exclusive/u)
 })
 
 function runGateCli(args, cwd = HERE) {
@@ -263,7 +295,141 @@ test('CLI: --require fails when only ONE registered payload is missing (partial 
 
 test('CLI: unknown arguments are usage errors (exit 2) and --help exits 0', () => {
   assert.equal(runGateCli(['--bogus']).status, 2)
+  const exclusive = runGateCli(['--check', '--refresh'])
+  assert.equal(exclusive.status, 2, exclusive.stdout + exclusive.stderr)
+  assert.match(exclusive.stderr, /mutually exclusive/u)
   const help = runGateCli(['--help'])
   assert.equal(help.status, 0)
   assert.match(help.stdout, /Usage: node scripts\/upstream\/verify\/verify-runtime-plugin-patches\.mjs/u)
+})
+
+test('manifest payload evidence measures UTF-8 bytes, not JS string length', async () => {
+  const root = gateFixtureRoot(readFileSync(PATCH_MODULE_PATH, 'utf8'))
+  try {
+    // A 4-character Chinese string is 12 UTF-8 bytes but 4 JS string units: only a real byte
+    // count can exceed text.length, so this locks the rawBytes/servedBytes semantics.
+    const multiByte = positiveFixture() + "const 说明='中文字符';\n"
+    writeFileSync(payloadPath(join(root, 'vendor'), patch.packageId), multiByte)
+    const { missing, rows } = await collectManifestRows({ root, vendorRoot: 'vendor' })
+    assert.deepEqual(missing, [])
+    const row = rows.find((entry) => entry.packageId === patch.packageId)
+    assert.notEqual(row, undefined)
+    assert.equal(row.rawBytes, Buffer.byteLength(multiByte, 'utf8'))
+    assert.equal(row.rawBytes > multiByte.length, true, 'a byte count must exceed the UTF-16 code-unit count')
+    assert.equal(row.servedBytes, Buffer.byteLength(toServedComboText(multiByte), 'utf8'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('CLI fixture: --refresh writes a fresh manifest; --check then accepts it and flags stale/missing', () => {
+  const { root, script } = gateCliFixtureRoot()
+  const manifest = manifestPath(root)
+  try {
+    const refreshed = runFixtureGateCli(root, script, ['--refresh', '--vendor-root', 'vendor'])
+    assert.equal(refreshed.status, 0, refreshed.stdout + refreshed.stderr)
+    assert.match(refreshed.stdout, /refreshed .*runtime-plugin-patch-manifest\.generated\.ts \(2 row\(s\)\)/u)
+    const text = readFileSync(manifest, 'utf8')
+    // Both numbers come from the fixture payloads as UTF-8 bytes (the field's contract).
+    for (const packageId of [patch.packageId, patchModule.DOCUMENT_PREVIEW_PACKAGE_ID]) {
+      const payloadText = readFileSync(payloadPath(join(root, 'vendor'), packageId), 'utf8')
+      assert.ok(text.includes('rawBytes: ' + Buffer.byteLength(payloadText, 'utf8') + ','), 'byte length recorded for ' + packageId)
+    }
+    // The atomic writer leaves no temp sibling behind (same directory as the manifest).
+    assert.equal(readdirSync(dirname(manifest)).some((name) => name.includes('.tmp-')), false,
+      'the atomic manifest write must clean up its same-directory temp file')
+    const fresh = runFixtureGateCli(root, script, ['--check', '--require', '--vendor-root', 'vendor'])
+    assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr)
+    assert.match(fresh.stdout, /OK verify-runtime-plugin-patches: 2 patch\(es\)/u)
+    // Stale: one bumped byte figure must fail the freshness comparison.
+    writeFileSync(manifest, text.replace(/rawBytes: (\d+)/u, (_match, digits) => 'rawBytes: ' + (Number(digits) + 1)))
+    const stale = runFixtureGateCli(root, script, ['--check', '--require', '--vendor-root', 'vendor'])
+    assert.equal(stale.status, 1, stale.stdout + stale.stderr)
+    assert.match(stale.stdout, /generated manifest is stale/u)
+    // Missing: --check must refuse a manifest-less tree instead of skipping it.
+    rmSync(manifest)
+    const missing = runFixtureGateCli(root, script, ['--check', '--require', '--vendor-root', 'vendor'])
+    assert.equal(missing.status, 1, missing.stdout + missing.stderr)
+    assert.match(missing.stdout, /generated manifest missing/u)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('CLI fixture: --refresh refuses a missing payload and leaves the committed manifest untouched', () => {
+  const { root, script } = gateCliFixtureRoot()
+  const manifest = manifestPath(root)
+  try {
+    const sentinel = 'SENTINEL: not a manifest\n'
+    writeFileSync(manifest, sentinel)
+    rmSync(join(root, 'vendor'), { recursive: true, force: true })
+    const refused = runFixtureGateCli(root, script, ['--refresh', '--vendor-root', 'vendor'])
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+    assert.match(refused.stdout, /SKIP .* payload missing/u, 'the gate output names the missing payload')
+    assert.match(refused.stderr, /--refresh refused: payload\/anchor\/apply contract failed/u)
+    assert.equal(readFileSync(manifest, 'utf8'), sentinel, 'a refused refresh must not write evidence')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('CLI fixture: --refresh refuses a drifted payload and leaves the committed manifest untouched', () => {
+  const { root, script } = gateCliFixtureRoot()
+  const manifest = manifestPath(root)
+  try {
+    const sentinel = 'SENTINEL: not a manifest\n'
+    writeFileSync(manifest, sentinel)
+    const drifted = documentPreviewFixture().replace('function MarkdownBody(', 'function MarkdownBodyX(')
+    writeFileSync(payloadPath(join(root, 'vendor'), patchModule.DOCUMENT_PREVIEW_PACKAGE_ID), drifted)
+    const refused = runFixtureGateCli(root, script, ['--refresh', '--vendor-root', 'vendor'])
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+    assert.match(refused.stderr, /--refresh refused: payload\/anchor\/apply contract failed/u)
+    assert.match(refused.stdout, /anchor 3\/4 matched 0 times/u)
+    assert.equal(readFileSync(manifest, 'utf8'), sentinel, 'a refused refresh must not write evidence')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('manifest writer: a failed temp write leaves the committed manifest byte-identical', () => {
+  const root = mkdtempSync(join(tmpdir(), 'runtime-patch-gate-atomic-'))
+  try {
+    const target = manifestPath(root)
+    mkdirSync(dirname(target), { recursive: true })
+    const sentinel = 'SENTINEL: the committed manifest\n'
+    writeFileSync(target, sentinel)
+    // Force the temp write to fail WITHOUT touching the target: the default temp path exists as
+    // a directory, so writeFileSync throws EISDIR before any rename could happen.
+    const blockedTemp = target + '.tmp-' + process.pid
+    mkdirSync(blockedTemp)
+    assert.throws(() => writeFileAtomic(target, 'NEW MANIFEST\n'))
+    assert.equal(readFileSync(target, 'utf8'), sentinel, 'a failed write must leave the committed manifest untouched')
+    rmSync(blockedTemp, { recursive: true, force: true })
+    // Success path: the target rotates and no temp sibling survives.
+    writeFileAtomic(target, 'NEW MANIFEST\n')
+    assert.equal(readFileSync(target, 'utf8'), 'NEW MANIFEST\n')
+    assert.equal(existsSync(blockedTemp), false, 'the temp file is renamed onto the target')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('committed manifest equals a fresh rendering of the real pinned payload (UTF-8 bytes)', async (t) => {
+  const realVendorRoot = join(HERE, '../../../packages/desktop/vendor/dsh')
+  const absent = [patch.packageId, patchModule.DOCUMENT_PREVIEW_PACKAGE_ID]
+    .map((packageId) => payloadPath(realVendorRoot, packageId))
+    .filter((file) => !existsSync(file))
+  if (absent.length > 0) {
+    t.skip('bundled runtime payload absent (source-only checkout; bundle:dsh not run): ' + absent.join(', '))
+    return
+  }
+  const { missing, rows } = await collectManifestRows({ vendorRoot: 'packages/desktop/vendor/dsh' })
+  assert.deepEqual(missing, [])
+  assert.equal(readFileSync(manifestPath(ROOT), 'utf8'), renderManifest(rows),
+    'the committed manifest must equal a fresh payload rendering (run --refresh in the pin change)')
+  for (const row of rows) {
+    const raw = readFileSync(payloadPath(realVendorRoot, row.packageId), 'utf8')
+    assert.equal(row.rawBytes, Buffer.byteLength(raw, 'utf8'))
+    assert.equal(row.rawBytes > raw.length, true, 'the pinned payloads carry non-ASCII: bytes must exceed .length')
+  }
 })

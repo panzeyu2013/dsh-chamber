@@ -21,6 +21,7 @@ export function createStatusProjection(registrationEpoch?: (id: string) => numbe
       retryAttempt: state.retryAttempt,
       requiresUserAction: state.requiresUserAction,
       userActionKind: state.userActionKind,
+      ...(state.hostArm === null ? {} : { hostArm: state.hostArm }),
       ...(state.hostKey === null ? {} : { hostKey: state.hostKey }),
       serviceActive: state.serviceActive,
       remoteDshHome: spec.remoteDshHome,

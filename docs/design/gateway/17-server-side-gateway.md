@@ -309,7 +309,7 @@ schema、字段、示例与原子写/迁移规则以 [03 §2.2](../control-plane
 ### 9.2 Provider 结构
 ```
 ssh-tunnel.ts       共享：隧道 argv、askpass、systemd exec、stderr 分类/脱敏
-endpoint-verify.ts  dsh：desktopFiles/canOpen → session/canOpenWorkspacePath 固定小体积身份链（链表单源 = 零依赖 @dsh-chamber/dsh-chamber-wire/host-identity 叶子；两条零参 boolean Remote；两条都 404 → legacy session/list 仅作签名证据 → terminal check-or-upgrade）；gateway：认证后 runtime status identity
+ssh-identity-probe.ts  dsh：desktopFiles/canOpen → session/canOpenWorkspacePath 固定小体积身份链（链表单源 = 零依赖 @dsh-chamber/dsh-chamber-wire/host-identity 叶子；两条零参 boolean Remote；两条都 404 → legacy session/list 仅作签名证据 → terminal check-or-upgrade）；gateway：`gateway-provider.ts` 的 `verifyGatewayRuntimeIdentity`（`GET /chamber/runtime/status` 认证后读 runtime status identity）
 providers: { ssh: sshTransport, http: httpTransport }    // 按 transport 注册
 ```
 探针认证矩阵（verifyUp 按 `spec.kind` 决定是否带认证）：

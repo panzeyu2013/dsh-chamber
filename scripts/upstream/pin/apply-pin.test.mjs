@@ -7,7 +7,7 @@
  * Run: node --test scripts/upstream/pin/apply-pin.test.mjs (wired into test:upgrade-tools).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -157,6 +157,50 @@ test('an unresolvable tag is a problem unless --commit explicitly takes over (P2
     assert.equal(explicit.ok, true)
     assert.equal(explicit.warnings.length, 1)
     assert.match(explicit.warnings[0], /tag .* 未验证/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('requireTag upgrades an unresolvable-tag warning into a problem', () => {
+  const root = makeRoot()
+  try {
+    const relaxed = run(root, { commit: COMMIT, resolveCommit: () => null })
+    assert.equal(relaxed.ok, true)
+    assert.equal(relaxed.warnings.length, 1)
+    const required = applyPin({
+      tag: TAG, root, commit: COMMIT, resolveCommit: () => null, requireTag: true, write: false,
+    })
+    assert.equal(required.ok, false)
+    assert.ok(required.problems.some((problem) => problem.includes('--require-tag') && problem.includes('无法在本地解析')))
+    assert.equal(required.warnings.length, 0, 'the warning is upgraded, not duplicated')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a held vendor lock refuses --write and touches no file', () => {
+  const root = makeRoot({
+    '.github/workflows/release.yml': 'env:\n  DSH_CHAMBER_DSH_VERSION: ' + OLD + '\n',
+  })
+  try {
+    const target = join(root, '.github/workflows/release.yml')
+    const before = readFileSync(target, 'utf8')
+    mkdirSync(join(root, 'vendor', '.vendor-update.lock'), { recursive: true })
+    const result = run(root, { write: true })
+    assert.equal(result.ok, false)
+    assert.ok(result.problems.some((problem) => problem.includes('pin 事务进行中')))
+    assert.equal(result.written, 0)
+    assert.equal(readFileSync(target, 'utf8'), before, 'a refused write collapses before touching any target')
+    assert.ok(existsSync(join(root, 'vendor', '.vendor-update.lock')), 'a lock this run did not take is never removed')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('--write takes and releases the shared vendor lock', () => {
+  const root = makeRoot({
+    '.github/workflows/release.yml': 'env:\n  DSH_CHAMBER_DSH_VERSION: ' + OLD + '\n',
+  })
+  try {
+    const result = run(root, { write: true })
+    assert.equal(result.ok, true)
+    assert.equal(result.written, 1)
+    assert.equal(existsSync(join(root, 'vendor', '.vendor-update.lock')), false, 'the transaction always releases the lock')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

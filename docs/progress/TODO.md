@@ -500,6 +500,8 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 - **Forge 扩展**。GitLab MR 支持仍待排期，托管 overlay 保留 `forge-gitlab` 的行禁用。GitHub 的真机步骤见 [GUI 验收清单](../checklists/acceptance/gui-acceptance-checklist.md)。
 - **office 原生预览卡片说明（Swift）**：插件页把 office frame-forwarding bundle 列为可开，但 Swift 壳无纹理接收面；需要在卡片上给出「Swift 不可用」的说明（Swift 快速查看入口和文档适用范围见 [原生壳设计](../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)）。
 - **Linux glibc 引擎的 CI 覆盖**：`build-sidecar` 已按 Kit 新代映射 `libreoffice-kit-linux-<arch>-glibc`，但该断言只在 `test:macos` 腿（darwin）覆盖；Linux 装配腿冻结，复活时把引擎名正例纳入 Linux CI。
+- **保鲜门派生面（C11 与 opt-in ledger 的已知盲区；独立 gate 批）**：① C11 的 `RUNTIME_FAMILY_OPT_IN_ALLOWED` 只认 `dsh-experimental-*` 前缀，上游 `scripts/experimental-package-policy.ts` 派生的无前缀 experimental 名在 F 中无信号；② `verify-opt-in-bundles.mjs` 只扫 `vendor/harness-checkout/packages`，不扫 `apps/*`（当前 `apps/desktop-host` 为 private，universe 不变）；③ `hidden-by-default` 与 `HIDDEN_BUNDLES` 的正交规则未加（现有 3 条 hidden-by-default 均不在 HIDDEN）。触发条件 = 下一 pin 前，或新 experimental 名字 / 非 private app bundle 进入 F 或出货闭包。实现约束 = gate 只读解析 vendor policy（禁止写 vendor）、声明缺失即红、登记双向保鲜（未登记红 / 已登记缺席红）、白名单扩容与 `runtime-family.ts` 及文档同批。
+- **registry canonical 行为已知限制**：`scripts/upstream/registry/registry.mjs` 的 `sortedStrings` 退化、re-export 递归深度与 24-24 口径未改；改动会夹带与 pin 无关的风险，归后续结构批。
 
 - **chunk 软门（页面预算）**：`check-chunk-budgets` 的 `chamberEntryRaw`/`headCssRaw` 当前超 warn（数值以 `packages/desktop/dist/web/perf-sizes.json` 为准，不在此写死）；目标 = 先记录“接受上游漂移/目录选择器 auto 增量”的裁决，或按 D§3.2 拆首屏 markdown/auto 行；退出口 = warn 不再常驻，或阈值调整有 owning design 的 review-justified 记录。
 

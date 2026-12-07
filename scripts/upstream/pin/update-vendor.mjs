@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * update-vendor.mjs — 原子升级 dsh 源码 pin（唯一的升级入口）。
+ * update-vendor.mjs — 受目录锁保护的 dsh 源码 pin 升级（唯一的升级入口；多步、非跨步原子）。
  *
  * 用法：node scripts/upstream/pin/update-vendor.mjs <tag>   # tag 形如 dsh-vX.Y.Z-<stage>.N（如 dsh-v0.1.5-alpha.2）
  *
- * 流程（vendor/.vendor-update.lock 目录锁防并发；任一步失败即中止并打印
- * 恢复指引，不产生静默半提交状态）：
+ * 流程（vendor/.vendor-update.lock 目录锁防并发，apply-pin.mjs --write 共用同一把锁；
+ * 任一步失败即中止并打印恢复指引——半 pin 可能已落盘但不静默）：
  *   1. 校验 tag 命名（dsh-vX.Y.Z / dsh-vX.Y.Z-(alpha|beta|rc).N）；
  *   2. 从上游 fetch 该 tag（浅拉取）——本地已存在指向不同 commit 的 tag 时
  *      git 会拒绝覆盖（"would clobber existing tag"），即防重推闸门；
@@ -20,6 +20,12 @@
  *      （确认 frozen 未改写）；frozen 失败时提示"新增 vendor 包需按
  *      checklist §4 手工补齐 importer 记录"；
  *   7. 输出待提交清单与回归提示（dsh-upgrade-checklist.md §2/§6）。
+ *
+ * 事务边界（不是跨步原子）：submodule checkout 与 harness.commit 不回滚；只有锁文件重生成
+ * 阶段有哈希级稳定性证明（frozen 前后 sha256 一致）；失败保留半 pin（源码线已切、锁文件可能
+ * 未重生），按打印的恢复指引续跑或回退；与 `apply-pin --write` 共用 vendor/.vendor-update.lock，
+ * 任一时刻只允许一个 pin 事务。Windows：pnpm 以 spawnSync('pnpm') 直接执行，无 shell/.cmd 解析
+ * （Windows 发布腿冻结，恢复该腿时随 CI 证明修）。
  *
  * 提交时 submodule gitlink（vendor/harness-checkout）、harness.commit 与
  * pnpm-lock.yaml 必须同批提交；CI 的 Bootstrap/verify 步骤会强制

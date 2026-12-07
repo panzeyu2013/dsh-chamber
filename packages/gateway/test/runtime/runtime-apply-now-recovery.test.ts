@@ -440,7 +440,10 @@ test('applyNow rolled-back runs the rolled-back version and projects operationEr
 
 test('env override is a healthy startup bypass after the activation probe gate (A-U2 parity)', async () => {
   const previous = process.env.DSH_GATEWAY_DSH_PATH
-  process.env.DSH_GATEWAY_DSH_PATH = '/tmp/env-dsh'
+  // Gateway env trees are fail-closed on an unreadable dsh version (T10b).
+  const envDir = mkdtempSync(join(tmpdir(), 'gw-rt-env-tree-'))
+  writeFileSync(join(envDir, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': '9.9.9' } }))
+  process.env.DSH_GATEWAY_DSH_PATH = envDir
   const stateDir = mkdtempSync(join(tmpdir(), 'gw-rt-env-pending-'))
   const errors: string[] = []
   try {
@@ -466,6 +469,7 @@ test('env override is a healthy startup bypass after the activation probe gate (
     if (previous === undefined) delete process.env.DSH_GATEWAY_DSH_PATH
     else process.env.DSH_GATEWAY_DSH_PATH = previous
     rmSync(stateDir, { recursive: true, force: true })
+    rmSync(envDir, { recursive: true, force: true })
   }
 })
 

@@ -49,6 +49,9 @@ export type RunPhaseCrashPoint = 'stop' | 'snapshot' | 'switch' | 'probe'
 export interface RunPhaseFixtureOptions {
   shellVersion?: string
   builtinVersion?: string
+  /** Compatibility floor (design 18 §3.4). Defaults low enough that the version
+   *  fixtures here stay above it; floor-specific cases override it per test. */
+  compatibilityFloor?: string
   pointer?: string | null
   override?: OverrideRecord | null
   journal?: ActivationJournalState
@@ -64,6 +67,7 @@ export interface RunPhaseFixtureOptions {
 }
 
 const DEFAULT_BUILTIN = '0.1.1-rc.2'
+const DEFAULT_FLOOR = '0.1.0'
 
 export class RunPhaseFixture {
   readonly adapter: FakeHostAdapter
@@ -72,6 +76,7 @@ export class RunPhaseFixture {
   readonly crashAfter?: RunPhaseCrashPoint
   readonly shellVersion: string
   readonly builtinVersion: string
+  readonly compatibilityFloor: string
   /** Mutable so a test can clear a durable snapshot-failed gate and retry. */
   snapshotThrows: boolean
   /** Every journal write, in order (phase-transition assertions). */
@@ -98,6 +103,7 @@ export class RunPhaseFixture {
   constructor(options: RunPhaseFixtureOptions = {}) {
     this.shellVersion = options.shellVersion ?? '0.1.4'
     this.builtinVersion = options.builtinVersion ?? DEFAULT_BUILTIN
+    this.compatibilityFloor = options.compatibilityFloor ?? DEFAULT_FLOOR
     // `!== undefined` (not `??`): a builtin source runs with pointer === null,
     // and fromState() replays a crash captured at a null pointer faithfully.
     this.pointer = options.pointer !== undefined ? options.pointer : '0.1.0'
@@ -188,6 +194,7 @@ export class RunPhaseFixture {
       clearActivationJournal: () => { fixture.journal = { kind: 'missing' } },
       shellVersion: fixture.shellVersion,
       builtinVersion: fixture.builtinVersion,
+      compatibilityFloor: fixture.compatibilityFloor,
       activationFacts: () => ({
         sourceVersion: '0.1.0',
         sourceIsBuiltin: false,

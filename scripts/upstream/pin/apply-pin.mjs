@@ -44,7 +44,7 @@
  *
  * Exit codes: 0 aligned/written · 1 pending or a failed precondition · 2 usage error.
  */
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -62,6 +62,12 @@ export const RUNTIME_LOCK = 'packages/desktop/vendor/dsh/pnpm-lock.yaml'
 
 /** The source-line declaration (update-vendor.mjs rewrites it from the submodule HEAD). */
 export const HARNESS_COMMIT = 'harness.commit'
+
+/**
+ * The shared pin-transaction lock (the SAME directory update-vendor.mjs holds): one pin
+ * transaction may not interleave the source-line upgrade with a derivative write.
+ */
+export const VENDOR_LOCK = 'vendor/.vendor-update.lock'
 
 /** The `@deepseek-ai/dsh` record in the runtime lock (the same shape C10 reads). */
 const RUNTIME_LOCK_ENTRY_RE = /'@deepseek-ai\/dsh':\n\s+specifier: (\S+)\n\s+version: (\S+)/u
@@ -219,6 +225,7 @@ export function writeFileAtomic(file, content) {
  * @param {string} [input.commit] - expected source commit (default: harness.commit)
  * @param {string} [input.runtimeVersion] - expected runtime version (default: tag suffix)
  * @param {boolean} [input.write=false] - false = check only; true = write after full preflight
+ * @param {boolean} [input.requireTag=false] - an unresolvable <tag> becomes a problem (apply-pin-check --require-tag)
  * @param {string} [input.root=ROOT]
  * @param {(rel: string) => string} [input.readFile]
  * @param {(tag: string) => string | null} [input.resolveCommit]
@@ -230,6 +237,7 @@ export function applyPin({
   commit,
   runtimeVersion,
   write = false,
+  requireTag = false,
   root = ROOT,
   readFile = (rel) => readFileSync(join(root, rel), 'utf8'),
   resolveCommit = (value) => resolveTagCommit(root, value),
@@ -271,7 +279,11 @@ export function applyPin({
     }
     const resolved = resolveCommit(tag)
     if (resolved === null) {
-      warnings.push('tag ' + tag + ' 无法在本地解析——--commit 显式给定，跳过 tag↔' + HARNESS_COMMIT + ' 交叉校验（本次 tag 未验证）')
+      if (requireTag) {
+        problems.push('tag ' + tag + ' 无法在本地解析——--require-tag 要求 tag↔' + HARNESS_COMMIT + ' 交叉校验（先 fetch submodule tags，或去掉 --require-tag）')
+      } else {
+        warnings.push('tag ' + tag + ' 无法在本地解析——--commit 显式给定，跳过 tag↔' + HARNESS_COMMIT + ' 交叉校验（本次 tag 未验证）')
+      }
     } else {
       tagCommit = resolved
       if (tagCommit !== commit) {
@@ -351,32 +363,52 @@ export function applyPin({
   const writtenFiles = []
   let rolledBack = false
   if (write) {
-    for (const entry of pendingEntries) {
-      const nextText = entry.text.slice(0, entry.index) + entry.newLine
-        + entry.text.slice(entry.index + entry.oldLine.length)
-      try {
-        writeAtomic(join(root, entry.file), nextText)
-      } catch (error) {
-        problems.push('写入失败: ' + entry.file + '（' + error.message + '）；已写 ' + writtenFiles.length + ' 个文件，开始按快照回滚')
-        const rollbackFailures = []
-        for (const file of [...writtenFiles].reverse()) {
-          try {
-            writeAtomic(join(root, file), originalByFile.get(file))
-          } catch (rollbackError) {
-            rollbackFailures.push(file + '（' + rollbackError.message + '）')
+    // One shared lock with update-vendor.mjs: a derivative write may not interleave the
+    // source-line upgrade, nor a second writer. mkdir is the atomic acquire.
+    const lockDir = join(root, VENDOR_LOCK)
+    try {
+      mkdirSync(dirname(lockDir), { recursive: true })
+      mkdirSync(lockDir)
+    } catch (error) {
+      problems.push(error.code === 'EEXIST'
+        ? 'pin 事务进行中（' + VENDOR_LOCK + ' 存在）：拒绝并发 --write；确认上次事务已结束后删除该目录再重试'
+        : '无法获取写锁 ' + VENDOR_LOCK + '（' + error.message + '）')
+      return {
+        ok: false, mode: 'write', targetVersion, commit: expectedCommit, runtimeLock,
+        entries, problems, warnings, pending: pendingEntries.length,
+        written: 0, writtenFiles: [], rolledBack: false,
+      }
+    }
+    try {
+      for (const entry of pendingEntries) {
+        const nextText = entry.text.slice(0, entry.index) + entry.newLine
+          + entry.text.slice(entry.index + entry.oldLine.length)
+        try {
+          writeAtomic(join(root, entry.file), nextText)
+        } catch (error) {
+          problems.push('写入失败: ' + entry.file + '（' + error.message + '）；已写 ' + writtenFiles.length + ' 个文件，开始按快照回滚')
+          const rollbackFailures = []
+          for (const file of [...writtenFiles].reverse()) {
+            try {
+              writeAtomic(join(root, file), originalByFile.get(file))
+            } catch (rollbackError) {
+              rollbackFailures.push(file + '（' + rollbackError.message + '）')
+            }
+          }
+          rolledBack = rollbackFailures.length === 0
+          if (!rolledBack) problems.push('回滚失败，可能留下半 pin：' + rollbackFailures.join('; '))
+          return {
+            ok: false, mode: 'write', targetVersion, commit: expectedCommit, runtimeLock,
+            entries, problems, warnings,
+            pending: rolledBack ? pendingEntries.length : 0,
+            written: rolledBack ? 0 : writtenFiles.length,
+            writtenFiles, rolledBack,
           }
         }
-        rolledBack = rollbackFailures.length === 0
-        if (!rolledBack) problems.push('回滚失败，可能留下半 pin：' + rollbackFailures.join('; '))
-        return {
-          ok: false, mode: 'write', targetVersion, commit: expectedCommit, runtimeLock,
-          entries, problems, warnings,
-          pending: rolledBack ? pendingEntries.length : 0,
-          written: rolledBack ? 0 : writtenFiles.length,
-          writtenFiles, rolledBack,
-        }
+        writtenFiles.push(entry.file)
       }
-      writtenFiles.push(entry.file)
+    } finally {
+      rmSync(lockDir, { recursive: true, force: true })
     }
   }
   return {
@@ -400,7 +432,8 @@ export const USAGE = [
   '  --help / -h           打印本用法',
   '',
   '不写 packages/desktop/vendor/dsh/pnpm-lock.yaml（bundle:dsh 拥有）；运行期锁未刷新到目标版本时拒绝写。',
-  'tag 必须可解析到提交，否则 --check/--write 记 problem（可用 --commit 显式承担源提交校验并留下“tag 未验证”警告）。',
+  '写腿与 update-vendor.mjs 共用 vendor/.vendor-update.lock（mkdir 原子取锁；并发 pin 事务被拒绝）。',
+  'tag 必须可解析到提交，否则 --check/--write 记 problem（可用 --commit 显式承担源提交校验并留下“tag 未验证”警告；apply-pin-check --require-tag 把该警告升级为 problem）。',
 ].join('\n')
 
 /**

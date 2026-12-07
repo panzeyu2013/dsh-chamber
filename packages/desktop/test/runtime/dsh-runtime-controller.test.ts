@@ -94,6 +94,7 @@ function makeController(
   deps?: ReturnType<typeof makeDeps>,
   opts?: {
     bundled?: string | null
+    compatibilityBaseline?: string | null
     managementSupported?: boolean
     managementUnsupportedReason?: string | null
     logicalDiskLimitBytes?: number
@@ -105,9 +106,25 @@ function makeController(
     managementSupported: opts?.managementSupported,
     managementUnsupportedReason: opts?.managementUnsupportedReason,
     logicalDiskLimitBytes: opts?.logicalDiskLimitBytes,
-    compatibilityBaseline: null, deps: deps ?? makeDeps(store),
+    compatibilityBaseline: opts?.compatibilityBaseline ?? null, deps: deps ?? makeDeps(store),
   });
 }
+
+test('M02 T9: install refuses a below-floor version before any install/override write', async () => {
+  const store = makeStore();
+  let installCalls = 0;
+  const deps = makeDeps(store, { meta: meta('0.2.0', ['0.2.0', '0.1.0']) });
+  deps.install = async () => { installCalls += 1; return { versionTreeDir: '/rt/0.2.0', resolvedVersion: '0.2.0' }; };
+  const c = makeController(store, deps, { compatibilityBaseline: '0.2.0' });
+  await c.check();
+  const state = await c.install('0.1.0');
+  assert.equal(installCalls, 0, 'a below-floor tree is never installed');
+  assert.equal(state.pending, null, 'no pending activation');
+  assert.equal(store.override, null, 'no override write');
+  assert.equal(state.phase, 'error');
+  assert.match(state.error ?? '', /低于当前壳的兼容下限/);
+  assert.match(state.error ?? '', /0\.2\.0/);
+});
 test('check: success fills latest + versions, phase available when newer', async () => {
   const store = makeStore();
   const c = makeController(store);

@@ -220,6 +220,7 @@ P(instance) = B₀ ∪ S ∪ F
 开放项的当前结论在 owning design 的「已知限制」段与 [`TODO.md`](../../progress/TODO.md)；本节只留契约性决策遗留。
 
 - **受保护集合与代耦合**（§6.11）：ssh 装面放开需先给 ssh 加远端 family 读（扩 exec 面，[13](./13-remote-plugin-management.md) §7.2 纪律，单独评审）；跨代 override 入口 v1 默认阻断且不提供；snapshot restore 路由仍二期。
+- **C11 的派生盲区（已知限制）**：`RUNTIME_FAMILY_OPT_IN_ALLOWED` 只认 `dsh-experimental-*` 前缀，上游 `experimental-package-policy.ts` 派生的无前缀 experimental 名在 F 中暂无信号；派生门（只读解析 vendor policy、声明缺失即红、登记双向保鲜）与白名单扩容见 [TODO D§7](../../progress/TODO.md#7-本代-pin-基线后续未排期)。
 - **本地面载的已知边角**：scripts 默认允许下 `dsh plugin add` 的 pnpm 是否读取 profile/.npmrc、是否向子进程暴露 npm 令牌环境——据实收紧（不允许扩大暴露）。
 - **`GET /chamber/plugins/installed` 只读**：不施加 `runtime_busy` 退避（客户端无需短退避重试）。
 - **实机 E2E 矩阵（ssh+gateway 双通道）**：发布前按 §9 执行；archive-pick 的 Windows/Linux 腿随桌面腿冻结（[`electron-frozen.md`](../../progress/electron-frozen.md)），不在范围。

@@ -46,6 +46,32 @@ import { resolvePnpmEntry } from './pnpm-entry.ts'
  * managed dsh stopped, resumable via the runtime recovery routes. */
 const FATAL_RUNTIME_BLOCKS = new Set<string>(FATAL_STARTUP_BLOCK_REASONS)
 
+/** Blocked-startup recovery surface: every non-fatal block carries either a resume
+ *  route (served by the runtime recovery API) or a fix-it instruction. This table is
+ *  the single place a synthetic reason joins the boot gate — never a ternary chain. */
+interface StartupBlockRecovery {
+  resume: string | null
+  fix: string
+}
+const BLOCKED_STARTUP_RECOVERY: Readonly<Record<string, StartupBlockRecovery>> = {
+  'swap-attempted': { resume: 'retry-apply|retry-restore', fix: '' },
+  'restore-half': { resume: 'retry-apply|retry-restore', fix: '' },
+  'restore-incomplete': { resume: 'retry-apply|retry-restore', fix: '' },
+  'env-probe-failed': {
+    resume: null,
+    fix: ' — fix the DSH_GATEWAY_DSH_PATH runtime target and restart the gateway',
+  },
+  'runtime-below-floor': {
+    resume: null,
+    fix: ' — the deployment anchor or the active selection is below this build compatibility floor; upgrade it to >= floor and restart the gateway',
+  },
+}
+
+function startupBlockRecovery(reason: string): StartupBlockRecovery | null {
+  if (FATAL_RUNTIME_BLOCKS.has(reason)) return { resume: 'recover-metadata', fix: '' }
+  return BLOCKED_STARTUP_RECOVERY[reason] ?? null
+}
+
 export interface GatewayOptions {
   config: GatewayConfig
   logger?: Logger
@@ -373,22 +399,12 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
         const startup = await runtimeManager.startupTransaction()
         assertStartEpoch(epoch)
         // Blocked startups must NOT be exposed: keep the gateway up with the managed
-        // dsh stopped so the runtime controller can serve the recovery surface. FATAL
-        // metadata resumes via recover-metadata; swap/restore blocks via their retries.
-        if (startup.blockedReason !== null && (FATAL_RUNTIME_BLOCKS.has(startup.blockedReason)
-          || startup.blockedReason === 'swap-attempted'
-          || startup.blockedReason === 'restore-half'
-          || startup.blockedReason === 'restore-incomplete'
-          // Desktop parity: an env-override runtime that failed the activation
-          // probe gate must NOT be exposed. Env is externally pinned: fix
-          // DSH_GATEWAY_DSH_PATH and restart, since no recovery route exists.
-          || startup.blockedReason === 'env-probe-failed')) {
-          const resume = startup.blockedReason === 'env-probe-failed'
-            ? null
-            : FATAL_RUNTIME_BLOCKS.has(startup.blockedReason)
-              ? 'recover-metadata'
-              : 'retry-apply|retry-restore'
-          logger.error(`gateway runtime startup blocked: ${startup.blockedReason}; managed dsh left stopped${resume === null ? ' — fix the DSH_GATEWAY_DSH_PATH runtime target and restart the gateway' : ` — resume via POST /chamber/runtime/${resume}`}`)
+        // dsh stopped so the runtime controller can serve the recovery surface. The
+        // recovery table above owns each reason's resume route / fix-it instruction.
+        const recovery = startup.blockedReason === null ? null : startupBlockRecovery(startup.blockedReason)
+        if (recovery !== null) {
+          const { resume, fix } = recovery
+          logger.error(`gateway runtime startup blocked: ${startup.blockedReason}; managed dsh left stopped${resume === null ? fix : ` — resume via POST /chamber/runtime/${resume}`}`)
           // Production startupTransaction already stops a probe-left process;
           // repeat it so a custom manager cannot expose a blocked-but-ready verdict.
           await createdPlane.stopLocal()

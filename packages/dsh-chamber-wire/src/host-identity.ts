@@ -15,7 +15,13 @@
 /** The ordered identity arms. `legacy` is the session-data probe (signature evidence only). */
 export type HostIdentityArmRole = 'current' | 'previous' | 'legacy'
 
-/** The two fixed-size identity arms (never the session-data probe). */
+/**
+ * The two fixed-size identity arms (never the session-data probe), and the single source for a
+ * projected host-generation diagnostic (`hostArm` on a transport status/verify result):
+ * 'previous' = the remote answered the previous-generation identity and must be upgraded first;
+ * a ready host carries no arm. 'current' stays a valid diagnostic value but today's probe never
+ * projects it (a ready edge clears the fact instead).
+ */
 export type HostIdentityFixedArmRole = Exclude<HostIdentityArmRole, 'legacy'>
 
 /** The upstream generation each arm belongs to (symbolic: no version literal in source). */
@@ -160,4 +166,17 @@ export function hostIdentityArmValue(
   options: { value?: boolean; sessionValue?: unknown } = {},
 ): unknown {
   return hostIdentityArm(role).fixedSize ? (options.value ?? true) : (options.sessionValue ?? { items: [] })
+}
+
+/**
+ * The identity arms this chamber build can co-run with (design 09 §4). The chain keeps
+ * the previous/legacy arms for diagnostics and signature evidence; COMPATIBILITY is a
+ * consumer policy: a remote host answering only an older arm is an unsupported
+ * cross-generation host and must never become ready.
+ */
+export const HOST_IDENTITY_COMPATIBLE_ARMS = ['current'] as const
+
+/** True when `role` is a compatible identity arm (the readiness floor). */
+export function isCompatibleHostIdentityArm(role: HostIdentityArmRole): boolean {
+  return (HOST_IDENTITY_COMPATIBLE_ARMS as readonly HostIdentityArmRole[]).includes(role)
 }

@@ -108,9 +108,22 @@ export const GROUPS = {
     // M05-B′: the page's ONE framework supply row (vendored ui-react provides ↔
     // dsh-client-web platform oracle ↔ composite PLATFORM_PROVIDES identity).
     'test/lifecycle/react-provides.test.ts',
-    // 0.2.3-alpha.4 M06-A: adaptive directory-picker boot contract (page advertisement before
-    // boot / composite mount + covered dedupe / three-hole pin + bounded occupancy diagnostic).
+    // M04 contract executed against the REAL module system: only an immediately row may
+    // provide, a second provider is rejected, and every import answers the ONE identity.
+    { file: 'test/lifecycle/react-provides-system.test.mjs', nodeArgs: ['--experimental-transform-types'] },
+    // 0.2.3-alpha.4 M06-B: per-source directory-picker routing contract (composition-root
+    // Factory + three-hole occupants + covered dedupe + bounded occupancy diagnostic).
     'test/lifecycle/directory-picker-routing.test.ts',
+    // M05 contract on the REAL Cordis/SlotRegistry: late hole declaration → occupants,
+    // collapse withdraws them, redeclare reruns, and two per-instance roots stay isolated.
+    {
+      file: 'test/lifecycle/directory-picker-routing-real-context.test.ts',
+      nodeArgs: [
+        '--experimental-transform-types',
+        '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
+        '--import', '../../scripts/dev/test-loaders/test-slots-register.mjs',
+      ],
+    },
     // 延迟簇每行的装载期限：悬挂 chunk 是逐行失败报告，不是整簇静默不挂。
     'test/lifecycle/deferred-rows.test.ts',
     // 页面级 chamberForward adapter（design 28）：wire（record/records、snake_case、

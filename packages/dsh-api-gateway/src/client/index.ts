@@ -200,6 +200,7 @@ class ClientRemoteService extends Service implements ClientRemote {
       ...(admission ? { admitCarrier: (attempt: AbortController) => admission.acquireCarrier(attempt) } : {}),
       openSocket: path => connection.openWebSocket(path),
       waitForReconnect: connection.interactions === 'answer',
+      generation: () => connection.generation.getSnapshot(),
     })
     const unsubscribeRetirement = admission?.onDispose(() => {
       // A healthy socket no longer has a handshake lease. Retirement must

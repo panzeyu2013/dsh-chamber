@@ -119,6 +119,8 @@ export const GROUPS = {
     'scripts/upstream/pin/pin-upgrade-pipeline.test.mjs',
     // 运行期锚单一 writer：--check/--write、运行期锁前置、tag 校验与多文件回滚事务。
     'scripts/upstream/pin/apply-pin.test.mjs',
+    // 只读硬门：运行期锁派生 pin 输入、--require-tag 与 CLI 形态。
+    'scripts/upstream/pin/apply-pin-check.test.mjs',
   ],
   // Release chain: workflow safety policy, dual-flavor artifact清单, packaging
   // manifest lockstep, bundled-payload notices (primary runtime).

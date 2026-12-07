@@ -21,6 +21,7 @@
 | [ADR-0003](./0003-remote-browser-v2-iframe.md) | 右栏浏览器 v2：上游 iframe path fork + SSH alias | superseded（[ADR-0004](./0004-swift-guest-per-tab.md)） |
 | [ADR-0004](./0004-swift-guest-per-tab.md) | 右栏浏览器 v3：Swift 原生 guest 载体（每 tab 子 WKWebView）+ SSH 反代 | accepted |
 | [ADR-0005](./0005-linked-worktree-git-grant.md) | 默认本地 linked-checkout Git 授权（startup row 挂上游 sandbox-policy-git） | deprecated |
+| [ADR-0006](./0006-typescript-compiler-line.md) | TypeScript 编译器线 = 单一 TS7 原生主线（不跟随上游 TS6/tsrs 三实现） | accepted |
 
 ## 何时写 / 不写
 
