@@ -1,5 +1,5 @@
 /** Common browser chrome; a presentation adapter attaches the page inside its content container. */
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
   Button,
@@ -64,6 +64,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const failure = state?.addressFailure
   const error = frame.error
   const submit = (event: FormEvent): void => { event.preventDefault(); loadUrl(tab.id, draft) }
+  const restoreTab = useCallback((): void => { restore(tab.id) }, [restore, tab.id])
 
   return (
     <div className={css.root}>
@@ -102,7 +103,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           <p className={css.restoreLabel}>{t('restore.previous')}</p>
           <p className={css.restoreTitle}>{restoreTarget.title}</p>
           <p className={css.restoreUrl}>{restoreTarget.url}</p>
-          <Button variant="primary" size="sm" disabled={mountEpoch === 0} onClick={() => { restore(tab.id) }}>
+          <Button variant="primary" size="sm" disabled={mountEpoch === 0} onClick={restoreTab}>
             {t('restore.action')}
           </Button>
         </section>}
