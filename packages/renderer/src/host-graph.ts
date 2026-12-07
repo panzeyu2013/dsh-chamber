@@ -29,7 +29,7 @@ type ClientIsolation = 'script' | 'style' | 'scriptandstyle'
 type ClientIsolationFlags = ReturnType<typeof parseClientIsolation>
 
 import type { PluginGraphDiagnostic, PluginGraphDiagnosticState } from '@dsh-chamber/dsh-chamber-client-core'
-import { hadSchedulingGap, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import { observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import { classifyObservation, isAdmissible } from '@dsh-chamber/dsh-stream-state'
 import { postUnary, type UnaryPostOutcome } from '@dsh-chamber/dsh-chamber-client-core/wire-common'
 import { HttpBudgetUnscheduledError, httpBudgetLaneFor, httpBudgetLeaseFor, httpBudgetSourceIdFromProxyPath, runWithHttpBudget } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
@@ -126,6 +126,16 @@ class HostGraphChannelError extends Error {
   }
 }
 
+class HostGraphTransportError extends Error {
+  readonly schedulingGap: boolean
+
+  constructor(error: unknown, schedulingGap: boolean) {
+    super(wrapGraphTransportFailure(error))
+    if (error instanceof Error) this.name = error.name
+    this.schedulingGap = schedulingGap
+  }
+}
+
 /**
  * Fetch the instance's host boot graph over the reverse proxy. Resolves the
  * composed `entries` rows, or null when the instance is not ready yet (proxy
@@ -157,6 +167,7 @@ export async function fetchHostGraph(basePath: string, readAheadSignal?: AbortSi
   // try (a no-randomUUID environment folds the throw into the local wire error).
   const budgetSource = httpBudgetSourceIdFromProxyPath(basePath)
   let outcome: UnaryPostOutcome
+  let schedulingGap = false
   try {
     outcome = await runWithHttpBudget({
       sourceId: budgetSource,
@@ -168,17 +179,32 @@ export async function fetchHostGraph(basePath: string, readAheadSignal?: AbortSi
       queueDeadlineAt: Date.now() + (readAheadSignal === undefined ? 1_500 : 150),
       label: 'host-graph:clientGraph/graph',
       ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
-    }, () => postUnary(basePath, 'clientGraph/graph', {}, {
-      rpcId: crypto.randomUUID(),
-      ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
-    }))
+    }, async () => {
+      const pageSchedule = observePageScheduling()
+      try {
+        const answer = await postUnary(basePath, 'clientGraph/graph', {}, {
+          rpcId: crypto.randomUUID(),
+          ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
+        })
+        // A body read can expire after the headers arrive. Preserve that
+        // transport outcome instead of reporting it as malformed JSON.
+        const error = answer.jsonError
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw error
+        return answer
+      } catch (error) {
+        schedulingGap = pageSchedule.hadGap()
+        throw error
+      } finally {
+        pageSchedule.dispose()
+      }
+    })
   } catch (error) {
     // A budget refusal is page-local: nothing was attempted and the caller
     // records ONE unbooked summary line per fetch run (never a graph gap).
     if (error instanceof HttpBudgetUnscheduledError) {
       throw new HostGraphNotAttemptedError(error.message)
     }
-    throw new Error(wrapGraphTransportFailure(error))
+    throw new HostGraphTransportError(error, schedulingGap)
   }
   // Shared HTTP/envelope classification; only this boot-policy mapping stays
   // local: 503 → null, channel failure → typed error, malformed → Error, ok → rows.
@@ -701,34 +727,34 @@ export async function collectExtraRows(
             }
           } else {
             reachedHost = true
-          // The evidence classifier owns "is this a source fact?": a WebKit cancellation
-          // (superseded) or a deadline that expired while the page was not scheduled
-          // (unscheduled) is NOT one (design 14 §D4) — book nothing, retry in budget.
-          const verdict = classifyObservation({
-            outcome: 'error',
-            errorName: error instanceof Error ? error.name : undefined,
-            errorMessage: error instanceof Error ? error.message : String(error),
-            schedulingGap: hadSchedulingGap(attemptStartedAt, Date.now()),
-          })
-          const detail = {
-            instance: instanceId,
-            attempt,
-            windowMs: Date.now() - attemptStartedAt,
-            reason: error instanceof Error ? error.message : String(error),
-          }
-          if (!isAdmissible(verdict)) {
-            // 取消不是来源事实（挂载被取代 / 我们自己的拆除 / 页面被节流）：不落任何判定，
-            // 在同一有界预算内重试。旧形态把它读成通道失败，把 graph-unreachable 钉在来源上
-            // 交给一次性自愈，留下一个只能手动重载的空壳（实机 P5）。
-            recordEvidence('host-graph', verdict, detail, false)
-            cancelled = true
-          } else {
-            // Non-503 channel failures are NOT transient: fail fast (a hung fetch
-            // already consumed its 30s timeout; retrying would only stack them).
-            recordEvidence('host-graph', verdict, detail, true)
-            lastError = error
-            return { rows: null, error: lastError, starting: false, cancelled: false, notAttempted, reachedHost }
-          }
+            // The evidence classifier owns "is this a source fact?": a WebKit cancellation
+            // (superseded) or a deadline that expired while the page was not scheduled
+            // (unscheduled) is NOT one (design 14 §D4) — book nothing, retry in budget.
+            const verdict = classifyObservation({
+              outcome: 'error',
+              errorName: error instanceof Error ? error.name : undefined,
+              errorMessage: error instanceof Error ? error.message : String(error),
+              schedulingGap: error instanceof HostGraphTransportError && error.schedulingGap,
+            })
+            const detail = {
+              instance: instanceId,
+              attempt,
+              windowMs: Date.now() - attemptStartedAt,
+              reason: error instanceof Error ? error.message : String(error),
+            }
+            if (!isAdmissible(verdict)) {
+              // 取消不是来源事实（挂载被取代 / 我们自己的拆除 / 页面被节流）：不落任何判定，
+              // 在同一有界预算内重试。旧形态把它读成通道失败，把 graph-unreachable 钉在来源上
+              // 交给一次性自愈，留下一个只能手动重载的空壳（实机 P5）。
+              recordEvidence('host-graph', verdict, detail, false)
+              cancelled = true
+            } else {
+              // Non-503 channel failures are NOT transient: fail fast (a hung fetch
+              // already consumed its 30s timeout; retrying would only stack them).
+              recordEvidence('host-graph', verdict, detail, true)
+              lastError = error
+              return { rows: null, error: lastError, starting: false, cancelled: false, notAttempted, reachedHost }
+            }
           }
         }
         if (attempt < retry.attempts) await retry.sleep(retry.delayMs)

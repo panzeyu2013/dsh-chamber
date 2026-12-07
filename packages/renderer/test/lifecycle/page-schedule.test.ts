@@ -41,11 +41,12 @@ test('silence across the whole window counts even without a recorded gap', () =>
   assert.equal(hadSchedulingGap(2_000, 6_000, 6_500), true)
 })
 
-test('an unfocused window is positive evidence', () => {
+test('focus is a fallback before the first sample and does not override a live event loop', () => {
   resetPageScheduleForTests()
-  notePageTick(10_000)
   noteFocus(false)
   assert.equal(hadSchedulingGap(9_000, 10_000, 10_000), true)
+  notePageTick(9_900)
+  assert.equal(hadSchedulingGap(9_000, 10_000, 10_000), false)
   noteFocus(true)
   assert.equal(hadSchedulingGap(9_000, 10_000, 10_000), false)
 })
@@ -66,11 +67,11 @@ test('no evidence never claims a gap (unknown must not excuse a failure)', () =>
 test('the entry installs the probe behind the marker a build gate can prove', () => {
   // 入口丢这一行 ⇒ hadSchedulingGap 永远「无证据」⇒ D4 证据有效性层整体静默失效（审计低2）。
   // 锚定赋值是故意的：esbuild 不改点号属性名，压缩产物里留下
-  // globalThis.__chamberPageScheduleInstalled=<压缩后标识符>()，与 SVG scoper 的产物门同款
+  // globalThis.__chamberPageScheduleInstalled=<压缩后标识符>(...)，与 SVG scoper 的产物门同款
   // （main.tsx 的注释即该契约；裸调用会被改名，产物守卫恒红）。
   assert.equal(typeof startPageScheduleProbe, 'function', 'the installer must stay exported')
   const main = readFileSync(fileURLToPath(new URL('../../src/main.tsx', import.meta.url)), 'utf8')
   assert.match(main, /import\s*\{[^}]*\bstartPageScheduleProbe\b[^}]*\}\s*from/u, 'the entry must import the installer')
-  assert.match(main, /\.__chamberPageScheduleInstalled\s*=\s*startPageScheduleProbe\(\)/u,
-    'the marker must be assigned the install call itself: a rename or a bare call breaks the artifact marker')
+  assert.match(main, /\.__chamberPageScheduleInstalled\s*=\s*startPageScheduleProbe\(\{ current: isShellVisible, subscribe: subscribeShellVisibility \}\)/u,
+    'the marker must assign the install call and connect native visibility')
 })

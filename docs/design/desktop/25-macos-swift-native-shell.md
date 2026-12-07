@@ -194,7 +194,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 **隐藏/电池降频（不采纳；渲染 P0 批工作名 D4，非本设计编号）**：现有 C target 只有单向「关偏好」函数（`DSHChamberWebKitSupport.h`），且建页后改偏好实测不生效（上文「创建后再改不生效」）⇒ 隐藏/遮挡/低电量时把偏好置回 near-60 只能建页时定型或重建视图；扩 C target 双向函数并重建视图的成本/收益未证，**不采纳**——隐藏期由 D2 相位门 + keep-awake 条件降载，真机若仍见 GPU/合成开销再按 §5.1 测量协议重开。
 
-**页面调度采样**。出货页默认每 250 ms 至多请求一帧，文档隐藏时停表。Inspector 可用 `__dshChamberPageTickMode = 'sampled-raf' | 'raf' | 'timer' | 'off'` 对照采样帧、逐帧、定时器与关闭采样。以 `__dshChamberPageTickIntervalMs` 调整采样帧和定时器的间隔，支持 16–5000 ms，其他值回到默认。Swift 的独立卡死看门狗只在窗口可见、未遮挡且应用激活时运行。宿主每秒检查期限，每 5 秒至多探测一次，每次探测在页面最多安排一帧。取舍见 [后台与恢复 §D1](../runtime/14-sleep-background.md)。
+**页面调度采样**。出货页每 250 ms 取一次事件循环样本。有界存活性观测期间才共享帧采样，文档隐藏或 Swift 窗口离屏、完全遮挡时停表。Inspector 可用 `__dshChamberPageTickMode` 对照 `on-demand`（默认）、`sampled-raf`、`raf`、`timer` 与 `off`。以 `__dshChamberPageTickIntervalMs` 调整定时采样间隔，支持 16–5000 ms。Swift 的独立卡死看门狗只在窗口可见、未遮挡且应用激活时运行。宿主每秒检查期限，每 5 秒至多探测一次，每次探测在页面最多安排一帧。取舍见 [后台与恢复 §D1](../runtime/14-sleep-background.md)。
 
 系统隐藏应用时，AppKit 在失去 key 的通知中仍可能通过 `NSApp.keyWindow` 返回原主窗，WebKit 因此能在文档已经隐藏后继续更新编辑光标。主窗可见且是应用的 key window 时，[Swift 壳](../../../macos/Sources/DSHChamber/ShellApplicationHide.swift) 在 `willHide` 先通过 `orderOut` 让窗口离屏，保留 WKWebView 的第一响应者和页面选区。在 `didUnhide` 恢复本次被主动移出屏幕且仍需恢复的同一个主窗。显式关窗会取消这次恢复。最小化和其他窗口的隐藏由 AppKit 处理。
 

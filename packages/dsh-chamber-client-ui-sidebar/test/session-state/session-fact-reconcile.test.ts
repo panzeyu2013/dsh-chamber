@@ -22,8 +22,9 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/session-fact-reconcile'
 import type { AuthorityOfficialRow, AuthorityRead, Scheduler } from '@dsh-chamber/dsh-stream-state'
 // 页面调度记录的唯一所有者：本文件需要一个「两次窗口都未调度」的场景（design 14 §D4）。
-import { noteFocus, resetPageScheduleForTests } from '../../../dsh-chamber-client-core/src/page-schedule.ts'
+import { noteFocus, notePageTick, resetPageScheduleForTests } from '../../../dsh-chamber-client-core/src/page-schedule.ts'
 import { HttpBudgetUnscheduledError } from '../../../dsh-chamber-client-core/src/http-budget.ts'
+import { NotForwardedError } from '../../../dsh-chamber-client-core/src/instance-call-errors.ts'
 
 class Harness {
   now = 0
@@ -264,30 +265,60 @@ test('a queued (never-dispatched) authority read is a non-observation, not a fai
 })
 
 test('a round whose windows were both unscheduled books neither a failure nor a recovery', async () => {
-  // 从未 tick + 失焦 ⇒ hadSchedulingGap 对任何窗口都为真 ⇒ readBounded 的两次窗口都判 unscheduled，
-  // 末路返回 { read: undefined, timedOut: false }。design 14 §D4：未调度的窗口不携带来源事实，
-  // 所以这一轮既不能进 stuck 证据、也不能落 read-failed，更不能把既有的 stuck 当恢复清掉。
-  resetPageScheduleForTests()
-  noteFocus(false)
-  try {
-    let armed = 0
-    const h = new Harness({
-      readAuthority: () => new Promise<AuthorityRead | undefined>(() => {}),
-      readDeadlineMs: 5_000,
-      scheduler: {
-        setTimeout: (run) => { armed += 1; run(); return armed },
-        clearTimeout: () => {},
-      },
+  let armed = 0
+  const h = new Harness({
+    readAuthority: () => new Promise<AuthorityRead | undefined>(() => {}),
+    readDeadlineMs: 5_000,
+    scheduler: {
+      setTimeout: (run) => { armed += 1; run(); return armed },
+      clearTimeout: () => {},
+    },
+  })
+  await h.tick(0, { s1: { running: true } })
+  await h.tick(60_000, { s1: { running: true } })
+  assert.equal(armed, 2, 'both windows must be judged before the round is given up')
+  assert.equal(h.snapshot()?.stuckSince, undefined, 'an unscheduled round is not stuck evidence')
+  assert.equal(h.records.some(entry => entry.kind === 'read-failed'), false)
+  assert.ok(h.warned.some(line => line.includes('no admissible observation in either window')), h.warned.join(' | '))
+})
+
+test('only a scheduling gap after dispatch excuses an authority timeout', async t => {
+  for (const afterDispatch of [false, true]) {
+    await t.test(afterDispatch ? 'after dispatch' : 'while queued', async () => {
+      resetPageScheduleForTests()
+      try {
+        const h = new Harness({
+          readAuthority: async (_signal, dispatch) => {
+            notePageTick(h.now)
+            if (afterDispatch) dispatch?.(0)
+            h.now += 2_000
+            notePageTick(h.now)
+            if (!afterDispatch) dispatch?.(2_000)
+            throw new DOMException('deadline', 'TimeoutError')
+          },
+        })
+        const rows = { s1: { running: true } }
+        await h.tick(0, rows)
+        await h.tick(60_000, rows)
+        assert.equal(h.readCount, afterDispatch ? 2 : 1)
+        assert.equal(h.records.some(entry => entry.kind === 'read-failed'), !afterDispatch)
+      } finally {
+        resetPageScheduleForTests()
+      }
     })
-    await h.tick(0, { s1: { running: true } })
-    await h.tick(60_000, { s1: { running: true } })
-    assert.equal(armed, 2, 'both windows must be judged before the round is given up')
-    assert.equal(h.snapshot()?.stuckSince, undefined, 'an unscheduled round is not stuck evidence')
-    assert.equal(h.records.some(entry => entry.kind === 'read-failed'), false,
-      'no read-failed verdict may be booked for an observation the page never got to make')
-    assert.ok(h.warned.some(line => line.includes('no dispatched observation in either window')), h.warned.join(' | '))
-  } finally {
-    resetPageScheduleForTests()
+  }
+})
+
+test('an independent abort or proven proxy refusal does not book an authority failure after page dispatch', async () => {
+  for (const error of [new DOMException('replaced', 'AbortError'), new TypeError('Fetch is aborted'), new NotForwardedError('proxy refused the call')]) {
+    const h = new Harness({
+      readAuthority: async (_signal, dispatch) => { dispatch?.(0); throw error },
+    })
+    const rows = { s1: { running: true } }
+    await h.tick(0, rows)
+    await h.tick(60_000, rows)
+    assert.equal(h.readCount, 2)
+    assert.equal(h.records.some(entry => entry.kind === 'read-failed'), false)
   }
 })
 

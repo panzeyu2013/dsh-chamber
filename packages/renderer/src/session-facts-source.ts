@@ -76,7 +76,7 @@ import {
 import { shouldRunBackgroundPhase } from './background-phase.ts'
 import { isWatermark } from './watermark.ts'
 import { isPlainRecord } from './plain-record.ts'
-import { hadSchedulingGap, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import { hadSchedulingGap, observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import { isPageChannelKeepaliveItem } from '@dsh-chamber/dsh-chamber-client-core/page-channel'
 import { acquireHttpBudget, httpBudgetLaneFor, httpBudgetLeaseFor, type HttpBudgetUnscheduledReason } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import { classifyObservation, isAdmissible } from '@dsh-chamber/dsh-stream-state'
@@ -940,6 +940,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     const signal = AbortSignal.any([generationSignal, deadline.signal])
     let timer: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
+    const pageSchedule = observePageScheduling(dispatchedAt)
     try {
       signal.throwIfAborted()
       const interrupted = new Promise<never>((_resolve, reject) => {
@@ -967,7 +968,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       const timedOut = isAbortError(error)
       if (timedOut) {
         // Page throttling is not a source answer: leave the facts untouched and retry.
-        if (hadSchedulingGap(dispatchedAt, now())) {
+        if (pageSchedule.hadGap(now())) {
           recordEvidence('gateway-facts', 'unscheduled', {
             source: options.sourceId, windowMs: now() - dispatchedAt, queuedMs, reason: 'scheduling-gap',
           }, false)
@@ -979,6 +980,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       }
       return { kind: 'failure', reason: timedOut ? 'timeout' : 'network' }
     } finally {
+      pageSchedule.dispose()
       if (timer !== undefined) clearTimeout(timer)
       if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
       budget.slot.release()

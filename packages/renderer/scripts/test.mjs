@@ -79,7 +79,7 @@ export const GROUPS = {
     // 可选 profile 插件适配层（design 09 §4）：通用工厂包裹/baseURI 令牌改写/显式锚点/
     // 组合分类/双 ctx 行为 harness；全部 fixture 为合成插件，注册表为空时也必须全绿。
     'test/lifecycle/profile-plugin-adapters.test.ts',
-    // 证据有效性层：页面调度记录（rAF 心跳/焦点/可见性 → 调度缺口）与有界持久证据账本。
+    // 证据有效性层：定时器、按需帧、焦点与可见性记录调度缺口，判定进入有界证据账本。
     'test/lifecycle/page-schedule.test.ts',
     'test/lifecycle/evidence-log.test.ts',
     // 壳窗口可见性事实（design 14 §D1）：无事件默认可见 + 前台相位门单一判定 + Swift 契约锁。

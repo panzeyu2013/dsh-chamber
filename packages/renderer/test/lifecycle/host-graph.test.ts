@@ -26,6 +26,8 @@ import {
 } from '../../../dsh-client-web/src/platform.ts'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { HttpBudgetUnscheduledError, acquireHttpBudget, configureHttpBudgetForTests, resetHttpBudgetForTests } from '../../../dsh-chamber-client-core/src/http-budget.ts'
+import { notePageTick, resetPageScheduleForTests } from '../../../dsh-chamber-client-core/src/page-schedule.ts'
+import { readEvidenceLog, resetEvidenceLogForTests } from '../../../dsh-chamber-client-core/src/evidence-log.ts'
 
 // Extra-bundle URLs are `/plugins/??<id>&rev=…` combos, so the fixture and the
 // main-path assertions must pin the combo form.
@@ -235,6 +237,47 @@ test('collectExtraRows: a real channel failure still reports the gap (cancellati
     retry: { attempts: 2, delayMs: 0, sleep: async () => {} },
   })
   assert.deepEqual(gaps, ['graph-unavailable'])
+})
+
+test('boot graph deadlines retain scheduling provenance for both fetch and response-body expiry', async t => {
+  for (const timing of ['before-dispatch', 'fetch', 'body']) {
+    await t.test(timing, async test => {
+      resetPageScheduleForTests()
+      resetEvidenceLogForTests()
+      test.after(() => {
+        resetPageScheduleForTests()
+        resetEvidenceLogForTests()
+      })
+      let now = Date.now()
+      test.mock.method(Date, 'now', () => now)
+      notePageTick(now)
+      const pause = () => {
+        now += 2_000
+        notePageTick(now)
+      }
+      if (timing === 'before-dispatch') pause()
+      const timeout = new DOMException('the request timed out', 'TimeoutError')
+      stubFetchImpl(test, (async () => {
+        if (timing === 'body') {
+          const response = new Response('{}')
+          response.json = async () => { pause(); throw timeout }
+          return response
+        }
+        if (timing === 'fetch') pause()
+        throw timeout
+      }) as typeof fetch)
+      const gaps: string[] = []
+      await collectExtraRows('deadline-check', '/api/i/deadline-check', {
+        loadModuleBundle: async () => { throw new Error('unreachable: no rows to load') },
+        onGraphUnavailable: (_message, kind) => { gaps.push(kind) },
+        retry: { attempts: 1, delayMs: 0, sleep: async () => {} },
+      })
+      const sourceDeadline = timing === 'before-dispatch'
+      assert.deepEqual(gaps, sourceDeadline ? ['graph-unavailable'] : [])
+      assert.deepEqual(readEvidenceLog().filter(entry => entry.owner === 'host-graph').map(entry => [entry.verdict, entry.booked]),
+        [sourceDeadline ? ['deadline', true] : ['unscheduled', false]])
+    })
+  }
 })
 
 /** Install an arbitrary fetch implementation for one test; t.after restores the original. */

@@ -21,7 +21,7 @@ export { sessionOpenPromiseInFlight } from '../../dsh-chamber-client-core/src/se
 // 证据有效性层（design 14 §D4）：页面调度记录 + 有界持久证据账本。两个模块零依赖
 // （不链接任何 source-only 的 dsh 包），host-graph.ts 在隔离测试图里直接消费。
 export {
-  PAGE_SCHEDULE_GAP_MS, hadSchedulingGap, noteFocus, notePageTick, noteVisibility,
+  PAGE_SCHEDULE_GAP_MS, hadSchedulingGap, noteFocus, notePageTick, noteVisibility, observePageScheduling,
   pageScheduleSnapshot, resetPageScheduleForTests, startPageScheduleProbe,
 } from '../../dsh-chamber-client-core/src/page-schedule.ts'
 export {

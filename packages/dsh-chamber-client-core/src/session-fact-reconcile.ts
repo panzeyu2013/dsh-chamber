@@ -29,9 +29,10 @@ import {
   type SessionAuthorityEffect,
   type SessionAuthorityState,
 } from '@dsh-chamber/dsh-stream-state'
-import { hadSchedulingGap } from './page-schedule.ts'
+import { observePageScheduling } from './page-schedule.ts'
 import { recordEvidence } from './evidence-log.ts'
 import { HttpBudgetUnscheduledError } from './http-budget.ts'
+import { NotForwardedError } from './instance-call-errors.ts'
 
 export interface AuthorityOfficialRead {
   /** Every listed session; subagent rows are exported but never reconciled. */
@@ -207,8 +208,8 @@ export class SessionAuthorityReconciler {
   /**
    * One authority read under a hard budget (I-11). The deadline aborts the read; a read that
    * provably never dispatched (queued in the page budget, or aborted before the grant) is
-   * `unscheduled` and never a source fact. A read that DID dispatch keeps the old deadline
-   * semantics (design 14 §D4: dispatched/unknown faults are not excused).
+   * `unscheduled` and never a source fact. After dispatch, only scheduling evidence from
+   * the carrier's observation window can excuse a deadline (design 14 §D4).
    */
   private async readBounded(): Promise<{ read: AuthorityRead | undefined; timedOut: boolean; skipped: boolean }> {
     const budget = this.deps.readDeadlineMs ?? AUTHORITY_READ_DEADLINE_MS
@@ -216,53 +217,48 @@ export class SessionAuthorityReconciler {
     // unfocused/occluded page). A dispatched deadline ends the round immediately.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const startedAt = this.deps.now()
-      let dispatched = false
       let dispatchedQueuedMs: number | undefined
+      let pageSchedule: ReturnType<typeof observePageScheduling> | undefined
+      let schedulingGap: boolean | undefined
+      let errorName: string | undefined = 'TimeoutError'
+      let errorMessage: string | undefined
+      let expired = false
+      let refused = false
       const controller = new AbortController()
-      let outcome: { settled: 'operation' | 'deadline'; value?: AuthorityRead | undefined }
       try {
-        outcome = await withDeadline(
+        const outcome = await withDeadline(
           this.deps.readAuthority(controller.signal, (queuedMs) => {
-            dispatched = true
+            if (controller.signal.aborted) return
             dispatchedQueuedMs = queuedMs
+            pageSchedule = observePageScheduling(this.deps.now())
           }),
           {
             ms: budget,
             scheduler: this.deps.scheduler ?? AMBIENT_SCHEDULER,
-            onExpire: () => { controller.abort(); return undefined },
+            onExpire: () => { expired = true; controller.abort(); return undefined },
           },
         )
+        if (outcome.settled !== 'deadline') return { read: outcome.value, timedOut: false, skipped: false }
       } catch (error) {
-        // A budget refusal / transport abort before the grant is a non-observation.
-        const name = error instanceof Error ? error.name : ''
-        if (!(error instanceof HttpBudgetUnscheduledError) && name !== 'AbortError' && name !== 'TimeoutError') throw error
-        const windowMs = this.deps.now() - startedAt
-        const verdict = classifyObservation({
-          outcome: 'error',
-          errorName: 'TimeoutError',
-          dispatched,
-          schedulingGap: hadSchedulingGap(startedAt, this.deps.now()),
-        })
-        const admissible = isAdmissible(verdict)
-        recordEvidence('authority-read', verdict, {
-          budgetMs: budget, windowMs, attempt,
-          ...(dispatchedQueuedMs === undefined ? {} : { queuedMs: dispatchedQueuedMs }),
-        }, admissible)
-        if (admissible) {
-          this.deps.warn('session authority read deadline exceeded (' + String(budget) + 'ms) — no verdict this round')
-          return { read: undefined, timedOut: true, skipped: false }
+        refused = error instanceof HttpBudgetUnscheduledError || error instanceof NotForwardedError
+        if (!expired && !refused) {
+          // Leave independent cancellations in their original form, including
+          // WebKit's TypeError for a fetch the page aborted.
+          errorName = error instanceof Error ? error.name : undefined
+          errorMessage = error instanceof Error ? error.message : String(error)
         }
-        this.deps.warn('session authority read deadline before dispatch ('
-          + String(budget) + 'ms) — re-reading while the page is awake')
-        continue
+      } finally {
+        schedulingGap = pageSchedule?.hadGap(this.deps.now())
+        pageSchedule?.dispose()
       }
-      if (outcome.settled !== 'deadline') return { read: outcome.value, timedOut: false, skipped: false }
       const windowMs = this.deps.now() - startedAt
+      const dispatched = !refused && pageSchedule !== undefined
       const verdict = classifyObservation({
         outcome: 'error',
-        errorName: 'TimeoutError',
+        errorName,
+        errorMessage,
         dispatched,
-        schedulingGap: hadSchedulingGap(startedAt, this.deps.now()),
+        schedulingGap,
       })
       const admissible = isAdmissible(verdict)
       recordEvidence('authority-read', verdict, {
@@ -270,13 +266,17 @@ export class SessionAuthorityReconciler {
         ...(dispatchedQueuedMs === undefined ? {} : { queuedMs: dispatchedQueuedMs }),
       }, admissible)
       if (admissible) {
-        this.deps.warn('session authority read deadline exceeded (' + String(budget) + 'ms) — no verdict this round')
-        return { read: undefined, timedOut: true, skipped: false }
+        if (verdict === 'deadline') {
+          this.deps.warn('session authority read deadline exceeded (' + String(budget) + 'ms) — no verdict this round')
+        } else {
+          this.deps.warn('session authority read failed: ' + (errorMessage ?? 'unknown transport error'))
+        }
+        return { read: undefined, timedOut: verdict === 'deadline', skipped: false }
       }
-      this.deps.warn('session authority read deadline before dispatch ('
-        + String(budget) + 'ms) — re-reading while the page is awake')
+      const reason = verdict === 'superseded' ? 'cancelled' : dispatched ? 'deadline during a page scheduling gap' : 'deadline before dispatch'
+      this.deps.warn('session authority read ' + reason + ' (' + String(budget) + 'ms) — re-reading while the page is awake')
     }
-    this.deps.warn('session authority read skipped: no dispatched observation in either window')
+    this.deps.warn('session authority read skipped: no admissible observation in either window')
     return { read: undefined, timedOut: false, skipped: true }
   }
 

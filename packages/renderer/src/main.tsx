@@ -8,6 +8,7 @@ import { installPhaseAttribute } from './phase-attribute.ts'
 import { installRootTakeoverWatch } from './root-takeover-watch.ts'
 import { installPageChannelEventSourceAudit, startPageScheduleProbe } from '@dsh-chamber/dsh-chamber-client-core'
 import { recordIncident } from './incident.ts'
+import { isShellVisible, subscribeShellVisibility } from './shell-visibility.ts'
 import './styles.css'
 
 // The static first-frame skeleton (index.html) carries the served markup's own default-language
@@ -37,7 +38,7 @@ installPageLanguageOwner()
 // anchored assignment mirrors the SVG scope line above: esbuild keeps the property
 // name, so a gate can prove the entry called the installer on minified output.
 ;(globalThis as unknown as { __chamberPageScheduleInstalled?: unknown }).__chamberPageScheduleInstalled =
-  startPageScheduleProbe()
+  startPageScheduleProbe({ current: isShellVisible, subscribe: subscribeShellVisibility })
 
 // I-1（页面只有一条长连接）：安装 EventSource 审计——页面自建 EventSource 会被记账与告警。
 // 锚定赋值同上：esbuild 保留点号属性名，产物守卫可在压缩输出上证明入口装了 I-1 的运行时告警。
