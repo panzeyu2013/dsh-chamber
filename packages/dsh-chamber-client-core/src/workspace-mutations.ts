@@ -147,7 +147,9 @@ export async function archiveAllSessions(
     undefined,
     { mutation: true },
   ))
-  const value = result.value as { archivedSessionIds?: unknown; newlyArchivedSessionIds?: unknown } | null | undefined
+  const value = result.ok
+    ? (result.value as { archivedSessionIds?: unknown; newlyArchivedSessionIds?: unknown } | null | undefined)
+    : undefined
   return {
     archivedSessionIds: decodeSessionIdList(value?.archivedSessionIds, 'archivedSessionIds'),
     newlyArchivedSessionIds: decodeSessionIdList(value?.newlyArchivedSessionIds, 'newlyArchivedSessionIds'),
