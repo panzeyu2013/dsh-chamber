@@ -202,6 +202,32 @@ function readPin() {
   return line
 }
 
+/** Package names under the pinned vendor's `packages/experimental/**` tree. The C11
+ *  whitelist is a runtime-leaf static list; this tree-derived set lets the gate catch a
+ *  future no-prefix promotion that the leaf cannot know. */
+function experimentalPackageNames() {
+  const root = join(SUBMODULE, 'packages', 'experimental')
+  if (!existsSync(root)) return null
+  const names = new Set()
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      if (entry.name === 'node_modules' || entry.name === 'lib' || entry.name === 'dist' || entry.name === '.git') continue
+      const full = join(dir, entry.name)
+      const manifest = join(full, 'package.json')
+      if (existsSync(manifest)) {
+        try {
+          const parsed = JSON.parse(readFileSync(manifest, 'utf8'))
+          if (typeof parsed.name === 'string') names.add(parsed.name)
+        } catch { /* an unreadable experimental manifest is reported by its own package gate */ }
+      }
+      walk(full)
+    }
+  }
+  walk(root)
+  return names
+}
+
 /** 收集目录下文件（排除 node_modules/lib 与给定排除前缀）。 */
 function collectFiles(root, excludePrefixes = []) {
   const out = []
@@ -978,6 +1004,7 @@ for (const fork of FORKS) {
     treeNames: listScope(runtimeTreePath),
     sourceTreeNames: listScope(sourceTreePath),
     lockfileText: runtimeLockText,
+    officialOptInNames: experimentalPackageNames(),
   })
   reportFindings('C11', `运行时线族集合 = ${familyNames.length} 个 @deepseek-ai/*（核心在场；dev/test 包不在 F 内；官方 opt-in 按登记白名单）`, c11)
 

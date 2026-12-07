@@ -43,13 +43,14 @@ function makeRoot(overrides = {}) {
   return root
 }
 
-function run(root, { write = false, commit, resolveCommit = () => COMMIT, writeAtomic = writeFileAtomic } = {}) {
+function run(root, { write = false, commit, resolveCommit = () => COMMIT, writeAtomic = writeFileAtomic, readFile } = {}) {
   return applyPin({
     tag: TAG,
     root,
     write,
     resolveCommit,
     writeAtomic,
+    ...(readFile === undefined ? {} : { readFile }),
     ...(commit === undefined ? {} : { commit }),
   })
 }
@@ -114,6 +115,42 @@ test('a stale runtime lock refuses BOTH check and write (no half pin)', () => {
     assert.equal(written.ok, false)
     assert.equal(written.written, 0)
     assert.equal(readFileSync(target, 'utf8'), before, 'a refused preflight writes nothing')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a specifier-aligned but stale runtime-lock version line refuses both modes', () => {
+  const root = makeRoot({
+    'packages/desktop/vendor/dsh/pnpm-lock.yaml': "'@deepseek-ai/dsh':\n        specifier: " + NEW + "\n        version: " + OLD + "(hash)\n",
+    '.github/workflows/release.yml': 'env:\n  DSH_CHAMBER_DSH_VERSION: ' + OLD + '\n',
+  })
+  try {
+    const target = join(root, '.github/workflows/release.yml')
+    const before = readFileSync(target, 'utf8')
+    const check = run(root)
+    assert.equal(check.ok, false)
+    assert.ok(check.problems.some((problem) => problem.includes('version') && problem.includes('version 行仍旧')))
+    const written = run(root, { write: true })
+    assert.equal(written.ok, false)
+    assert.equal(written.written, 0)
+    assert.equal(readFileSync(target, 'utf8'), before, 'a refused preflight writes nothing')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('--write takes the shared vendor lock before reading any pin input', () => {
+  const root = makeRoot({
+    '.github/workflows/release.yml': 'env:\n  DSH_CHAMBER_DSH_VERSION: ' + OLD + '\n',
+  })
+  try {
+    mkdirSync(join(root, 'vendor', '.vendor-update.lock'), { recursive: true })
+    let reads = 0
+    const result = run(root, {
+      write: true,
+      readFile: (rel) => { reads += 1; return readFileSync(join(root, rel), 'utf8') },
+    })
+    assert.equal(result.ok, false)
+    assert.ok(result.problems.some((problem) => problem.includes('pin 事务进行中')))
+    assert.equal(reads, 0, 'a held lock is refused before the preflight reads any pin input')
+    assert.ok(existsSync(join(root, 'vendor', '.vendor-update.lock')), 'a lock this run did not take is never removed')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

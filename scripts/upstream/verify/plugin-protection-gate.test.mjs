@@ -94,6 +94,14 @@ test('C11 负例：闭包缺核心 / 未登记 opt-in / dev 包 都必须红', (
   assert.ok(missingCore.violations.some((v) => v.includes('dsh-web-app')))
   const optIn = familyFindings({ names: healthyNames(['@deepseek-ai/dsh-experimental-unregistered-fixture']), treeNames: null })
   assert.ok(optIn.violations.some((v) => v.includes('opt-in')), optIn.violations.join('; '))
+  // Alpha.4 promoted several `packages/experimental/**` names out of the
+  // `dsh-experimental-` prefix: they must still require an explicit whitelist entry.
+  const noPrefix = familyFindings({
+    names: healthyNames(['@deepseek-ai/dsh-environment-unregistered-fixture']),
+    treeNames: null,
+    officialOptInNames: new Set(['@deepseek-ai/dsh-environment-unregistered-fixture']),
+  })
+  assert.ok(noPrefix.violations.some((v) => v.includes('opt-in')), noPrefix.violations.join('; '))
   const devPkg = familyFindings({ names: healthyNames(['@deepseek-ai/dsh-benchmarks', '@deepseek-ai/dsh-agent-loop-testkit']), treeNames: null })
   assert.equal(devPkg.violations.length, 2, devPkg.violations.join('; '))
 })

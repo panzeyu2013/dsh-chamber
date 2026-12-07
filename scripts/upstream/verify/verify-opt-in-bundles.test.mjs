@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
-  DISPOSITIONS, checkRepository, judge, judgePackagedBundles, parseBundlePolicy, parseOfficialBundles, scanVendorBundles, verifyInstalledBundles,
+  DISPOSITIONS, checkRepository, judge, judgePackagedBundles, parseBundlePolicy, parseOfficialBundles, scanRepositoryBundles, scanVendorBundles, verifyInstalledBundles,
 } from './verify-opt-in-bundles.mjs'
 
 const BUNDLES_TS = `
@@ -140,6 +140,12 @@ const judgeWith = (overrides = {}) => judge({
 test('the clean fixture passes (and the dispositions are the declared set)', () => {
   assert.deepEqual(judgeWith(), [])
   assert.ok(DISPOSITIONS.includes('opt-in-visible'))
+})
+
+test('hidden-by-default cannot also be named by HIDDEN_BUNDLES (use hidden-from-plugin-page)', () => {
+  const violations = judgeWith({ officialPolicy: { hidden: new Set(['@scope/opt-hidden', '@scope/hidden']) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'
+    && violation.message.includes('HIDDEN_BUNDLES names it')), violations.map((violation) => violation.message).join('; '))
 })
 
 test('set equality rejects a vendor bundle missing from the ledger', () => {
@@ -278,6 +284,20 @@ test('scanVendorBundles keeps private fixtures out and reports listedByDefault',
   const found = scanVendorBundles('/v', (path) => files[path], (dir) => tree[dir] ?? [])
   assert.deepEqual(found.map((bundle) => bundle.package).sort(), ['@scope/a', '@scope/c'])
   assert.equal(found.find((bundle) => bundle.package === '@scope/c').listedByDefault, false)
+})
+
+test('scanRepositoryBundles reads public apps/** manifests and keeps private app fixtures out', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'chamber-repo-bundles-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const pkg = join(root, 'packages', 'pkg')
+  const app = join(root, 'apps', 'public-app')
+  const privateApp = join(root, 'apps', 'private-app')
+  for (const dir of [pkg, app, privateApp]) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@scope/pkg', dsh: { bundle: {} } }))
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ name: '@scope/public-app', dsh: { bundle: {} } }))
+  writeFileSync(join(privateApp, 'package.json'), JSON.stringify({ name: '@scope/private-app', private: true, dsh: { bundle: {} } }))
+  const found = scanRepositoryBundles(root)
+  assert.deepEqual(found.map((bundle) => bundle.package).sort(), ['@scope/pkg', '@scope/public-app'])
 })
 
 test('the installed check uses the first manifest even if it lacks a bundle declaration', t => {

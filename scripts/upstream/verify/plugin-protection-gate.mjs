@@ -102,7 +102,7 @@ export function runtimeFamilyNames(lockfileText) {
  *   不传（合成夹具）则跳过。
  * @returns {{ violations: string[], notes: string[] }}
  */
-export function familyFindings({ names, treeNames, sourceTreeNames = null, lockfileText = null }) {
+export function familyFindings({ names, treeNames, sourceTreeNames = null, lockfileText = null, officialOptInNames = null }) {
   const violations = []
   const notes = []
 
@@ -121,6 +121,18 @@ export function familyFindings({ names, treeNames, sourceTreeNames = null, lockf
       violations.push(`运行时线闭包混入${finding.label}：${finding.name}（dev/test 与源码线 harness 段必须不在 F 内）`)
     } else {
       violations.push(`运行时线闭包混入未登记的官方 opt-in 包：${finding.name}（要么取错来源，要么上游把新 opt-in 层提成了运行时依赖——必须重新裁决后登记）`)
+    }
+  }
+  // Vendor-derived experimental names (packages/experimental/**): the runtime leaf's
+  // static whitelist cannot know a future no-prefix promotion, so the gate carries the
+  // authoritative tree-derived set. Prefix names are already covered above; this arm
+  // closes the no-prefix blind spot without duplicating the pattern diagnostics.
+  if (officialOptInNames !== null) {
+    for (const name of names) {
+      if (officialOptInNames.has(name) && !RUNTIME_FAMILY_OPT_IN_PATTERN.test(name)
+        && !FAMILY_OPT_IN_ALLOWED.includes(name)) {
+        violations.push(`运行时线闭包混入未登记的官方 opt-in/experimental 包（vendor packages/experimental/**）：${name}——从锁文件 derive 后显式登记，或修正来源`)
+      }
     }
   }
   // 白名单保鲜的第二臂：已登记名字必须仍出现在闭包里（上游移除/改名 ⇒ 删登记，不静默留白名单）。

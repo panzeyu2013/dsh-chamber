@@ -4,13 +4,17 @@
  *
  * One pin is a two-line fact (source line = harness.commit, runtime line = the refreshed
  * `packages/desktop/vendor/dsh/pnpm-lock.yaml`) plus hand-copied derivative literals. This
- * script writes that derivative set in ONE transaction: it prechecks every target line
+ * script writes that derivative set in ONE transaction: `--write` acquires the shared
+ * `vendor/.vendor-update.lock` BEFORE reading any pin input (the read side of the pin
+ * transaction is serialized with update-vendor.mjs too), prechecks every target line
  * (unique match, expected current value), refuses to write anything when the runtime line
  * has not been refreshed yet, and then rewrites each file through a same-directory temp
- * file + rename. A failed multi-file write restores every target already written from its
- * in-memory snapshot and reports the touched files (a rollback failure says a half pin may
- * remain). It is idempotent and never touches the runtime single source itself (bundle:dsh
- * owns the lockfile).
+ * file + rename. The runtime lockfile must resolve to the target in BOTH its `specifier`
+ * and `version` line (a `version` carrying the `(hash)` suffix is accepted); a stale
+ * `specifier`/`version` refuses before any write. A failed multi-file write restores every
+ * target already written from its in-memory snapshot and reports the touched files (a
+ * rollback failure says a half pin may remain). It is idempotent and never touches the
+ * runtime single source itself (bundle:dsh owns the lockfile).
  *
  * Writes (the current, deliberately minimal derivative set):
  *   1. .github/workflows/release.yml                    release workflow env
@@ -232,7 +236,31 @@ export function writeFileAtomic(file, content) {
  * @param {(file: string, content: string) => void} [input.writeAtomic]
  * @returns {{ok: boolean, mode: 'check' | 'write', targetVersion: string, commit: string, runtimeLock: {specifier: string, version: string} | null, entries: object[], problems: string[], warnings: string[], pending: number, written: number, writtenFiles: string[], rolledBack: boolean}}
  */
-export function applyPin({
+/** Write-mode lock wrapper: acquire the shared pin lock BEFORE any input read, then delegate. */
+export function applyPin(options) {
+  if (!options.write) return applyPinUnlocked(options)
+  const root = options.root ?? ROOT
+  const lockDir = join(root, VENDOR_LOCK)
+  try {
+    mkdirSync(dirname(lockDir), { recursive: true })
+    mkdirSync(lockDir)
+  } catch (error) {
+    return {
+      ok: false, mode: 'write', targetVersion: versionFromTag(options.tag) ?? '', commit: '',
+      runtimeLock: null, entries: [], warnings: [], pending: 0, written: 0, writtenFiles: [], rolledBack: false,
+      problems: [error.code === 'EEXIST'
+        ? 'pin 事务进行中（' + VENDOR_LOCK + ' 存在）：拒绝并发 --write；确认上次事务已结束后删除该目录再重试'
+        : '无法获取写锁 ' + VENDOR_LOCK + '（' + error.message + '）'],
+    }
+  }
+  try {
+    return applyPinUnlocked(options)
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true })
+  }
+}
+
+function applyPinUnlocked({
   tag,
   commit,
   runtimeVersion,
@@ -319,6 +347,13 @@ export function applyPin({
       + 'DSH_CHAMBER_DSH_VERSION=' + targetVersion
       + ' pnpm --filter @dsh-chamber/desktop run bundle:dsh -- --refresh-lockfile',
     )
+  } else if (runtimeLock.version !== targetVersion && !runtimeLock.version.startsWith(targetVersion + '(')) {
+    problems.push(
+      '运行期锁 version ' + runtimeLock.version + ' 与目标 ' + targetVersion
+      + ' 不一致（specifier 已对齐但 version 行仍旧）——重跑 '
+      + 'DSH_CHAMBER_DSH_VERSION=' + targetVersion
+      + ' pnpm --filter @dsh-chamber/desktop run bundle:dsh -- --force --refresh-lockfile',
+    )
   }
 
   const entries = []
@@ -363,52 +398,32 @@ export function applyPin({
   const writtenFiles = []
   let rolledBack = false
   if (write) {
-    // One shared lock with update-vendor.mjs: a derivative write may not interleave the
-    // source-line upgrade, nor a second writer. mkdir is the atomic acquire.
-    const lockDir = join(root, VENDOR_LOCK)
-    try {
-      mkdirSync(dirname(lockDir), { recursive: true })
-      mkdirSync(lockDir)
-    } catch (error) {
-      problems.push(error.code === 'EEXIST'
-        ? 'pin 事务进行中（' + VENDOR_LOCK + ' 存在）：拒绝并发 --write；确认上次事务已结束后删除该目录再重试'
-        : '无法获取写锁 ' + VENDOR_LOCK + '（' + error.message + '）')
-      return {
-        ok: false, mode: 'write', targetVersion, commit: expectedCommit, runtimeLock,
-        entries, problems, warnings, pending: pendingEntries.length,
-        written: 0, writtenFiles: [], rolledBack: false,
-      }
-    }
-    try {
-      for (const entry of pendingEntries) {
-        const nextText = entry.text.slice(0, entry.index) + entry.newLine
-          + entry.text.slice(entry.index + entry.oldLine.length)
-        try {
-          writeAtomic(join(root, entry.file), nextText)
-        } catch (error) {
-          problems.push('写入失败: ' + entry.file + '（' + error.message + '）；已写 ' + writtenFiles.length + ' 个文件，开始按快照回滚')
-          const rollbackFailures = []
-          for (const file of [...writtenFiles].reverse()) {
-            try {
-              writeAtomic(join(root, file), originalByFile.get(file))
-            } catch (rollbackError) {
-              rollbackFailures.push(file + '（' + rollbackError.message + '）')
-            }
-          }
-          rolledBack = rollbackFailures.length === 0
-          if (!rolledBack) problems.push('回滚失败，可能留下半 pin：' + rollbackFailures.join('; '))
-          return {
-            ok: false, mode: 'write', targetVersion, commit: expectedCommit, runtimeLock,
-            entries, problems, warnings,
-            pending: rolledBack ? pendingEntries.length : 0,
-            written: rolledBack ? 0 : writtenFiles.length,
-            writtenFiles, rolledBack,
+    for (const entry of pendingEntries) {
+      const nextText = entry.text.slice(0, entry.index) + entry.newLine
+        + entry.text.slice(entry.index + entry.oldLine.length)
+      try {
+        writeAtomic(join(root, entry.file), nextText)
+      } catch (error) {
+        problems.push('写入失败: ' + entry.file + '（' + error.message + '）；已写 ' + writtenFiles.length + ' 个文件，开始按快照回滚')
+        const rollbackFailures = []
+        for (const file of [...writtenFiles].reverse()) {
+          try {
+            writeAtomic(join(root, file), originalByFile.get(file))
+          } catch (rollbackError) {
+            rollbackFailures.push(file + '（' + rollbackError.message + '）')
           }
         }
-        writtenFiles.push(entry.file)
+        rolledBack = rollbackFailures.length === 0
+        if (!rolledBack) problems.push('回滚失败，可能留下半 pin：' + rollbackFailures.join('; '))
+        return {
+          ok: false, mode: 'write', targetVersion, commit: expectedCommit, runtimeLock,
+          entries, problems, warnings,
+          pending: rolledBack ? pendingEntries.length : 0,
+          written: rolledBack ? 0 : writtenFiles.length,
+          writtenFiles, rolledBack,
+        }
       }
-    } finally {
-      rmSync(lockDir, { recursive: true, force: true })
+      writtenFiles.push(entry.file)
     }
   }
   return {

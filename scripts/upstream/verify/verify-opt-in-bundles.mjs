@@ -9,15 +9,16 @@
  *
  *   1. set equality      — ledger packages == the vendor's official bundle packages
  *                          (every non-private package.json declaring dsh.bundle under
- *                          vendor/harness-checkout/packages — the installed
- *                          profile/OPTIONAL/ON_DEMAND/CONNECTOR sets; RETIRED names only
+ *                          vendor/harness-checkout/packages and public apps/** — the
+ *                          installed profile/OPTIONAL/ON_DEMAND/CONNECTOR sets; RETIRED names only
  *                          feed rule 2's upstream-unreleased judgment, they are not
  *                          packages). A new upstream bundle forces a decision.
  *   2. disposition proof — each disposition must follow from the vendor tree:
  *                          default-enabled => a shipped template member;
  *                          not-applicable => non-web template member;
  *                          hidden-by-default => manifest listedByDefault=false (or a
- *                            platform restriction);
+ *                            platform restriction) AND the vendor HIDDEN_BUNDLES does not
+ *                            name it (page-hide is hidden-from-plugin-page);
  *                          hidden-from-plugin-page => the vendor plugin-manager
  *                            HIDDEN_BUNDLES names it AND it is an OPTIONAL/ON_DEMAND
  *                            bundle (the page hides it unconditionally; host
@@ -158,6 +159,16 @@ export function scanVendorBundles(vendorDir, readFile = (p) => readFileSync(p, '
   return found
 }
 
+/** The repository scan surface: `packages/**` plus public `apps/**` manifests (e.g. a
+ *  desktop-host app that declares a dsh.bundle). Private app manifests are filtered by
+ *  scanVendorBundles, so the desktop-host fixture does not join the bundle universe. */
+export function scanRepositoryBundles(vendorDir, readFile = (p) => readFileSync(p, 'utf8')) {
+  const found = scanVendorBundles(join(vendorDir, 'packages'), readFile)
+  const apps = join(vendorDir, 'apps')
+  if (existsSync(apps)) found.push(...scanVendorBundles(apps, readFile))
+  return found
+}
+
 /**
  * Judge the ledger against the vendor facts.
  * @returns violations, each `{ rule, message }`.
@@ -241,6 +252,12 @@ export function judge(input) {
           if (manifest.listedByDefault !== false
             && !(Array.isArray(manifest.platforms) && !manifest.platforms.includes('web'))) {
             fail('disposition', `${entry.package} claims hidden-by-default but its manifest lists it on web with no other hide reason`)
+          }
+          // HIDDEN_BUNDLES is the stronger, page-level hide policy: a bundle named there
+          // must use hidden-from-plugin-page, not merely hidden-by-default (which only
+          // covers the manifest's own default/platform flag).
+          if (pageHidden !== null && pageHidden.has(entry.package)) {
+            fail('disposition', `${entry.package} claims hidden-by-default but the vendor HIDDEN_BUNDLES names it (use hidden-from-plugin-page)`)
           }
           break
         case 'hidden-from-plugin-page':
@@ -420,7 +437,7 @@ export function checkRepository(root = ROOT, app) {
   const ledger = JSON.parse(readFile(join(root, 'scripts/upstream/registry/opt-in-bundles.json')))
   const official = parseOfficialBundles(readFile(join(vendor, 'packages/util/official-bundles/src/bundles.ts')))
   const officialPolicy = parseBundlePolicy(readFile(join(vendor, 'packages/util/official-bundles/src/plugin-manager.ts')))
-  const vendorBundles = scanVendorBundles(join(vendor, 'packages'), readFile)
+  const vendorBundles = scanRepositoryBundles(vendor, readFile)
   const cli = JSON.parse(readFile(join(vendor, 'apps/cli/package.json')))
   const cliDeps = new Set([...Object.keys(cli.dependencies ?? {}), ...Object.keys(cli.optionalDependencies ?? {})])
   const rowDisablesText = existsSync(join(root, 'packages/control-plane/src/bundle-row-disables.ts'))
