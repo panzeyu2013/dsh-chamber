@@ -8,7 +8,7 @@
 
 在远端 loopback 上启动 dsh web profile。Chamber 由本地前端提供界面，经 SSH 与 `/api/i/dsh-<id>/*` 同源反代访问远端 API。
 
-> **BrowserAuth 兼容性**：官方 dsh web profile 的宿主启用 browser-auth 门——每个 `/api` 请求与 `/api/remote.mux` 升级都必须携带启动期签发的签名 cookie，换取它的 launch token 只出现在宿主进程的启动输出里，桌面只在同机 spawn 时捕获、SSH 附着没有取得面。桌面经 SSH 的身份探测（首臂 `POST /api/desktopFiles/canOpen`；上一代宿主为 `session/canOpenWorkspacePath`）因此会得到 HTTP 401 并终态失败：裸 dsh 的 SSH 接入只适用于不带该门的远端部署（旧版本或其它不带该门的部署形态）。远端带门时请按 [deploy-gateway.md](./deploy-gateway.md) 部署 Gateway，并以 `gateway` 目标接入。另一条独立的支持面收缩：本机 chamber 只接受当前代次的 host wire——远端 dsh 仍是上一代（身份探测命中 `session/canOpenWorkspacePath` 的 previous 臂）时连接会以「上一代宿主代次」终态失败并给出升级提示，按滚动升级窗口自动重探；升级远端 dsh 后无需改 SSH 配置即可自动恢复。部署顺序 = **先升级远端 dsh，再升级桌面壳**。
+> **BrowserAuth 兼容性**：官方 dsh web profile 的宿主启用 browser-auth 门——每个 `/api` 请求与 `/api/remote.mux` 升级都必须携带启动期签发的签名 cookie，换取它的 launch token 只出现在宿主进程的启动输出里，桌面只在同机 spawn 时捕获、SSH 附着没有取得面。桌面经 SSH 的身份探测（首臂 `POST /api/desktopFiles/canOpen`；上一代宿主为 `session/canOpenWorkspacePath`）因此会得到 HTTP 401 并终态失败：裸 dsh 的 SSH 接入只适用于不带该门的远端部署（旧版本或其它不带该门的部署形态）。远端带门时请按 [deploy-gateway.md](./deploy-gateway.md) 部署 Gateway，并以 `gateway` 目标接入。另一条独立的支持面收缩：本机 chamber 只接受当前代次的 host wire——远端 dsh 仍是上一代（身份探测命中 `session/canOpenWorkspacePath` 的 previous 臂）时连接会以「上一代宿主代次」终态失败并给出升级提示，按滚动升级窗口自动重探；升级远端 dsh 后无需改 SSH 配置即可自动恢复。部署顺序 = **先升级远端 dsh，再升级桌面壳**。自定义 web profile 必须挂 `workspace-files` 域；缺少它时 `desktopFiles/canOpen` 与 `session/canOpenWorkspacePath` 都会 404，chamber 会判为待升级/非 dsh——这是能力边界，不是版本 floor 能修复的。
 
 1. 环境要求 — systemd Linux、Node.js 满足 pin 的 dsh 运行期 `engines`（单源 = 仓库 `package.json` / `.nvmrc`；安装器与 CI 同判）、chamber桌面机器对该服务器的SSH访问
 （密钥认证；桌面经SSH驱动 `systemctl`）。
