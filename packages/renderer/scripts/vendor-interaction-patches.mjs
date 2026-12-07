@@ -565,6 +565,9 @@ export const READER_SCROLL_EDITS = Object.freeze([
     expect: "  /**\n   * Follow the tail on the active fold's animation clock.",
     replace: `  /** Land after layout. Commits removing tail content can temporarily clamp the offset. */
   scheduleTailFollow(mayClamp = false): void {
+    // Ordinary growth already lands in the viewport's size delivery. Only a
+    // clamp or a new turn can need a landing when the final height is unchanged.
+    if (!mayClamp && this.viewport.hasSizeObserver && this.state.activeTurn === this.viewport.latestTurn) return
     if (this.tailFollow !== undefined) {
       this.tailFollow.mayClamp ||= mayClamp
       return
@@ -610,6 +613,14 @@ export const READER_SCROLL_EDITS = Object.freeze([
         this.followTail()`,
     replace: `      if (this.follow.settle(scroll.metrics) || this.tailFollow?.mayClamp === true) {
         this.followTail('instant', scroll.metrics)`,
+  }),
+  Object.freeze({
+    expect: `  onResize(): void {
+    if (this.pending) return
+    if (this.state.followingTail) this.followTail()`,
+    replace: `  onResize(measured?: ViewportScroll['metrics']): void {
+    if (this.pending) return
+    if (this.state.followingTail) this.followTail('instant', measured)`,
   }),
   Object.freeze({
     expect: "    this.viewport.interruptFollow(this.follow)\n  }\n\n  /** Restore the Session's semantic position",
@@ -717,6 +728,43 @@ export const READER_SCROLL_EDITS = Object.freeze([
 ])
 
 export const SCROLL_DELIVERY_EDITS = Object.freeze([
+  Object.freeze({
+    expect: '  resize: () => void',
+    replace: '  resize: (measured?: ViewportMetrics) => void',
+  }),
+  Object.freeze({
+    expect: `        if (entries.some(entry => entry.target === elements.scroller)) this.historyHeight = elements.scroller.clientHeight
+        this.settledContent = elements.scroller.scrollHeight - this.spacerHeight()
+        this.keepAboveClosing()
+        this.reclaimBelow()
+        this.invalidate()
+        this.pruneHistoryScrolling()
+        this.events?.resize()`,
+    replace: `        const { scroller } = elements
+        const spacer = this.spacerHeight()
+        const scrollHeight = scroller.scrollHeight
+        // A pending close or fold room can change geometry below. Only
+        // pass the clean measurement through for ordinary tail growth.
+        const following = this.closing === null && spacer === 0 && this.paging === null
+          && this.reader?.follow.active === true && !this.reader.pending()
+        const height = following || entries.some(entry => entry.target === scroller) ? scroller.clientHeight : undefined
+        if (height !== undefined) this.historyHeight = height
+        const measured = following && height !== undefined
+          ? { top: scroller.scrollTop, height, floor: Math.max(0, scrollHeight - height) }
+          : undefined
+        this.settledContent = scrollHeight - spacer
+        this.keepAboveClosing()
+        this.reclaimBelow()
+        this.invalidate()
+        this.pruneHistoryScrolling()
+        this.events?.resize(measured)`,
+  }),
+  Object.freeze({
+    expect: '  /** Disconnect DOM resources and clear observations for the detached view. */',
+    replace: `  get hasSizeObserver(): boolean { return this.observer !== null }
+
+  /** Disconnect DOM resources and clear observations for the detached view. */`,
+  }),
   Object.freeze({
     expect: "import { scrollMetrics, ScrollFollow, type ViewportMetrics } from './use-scroll-follow.ts'",
     replace: "import { scrollMetrics, ScrollFollow, type ViewportMetrics } from './use-scroll-follow.ts'\nimport { setMarkdownOpening, setMarkdownTurn, type MarkdownOpening } from '@dsh-chamber/renderer/settled-markdown'",
@@ -1209,6 +1257,158 @@ const THEME_PRESENTER_PATCH = Object.freeze({
 
 export const SESSION_INTERACTION_PATCHES = Object.freeze([
   Object.freeze({
+    idSuffixes: Object.freeze(['dsh-api-session-controller/src/client/sessions/manager.ts', 'packages/api/session-controller/src/client/sessions/manager.ts']),
+    vendorFile: 'dsh-api-session-controller/src/client/sessions/manager.ts',
+    reason: 'ADMISSION PENDING. The live Swift WebContent profile sampled buildListSnapshot and its full lineage rebuild while receiving per-session projection frames. Preserve the catalog order, all projection values and the existing microtask publication. Rebuild only the affected rows when the catalog keeps its structure. In the foreground Swift fixture on the same 120 Hz display and two loopback SSH sources, a 742-row transcript with 480 live chunks and 120 projection frames went from 129 lineage rebuilds to 3.',
+    noRetireForm: 'Retire when projection-only changes update affected rows without rebuilding the catalog order.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: '  private itemsCache: readonly SessionListEntry[] = []',
+        replace: `  private itemsCache: readonly SessionListEntry[] = []
+  private listCatalogSource: readonly SessionSummary[] | undefined
+  private readonly listPositions = new Map<SessionId, { index: number; summary: SessionSummary }>()
+  private readonly projectedListChanges = new Set<SessionId>()`,
+      }),
+      Object.freeze({
+        expect: `        if (projections.values().sessionListMetadata?.blank === false) {
+          this.sessions.get(sessionId)?.handleBlank(false)
+        }
+        this.notifier.markDirty()`,
+        replace: `        if (this.projectionStores.get(sessionId) !== projections) return
+        if (projections.values().sessionListMetadata?.blank === false) {
+          this.sessions.get(sessionId)?.handleBlank(false)
+        }
+        this.markProjectedListRow(sessionId)`,
+      }),
+      Object.freeze({
+        expect: '      this.projectionStores.set(sessionId, store)',
+        replace: '      this.projectionStores.set(sessionId, store)\n      this.projectedListChanges.add(sessionId)',
+      }),
+      Object.freeze({
+        expect: `    const store = this.projectionStore(frame.sessionId)
+    const seq = SessionSeq(frame.seq)
+    for (const change of frame.changes) store.apply(change.key, change.val, seq)
+    this.notifier.markDirty()`,
+        replace: `    const previous = this.projectionValues(frame.sessionId)
+    const store = this.projectionStore(frame.sessionId)
+    const seq = SessionSeq(frame.seq)
+    for (const change of frame.changes) store.apply(change.key, change.val, seq)
+    if (store.values() !== previous) this.markProjectedListRow(frame.sessionId)`,
+      }),
+      Object.freeze({
+        expect: `  private buildListSnapshot(): SessionListSnapshot {
+    const merged: TitledSessionSummary[] = this.summaries.map((summary) => {`,
+        replace: `  private markProjectedListRow(sessionId: SessionId): void {
+    this.projectedListChanges.add(sessionId)
+    this.notifier.markDirty()
+  }
+
+  private projectListRow(summary: SessionSummary): TitledSessionSummary {`,
+      }),
+      Object.freeze({
+        expect: `    })
+    const fresh = flattenLineage(merged)
+    const items = fresh.map((entry) => {`,
+        replace: `  }
+
+  private reuseListEntry(entry: SessionListEntry): SessionListEntry {`,
+      }),
+      Object.freeze({
+        expect: `      this.entryCache.set(entry.sessionId, entry)
+      return entry
+    })
+    const itemIds = new Set(items.map(entry => entry.sessionId))
+    for (const id of this.entryCache.keys()) {
+      if (!itemIds.has(id)) this.entryCache.delete(id)
+    }
+    const sameOrder = items.length === this.itemsCache.length && items.every((e, i) => e === this.itemsCache[i])
+    if (!sameOrder) this.itemsCache = items
+    return {`,
+        replace: `      this.entryCache.set(entry.sessionId, entry)
+      return entry
+  }
+
+  private buildListSnapshot(): SessionListSnapshot {
+    if (this.listCatalogSource !== this.summaries) {
+      this.listCatalogSource = this.summaries
+      const summaries = new Map(this.summaries.map(summary => [summary.sessionId, summary]))
+      this.listPositions.clear()
+      const items = flattenLineage(this.summaries.map(summary => this.projectListRow(summary)))
+        .map((entry, index) => {
+          this.listPositions.set(entry.sessionId, { index, summary: summaries.get(entry.sessionId)! })
+          return this.reuseListEntry(entry)
+        })
+      for (const id of this.entryCache.keys()) {
+        if (!this.listPositions.has(id)) this.entryCache.delete(id)
+      }
+      if (items.length !== this.itemsCache.length || items.some((entry, i) => entry !== this.itemsCache[i])) {
+        this.itemsCache = items
+      }
+    } else {
+      let changed: SessionListEntry[] | undefined
+      for (const id of this.projectedListChanges) {
+        const position = this.listPositions.get(id)
+        if (position === undefined) continue
+        const before = this.itemsCache[position.index]!
+        const { agentAvailable: _agentAvailable, ...summary } = this.projectListRow(position.summary)
+        const after = this.reuseListEntry({ ...summary, depth: before.depth })
+        if (after === before) continue
+        changed ??= this.itemsCache.slice()
+        changed[position.index] = after
+      }
+      if (changed !== undefined) this.itemsCache = changed
+    }
+    this.projectedListChanges.clear()
+    return {`,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    idSuffixes: Object.freeze(['dsh-api-session-controller/src/client/sessions/service.ts', 'packages/api/session-controller/src/client/sessions/service.ts']),
+    vendorFile: 'dsh-api-session-controller/src/client/sessions/service.ts',
+    reason: 'ADMISSION PENDING. In the live Swift profile projectList recreated all rows and woke list consumers on unchanged catalog identities. Reuse the two projections owned by the list face: catalog order and rows whose source entry and retention have both stayed the same.',
+    noRetireForm: 'Retire when the upstream list face preserves unchanged row and order identities across projection updates.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: '  private projectList(): void {\n    const previousById = this.list.getSnapshot().byId',
+        replace: `  private readonly listedRows = new WeakMap<SessionListEntry, SessionSummary>()
+
+  private projectList(): void {
+    const previous = this.list.getSnapshot()
+    const previousById = previous.byId`,
+      }),
+      Object.freeze({
+        expect: `      ids.push(entry.sessionId)
+      byId[entry.sessionId] = {`,
+        replace: `      ids.push(entry.sessionId)
+      const retainedBy = this.retentionSnapshot(entry.sessionId).retainedBy
+      const cached = this.listedRows.get(entry)
+      if (cached !== undefined && cached.retainedBy === retainedBy) {
+        byId[entry.sessionId] = cached
+        continue
+      }
+      const row: SessionSummary = {`,
+      }),
+      Object.freeze({
+        expect: '        retainedBy: this.retentionSnapshot(entry.sessionId).retainedBy,',
+        replace: '        retainedBy,',
+      }),
+      Object.freeze({
+        expect: '        ...(entry.origin !== undefined ? { origin: entry.origin } : {}),\n      }\n    }',
+        replace: `        ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+      }
+      this.listedRows.set(entry, row)
+      byId[entry.sessionId] = row
+    }`,
+      }),
+      Object.freeze({
+        expect: '    this.list.set({ ids, byId, phase, projectionsBySession })',
+        replace: `    const sameOrder = ids.length === previous.ids.length && ids.every((id, i) => id === previous.ids[i])
+    this.list.set({ ids: sameOrder ? previous.ids : ids, byId, phase, projectionsBySession })`,
+      }),
+    ]),
+  }),
+  Object.freeze({
     idSuffixes: Object.freeze(['dsh-client-ui-chat/src/client/apply.ts', 'packages/client/ui-chat/src/client/apply.ts']),
     vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
     reason: 'The chat plugin owns saved reading positions. Expose only their presence to the session controller in the same source context so an evicted remote session can use a small opening page when returning to the tail.',
@@ -1384,7 +1584,7 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts", "packages/client/ui-chat/src/client/chat/use-chat-scroll.ts"]),
     vendorFile: "dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts",
-    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. In a Swift WKWebView background-resume fixture, eight staged prepends caused about 235 ms of synchronous layout through the fallback. Older staged slices rely on the size observer. A visible input echo removed during a commit can clamp the scroll offset before a same-height replacement reaches the DOM. Swift WKWebView sampled an 80 px gap and released follow even though the final scroll range was unchanged. Treat a removed echo as a tail commit even when the newest input does not change. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Cold opens and remounts share a size-delivery or paint-task landing. Hold the opening generation until the anchor aligns, the relevant content settles, or the reader takes over. Markdown and older-window changes in one React commit share a single pre-mutation capture and compensation.",
+    reason: "THIRD ADMITTED CLASS (behavioral defect): a staged commit can write the floor before an opening reader gesture is sampled. It also prepends older turns without the navigation anchor, so keeping the numeric offset alone moves the visible reading position. Capture the visible anchor before the head changes and restore it during the same DOM commit. ADMITTED (2026-12-01 maintainer ruling: automatic tail scheduling). 178 ms of sampled synchronous layout in two large-message switches came from following the tail in the React layout commit, after the existing metrics reuse. Let the size observer land passive content changes and coalesce a paint task for commits without a size change. In a Swift WKWebView background-resume fixture, eight staged prepends caused about 235 ms of synchronous layout through the fallback. Older staged slices rely on the size observer. A visible input echo removed during a commit can clamp the scroll offset before a same-height replacement reaches the DOM. Swift WKWebView sampled an 80 px gap and released follow even though the final scroll range was unchanged. Treat a removed echo as a tail commit even when the newest input does not change. ADMITTED (warm opening tail landing, paired Swift WKWebView evidence 2026-12-01). Cold opens and remounts share a size-delivery or paint-task landing. Hold the opening generation until the anchor aligns, the relevant content settles, or the reader takes over. Markdown and older-window changes in one React commit share a single pre-mutation capture and compensation. ADMISSION PENDING (streaming tail growth). The live Swift profile sampled repeated followTail geometry reads during assistant output. For observed growth, pass the clean size measurement to the landing and reserve the paint task for a new turn, a potentially clamped replacement or the unobserved viewport. In the paired Swift fixture with 742 flow rows and 480 live chunks, tail landings that needed their own geometry read dropped from 73 to 0. Both runs accepted 12 draft characters and four switching clicks, ending with a zero-pixel bottom gap.",
     noRetireForm: "Retire the prepend edits with the paired ChatReading edits when upstream retains reader ownership and the visible anchor across staged inserts. Retire automatic tail scheduling and the echo-removal landing when upstream avoids forcing layout on passive commits and handles transient scroll clamping during echo replacement without preempting reader input.",
     edits: Object.freeze([
       Object.freeze({
@@ -1493,7 +1693,11 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       }),
       Object.freeze({
         expect: '      resize: () => {\n        if (!content.current.opened) return',
-        replace: '      resize: () => {\n        if (!content.current.opened) { restoreOpening(); return }',
+        replace: '      resize: (measured) => {\n        if (!content.current.opened) { restoreOpening(); return }',
+      }),
+      Object.freeze({
+        expect: '        if (!content.current.input.deferCompletedTurns || !viewport.motion.foldActive()) reading.onResize()',
+        replace: '        if (!content.current.input.deferCompletedTurns || !viewport.motion.foldActive()) reading.onResize(measured)',
       }),
       Object.freeze({
         expect: '      disconnectViewport()\n      disconnectReading()\n      content.current.opened = false',
@@ -1739,9 +1943,20 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/sessions/session.ts", "packages/api/session-controller/src/client/sessions/session.ts"]),
     vendorFile: "dsh-api-session-controller/src/client/sessions/session.ts",
-    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. A compact journal also reconnects with the same budget while the response covers its published prefix. In a Swift WKWebView fixture hidden for 36 seconds, this kept three resumed journals at 49 entries each with the same cursor, where the ordinary reconnect returned 157. Saved reading, explicit resync, paging and gap repair keep their ordinary budgets. One oversized message or tool result still costs its full bytes.",
+    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. A compact journal also reconnects with the same budget while the response covers its published prefix. In a Swift WKWebView fixture hidden for 36 seconds, this kept three resumed journals at 49 entries each with the same cursor, where the ordinary reconnect returned 157. Saved reading, explicit resync, paging and gap repair keep their ordinary budgets. One oversized message or tool result still costs its full bytes. Transient assistant chunks publish through the conversation event source without a second notification to the unchanged SessionSnapshot. In the isolated long stream, removing that notification reduced repeated whole-session React subscriber updates while the transcript still received all chunks. The paired Swift foreground replay published 483 full Session notices on baseline and 5 on the candidate for the same 480 live chunks.",
     noRetireForm: "Retire once the vendor bounds opening and reconnect history for tail views while preserving saved reading, repair and explicit older reads.",
     edits: Object.freeze([
+      Object.freeze({
+        expect: `    } else if (result?.type === 'transient') {
+      this.eventSource.append(result.entry)
+      this.notifier.markDirty()
+    }`,
+        replace: `    } else if (result?.type === 'transient') {
+      // The conversation's event feed owns live chunks. No SessionSnapshot
+      // field changes here, so waking whole-session subscribers is redundant.
+      this.eventSource.append(result.entry)
+    }`,
+      }),
       Object.freeze({
         expect: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }",
         replace: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }\n"

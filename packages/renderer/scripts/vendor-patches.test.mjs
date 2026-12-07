@@ -59,6 +59,8 @@ const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek
 /** Real pinned vendor files. */
 const FILES = {
   trajectoryAssembler: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
+  sessionManager: VENDOR + 'dsh-api-session-controller/src/client/sessions/manager.ts',
+  sessionService: VENDOR + 'dsh-api-session-controller/src/client/sessions/service.ts',
   followOpen: VENDOR + 'dsh-api-session-controller/src/client/sessions/session.ts',
   chatApply: VENDOR + 'dsh-client-ui-chat/src/client/apply.ts',
   sessionTransport: VENDOR + 'dsh-api-session-controller/src/client/transport.ts',
@@ -109,6 +111,8 @@ const FILES = {
 const IDS = {
   themePresenter: '/x/vendor/harness-checkout/packages/client/ui-layout/src/client/theme-presenter.ts',
   trajectoryAssembler: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/conversation/assembler.ts',
+  sessionManager: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/manager.ts',
+  sessionService: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/service.ts',
   followOpen: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/session.ts',
   chatApply: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/apply.ts',
   sessionTransport: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/transport.ts',
@@ -1464,6 +1468,30 @@ test('passive commits share a scheduled landing that resize and reader input can
   assert.equal(frames.size, 0)
 })
 
+test('ordinary growth delegates to a live size observer and clamps still have a fallback', () => {
+  const { code } = applyVendorPatches(IDS.readingReal, readFileSync(FILES.reading, 'utf8'))
+  const frames = new Map()
+  let nextFrame = 0
+  const { reading, calls, landingMeasurements } = readingHarness(code, {
+    movedByReader: false, top: 1200, floor: 1200,
+    viewportOverride: { hasSizeObserver: true },
+    animation: {
+      requestAnimationFrame(callback) { const id = ++nextFrame; frames.set(id, callback); return id },
+      cancelAnimationFrame(id) { frames.delete(id) },
+    },
+  })
+  reading.cancelPending()
+  reading.followTail()
+  reading.scheduleTailFollow()
+  assert.equal(frames.size, 0)
+  const measured = { top: 1200, floor: 1240, height: 640 }
+  reading.onResize(measured)
+  assert.equal(calls.scrollToBottom, 2, 'observed growth still lands at the tail')
+  assert.equal(landingMeasurements.at(-1), measured, 'the size delivery supplies the landing geometry')
+  reading.scheduleTailFollow(true)
+  assert.equal(frames.size, 1, 'an equal-height replacement can still clamp the viewport')
+})
+
 test('tail layout keeps ownership when a browser clamp delivers scrollend before the follow task', () => {
   const { code } = applyVendorPatches(IDS.readingReal, readFileSync(FILES.reading, 'utf8'))
   for (const animating of [false, true]) {
@@ -2318,6 +2346,86 @@ test('vendor patch counts stay in the registry, not hand-copied in README/docs',
   }
 })
 
+test('an assistant chunk reaches the event feed without marking the session snapshot dirty', () => {
+  const source = readFileSync(FILES.followOpen, 'utf8')
+  const { code } = applyVendorPatches(IDS.followOpen, source)
+  const at = code.indexOf('  private publishAssistantEntry(')
+  const end = code.indexOf('  /** Prepend one stream-validated history page.', at)
+  assert.ok(at >= 0 && end > at)
+  const Session = evaluateSlice(`class Session {\n${code.slice(at, end)}\n}`, {
+    from: 'class Session', binding: 'Session',
+  })
+  const session = new Session()
+  const entries = []
+  let snapshotChanges = 0
+  session.eventSource = { append: entry => entries.push(entry), settleAssistant() {} }
+  session.notifier = { markDirty: () => { snapshotChanges += 1 } }
+  const chunk = { type: 'transient', event: { type: 'assistant/live-chunk' } }
+  session.publishAssistantEntry({ type: 'transient', entry: chunk })
+  assert.deepEqual(entries, [chunk])
+  assert.equal(snapshotChanges, 0)
+  session.publishAssistantEntry({ type: 'abandonment', attemptId: 'fixture' })
+  assert.equal(snapshotChanges, 1, 'the existing terminal notification remains observable')
+})
+
+test('projection frames preserve unrelated list entries and do not rebuild lineage', () => {
+  const source = readFileSync(FILES.sessionManager, 'utf8')
+  const { code } = applyVendorPatches(IDS.sessionManager, source)
+  let lineageBuilds = 0
+  class Notifier {
+    constructor(rebuild) { this.rebuild = rebuild }
+    markDirty() { this.dirty = true }
+    ensureFresh() {
+      if (!this.dirty) return
+      this.dirty = false
+      this.rebuild()
+    }
+  }
+  class ProjectionValueStore {
+    snapshot = {}
+    values() { return this.snapshot }
+    get(key) { return this.snapshot[key] }
+    apply(key, value) { this.snapshot = { ...this.snapshot, [key]: value } }
+    subscribeAny() {}
+  }
+  const SessionManager = evaluateSlice(code, {
+    from: 'export class SessionManager', to: 'function applyMutation', binding: 'SessionManager',
+    params: {
+      Notifier, ProjectionValueStore, SessionSeq: value => value,
+      flattenLineage(rows) {
+        lineageBuilds += 1
+        return rows.map(({ agentAvailable: _, ...row }) => ({ ...row, depth: 0 }))
+      },
+    },
+  })
+  const manager = new SessionManager({})
+  manager.summaries = ['a', 'b'].map(sessionId => ({ sessionId, running: false, updatedAt: 0, blank: true }))
+  manager.notifier.markDirty()
+  const before = manager.getListSnapshot()
+  const seen = lineageBuilds
+  manager.handleControlFrame({ type: 'projection', sessionId: 'unlisted', seq: 1, changes: [] })
+  const withUnlisted = manager.getListSnapshot()
+  assert.deepEqual(withUnlisted.projectionsBySession.unlisted.values, {})
+  assert.equal(withUnlisted.items, before.items)
+  for (let seq = 1; seq <= 20; seq += 1) {
+    manager.handleControlFrame({ type: 'projection', sessionId: 'a', seq, changes: [
+      { key: 'title', val: 'session ' + seq },
+      { key: 'sessionListMetadata', val: { lastPromptAt: seq, blank: false } },
+    ] })
+    const next = manager.getListSnapshot()
+    assert.equal(next.items[0].title, 'session ' + seq)
+    assert.equal(next.items[0].updatedAt, seq)
+    assert.equal(next.items[0].blank, false)
+    assert.equal(next.items[1], before.items[1])
+  }
+  assert.equal(lineageBuilds, seen)
+  assert.equal(before.items[0].title, undefined, 'published list entries stay immutable')
+  manager.summaries = manager.summaries.slice(1)
+  manager.notifier.markDirty()
+  assert.deepEqual(manager.getListSnapshot().items.map(row => row.sessionId), ['b'])
+  assert.equal(lineageBuilds, seen + 1, 'catalog removal still rebuilds lineage')
+})
+
 test('each patch artifact marker matches its own bundled source, and no other (fixture lockstep)', async () => {
   // Bundle mode, not a single-file transform: only a real bundle pass renames imported
   // and module-level helpers (the emitted chunk calls `$z1(...)` where the source says
@@ -2340,6 +2448,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
   // route literal rides beside its own file, and the raw bundle must reject the marker).
   const sources = [
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts', key: 'foldHidden', real: IDS.foldHidden, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-api-session-controller/src/client/sessions/manager.ts', key: 'sessionManager', real: IDS.sessionManager, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-api-session-controller/src/client/sessions/service.ts', key: 'sessionService', real: IDS.sessionService, loader: 'ts', route: '' },
     { vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts', key: 'followOpen', real: IDS.followOpen, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/apply.ts', key: 'chatApply', real: IDS.chatApply, loader: 'ts', route: '' },
     { vendorFile: 'dsh-api-session-controller/src/client/transport.ts', key: 'sessionTransport', real: IDS.sessionTransport, loader: 'ts', route: '' },

@@ -92,6 +92,16 @@ export const VENDOR_PATCH_MARKERS = [
     present: /activate:\s*![A-Za-z_$][\w$]*,\s*assistantStream:\s*(?:true|!0)[\s\S]*?stallProbeRequest\(\)\s*\{\s*return\s*\{\s*maxMessages:\s*1\s*\}/u,
   },
   {
+    vendorFile: 'dsh-api-session-controller/src/client/sessions/manager.ts',
+    what: 'projection-only work indexes changed rows without flattening the catalog again',
+    present: /for\((?:const|let) [\w$]+ of this\.projectedListChanges\)[\s\S]{0,200}?this\.listPositions\.get\(/u,
+  },
+  {
+    vendorFile: 'dsh-api-session-controller/src/client/sessions/service.ts',
+    what: 'unchanged list entries with unchanged retention reuse their rows',
+    present: /this\.listedRows\.get\([\w$]+\)[\s\S]{0,150}?\.retainedBy===/u,
+  },
+  {
     vendorFile: 'dsh-api-session-controller/src/client/sessions/session.ts',
     what: 'remote tail opening and reconnect share the selected compact budget',
     // Bind both budgets and the variable passed to both compact-request positions.
