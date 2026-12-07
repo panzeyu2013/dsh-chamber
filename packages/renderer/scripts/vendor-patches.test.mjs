@@ -930,15 +930,19 @@ function schedulerHarness(code, { appendPublication = 'animation-frame' } = {}) 
   const js = esbuild.transformSync(code.slice(start, end), { loader: 'ts' }).code
   let now = 1000
   const frames = []
+  const timers = new Map()
   const flushes = []
+  let token = 0
   const BoundConversation = new Function(
-    'createSnapshotStore', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance',
+    'createSnapshotStore', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'setTimeout', 'clearTimeout',
     js + NL + 'return BoundConversation',
   )(
     () => ({ getSnapshot: () => ({}), set: () => {}, update: (mutate) => mutate({}) }),
-    (callback) => { frames.push(callback); return frames.length },
-    () => { frames.length = 0 },
+    (callback) => { const id = ++token; frames.push({ id, callback }); return id },
+    (id) => { const index = frames.findIndex(frame => frame.id === id); if (index >= 0) frames.splice(index, 1) },
     { now: () => now },
+    (callback, delay) => { const id = ++token; timers.set(id, { callback, at: now + delay }); return id },
+    (id) => { timers.delete(id) },
   )
   const assembler = {
     flush: () => { flushes.push(now); return true },
@@ -948,7 +952,7 @@ function schedulerHarness(code, { appendPublication = 'animation-frame' } = {}) 
     replaceWindow: () => 'none',
     prepend: () => 'none',
     append: () => appendPublication,
-    settleAssistant: () => 'none',
+    settleAssistant: () => 'immediate',
     rebuildRegistry: () => 'none',
   }
   let listener
@@ -965,23 +969,48 @@ function schedulerHarness(code, { appendPublication = 'animation-frame' } = {}) 
     getSnapshot: () => true,
     subscribe: () => () => {},
   }
-  new BoundConversation(feed, assembler, retained).start()
+  const binding = new BoundConversation(feed, assembler, retained)
+  binding.start()
   // alpha.1's start() folds the retained window once (an initial flush); the scheduler
   // assertions below measure PUBLICATION-driven flushes only, so the baseline is cleared.
   flushes.length = 0
   frames.length = 0
-  const emit = () => {
+  const emit = (attemptId = 'first-attempt', transient = true) => {
     revision += 1
-    const entry = { event: { seq: revision } }
+    const entry = transient
+      ? { type: 'transient', event: { type: 'assistant/live-chunk', seq: revision, data: { attemptId } } }
+      : { type: 'durable', event: { type: 'plugin-event', seq: revision } }
     eventWindow = { revision, entries: [...eventWindow.entries, entry], change: { kind: 'append', entries: [entry] }, hasMore: false }
     listener()
   }
-  const drive = () => {
-    const callback = frames.shift()
-    assert.notEqual(callback, undefined, 'no animation frame queued')
-    callback()
+  const settle = () => {
+    revision += 1
+    eventWindow = { revision, entries: [], change: { kind: 'settle-assistant', attemptId: 'first-attempt' }, hasMore: false }
+    listener()
   }
-  return { frames, flushes, emit, drive, setNow: (value) => { now = value } }
+  const drive = () => {
+    const frame = frames.shift()
+    assert.notEqual(frame, undefined, 'no animation frame queued')
+    frame.callback()
+  }
+  const advanceTimers = (value) => {
+    now = value
+    for (const [id, timer] of timers) {
+      if (timer.at > now) continue
+      timers.delete(id)
+      timer.callback()
+    }
+  }
+  return { frames, timers, flushes, emit, settle, drive, advanceTimers, binding, setNow: (value) => { now = value } }
+}
+
+function primeDenseScheduler(harness) {
+  harness.emit()
+  for (const at of [1008, 1016, 1024]) {
+    harness.setNow(at)
+    harness.emit()
+    harness.drive()
+  }
 }
 
 test('the conversation scheduler holds saturated streams to the 80 ms slice (executed patched body)', () => {
@@ -990,38 +1019,104 @@ test('the conversation scheduler holds saturated streams to the 80 ms slice (exe
   assert.notEqual(patched, undefined)
   assert.deepEqual(patched.applied, ['dsh-client-ui-conversation/src/client/conversation/assembly.ts'])
 
-  // 8 ms frames (a 120 Hz display): the upstream three-paint chain takes 24 ms,
-  // so the next event is < 40 ms after the last publication — saturated.
   const runStream = (code) => {
     const harness = schedulerHarness(code)
-    harness.setNow(1000)
-    harness.emit()
-    for (const at of [1008, 1016, 1024]) {
-      harness.setNow(at)
+    primeDenseScheduler(harness)
+    assert.equal(harness.flushes.length, 1, 'the first publication keeps the three-paint chain')
+    let paints = 3
+    for (let at = 1032; at <= 1200; at += 8) {
+      harness.advanceTimers(at)
+      harness.emit()
+      if (harness.frames.length === 0) continue
+      paints += 1
       harness.drive()
     }
-    assert.equal(harness.flushes.length, 1, 'the first publication keeps the three-paint chain')
-    for (let at = 1032; at <= 1200; at += 8) {
-      harness.setNow(at)
-      harness.emit()
-      if (harness.frames.length > 0) harness.drive()
-    }
-    return harness.flushes
+    return { flushes: harness.flushes, paints }
   }
 
-  const patchedFlushes = runStream(patched.code)
-  assert.equal(patchedFlushes[0], 1024, 'the quiet path still flushes after three paints')
-  assert.ok(patchedFlushes[1] >= 1104, 'a saturated stream holds until the 80 ms slice boundary: ' + JSON.stringify(patchedFlushes))
-  assert.ok(patchedFlushes.length <= 3, 'saturated flushes coalesce instead of one per chain: ' + JSON.stringify(patchedFlushes))
+  const candidate = runStream(patched.code)
+  assert.deepEqual(candidate.flushes, [1024, 1104, 1184])
+  assert.equal(candidate.paints, 5, 'the scheduler does not request frames between dense publications')
 
   // Negative control: executing the SAME stream against the upstream body
   // keeps the one-chain-per-publication cadence and flushes inside the slice
   // window — exactly the defect this patch removes.
-  const upstreamFlushes = runStream(source)
+  const { flushes: upstreamFlushes } = runStream(source)
   assert.ok(upstreamFlushes.some((at) => at > 1024 && at < 1104),
     'upstream must flush inside the slice window: ' + JSON.stringify(upstreamFlushes))
   assert.ok(upstreamFlushes.length >= 7,
     'upstream (three paints per flush) must flush far more often: ' + JSON.stringify(upstreamFlushes))
+})
+
+test('a dense stream that pauses delivers the pending text on one fallback paint', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = schedulerHarness(code)
+  primeDenseScheduler(harness)
+  harness.setNow(1032)
+  harness.emit()
+  assert.equal(harness.frames.length, 0)
+  assert.equal(harness.timers.size, 1)
+  harness.advanceTimers(1115)
+  assert.equal(harness.frames.length, 0)
+  harness.advanceTimers(1116)
+  assert.equal(harness.frames.length, 1)
+  harness.setNow(1120)
+  harness.drive()
+  assert.deepEqual(harness.flushes, [1024, 1120])
+  assert.equal(harness.timers.size + harness.frames.length, 0)
+})
+
+test('a non-stream frame publication keeps its ordinary paint cadence during a dense stream pause', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = schedulerHarness(code)
+  primeDenseScheduler(harness)
+  harness.setNow(1032)
+  harness.emit()
+  const oldDeadline = [...harness.timers.values()][0].callback
+  harness.emit(undefined, false)
+  assert.equal(harness.timers.size, 0)
+  oldDeadline()
+  for (const at of [1040, 1048]) {
+    harness.setNow(at)
+    harness.drive()
+    assert.deepEqual(harness.flushes, [1024])
+  }
+  harness.setNow(1056)
+  harness.drive()
+  assert.deepEqual(harness.flushes, [1024, 1056])
+})
+
+test('settlement, a new attempt and disposal invalidate old deadlines', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  for (const settle of [false, true]) {
+    const harness = schedulerHarness(code)
+    primeDenseScheduler(harness)
+    harness.setNow(1032)
+    harness.emit()
+    const oldDeadline = [...harness.timers.values()][0].callback
+    if (settle) harness.settle()
+    harness.setNow(1033)
+    harness.emit('second-attempt')
+    assert.equal(harness.timers.size, 0)
+    oldDeadline()
+    assert.equal(harness.frames.length, 1)
+    const baseline = settle ? [1024, 1032] : [1024]
+    for (const at of [1040, 1048]) {
+      harness.setNow(at)
+      harness.drive()
+      assert.deepEqual(harness.flushes, baseline)
+    }
+    harness.setNow(1056)
+    harness.drive()
+    assert.deepEqual(harness.flushes, [...baseline, 1056], 'the first text of a fresh attempt still crosses three paints')
+    harness.setNow(1060)
+    harness.emit('second-attempt')
+    const oldFrame = harness.frames[0].callback
+    harness.binding.dispose()
+    oldFrame()
+    assert.deepEqual(harness.flushes, [...baseline, 1056])
+    assert.equal(harness.timers.size + harness.frames.length, 0)
+  }
 })
 
 test('immediate publications bypass the scheduler and cancel the pending frame (executed patched body)', () => {

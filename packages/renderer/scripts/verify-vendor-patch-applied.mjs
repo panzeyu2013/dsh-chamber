@@ -238,13 +238,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
-    what: 'conversation scheduler carries the 80 ms slice state',
-    // Patched: the slice scheduler's monotonic timestamps are a NEW PAIR of class fields
-    // (declared flush-then-publish). Binding both in order keeps the marker off the
-    // scheduler reads, which mention the same names in the other order. Unrelated to the
-    // file-route base goal: tightened in the same batch because the old single-name marker
-    // was the only marker a future upstream same-name read could satisfy falsely.
-    present: /lastFlushAt[^\n]{0,40}?lastPublishAt/,
+    what: 'conversation scheduler carries arrival times and a single fallback timer',
+    present: /lastFlushAt[^\n]{0,40}?lastArrivalAt[^\n]{0,40}?flushTimer/,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',

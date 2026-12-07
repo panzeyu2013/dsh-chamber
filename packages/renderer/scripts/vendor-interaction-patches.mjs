@@ -95,69 +95,141 @@ export const TRAJECTORY_LIFETIME_EDITS = Object.freeze([
 export const STREAM_PUBLICATION_EDITS = Object.freeze([
   Object.freeze({
     expect: '  private frame: number | undefined',
-    replace: '  private frame: number | undefined\n'
-      + '  /** chamber patch: slice-scheduler timestamps in ms (monotonic clock). */\n'
-      + '  private lastFlushAt = 0\n'
-      + '  private lastPublishAt = 0',
+    replace: `  private frame: number | undefined
+  private lastFlushAt: number | undefined
+  private lastArrivalAt: number | undefined
+  private flushTimer: ReturnType<typeof setTimeout> | undefined
+  private flushDueAt = 0
+  private liveAttempt: string | undefined
+  private rapidArrivals = 0`,
   }),
   Object.freeze({
-    expect: '      if (this.frame !== undefined) return\n'
-      + '      // Cross three paint opportunities before publishing high-frequency stream updates.\n'
-      + '      this.frame = requestAnimationFrame(() => {\n'
-      + '        this.frame = requestAnimationFrame(() => {\n'
-      + '          this.frame = requestAnimationFrame(() => {\n'
-      + '            this.frame = undefined\n'
-      + '            this.flush()\n'
-      + '          })\n'
-      + '        })\n'
-      + '      })\n'
-      + '      return',
-    replace: '      if (this.frame !== undefined) return\n'
-      + '      // chamber patch: quiet streams keep the upstream three-paint wait; saturated\n'
-      + '      // streams coalesce into a fixed 80 ms slice, re-checked each frame and\n'
-      + '      // flushed on the first frame at/after the boundary (vendor-patches.mjs\n'
-      + '      // reason). The immediate publication still bypasses this branch entirely.\n'
-      + '      const now = performance.now()\n'
-      + '      const saturated = now - this.lastPublishAt < 40\n'
-      + '      this.lastPublishAt = now\n'
-      + '      if (saturated && now - this.lastFlushAt < 80) {\n'
-      + '        this.frame = requestAnimationFrame(() => {\n'
-      + '          this.frame = undefined\n'
-      + "          this.publish('animation-frame')\n"
-      + '        })\n'
-      + '        return\n'
-      + '      }\n'
-      + '      if (saturated) {\n'
-      + '        this.frame = requestAnimationFrame(() => {\n'
-      + '          this.frame = undefined\n'
-      + '          this.flush()\n'
-      + '        })\n'
-      + '        return\n'
-      + '      }\n'
-      + '      this.frame = requestAnimationFrame(() => {\n'
-      + '        this.frame = requestAnimationFrame(() => {\n'
-      + '          this.frame = requestAnimationFrame(() => {\n'
-      + '            this.frame = undefined\n'
-      + '            this.flush()\n'
-      + '          })\n'
-      + '        })\n'
-      + '      })\n'
-      + '      return',
+    expect: `        let publication: ConversationPublication = 'none'
+        for (const event of window.change.entries) {
+          const next = this.assembler.append(event)
+          if (next === 'immediate' || publication === 'none') publication = next
+        }
+        this.publish(publication)`,
+    replace: `        let publication: ConversationPublication = 'none'
+        let liveAttempt: string | undefined
+        for (const event of window.change.entries) {
+          const next = this.assembler.append(event)
+          if (next === 'animation-frame' && event.type === 'transient') liveAttempt = event.event.data.attemptId
+          if (next === 'immediate' || publication === 'none') publication = next
+        }
+        this.publish(publication, liveAttempt)`,
   }),
   Object.freeze({
-    // rc.2 refactor: flush() now delegates to publishing()/publishSnapshot()
-    // (assistant-turn publication error recovery). The scheduler timestamp
-    // stays at the flush ENTRY, not in publishing(): publishing() also serves
-    // activate(), and stamping there would reset the slice clock on target
-    // activation, a behavior the pre-refactor flush() did not have.
-    expect: '  private flush(): void {\n'
-      + '    this.publishing(() => this.assembler.flush())\n'
-      + '  }',
-    replace: '  private flush(): void {\n'
-      + '    // chamber patch: the slice scheduler measures from the last flush.\n'
-      + '    this.lastFlushAt = performance.now()\n'
-      + '    this.publishing(() => this.assembler.flush())\n'
-      + '  }',
+    expect: `  private publish(publication: ConversationPublication): void {
+    if (publication === 'none') return
+    if (publication === 'animation-frame' && typeof requestAnimationFrame === 'function') {
+      if (this.frame !== undefined) return
+      // Cross three paint opportunities before publishing high-frequency stream updates.
+      this.frame = requestAnimationFrame(() => {
+        this.frame = requestAnimationFrame(() => {
+          this.frame = requestAnimationFrame(() => {
+            this.frame = undefined
+            this.flush()
+          })
+        })
+      })
+      return`,
+    replace: `  private publish(publication: ConversationPublication, liveAttempt?: string): void {
+    if (publication === 'none') return
+    if (publication === 'animation-frame' && typeof requestAnimationFrame === 'function') {
+      this.scheduleLivePublication(liveAttempt)
+      return`,
+  }),
+  Object.freeze({
+    expect: '  /** Publish an assembler result, including a complete rebuild that the assembler finished before it reported a failure. */',
+    replace: `  private scheduleLivePublication(liveAttempt: string | undefined): void {
+    // Only actual live deltas teach the scheduler their arrival cadence.
+    if (liveAttempt === undefined) {
+      if (this.frame === undefined) {
+        this.clearPublicationTimer()
+        this.schedulePublicationFrame(3)
+      }
+      return
+    }
+    if (this.liveAttempt !== undefined && this.liveAttempt !== liveAttempt) this.cancelFrame()
+    this.liveAttempt = liveAttempt
+    const now = performance.now()
+    this.rapidArrivals = this.lastArrivalAt !== undefined && now - this.lastArrivalAt <= 44
+      ? Math.min(this.rapidArrivals + 1, 2)
+      : 0
+    this.lastArrivalAt = now
+    if (this.frame !== undefined) return
+    if (this.flushTimer !== undefined) {
+      if (now < this.flushDueAt) return
+      this.clearPublicationTimer()
+      this.schedulePublicationFrame(1)
+      return
+    }
+    if (this.rapidArrivals < 2 || this.lastFlushAt === undefined) {
+      // Keep the upstream paint cadence for the first fragment and sparse streams.
+      this.schedulePublicationFrame(3)
+      return
+    }
+
+    this.flushDueAt = this.lastFlushAt + 80
+    if (now >= this.flushDueAt) {
+      this.schedulePublicationFrame(1)
+      return
+    }
+    // Let an arrival at the boundary advance the batch. The fallback also
+    // publishes the final fragment when the stream pauses without settling.
+    const timer = setTimeout(() => {
+      if (this.flushTimer !== timer) return
+      this.flushTimer = undefined
+      this.schedulePublicationFrame(1)
+    }, Math.ceil(this.flushDueAt + 12 - now))
+    this.flushTimer = timer
+  }
+
+  private schedulePublicationFrame(remaining: number): void {
+    const frame = requestAnimationFrame(() => {
+      if (this.frame !== frame) return
+      this.frame = undefined
+      if (remaining > 1) this.schedulePublicationFrame(remaining - 1)
+      else this.flush()
+    })
+    this.frame = frame
+  }
+
+  private clearPublicationTimer(): void {
+    if (this.flushTimer !== undefined) clearTimeout(this.flushTimer)
+    this.flushTimer = undefined
+  }
+
+  /** Publish an assembler result, including a complete rebuild that the assembler finished before it reported a failure. */`,
+  }),
+  Object.freeze({
+    expect: `  private cancelFrame(): void {
+    if (this.frame !== undefined && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.frame)
+    }
+    this.frame = undefined
+  }`,
+    replace: `  private cancelFrame(): void {
+    if (this.frame !== undefined && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.frame)
+    }
+    this.clearPublicationTimer()
+    this.frame = undefined
+    this.lastFlushAt = undefined
+    this.lastArrivalAt = undefined
+    this.liveAttempt = undefined
+    this.rapidArrivals = 0
+  }`,
+  }),
+  Object.freeze({
+    expect: `  private flush(): void {
+    this.publishing(() => this.assembler.flush())
+  }`,
+    replace: `  private flush(): void {
+    this.lastFlushAt = performance.now()
+    this.publishing(() => this.assembler.flush())
+  }`,
   }),
 ])
 
