@@ -31,10 +31,9 @@
  *
  * ANCHOR-MISS POLICY (per entry, design 09 §4). Both anchors must appear exactly once.
  *  - `refuse` (optional rows): a bundle whose shape no longer matches is REFUSED (never
- *    silently loaded unpatched); the refusal is a plain load failure, so the row reports
- *    `bundle-load-failed` (reason + anchor count) and a kept-row failure makes that
- *    instance's WHOLE shell boot fail — the intended trade-off where a wrong-origin
- *    upload is worse than a failed boot;
+ *    silently loaded unpatched). Startup can omit the refused row while retaining the
+ *    `bundle-load-failed` diagnostic (reason + anchor count). Failures outside the
+ *    optional row's identity still follow the normal boot-load policy;
  *  - `degrade-unpatched` (CORE official rows only, gated by the per-pin artifact
  *    verifier): the loader reports the miss through its optional callback and loads the
  *    served text through the untouched script-element path — the instance still boots
@@ -64,7 +63,7 @@ export interface ClientPluginPatch {
   readonly anchors: number
   /** Why this patch exists and when it may be deleted (carried by refusals/diagnostics). */
   readonly reason: string
-  /** The exact literal anchors, in served-text order (the upgrade verifier greps these). */
+  /** Exact literal anchors in rewrite order (the upgrade verifier checks each one). */
   readonly anchorTexts: readonly string[]
   /**
    * What a non-matching anchor means for this row (design 09 §4): optional rows keep the
@@ -102,6 +101,7 @@ function sourceOf(key: RuntimePluginPatchSource['key']): RuntimePluginPatchSourc
 
 const CHAT_IMPORT_SOURCE = sourceOf('chat-import')
 const DOCUMENT_PREVIEW_SOURCE = sourceOf('document-preview')
+const FORGE_REVIEW_SOURCE = sourceOf('forge-review')
 
 /** The DeepSeek chat export importer (optional, enabled per instance). */
 export const CHAT_IMPORT_PACKAGE_ID = CHAT_IMPORT_SOURCE.packageId
@@ -225,6 +225,63 @@ export function applyDocumentPreviewHtmlFramePatch(text: string): string | null 
   return patched
 }
 
+/** Scope Forge review storage and retain the publication guard until the user checks the result. */
+export function applyForgeReviewStoragePatch(text: string): string | null {
+  const { anchors } = FORGE_REVIEW_SOURCE.source
+  if (anchors.some(anchor => anchorCount(text, anchor) !== 1)
+    || anchorCount(text, 'new ReviewQueue(') !== 2 || anchorCount(text, 'new ViewedFiles(') !== 2) return null
+
+  // The upstream confirmation opens the change request and clears the unknown
+  // state through finish(false). Recover that guard without importing legacy text.
+  const storage = [
+    'function chamberForgeStoragePrefix(ctx,prefix){',
+    '  const id=ctx.get("chamberInstanceId",false),proof=ctx.get("chamberSourceFingerprint",false);',
+    '  if(typeof id!=="string"||!id||typeof proof!=="string"||!proof)throw new Error("Forge source storage scope unavailable");',
+    '  return "dsh-chamber."+JSON.stringify([id,proof])+"."+prefix;',
+    '}',
+    'function chamberForgeReviewQueue(ctx,legacyKey){',
+    '  return new ReviewQueue(chamberForgeStoragePrefix(ctx,legacyKey),legacyKey);',
+    '}',
+    'function chamberForgeNeedsReview(raw){',
+    '  if(raw===null)return false;',
+    '  try{return JSON.parse(raw)?.uncertain!==null}catch{return true}',
+    '}',
+    'function chamberForgeReadReview(key,legacyKey){',
+    '  const raw=localStorage.getItem(key);',
+    '  if(raw!==null||!chamberForgeNeedsReview(localStorage.getItem(legacyKey)))return raw;',
+    '  const uncertain={kind:"review",headSha:"",event:"comment",body:"",comments:[]};',
+    '  return JSON.stringify({...EMPTY_REVIEW,uncertain});',
+    '}',
+    'function chamberForgeClearReview(key,legacyKey){',
+    '  const raw=localStorage.getItem(key);',
+    '  if(raw===null||chamberForgeNeedsReview(raw))return;',
+    '  if(chamberForgeNeedsReview(localStorage.getItem(legacyKey)))localStorage.setItem(key,JSON.stringify(EMPTY_REVIEW));',
+    '  else localStorage.removeItem(key);',
+    '}',
+    'const PREFIX="dsh.forge-viewed.v1";',
+  ].join('\n')
+  const replacements = [
+    storage,
+    'chamberForgeReviewQueue(ctx,`dsh.forge-review.page.v1.${JSON.stringify(id)}`)',
+    'chamberForgeReviewQueue(ctx,`dsh.forge-review.tab.v1.${JSON.stringify([sessionId,id])}`)',
+    'constructor(key,legacyKey){this.key=key;this.legacyKey=legacyKey;try{const raw=chamberForgeReadReview(key,legacyKey);if(raw!==null)',
+    'this.listeners.clear();try{chamberForgeClearReview(this.key,this.legacyKey)}',
+    'new ViewedFiles("forge-review-page",void 0,chamberForgeStoragePrefix(ctx,PREFIX))',
+    'new ViewedFiles(sessionId,void 0,chamberForgeStoragePrefix(ctx,PREFIX))',
+    'constructor(session,now=Date.now,prefix){this.session=session;this.now=now;this.prefix=prefix;this.key=`${prefix}.${JSON.stringify(session)}`;',
+    'const key=`${this.prefix}.sessions`;',
+    'try{writeIndex(key,sessions,this.prefix)}',
+    'function writeIndex(key,sessions,prefix){for(const dropped of sessions.slice(MAX_SESSIONS))localStorage.removeItem(`${prefix}.${JSON.stringify(dropped)}`)',
+  ]
+  if (replacements.length !== anchors.length) return null
+  let patched = text
+  for (const [index, anchor] of anchors.entries()) {
+    patched = patched.replace(anchor, replacements[index]!)
+  }
+  const { token, count } = FORGE_REVIEW_SOURCE.marker
+  return anchorCount(patched, token) === count && anchors.every(anchor => !patched.includes(anchor)) ? patched : null
+}
+
 /** The registered served-bundle patches, in bundle-url matching order (all facts from the source list). */
 export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze([
   {
@@ -247,6 +304,15 @@ export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze
       const imagePatched = applyDocumentPreviewPathImagesBasePatch(text)
       return imagePatched === null ? null : applyDocumentPreviewHtmlFramePatch(imagePatched)
     },
+  },
+  {
+    packageId: FORGE_REVIEW_SOURCE.packageId,
+    anchors: FORGE_REVIEW_SOURCE.source.anchors.length,
+    reason: FORGE_REVIEW_SOURCE.retire.condition,
+    anchorTexts: FORGE_REVIEW_SOURCE.source.anchors,
+    anchorMiss: FORGE_REVIEW_SOURCE.source.anchorMiss,
+    probe: FORGE_REVIEW_SOURCE.marker,
+    apply: applyForgeReviewStoragePatch,
   },
 ])
 

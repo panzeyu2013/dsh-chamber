@@ -14,7 +14,7 @@
  *     → package + overlay materialized; dist absent → v4 baseline (no seed,
  *     no overlay);
  *   - resolveLocalHostGraphOverlay + P5b-0 bundle-row disables: a row an ENABLED
- *     profile bundle mounts (forge-github, and a group-inner id) gets a verified
+ *     profile bundle mounts gets a verified
  *     id-targeted disable; a NOT-enabled bundle skips it with a diagnostic
  *     (idempotent boot); a misspelled id in an enabled bundle is fail-closed.
  * Run directly: node packages/control-plane/test/plugins/host-graph-seed.test.ts
@@ -707,14 +707,12 @@ test('resolveLocalHostGraphOverlay: a user-owned open-in row still gets the offi
 })
 
 // ---------------------------------------------------------------------------
-// resolveLocalHostGraphOverlay + the P5b-0 bundle-row disable: a row the forge
-// BUNDLE mounts (forge-gitlab) is force-disabled only when the bundle is
-// enabled, verified against the bundle's own patch, and an enabled bundle whose
-// row cannot be proven is fail-closed.
+// The managed overlay leaves provider activation to Forge's profile and verifies
+// any bundle row that Chamber declares as a disable target.
 // ---------------------------------------------------------------------------
 
 const FORGE_BUNDLE_NAME = '@deepseek-ai/dsh-experimental-forge-bundle'
-const FORGE_GITLAB_DISABLE_ROW = `- id: forge-gitlab
+const GITLAB_USER_DISABLE_ROW = `- id: forge-gitlab
   name: '@deepseek-ai/dsh-forge-gitlab'
   disabled: true
 `
@@ -753,46 +751,32 @@ function enableForgeBundle(dshHome: string, patch: string = FORGE_PATCH): void {
   writeFileSync(join(packageDir, 'cordis.patch.yml'), patch)
 }
 
-test('resolveLocalHostGraphOverlay: enabling Forge keeps GitHub available and disables GitLab', t => {
-  const dir = tempDir(t)
-  const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
-  const sourceDir = writeBuiltSeedSource(dir, true)
+test('resolveLocalHostGraphOverlay: live and startup activation both leave Forge providers to the profile', t => {
+  const stateDir = tempDir(t)
+  const dshHome = writeLocalProfileFixture(stateDir, '[]\n')
+  const sourceDir = writeBuiltSeedSource(stateDir, true)
   enableWebAppBundle(dshHome)
-  enableForgeBundle(dshHome)
-  const overlay = resolveLocalHostGraphOverlay({
-    stateDir: dir,
+  const input = {
+    stateDir,
     dshHome,
-    entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
+    entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host' as const, source: 'packaged' as const, sourceDir, probeDomains: [] }],
     log() {},
     warn() {},
-  })
-  assert.equal(overlay, join(dir, HOST_GRAPH_PATCH_FILENAME))
-  assert.equal(
-    readFileSync(overlay as string, 'utf8'),
-    EXPECTED_OVERLAY + FORGE_GITLAB_DISABLE_ROW,
-    'the disable rides the same --patch overlay, after every insert row and above every bundle layer',
-  )
-})
+  }
+  const original = resolveLocalHostGraphOverlay(input)
+  assert.ok(original)
+  assert.equal(readFileSync(original, 'utf8'), EXPECTED_OVERLAY)
 
-test('resolveLocalHostGraphOverlay: a NOT-enabled forge bundle skips the disable with a diagnostic (idempotent)', t => {
-  const dir = tempDir(t)
-  // The default fixture (base + web-app) has forge off: the opt-in state must boot normally.
-  const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
-  enableWebAppBundle(dshHome)
-  const sourceDir = writeBuiltSeedSource(dir, true)
-  const logs: string[] = []
-  const overlay = resolveLocalHostGraphOverlay({
-    stateDir: dir,
-    dshHome,
-    entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
-    log: message => { logs.push(message) },
-    warn() {},
-  })
-  assert.equal(overlay, join(dir, HOST_GRAPH_PATCH_FILENAME))
-  assert.equal(readFileSync(overlay as string, 'utf8'), EXPECTED_OVERLAY,
-    'the overlay bytes are unchanged while the bundle is off')
-  assert.ok(logs.some(message => message.includes(FORGE_BUNDLE_NAME) && message.includes('skipped')),
-    `the skip must be diagnosed: ${logs.join(' | ')}`)
+  enableForgeBundle(dshHome)
+  assert.equal(readFileSync(original, 'utf8'), EXPECTED_OVERLAY, 'live activation reuses the running overlay')
+  assert.equal(resolveLocalHostGraphOverlay(input), original)
+  assert.equal(readFileSync(original, 'utf8'), EXPECTED_OVERLAY, 'restart leaves both providers to the bundle')
+
+  const patchPath = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
+  writeFileSync(patchPath, GITLAB_USER_DISABLE_ROW)
+  assert.equal(resolveLocalHostGraphOverlay(input), original)
+  assert.equal(readFileSync(original, 'utf8'), EXPECTED_OVERLAY)
+  assert.equal(readFileSync(patchPath, 'utf8'), GITLAB_USER_DISABLE_ROW, 'the profile retains its provider choice')
 })
 
 test('resolveLocalHostGraphOverlay: a RENAMED row id (same package) in an ENABLED bundle is fail-closed', t => {
@@ -853,11 +837,12 @@ test('resolveLocalHostGraphOverlay: an enabled bundle disable rides a disable-on
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
+    bundleRowDisables: [{ bundle: FORGE_BUNDLE_NAME, id: 'forge-gitlab', name: '@deepseek-ai/dsh-forge-gitlab' }],
     log() {},
     warn() {},
   })
   assert.equal(overlay, join(dir, HOST_GRAPH_PATCH_FILENAME))
-  assert.equal(readFileSync(overlay as string, 'utf8'), FORGE_GITLAB_DISABLE_ROW)
+  assert.equal(readFileSync(overlay as string, 'utf8'), GITLAB_USER_DISABLE_ROW)
 })
 
 test('resolveLocalHostGraphOverlay: a row already owned by the profile patch yields no overlay AND clears the leftover file', t => {

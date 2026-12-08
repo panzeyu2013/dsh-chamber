@@ -28,6 +28,7 @@ import {
   registerAuthCookie,
 } from './browser-auth-cookie.ts'
 import { createHostLogWriter } from './host-logs.ts'
+import { forgeProfileCompatibilityArgs } from './forge-profile-compat.ts'
 import { ensurePrivateDirectoryNoFollow, isExecutableFile } from './private-file.ts'
 import { removePidRecord, writePidRecord } from './pid-record.ts'
 import { withNodePath, withPnpmShim } from './pnpm-shim.ts'
@@ -701,13 +702,12 @@ async function spawnAttempt({
     // so a broken environment is surfaced loudly instead of turning every start into an error.
     logger.warn(`[dsh:${port}] ${nodePath.diagnostic}`)
   }
-  const childEnv = nodePath.env
-  const child = spawn(nodeExec.file, [...nodeExec.args, ...entry.args], {
+  const compatibility = process.versions.electron === undefined ? forgeProfileCompatibilityArgs : []
+  const child = spawn(nodeExec.file, [...nodeExec.args, ...compatibility, ...entry.args], {
     cwd: spawnCwd,
-    env: childEnv,
+    env: nodePath.env,
     stdio: ['ignore', 'pipe', 'pipe'],
-    // Own process group: the host outlives a control-plane crash and the orphan
-    // reaper reclaims it; windowsHide keeps a detached Windows child headless.
+    // The detached host outlives a control-plane crash and is reclaimed by the reaper.
     detached: true,
     windowsHide: true,
   })

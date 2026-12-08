@@ -97,7 +97,9 @@
 - **remote-connection 关闭**：本地/网关实例不出现连接配对卡；gateway `/` 恢复认证（匿名 landing 不出现）。
 - **Office 技能与 pypdf**：/office 与技能可用（资产面 = 唯一 `office/SKILL.md`，清单单源 = `prepare-office-assets.mjs` 的 `OFFICE_SKILL_FILES`）；Python 载荷含 pypdf（版本单源 = `packages/desktop/primary-runtime-lock.json` 的 `pythonPackages`；`predev`/dry-run 清单核对）。
 - **Swift Office 预览**。在本地、SSH 与网关会话用文件菜单和文档工具栏打开 `.docx`、`.xlsx` 和 `.pptx` 样例，检查 Quick Look 显示与原件一致。关闭预览、切换来源和快速打开另一份文件，核对旧面板退出、临时副本清理。用读权限不足与超过预览上限的样例验证失败反馈。 [原生壳设计](../../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)
-- **GitHub PR 审阅**。在拥有测试 PR 和 `gh` 认证的托管实例中开启官方 Forge 组合包并重启。在来源头打开审阅页，检查待审计数、链接会话的 PR 行标记与悬停详情。用测试 PR 检查差异、审阅草稿、行评论和提交审阅。切换到第二来源核对入口、计数和 PR 归属。 [Forge 接入设计](../../design/plugins/08-git-worktree-plugin.md#72-p5bforge-bundlegithub-审阅与-node)
+- **GitHub PR 审阅**。在拥有测试 PR 和 `gh` 认证的托管实例中开启官方 Forge 组合包并重启。在来源头打开审阅页，检查待审计数、链接会话的 PR 行标记与悬停详情。用测试 PR 检查差异、审阅草稿、行评论和提交审阅。切换到第二来源核对入口、计数和 PR 归属。 [Forge 接入设计](../../design/plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)
+- **GitLab MR 审阅**。在测试宿主认证 `glab`，从插件管理器启用 Forge 组合包。在应用仍运行时检查提供方、来源审阅入口、计数与会话悬停，再重启实例确认结果一致。用专用测试 MR 验证差异、行评论、提交回执，以及关闭审阅后恢复结果未知的写入。自托管站点另验配置主机名后可列出 MR。用第二来源打开同一 MR，核对草稿、待确认写入和文件已读标记各归其来源。从组合包详情停用 GitLab 提供方并重启，检查 GitHub PR 审阅与 GitLab 的禁用状态。 [Forge 接入设计](../../design/plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)
+- **Forge 与旧 Worktree 配置**。从已启用独立 Worktree 组合包的托管 profile 启用 Forge，再重启。检查两个工作树插件分别只有一个可编辑的行，原有插件设置生效。停用 Forge 后核对独立组合包的工作树功能仍可用，再按相反顺序启用两个组合包。覆盖本机和 Gateway。
 - **侧栏更多**。由活动来源的头部打开「更多」，检查浏览插件打开该来源的插件管理分节，创建插件准备草稿。取消固定一个面板入口，检查它可从「更多」打开并重新固定。切换来源、收合窄窗或解除菜单条目注册时检查菜单关闭和入口可达性。 [侧栏设计](../../design/client/06-sidebar-enhancements.md#47-面板轴sidebarpanellist-的宽态落点)
 - **worktree 进退**：enter checkout 的会话可正常 exit 回源根（不再 `WORKTREE_NOT_ENTERED`）；重复 enter 不产生重复记录。
 - **worktree 未发送草稿复用**（[design 08 §4.2](../../design/plugins/08-git-worktree-plugin.md)）。点 checkout 行「+」，输入文本不发送，切到别处后再点「+」，应回到同一会话和草稿。在读取列表与宿主复用之间归档候选时，界面采用宿主返回的新会话并进入原 checkout。

@@ -10,7 +10,7 @@
 3. 控制面不建立 Git 索引、不运行 Git、不持有 checkout 事实；它只 seed 宿主包、挂 `--patch` 并通用反代 Remote。
 4. **checkout 不是 workspace**（不变量 I3）：创建只产生 Git 工作树，不调 `workspace.create`、不调 `session.create`、不产生注册表行；侧栏的 checkout 行由 App 从 Git layout **派生**（`kind:'checkout'`，§3）。
 5. **同池**：seed 的 `create` 与 forge 的 worktree 服务都写 `<主 checkout>/.agents/worktrees/`，遵守同一自忽略协议；seed 的 snapshot 是两者的唯一 inventory，删除/守卫统一由 seed 负责。
-6. **P5b opt-in**。实例的插件管理中可开启官方「Change requests & worktrees」组合包。重启启用后，通过该实例的 `gh` 认证使用 GitHub PR 审阅。托管 overlay 对 `forge-gitlab` 保留禁用。见 §7.2。
+6. **P5b opt-in**。实例的插件管理中可开启官方「Change requests & worktrees」组合包。GitHub PR 和 GitLab MR 审阅分别使用该实例的 `gh` 和 `glab` 认证。见 §7.2。
 7. **node 已保证，不做回退形态**：Swift 用 sidecar 自带 node（Electron 归档参考由 control-plane 的 PATH shim / string-only 解析提供 `node`，绝不写 `process.execPath`）；远程用 bundle 默认的 `node` + 部署方 PATH。缺失 = fail-fast + 诊断，不设计 E1/E2 回退。
 8. **Swift 原生壳与 sidecar 是唯一出货形态**：P5b 在 Swift 壳内验收（§7.3；Electron 冻结归档，不再作为验收形态——见 `../progress/electron-frozen.md`）。
 9. **目录与 Git 写授权**。`workingDirectory.set` 切换会话目录，`sandboxPolicy.resolve({ session })` 从生效目录派生 `workspaceRoot`。Git common dir 位于 linked checkout 之外，由上游 worktree 服务初始化时挂载的 `@deepseek-ai/dsh-sandbox-policy-git` 按会话授权。默认 Web profile 保持上游组成。启用 forge 或 tool-worktree bundle 后，插件在 macOS/Linux 的 linked checkout 顶层提供 Git 目录写权限。在其他部署中，授权由部署方的宿主策略提供。chamber 派生行的会话仍属于源 workspace。fork、subagent、AGENTS.md 与 skills 的目录解析跟随生效目录。退役的 `working-directory/change` 日志由上游忽略，旧会话显式 enter 后回到 checkout。
@@ -45,7 +45,7 @@
                 ▲
 ┌─ 官方 forge-bundle（P5b，opt-in）──────────────────────────┐
 │ 单一 worktree 服务（tool enter/exit_worktree）+ 平铺 forge-panel │
-│ composer/创建卡/hold/restore/右栏 tab；GitHub 行 disabled    │
+│ composer/创建卡/hold/restore/右栏 tab；官方 PR / MR 审阅     │
 └───────────────────────────────────────────────────────────┘
 ```
 - `packages/renderer` 只把客户端插件静态注册到复合 entry，不拥有 Git 事实、轮询或 UI。
@@ -278,10 +278,12 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - 专属验证门：`typecheck:git`、`typecheck:host-git`、`test:git`、`test:host-git`、 `build:renderer`；同时运行 sidebar/renderer-shell/desktop/control-plane 回归。新增 `branches`/`enter` 的 wire 契约由 host-client lockstep 锁步（方法名单/命名空间/真宿主结果↔真客户端解码；旧覆盖不含两者，属新增）。
 - 打包前必须重建 host 产物（`build:artifacts` / `build:host-packages`），再拷贝到 desktop `dist/`。
 
-### 7.2 P5b：Forge bundle、GitHub 审阅与 node
-- **启用**。在实例前端的插件管理中开启官方 `@deepseek-ai/dsh-experimental-forge-bundle`，按界面提示重启。默认 Web profile 中该组合包处于关闭状态。Forge 与工具共用 `worktree` 服务和 `.agents/worktrees` 池。单独的 `tool-worktree` 组合会重复挂载同名工具行，启用 Forge 前需关闭该组合。
-- **审阅**。`forge-github` 使用运行 dsh 的机器上的 `gh` 和仓库权限。`forge-panel` 从所属实例的插件图加载。Chamber 侧栏用官方面板图标与计数工厂呈现审阅入口，用会话行尾和悬停座席呈现关联 PR。审阅列表、差异、评论和审阅提交由官方客户端与提供方执行。`hosts` 支持由实例配置显式加入 GitHub Enterprise 主机。
-- **托管行禁用**。`bundle-row-disables.ts` 对 `forge-gitlab` 按 loader id 禁用。组合包关闭或旧运行时缺行时记录诊断并继续启动。行改名、包名不符、重复 id 或 patch 不可读时返回错误。自行维护的远端实例遵循它自己的插件配置。
+### 7.2 P5b：Forge 审阅与 node
+- **启用**。在实例前端的插件管理中开启官方 `@deepseek-ai/dsh-experimental-forge-bundle`，在界面提示需要重启时重启该实例。Forge 与工具共用 `worktree` 服务和 `.agents/worktrees` 池。本机和 Gateway 的托管宿主在读取组合包层时复用 Forge 的 `worktree` 与 `tool-worktree`。这项适配只合并两个官方组合包重复声明的两条无配置行，保留组合包选择和 profile 覆盖。重启和热重载使用同一读取路径。停用 Forge 后，仍启用的独立组合包继续提供两行。自管上游宿主可在启用 Forge 时关闭独立组合包来避免重复。
+- **审阅**。`forge-github` 使用运行 dsh 的机器上的 `gh` 和仓库权限，GitLab 的 `forge-gitlab` 使用同一宿主上的 `glab`。`forge-panel` 从所属实例的插件图加载，在来源侧栏呈现官方审阅入口与计数，并在会话行尾和悬停座席显示关联的 PR 或 MR。审阅列表、差异、评论与提交动作复用官方客户端和提供方，界面根据各提供方声明的能力显示动作。
+- **提供方设置**。Forge 组合包默认关闭。启用组合包后，GitHub 与 GitLab 采用上游默认行配置。只用 GitHub 的部署可在组合包详情停用 `forge-gitlab`，该选项由实例的 profile 保存，热重载和重启使用同一配置。自行维护的 SSH 或 HTTP 远端实例在所属宿主配置自己的 Forge 插件。
+- **GitLab 认证与主机**。在运行 dsh 的账户下安装并认证 `glab`。默认服务 `gitlab.com`，自托管站点需要加入 GitLab 提供方的 `hosts`，并以该主机名完成 `glab auth login --hostname <host>`。宿主 PATH 找不到 `glab` 时，可配置 `glabCommand` 为绝对路径。认证由 `glab` 的宿主凭证存储处理。
+- **审阅记录**。Chamber 按来源 ID 和来源指纹划分浏览器内的草稿、待确认写入和已读标记。同一个 MR 从两个来源打开时，各自恢复自己的记录。关闭审阅仍保留结果未知的写入，直至核对结果。发现旧版待确认写入时，界面要求当前来源核对结果，旧版草稿和评论正文继续留在原键。参见 [客户端加载契约](../client/09-client-plugin-runtime-loading.md)。
 - **上游归档清树（当前 pin 的 reclamation，与 design 24 的边界）**：当前 pin 的 `worktree` 服务在 `workspace/session-archived` 时后台清理**它自己 `create()` 且 owned 的** checkout（无未归档会话引用、Git 无 tracked/untracked 改动、无子模块/lock/detached；`git worktree remove` 非 force，分支与提交保留；失败只 warn 并保留分支），开关 `retainOnArchive` 默认 false（Plugins 页可改）。**它只认自己的创建记录**：seed 树、手工树与池外树永不被它清扫，所以 chamber 的池内行、删除确认与保护边界仍由 design 08 拥有；反之，归档任何**由 forge 服务创建**的会话会立刻移除其 checkout（用户可见的「归档」净后果因此变大），design 24 的归档管理器与提示必须按这个事实陈述，不得承诺「归档不动工作树」。
 - **node**：由 control-plane 统一保证。优先复用现有 PATH shim（`pnpm-shim.ts`）让默认 `nodeCommand:'node'` 解析到真实 node；若 shim 不在 host PATH，用 **string-only** 的 `resolvePlainNodeExecutable()`（跳过 Electron 分支；null → `node-unavailable`）。 **绝不写 `process.execPath`**（Electron 二进制不是 node）；两实例同一路径；失败 fail-fast
 + 诊断，不设计回退。node 实际创建必须含**打包态 + Finder 启动**。
@@ -307,6 +309,10 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 
 ## 8. Rejected alternatives（统一模型与 P5b）
 
+- 启用 Forge 时自动修改已选的独立 Worktree 组合包，会改变用户配置并丢失停用 Forge 后的工作树入口。仅在设置中检查组合包冲突，无法处理已写入的旧配置和宿主工具调用。托管宿主在组合配置层合并官方的重复声明。
+
+- 用托管进程环境控制 GitLab 会把决定固定在启动覆盖层上。插件管理器运行中首次启用 Forge 时会沿用上次启动生成的覆盖层，导致启用结果与重启后不同。Forge 及其提供方由宿主 profile 的官方开关控制。
+
 - 仅按来源 ID 串联预览、建树、归档和进入会话，用户确认期间重配同名来源会让后续步骤作用于另一个宿主。操作在起点绑定客户端，保留到最后一次宿主调用。正常链路重连保留所属来源的操作记录，来源替换清理该身份的恢复和投影。[Git 操作协调器](../../../packages/dsh-chamber-client-ui-git/src/shared/coordinator.ts)
 
 - **worktree 作为 workspace（旧模型：`workspace.create` + `session.create` + 补偿 saga + 删除时 `workspace.delete`）**：否决。会话/工作区是两个持久化域，创建要补偿、删除要归档前置与 registered 删除；未挂载来源还要回声/位置意图才能看见空工作区；而 workspace-write 的写入边界与池位置无关——链接 checkout 的 Git 目录在任何会话根之外（授权由部署/host 插件给，见 §1.9），旧模型并不能靠把 checkout 放进源根获得可提交性。统一模型把 checkout 降为 Git 事实、会话留在源根，用一条 thin `enter` 完成放置，删掉了 workspace/session 生命周期、rollback、echo 与 registered remove。代价 = 旧池必须清空（§7.4）且池外树不可见；接受。
@@ -326,7 +332,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **保留 registered remove / 先归档再删**：否决。checkout 不是 workspace，registered 删除只会把“删 Git 树”与“删注册/归档会话”两个域重新耦合；归档是用户对会话的选择，不应成为删除工作树的**默认前置**。改为 path-based remove + running/current 守卫；已注册路径先解注册。旧 registered 池由发布前提清空（§7.4）。**可选的**客户端归档勾选（默认关闭，§5.4）是显式用户授权，不改变默认语义，故保留。
 - **在 flags store 发布合成 checkout flag / 把派生行 id 写进 workspace order**：否决。 `retainSourceWorkspaceFlags` 会剪掉非 workspace key；派生行自带 `repoKey/familyMainId/isMain`，flag 查找回落即可。拖动用独立 `checkoutOrder` 子序， `resolveWorkspaceDrop`/`commitWorkspaceDrag` 零改动，避免把派生 id 送进宿主的 workspace order（会 404/污染注册表序）。
 - **在 Chamber 重写 GitHub 调用**。直接调用 GitHub 会增加一套认证、权限和审阅写入路径。保留 Forge 的宿主服务和客户端，在 Chamber 侧声明并渲染所需的侧栏座席。
-- **P5b 默认启用**：否决。forge 仍是 EXPERIMENTAL，启用会改变 composer/restore 面并引入两实例配置；改为 opt-in + 重启，GitHub 行 disabled 由 overlay 保证。
+- **P5b 默认启用**。Forge 仍是实验组合包，启用会改变 composer 与会话恢复的行为，也需要宿主配置。部署方显式启用后重启宿主。
 - **node 写 `process.execPath`（Electron 二进制当 node）**：否决。forge 的 `nodeCommand` 是单字符串、无 args/env；Electron 二进制跑 `--input-type=module` 必败且不是 `node-unavailable`。改为 PATH shim / string-only 真实 node，Swift 用 sidecar node。
 - **旧池自动迁移/提示**：否决。检测旧根会把“升级前清空”变成代码里的兼容分支，且旧根残留会被 snapshot 变成 missing 行（被动提示）。改为发布前提 + 只报池内。
 - **归档 roots 仍取主 workspace membership / 复用打开时的预览**：否决。membership 是轮询 + 可退化视图（canonical-cwd 索引为空时 roots=0），且打开后新建/进入的会话不在其中；物理 `workingDirectory ?? cwd` + 确认时重算才是 checkout 的权威。

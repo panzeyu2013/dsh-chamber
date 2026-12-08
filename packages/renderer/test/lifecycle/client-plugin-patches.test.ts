@@ -331,7 +331,7 @@ test('the shell dispatches by classification and keeps the script fallback', () 
   const shell = readFileSync(new URL('../../src/shell.ts', import.meta.url), 'utf8')
   // Dispatch first, script-element path second: none/refuse/patch are the only branches.
   assert.match(shell, /const match = classifyClientPluginBundle\(url\)/)
-  assert.match(shell, /if \(match\.kind === 'refuse'\) return Promise\.reject\(new Error\(match\.message\)\)/)
+  assert.match(shell, /BundlePatchRefusal\(match\.patch\.packageId, match\.message, match\.patch\.anchorMiss === 'refuse'\)/)
   assert.match(shell, /if \(match\.kind === 'patch'\) return loadPatchedModuleBundle\(url, match\.patch, carrier\)/)
   assert.match(shell, /const el = document\.createElement\('script'\)/)
   assert.match(shell, /el\.type = 'module'/)

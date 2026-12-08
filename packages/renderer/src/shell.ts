@@ -247,7 +247,7 @@ function loadModuleBundle(url: string): Promise<void> {
 
 function loadModuleBundleIn(url: string, carrier: BundleCarrier): Promise<void> {
   const match = classifyClientPluginBundle(url)
-  if (match.kind === 'refuse') return Promise.reject(new Error(match.message))
+  if (match.kind === 'refuse') return Promise.reject(new BundlePatchRefusal(match.patch.packageId, match.message, match.patch.anchorMiss === 'refuse'))
   if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch, carrier)
   const profile = classifyProfilePluginBundle(url, PROFILE_PLUGIN_ADAPTERS)
   if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch, carrier)

@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
-import { CHAT_IMPORT_PACKAGE_ID } from '../../src/client-plugin-patches.ts'
-import { BundlePatchRefusal } from '../../src/patched-bundle-load.ts'
+import { CLIENT_PLUGIN_PATCHES } from '../../src/client-plugin-patches.ts'
+import { BundlePatchRefusal, loadPatchedBundle } from '../../src/patched-bundle-load.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -1149,25 +1149,36 @@ test('collectExtraRows: a bundle load failing BOTH attempts rejects loud (never 
   assert.equal(diagnostic?.state, 'bundle-load-failed')
 })
 
-test('an optional Chat Import patch refusal keeps the sibling row and the diagnostic', async (t) => {
-  const id = CHAT_IMPORT_PACKAGE_ID
-  const sibling = '@scope/healthy-plugin'
-  stubFetch(t, 200, envelope([row(id), row(sibling)]))
-  const diagnostics: { state: string; pluginId?: string }[] = []
-  let attempts = 0
-  const rows = await collectExtraRows('local', '/api/i/local', {
-    loadModuleBundle: async url => {
-      if (!url.includes(id)) return
-      attempts += 1
-      throw new BundlePatchRefusal(id, 'required upload anchor changed')
-    },
-    reportDiagnostic: (_sourceId, diagnostic) => diagnostics.push(diagnostic),
+for (const patch of CLIENT_PLUGIN_PATCHES.filter(candidate => candidate.anchorMiss === 'refuse')) {
+  test(`an incompatible ${patch.packageId} keeps the sibling row and reports the refusal`, async t => {
+    const id = patch.packageId
+    const sibling = '@scope/healthy-plugin'
+    stubFetch(t, 200, envelope([row(id), row(sibling)]))
+    const diagnostics: { state: string; pluginId?: string; message?: string }[] = []
+    let attempts = 0
+    const rows = await collectExtraRows('local', '/api/i/local', {
+      loadModuleBundle: async (url, item) => {
+        if (item.id !== id) return
+        attempts += 1
+        await loadPatchedBundle(url, patch, {
+          readText: async () => 'an older build without the required anchors',
+          execute() { assert.fail('an incompatible bundle must not execute') },
+          async loadUnpatched() { assert.fail('an incompatible bundle must not execute unpatched') },
+          createTimeoutError: message => new Error(message),
+          setTimeout() {},
+          clearTimeout() {},
+          timeoutMs: 30_000,
+        })
+      },
+      reportDiagnostic: (_sourceId, diagnostic) => diagnostics.push(diagnostic),
+    })
+    assert.deepEqual(rows, [extra(sibling)])
+    assert.equal(attempts, 2)
+    assert.equal(diagnostics.at(-1)?.state, 'bundle-load-failed')
+    assert.equal(diagnostics.at(-1)?.pluginId, id)
+    assert.match(diagnostics.at(-1)?.message ?? '', /matched no unique anchor/)
   })
-  assert.deepEqual(rows, [extra(sibling)])
-  assert.equal(attempts, 2)
-  assert.equal(diagnostics.at(-1)?.state, 'bundle-load-failed')
-  assert.equal(diagnostics.at(-1)?.pluginId, id)
-})
+}
 
 test('a required legacy route refusal omits only its optional client row', async t => {
   const plugin = '@scope/route-required'

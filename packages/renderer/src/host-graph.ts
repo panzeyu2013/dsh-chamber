@@ -15,7 +15,6 @@
 import { CHAMBER_COVERED_FACTORY_IDS, CHAMBER_COVERED_IDS, SEED_PLATFORM_IDS } from './chamber-covered.ts'
 import { graphGapKindFor, type GraphGapKind } from './source-readiness.ts'
 import type { SyncedConfigValues } from './synced-config.ts'
-import { CHAT_IMPORT_PACKAGE_ID } from './client-plugin-patches.ts'
 import { BundlePatchRefusal } from './patched-bundle-load.ts'
 // Boot-graph wire validators are UPSTREAM's own — never hand-rolled — imported
 // by real-source relative path because the renderer has no install-tree copy
@@ -1126,9 +1125,10 @@ export async function collectExtraRows(
       // A page-budget refusal is "never dispatched", not a load verdict: it is deferred
       // (below) WITHOUT a source diagnostic; only real load failures report.
       const realKeptFailures = keptFailures.filter(failure => !(failure.error instanceof HttpBudgetUnscheduledError))
+      // A refusal can exempt only its own row. A shared combo may contain other rows.
       const blockingFailure = realKeptFailures.find(({ row, error }) =>
-        !(error instanceof BundlePatchRefusal && (error.omitOptionalRow
-          || (row.id === CHAT_IMPORT_PACKAGE_ID && error.packageId === row.id))))
+        !(error instanceof BundlePatchRefusal && error.omitOptionalRow
+          && error.packageId === row.id))
       for (const failure of keptFailures) {
         if (failure.error instanceof HttpBudgetUnscheduledError) budgetDeferredRows.push(failure)
       }

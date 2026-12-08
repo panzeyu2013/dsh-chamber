@@ -137,9 +137,8 @@ export interface LocalHostGraphOverlayInput {
  * The managed web profile's `dsh.profile.bundles` layer — the enabled bundle list the local
  * overlay resolves bundle-mounted rows against (null until the profile exists).
  *
- * A present-but-unreadable or unparseable manifest is fail-closed: treating it as "no
- * bundles known" would silently leave a forge-enabled row (notably the GitHub provider)
- * enabled. An absent manifest has not selected a bundle layer yet. Return null
+ * An unreadable or unparseable manifest is fail-closed because the overlay cannot prove
+ * which bundle rows must be disabled. An absent manifest has not selected a bundle layer yet. Return null
  * so the first start can resolve the packaged defaults.
  */
 function profileBundleLayer(dshHome: string): string[] | null {
@@ -343,11 +342,7 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   const mountsLocalOfficeSkills = input.startupPluginCapabilities !== undefined
     && (startupRows.some(row => row.id === STARTUP_PLUGIN_ROWS.officeSkills.id)
       || profileOwnsStartupRow(profilePatch, STARTUP_PLUGIN_ROWS.officeSkills))
-  // P5b-0: resolve the bundle-row disables BEFORE any profile write and BEFORE the
-  // no-seed-entries early return. A disable-only overlay is valid; skipping the
-  // resolution when every chamber seed row is absent would leave a forge-enabled
-  // GitHub provider enabled. An enabled bundle whose row identity cannot be proven
-  // is fail-closed here, so a misspelled id never leaves a half-refreshed profile.
+  // Resolve and validate bundle-row policy even when this start mounts no seed packages.
   const enabledBundles = profileBundleLayer(dshHome) ?? readDefaultWebBundles(input.dshWorkspacePath)
   const readBundlePatches = profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath })
   const hmrOverlay = packagedHmrOverlay(input, profilePatch, enabledBundles, readBundlePatches)

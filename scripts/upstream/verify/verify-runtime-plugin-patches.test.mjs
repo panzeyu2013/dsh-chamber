@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { FORGE_REVIEW_STORAGE_FIXTURE } from '../../../packages/renderer/test/support/forge-review-storage.ts'
 import {
   DEGRADE_ALLOWED_PACKAGE_IDS,
   ROOT,
@@ -59,6 +60,21 @@ function documentPreviewFixture() {
     'return pathImages}',
     'exports.apply=()=>{};return module.exports}});',
   ].join('\n')
+}
+
+const fixturePayloads = new Map([
+  [patch.packageId, positiveFixture()],
+  [patchModule.DOCUMENT_PREVIEW_PACKAGE_ID, documentPreviewFixture()],
+  ['@deepseek-ai/dsh-experimental-client-ui-forge', FORGE_REVIEW_STORAGE_FIXTURE],
+])
+
+function writeFixturePayloads(vendorRoot, omittedPackageId) {
+  for (const [packageId, text] of fixturePayloads) {
+    if (packageId === omittedPackageId) continue
+    const payload = payloadPath(vendorRoot, packageId)
+    mkdirSync(dirname(payload), { recursive: true })
+    writeFileSync(payload, text)
+  }
 }
 
 test('serving transform reproduces the upstream combo shape (strip module trailer, append ; and combo map)', () => {
@@ -115,8 +131,10 @@ test('the document-preview entry passes raw+served with its own probe token/coun
   assert.match(outcome.problems.join('\n'), /chamberFileApiBase 3 times \(expected 4\)/u)
 })
 
-test('entry shape: anchorMiss/probe validation and the core-row degrade allowlist', () => {
-  for (const entry of [patch, documentPreviewPatch]) assert.deepEqual(validatePatchEntry(entry, entry.packageId), [])
+test('entry shape: registered fixtures, anchorMiss/probe validation and the core-row degrade allowlist', () => {
+  const entries = patchModule.CLIENT_PLUGIN_PATCHES
+  assert.deepEqual([...fixturePayloads.keys()].sort(), entries.map(entry => entry.packageId).sort())
+  for (const entry of entries) assert.deepEqual(validatePatchEntry(entry, entry.packageId), [])
   assert.deepEqual(DEGRADE_ALLOWED_PACKAGE_IDS, ['@deepseek-ai/dsh-client-ui-sidebar-documentpreview'])
   const foreignDegrade = { ...documentPreviewPatch, packageId: '@scope/foreign' }
   assert.match(validatePatchEntry(foreignDegrade, 'foreign').join('\n'), /reserved for the core official row/u)
@@ -130,7 +148,7 @@ test('entry shape: anchorMiss/probe validation and the core-row degrade allowlis
 
 /**
  * Materialize one isolated gate root: the real (or mutated) patch module at the path the
- * gate imports, plus both fixture payloads at the vendor root it reads. This is a full
+ * gate imports, plus the fixture payloads at the vendor root it reads. This is a full
  * runGate fixture, not the pure helpers the other cases drive.
  */
 function gateFixtureRoot(patchSource, sourcesSource = readFileSync(SOURCES_PATH, 'utf8')) {
@@ -140,11 +158,7 @@ function gateFixtureRoot(patchSource, sourcesSource = readFileSync(SOURCES_PATH,
   writeFileSync(join(root, 'packages/renderer/src/client-plugin-patches.ts'), patchSource)
   // The patch module imports the authored declaration list (explicit .ts specifier).
   writeFileSync(join(root, 'packages/renderer/src/runtime-plugin-patch-sources.ts'), sourcesSource)
-  for (const [packageId, text] of [[patch.packageId, positiveFixture()],
-    [patchModule.DOCUMENT_PREVIEW_PACKAGE_ID, documentPreviewFixture()]]) {
-    mkdirSync(join(root, 'vendor/node_modules', packageId, 'lib'), { recursive: true })
-    writeFileSync(payloadPath(join(root, 'vendor'), packageId), text)
-  }
+  writeFixturePayloads(join(root, 'vendor'))
   return root
 }
 
@@ -180,9 +194,9 @@ test('runGate: the degrade allowlist is enforced at the gate call site (a bad ta
   // red below cannot be an artifact of the fixture layout.
   const healthyRoot = gateFixtureRoot(source, sourcesSource)
   try {
-    const healthy = await runGate({ root: healthyRoot, vendorRoot: 'vendor' })
+    const healthy = await runGate({ root: healthyRoot, vendorRoot: 'vendor', require: true })
     assert.equal(healthy.code, 0, healthy.lines.join('\n'))
-    assert.match(healthy.lines.join('\n'), /2 patch\(es\) x raw\+served verified/u)
+    assert.ok(healthy.lines.join('\n').includes(fixturePayloads.size + ' patch(es) x raw+served verified'))
     // P3-11: the gate returns the generated-manifest rows for the same payload reads, and the
     // standalone collector renders the SAME field shape. This is the single-source lock.
     const collected = await collectManifestRows({ root: healthyRoot, vendorRoot: 'vendor' })
@@ -228,20 +242,15 @@ function runGateCli(args, cwd = HERE) {
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
-test('CLI: both real fixture payloads under --vendor-root verify raw+served and exit 0', () => {
+test('CLI: all registered fixture payloads under --vendor-root verify raw+served', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'runtime-patch-gate-')))
   try {
-    for (const [packageId, text] of [[patch.packageId, positiveFixture()],
-      [patchModule.DOCUMENT_PREVIEW_PACKAGE_ID, documentPreviewFixture()]]) {
-      const payload = payloadPath(root, packageId)
-      mkdirSync(join(root, 'node_modules', packageId, 'lib'), { recursive: true })
-      writeFileSync(payload, text)
-    }
-    const result = runGateCli(['--vendor-root', root])
+    writeFixturePayloads(root)
+    const result = runGateCli(['--vendor-root', root, '--require'])
     assert.equal(result.status, 0, result.stdout + result.stderr)
     assert.match(result.stdout, /raw .* served .* anchors, probe .* policy refuse, apply ok/u)
     assert.match(result.stdout, /policy degrade-unpatched, apply ok/u)
-    assert.match(result.stdout, /2 patch\(es\) x raw\+served verified/u)
+    assert.ok(result.stdout.includes(fixturePayloads.size + ' patch(es) x raw+served verified'))
     assert.match(result.stdout, /OK verify-runtime-plugin-patches/u)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -282,10 +291,7 @@ test('CLI: a missing payload is a loud skip by default and a failure under --req
 test('CLI: --require fails when only ONE registered payload is missing (partial payload is fatal)', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'runtime-patch-gate-partial-')))
   try {
-    // Materialize only the chat-import payload: the document-preview entry stays missing.
-    const payload = payloadPath(root, patch.packageId)
-    mkdirSync(join(root, 'node_modules', patch.packageId, 'lib'), { recursive: true })
-    writeFileSync(payload, positiveFixture())
+    writeFixturePayloads(root, patchModule.DOCUMENT_PREVIEW_PACKAGE_ID)
     const loose = runGateCli(['--vendor-root', root])
     assert.equal(loose.status, 0, loose.stdout + loose.stderr)
     assert.match(loose.stdout, /SKIP .*documentpreview.* payload missing/u)
@@ -333,10 +339,11 @@ test('CLI fixture: --refresh writes a fresh manifest; --check then accepts it an
   try {
     const refreshed = runFixtureGateCli(root, script, ['--refresh', '--vendor-root', 'vendor'])
     assert.equal(refreshed.status, 0, refreshed.stdout + refreshed.stderr)
-    assert.match(refreshed.stdout, /refreshed .*runtime-plugin-patch-manifest\.generated\.ts \(2 row\(s\)\)/u)
+    assert.match(refreshed.stdout, /refreshed .*runtime-plugin-patch-manifest\.generated\.ts/u)
+    assert.ok(refreshed.stdout.includes('(' + fixturePayloads.size + ' row(s))'))
     const text = readFileSync(manifest, 'utf8')
-    // Both numbers come from the fixture payloads as UTF-8 bytes (the field's contract).
-    for (const packageId of [patch.packageId, patchModule.DOCUMENT_PREVIEW_PACKAGE_ID]) {
+    // The numbers come from the fixture payloads as UTF-8 bytes.
+    for (const packageId of fixturePayloads.keys()) {
       const payloadText = readFileSync(payloadPath(join(root, 'vendor'), packageId), 'utf8')
       assert.ok(text.includes('rawBytes: ' + Buffer.byteLength(payloadText, 'utf8') + ','), 'byte length recorded for ' + packageId)
     }
@@ -345,7 +352,7 @@ test('CLI fixture: --refresh writes a fresh manifest; --check then accepts it an
       'the atomic manifest write must clean up its same-directory temp file')
     const fresh = runFixtureGateCli(root, script, ['--check', '--require', '--vendor-root', 'vendor'])
     assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr)
-    assert.match(fresh.stdout, /OK verify-runtime-plugin-patches: 2 patch\(es\)/u)
+    assert.ok(fresh.stdout.includes('OK verify-runtime-plugin-patches: ' + fixturePayloads.size + ' patch(es)'))
     // Stale: one bumped byte figure must fail the freshness comparison.
     writeFileSync(manifest, text.replace(/rawBytes: (\d+)/u, (_match, digits) => 'rawBytes: ' + (Number(digits) + 1)))
     const stale = runFixtureGateCli(root, script, ['--check', '--require', '--vendor-root', 'vendor'])
@@ -441,8 +448,8 @@ test('manifest writer: a failed temp write leaves the committed manifest byte-id
 
 test('committed manifest equals a fresh rendering of the real pinned payload (UTF-8 bytes)', async (t) => {
   const realVendorRoot = join(HERE, '../../../packages/desktop/vendor/dsh')
-  const absent = [patch.packageId, patchModule.DOCUMENT_PREVIEW_PACKAGE_ID]
-    .map((packageId) => payloadPath(realVendorRoot, packageId))
+  const absent = patchModule.CLIENT_PLUGIN_PATCHES
+    .map(({ packageId }) => payloadPath(realVendorRoot, packageId))
     .filter((file) => !existsSync(file))
   if (absent.length > 0) {
     t.skip('bundled runtime payload absent (source-only checkout; bundle:dsh not run): ' + absent.join(', '))

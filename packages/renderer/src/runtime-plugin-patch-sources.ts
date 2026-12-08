@@ -19,10 +19,10 @@ export type RuntimePluginAnchorMiss = 'refuse' | 'degrade-unpatched'
 /** One authored source row (package id + anchors + marker + retirement condition). */
 export interface RuntimePluginPatchSource {
   /** Stable key used by the patch table (never the npm id, so a rename is a deliberate edit). */
-  readonly key: 'chat-import' | 'document-preview'
+  readonly key: 'chat-import' | 'document-preview' | 'forge-review'
   /** npm package id as it appears in the single-id combo bundle URL. */
   readonly packageId: string
-  /** Exact upstream bundle anchors, in served-text order. */
+  /** Exact upstream bundle anchors in rewrite order. */
   readonly source: {
     readonly anchors: readonly string[]
     readonly anchorMiss: RuntimePluginAnchorMiss
@@ -33,7 +33,7 @@ export interface RuntimePluginPatchSource {
   readonly retire: { readonly condition: string; readonly probe?: string }
 }
 
-/** The two registered runtime rows, in bundle-url matching order. */
+/** The registered runtime rows, in bundle-url matching order. */
 export const RUNTIME_PLUGIN_PATCH_SOURCES: readonly RuntimePluginPatchSource[] = Object.freeze([
   Object.freeze({
     key: 'chat-import',
@@ -65,6 +65,30 @@ export const RUNTIME_PLUGIN_PATCH_SOURCES: readonly RuntimePluginPatchSource[] =
     marker: Object.freeze({ token: 'ChamberHtmlPreviewFrame', count: 2 }),
     retire: Object.freeze({
       condition: 'ui-sidebar-documentpreview needs the per-entry Markdown image base and a sandboxed HTML document carrier under the Swift shell CSP. Retire each rewrite when upstream exposes its corresponding seam.',
+    }),
+  }),
+  Object.freeze({
+    key: 'forge-review',
+    packageId: '@deepseek-ai/dsh-experimental-client-ui-forge',
+    source: Object.freeze({
+      anchors: Object.freeze([
+        'const PREFIX=`dsh.forge-viewed.v1`;',
+        'new ReviewQueue(`dsh.forge-review.page.v1.${JSON.stringify(id)}`)',
+        'new ReviewQueue(`dsh.forge-review.tab.v1.${JSON.stringify([sessionId,id])}`)',
+        'constructor(key){this.key=key;try{const raw=localStorage.getItem(key);if(raw!==null)',
+        'this.listeners.clear();try{localStorage.removeItem(this.key)}',
+        'new ViewedFiles(`forge-review-page`)',
+        'new ViewedFiles(sessionId)',
+        'constructor(session,now=Date.now){this.session=session;this.now=now;this.key=`${PREFIX}.${JSON.stringify(session)}`;',
+        'const key=`${PREFIX}.sessions`;',
+        'try{writeIndex(key,sessions)}',
+        'function writeIndex(key,sessions){for(const dropped of sessions.slice(MAX_SESSIONS))localStorage.removeItem(`${PREFIX}.${JSON.stringify(dropped)}`)',
+      ]) as readonly string[],
+      anchorMiss: 'refuse',
+    }),
+    marker: Object.freeze({ token: 'chamberForgeStoragePrefix', count: 4 }),
+    retire: Object.freeze({
+      condition: 'Retire when upstream scopes review queues and the viewed-file index per context, and keeps writes with an unknown outcome across review closures.',
     }),
   }),
 ])

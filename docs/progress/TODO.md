@@ -497,7 +497,6 @@ sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) �
 
 - **seed 私有 plugin-record API 上游化**：`packages/dsh-chamber-seed-git-worktree/src/host-api/session-records.ts` 仍调用上游实验包 `appendPluginRecord`；替代 = 上游公开 plugin-record API 或 worktree 服务提供 record-without-enter。退出口 = seam 删除、seed 不再依赖实验包私有函数。
 - **`ui-responsive` 双图行为测试**：现有覆盖 = covered/factory/register 的源文本锁 + `AUDITED_FIRST_SCREEN_FACES` + provider 表；缺「本代 pin 图与删除该行的降级图下 `ctx.get('uiResponsive')` 均非空」的运行期用例（需要能构造真 cordis ctx 的测试载体）。
-- **Forge 扩展**。GitLab MR 支持仍待排期，托管 overlay 保留 `forge-gitlab` 的行禁用。GitHub 的真机步骤见 [GUI 验收清单](../checklists/acceptance/gui-acceptance-checklist.md)。
 - **office 原生预览卡片说明（Swift）**：插件页把 office frame-forwarding bundle 列为可开，但 Swift 壳无纹理接收面；需要在卡片上给出「Swift 不可用」的说明（Swift 快速查看入口和文档适用范围见 [原生壳设计](../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)）。
 - **Linux glibc 引擎的 CI 覆盖**：`build-sidecar` 已按 Kit 新代映射 `libreoffice-kit-linux-<arch>-glibc`，但该断言只在 `test:macos` 腿（darwin）覆盖；Linux 装配腿冻结，复活时把引擎名正例纳入 Linux CI。
 - **registry canonical 行为已知限制**：`scripts/upstream/registry/registry.mjs` 的 `sortedStrings` 退化、re-export 递归深度与 24-24 口径未改；改动会夹带与 pin 无关的风险，归后续结构批。

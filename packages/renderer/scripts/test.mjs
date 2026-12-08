@@ -71,6 +71,7 @@ export const GROUPS = {
     'test/lifecycle/hmr-events.test.ts',
     // 页面级运行期插件补丁（design 09 §4 base backfill）：URL 断言 / 正反锚点 / probe-policy / degrade 与 refuse 分派 / 壳分派与 fail-closed 锁。
     'test/lifecycle/client-plugin-patches.test.ts',
+    'test/lifecycle/forge-review-storage.test.ts',
     'test/lifecycle/html-document-preview.test.ts',
     // 装载半行为测试（loader 契约/超时 outcome/fetch 文本守卫/new Function 注入面）。
     'test/lifecycle/patched-bundle-load.test.ts',

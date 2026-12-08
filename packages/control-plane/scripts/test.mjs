@@ -193,6 +193,7 @@ const GROUPS = {
     // 拼错 / 绑定到别的包 / 补丁读不到 = fail-closed；外加生产读取器（profile →
     // dsh 安装锚，与 dsh-app-boot 同序）。纯模块 + mkdtemp 夹具。
     'test/plugins/bundle-row-disables.test.ts',
+    'test/plugins/forge-profile-compat.test.ts',
     // 受保护集合 / 代耦合 / 装后复验的完整判定面（design 21 §6.11，决策 19）。
     // §6.11 的全部 pin 与 familyNamesFromLockfileClosure（C11 同源解析器）是
     // 「官方 opt-in 层可装可卸」这条契约唯一的单测锚点。
