@@ -10,6 +10,12 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.15] - 2026-12-08
+
+### Fixed
+
+- **Remote plugin namespace handovers no longer wait on each other.** The client gateway registers and revokes `remote.<namespace>` services with Cordis activation, retirement and failed-activation rollback settling outside the global mutation queue; same-name handovers stay ordered and only the involved namespaces are awaited. Unloading or replacing a remote plugin, or rolling back a failed activation, no longer stalls while a service and its dependents wait on each other.
+
 ## [0.4.6-beta.14] - 2026-12-08
 
 ### Changed
