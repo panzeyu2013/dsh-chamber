@@ -10,6 +10,18 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.14] - 2026-12-08
+
+### Changed
+
+- **Streamed replies advance with actual arrivals.** Dense increments request the next frame as they arrive, and a single tail timer covers a pause; sparse increments, new attempts and non-streaming frames keep upstream's three paint opportunities, while control events and settlement publish synchronously. Typing and scrolling stay steady during long replies, and frames are no longer requested for text that has not changed.
+- **Idle pages stop redrawing on a timer.** The idle render heartbeat is gone: frame samples and scheduling evidence are scoped to liveness reads after dispatch, while timeout, cancellation and source-failure details still travel through the boot graph and authority reads. Pages wake less and spend less power when the window is hidden or idle for long.
+- **Long sessions show readable content first.** A cold open assembles its first batch up to the complete step holding the most recent readable message, together with that turn's prompt and start; when the tail has no readable message the full tail is kept, and the rest of the history backfills forward. Remote long sessions open with readable text instead of waiting for the whole window to assemble.
+
+### Fixed
+
+- **A sidebar drag interrupted by the system no longer sticks.** Reorder writes are authorized by the current drag payload and accepted drop target, and the drag retires independently of click activation, so a dragend the system never delivers cannot lock the sidebar's scrolling, selection or further drags.
+
 ## [0.4.6-beta.13] - 2026-12-07
 
 ### Added
