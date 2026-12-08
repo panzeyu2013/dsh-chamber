@@ -53,14 +53,49 @@ function plistCommand(run, command, args) {
   return JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], data))
 }
 
-export function macRam(run = systemOutput) {
+/**
+ * Create and mount the APFS volume for one attached RAM image without ever
+ * exposing a Finder-browsable mount: a visible volume puts a disk icon on the
+ * Desktop for the whole test run. The container and the volume are created
+ * unmounted, then the volume is mounted with `nobrowse`, which keeps Finder
+ * from presenting it (diskutil(8), mount(8)). `run` is injectable for the unit
+ * test and must return the same plist/XML text as the real tools; `mountRoot`
+ * is a test seam and defaults to /Volumes.
+ */
+export function provisionRamVolume(run, device, name, mountRoot = '/Volumes') {
+  const mount = join(mountRoot, name)
+  run(DISKUTIL, ['apfs', 'createContainer', device])
+  const store = plistCommand(run, DISKUTIL, ['info', '-plist', device])
+  const container = store?.APFSContainerReference
+  if (typeof container !== 'string' || !/^disk\d+$/u.test(container)) {
+    throw new Error('RAM image did not expose an APFS container: ' + device + ' (' + String(container) + ')')
+  }
+  run(DISKUTIL, ['apfs', 'addVolume', container, 'APFS', name, '-nomount'])
+  const listing = plistCommand(run, DISKUTIL, ['apfs', 'list', '-plist', container])
+  const volumes = listing?.Containers?.[0]?.Volumes
+  const created = Array.isArray(volumes) ? volumes.find(entry => entry?.Name === name) : undefined
+  const volumeDevice = created?.DeviceIdentifier
+  if (typeof volumeDevice !== 'string' || !/^disk\d+(?:s\d+)?$/u.test(volumeDevice)) {
+    throw new Error('RAM image did not create the APFS volume ' + name + ' (' + String(volumeDevice) + ')')
+  }
+  run(DISKUTIL, ['mount', 'nobrowse', volumeDevice])
+  const mounted = plistCommand(run, DISKUTIL, ['info', '-plist', mount])
+  if (mounted?.MountPoint !== mount || mounted?.FilesystemType !== 'apfs') {
+    throw new Error('RAM image did not mount as APFS at ' + mount
+      + ' (' + String(mounted?.MountPoint) + ', ' + String(mounted?.FilesystemType) + ')')
+  }
+  return { mount, volumeDevice, volume: mounted }
+}
+
+/** @param {string} [mountRoot] - test seam for the volume root; production uses /Volumes. */
+export function macRam(run = systemOutput, mountRoot = '/Volumes') {
   const requestedMiB = process.env.DSH_TEST_RAM_MIB ?? String(DEFAULT_RAM_MIB)
   const capacity = Number(requestedMiB) * 1024 ** 2
   if (!/^[1-9]\d*$/u.test(requestedMiB) || !Number.isSafeInteger(capacity) || capacity >= totalmem()) {
     throw new Error('DSH_TEST_RAM_MIB must be a positive integer smaller than physical memory in MiB')
   }
   const name = 'CT' + randomBytes(3).toString('hex')
-  const mount = join('/Volumes', name)
+  const mount = join(mountRoot, name)
   if (existsSync(mount)) throw new Error('test RAM mount point is already in use: ' + mount)
 
   const attachment = run(HDIUTIL, ['attach', '-nomount', '-plist', 'ram://' + capacity / 512])
@@ -101,11 +136,7 @@ export function macRam(run = systemOutput) {
       || info.BusProtocol !== 'Disk Image' || info.TotalSize !== capacity) {
       throw new Error('RAM image failed device verification: ' + device)
     }
-    run(DISKUTIL, ['eraseDisk', 'APFS', name, 'GPT', device])
-    const volume = plistCommand(run, DISKUTIL, ['info', '-plist', mount])
-    if (volume.MountPoint !== mount || volume.FilesystemType !== 'apfs') {
-      throw new Error('RAM image did not mount as APFS at ' + mount)
-    }
+    provisionRamVolume(run, device, name, mountRoot)
     writeFileSync(join(mount, '.metadata_never_index'), '', { mode: 0o600 })
     const root = join(mount, 't')
     mkdirSync(root, { mode: 0o700 })
