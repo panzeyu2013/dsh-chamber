@@ -14,7 +14,7 @@
 import { Service } from '@deepseek-ai/cordis'
 import { RemoteError, isRemoteUplinkItem, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 export type { TypertGatewayFaultDetails } from '../remote-error-codes.ts'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Fiber } from '@deepseek-ai/cordis'
 import { recoveryOverridesForTransport } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   ConnectionHandle,
@@ -99,7 +99,13 @@ interface PreparedClientInvocation {
 
 interface RemoteNamespaceHandle {
   readonly service: RemoteNamespaceService
-  readonly dispose: TypertDisposer
+  readonly fiber: Fiber
+}
+
+interface NamespaceTransition {
+  readonly fiber: Fiber
+  readonly phase: 'starting' | 'retiring'
+  readonly settled: Promise<unknown>
 }
 
 interface LoaderReadiness {
@@ -162,6 +168,7 @@ class ClientRemoteService extends Service implements ClientRemote {
   private readonly ownerCtx: Context
   private readonly connection: ConnectionHandle
   private readonly namespaces = new Map<string, RemoteNamespaceHandle>()
+  private readonly namespaceTransitions = new Map<string, NamespaceTransition>()
   private hostFacts: RemoteHostFacts | undefined
   private readonly streams: RemoteStreamMuxClient
   private readonly events: ClientRemoteEvents | undefined
@@ -293,10 +300,10 @@ class ClientRemoteService extends Service implements ClientRemote {
 
   async $mount(contribution: TypertRemoteContribution): ReturnType<TypertClientRemote['$mount']> {
     const callerCtx = this.ctx
-    const owned = callerCtx.effect(async () => {
-      const dispose = await this.enqueue(() => this.mountContribution(callerCtx, contribution))
-      return () => this.enqueue(dispose)
-    }, `api-gateway.client.$mount(${JSON.stringify(contribution.package)})`)
+    const owned = callerCtx.effect(
+      () => this.mountAfterTransitions(callerCtx, contribution),
+      `api-gateway.client.$mount(${JSON.stringify(contribution.package)})`,
+    )
     await owned
     return async () => { await owned() }
   }
@@ -364,38 +371,71 @@ class ClientRemoteService extends Service implements ClientRemote {
     )
   }
 
-  private enqueue<T>(operation: () => T | Promise<T>): Promise<T> {
+  // Queue the mutation itself; a Cordis lifecycle promise must settle outside this queue.
+  private enqueue<T>(operation: () => T): Promise<T> {
     const result = this.mutations.then(operation, operation)
     this.mutations = result.then(() => undefined, () => undefined)
     return result
   }
 
-  private async mountContribution(
+  private async mountAfterTransitions(
     callerCtx: Context,
     contribution: TypertRemoteContribution,
   ): Promise<TypertDisposer> {
-    this.validateContribution(contribution)
-    const disposeRemote = callerCtx.typert.remotes.register(contribution)
     const groups = new Map<string, InvocationDescriptor[]>()
     for (const descriptor of contribution.descriptors) {
       const group = groups.get(descriptor.namespace)
       if (group === undefined) groups.set(descriptor.namespace, [descriptor])
       else group.push(descriptor)
     }
-    const installed: TypertDisposer[] = []
+    while (true) {
+      const attempt = await this.enqueue(() => {
+        const waiting: Promise<unknown>[] = []
+        for (const name of groups.keys()) {
+          const transition = this.namespaceTransitions.get(name)
+          if (transition === undefined) continue
+          // ctx.plugin() returns an awaitable wrapper around the underlying fiber.
+          const provider = transition.fiber.ctx.fiber
+          // A just-started fiber may already be stable while publication is queued.
+          if ((transition.phase === 'retiring' || provider.inertia !== undefined) && dependsOnProvider(callerCtx.fiber, provider)) {
+            throw new Error(`client api: cannot mount ${JSON.stringify(name)} while the caller depends on the ${transition.phase} provider`)
+          }
+          waiting.push(transition.settled)
+        }
+        return waiting.length === 0
+          ? { mounted: this.mountContribution(callerCtx, contribution, groups) }
+          : { waiting: Promise.allSettled(waiting) }
+      })
+      if (attempt.mounted !== undefined) return attempt.mounted
+      await attempt.waiting
+    }
+  }
+
+  private async mountContribution(
+    callerCtx: Context,
+    contribution: TypertRemoteContribution,
+    groups: ReadonlyMap<string, readonly InvocationDescriptor[]>,
+  ): Promise<TypertDisposer> {
+    this.validateContribution(contribution)
+    const disposeRemote = callerCtx.typert.remotes.register(contribution)
+    // Start every group in the same mutation so competing mounts see all pending providers.
+    const results = await Promise.allSettled([...groups].map(([name, descriptors]) => this.installNamespace(name, descriptors)))
+    const cleanups = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []).reverse()
+    cleanups.push(disposeRemote)
+    const dispose = async (): Promise<void> => {
+      // Revoke tokens and start provider disposal here; Cordis may need this queue again to drain dependents.
+      const { settled } = await this.enqueue(() => ({ settled: Promise.allSettled(cleanups.map(async cleanup => cleanup())) }))
+      const failed = (await settled).find(result => result.status === 'rejected')
+      if (failed !== undefined) throw failed.reason
+    }
+    const failed = results.find(result => result.status === 'rejected')
+    if (failed === undefined) return dispose
     try {
-      for (const [namespace, descriptors] of groups) {
-        installed.push(await this.installNamespace(namespace, descriptors))
-      }
-    } catch (error) {
-      for (const dispose of installed.reverse()) await dispose()
-      await disposeRemote()
-      throw error
+      await dispose()
+    } catch (cleanupError) {
+      throw new AggregateError([failed.reason, cleanupError], 'client api: Remote mount and rollback failed', { cause: failed.reason })
     }
-    return async () => {
-      for (const dispose of installed.reverse()) await dispose()
-      await disposeRemote()
-    }
+    throw failed.reason
   }
 
   private validateContribution(contribution: TypertRemoteContribution): void {
@@ -470,11 +510,11 @@ class ClientRemoteService extends Service implements ClientRemote {
         if (method.scoped) handle.service.remove('scoped', method.descriptor.method, method.token)
         if (method.direct) handle.service.remove('direct', method.descriptor.method, method.token)
       }
-      await this.disposeNamespace(name, handle)
+      await this.retireNamespace(name, handle)
     }
   }
 
-  private async createNamespace(
+  private createNamespace(
     name: string,
     descriptors: readonly InvocationDescriptor[],
   ): Promise<{ namespace: RemoteNamespaceHandle; installed: InstalledMethod[] }> {
@@ -493,25 +533,36 @@ class ClientRemoteService extends Service implements ClientRemote {
         installed = installMethods(service, descriptors)
       },
     })
-    try {
-      await fiber
-    } catch (error) {
+    const ready = Promise.resolve(fiber).then(() => {
+      /* v8 ignore next 3 -- a settled namespace fiber synchronously constructs its Service and installs the group. */
+      if (service === undefined || installed === undefined) {
+        throw new Error(`client api: namespace ${JSON.stringify(name)} did not start`)
+      }
+      const namespace = { service, fiber }
+      this.namespaces.set(name, namespace)
+      return { namespace, installed }
+    }, async error => {
       await fiber.dispose()
       throw error
-    }
-    /* v8 ignore next 3 -- a settled namespace fiber synchronously constructs its Service and installs the group. */
-    if (service === undefined || installed === undefined) {
-      throw new Error(`client api: namespace ${JSON.stringify(name)} did not start`)
-    }
-    const namespace = { service, dispose: fiber.dispose }
-    this.namespaces.set(name, namespace)
-    return { namespace, installed }
+    })
+    this.trackNamespaceTransition(name, { fiber, phase: 'starting', settled: ready })
+    return ready
   }
 
-  private async disposeNamespace(name: string, namespace: RemoteNamespaceHandle): Promise<void> {
+  private retireNamespace(name: string, namespace: RemoteNamespaceHandle): Promise<void> | undefined {
     if (!namespace.service.empty || this.namespaces.get(name) !== namespace) return
     this.namespaces.delete(name)
-    await namespace.dispose()
+    const retirement = Promise.resolve().then(namespace.fiber.dispose)
+    this.trackNamespaceTransition(name, { fiber: namespace.fiber, phase: 'retiring', settled: retirement })
+    return retirement
+  }
+
+  private trackNamespaceTransition(name: string, transition: NamespaceTransition): void {
+    this.namespaceTransitions.set(name, transition)
+    const forget = (): void => {
+      if (this.namespaceTransitions.get(name) === transition) this.namespaceTransitions.delete(name)
+    }
+    void transition.settled.then(forget, forget)
   }
 
   private invokeMethod(
@@ -894,6 +945,18 @@ function installMethods(
 }
 
 const REMOTE_NAMESPACE_FIELDS = new Set(['ctx', 'empty', 'invokeRemote', 'methods', 'name', 'namespace'])
+
+function dependsOnProvider(caller: Fiber, provider: Fiber): boolean {
+  // Cordis keeps required implementations alive through dependent teardown. Parent
+  // fibers also join their children, so a descendant can keep a provider alive indirectly.
+  const dependencies = new Set([caller])
+  for (const fiber of dependencies) {
+    if (fiber === provider) return true
+    dependencies.add(fiber.parent.fiber)
+    for (const impl of Object.values(fiber.committed ?? {})) dependencies.add(impl.ctx.fiber)
+  }
+  return false
+}
 
 function remoteServiceKey(namespace: string): string {
   return `remote.${namespace}`

@@ -27,6 +27,15 @@ const GROUPS = {
   // arm a source lock cannot see.
   behavior: [
     {
+      // The teardown dependency cycle only exists with real Cordis fibers.
+      file: 'test/behavior/client-namespace-teardown.test.ts',
+      nodeArgs: [
+        '--experimental-transform-types',
+        '--import', './test/support/register-vendor-stubs.mjs',
+        '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
+      ],
+    },
+    {
       // client/index.ts is upstream-shaped and resolves the cordis Service seam
       // plus the client-connection barrel, so this suite runs with the stubs.
       file: 'test/behavior/client-uplink-support.test.ts',
