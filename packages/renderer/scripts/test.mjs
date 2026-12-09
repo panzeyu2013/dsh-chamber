@@ -283,13 +283,12 @@ export const GROUPS = {
     'test/warm/input-activity-wiring.test.ts',
     'test/warm/resident-wiring.test.ts',
   ],
-  // view-runtime: 视图运行时 —— 视图过渡队列、侧栏滚动恢复、切源揭示
+  // view-runtime: 视图运行时 —— 视图过渡队列、切源揭示
   'view-runtime': [
     'test/view-runtime/view-transition.test.ts',
     'test/view-runtime/frame-coalescer.test.ts',
     'test/view-runtime/transcript-history-schedule.test.ts',
     { file: 'test/view-runtime/recovery-timing.test.mjs', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },
-    'test/view-runtime/sidebar-scroll-sync.test.ts',
     // 揭示门（选择/绘制分离 + 有界持有窗）：规则本体（稳态/不可挂载/settled/失败/到期/回拨）。
     'test/view-runtime/reveal-gate.test.ts',
     // 无白帧判据（三形态 + 温壳进度面 + INFO/严格档语义）；采集腿见 scripts/perf/switch-frame-probe.mjs。

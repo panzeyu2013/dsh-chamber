@@ -30,11 +30,13 @@ import { createRequire } from 'node:module'
 import {
   SVG_SCOPE_ATTRIBUTE,
   installSvgResourceScope,
+  markSvgScopeMovableRoot,
   resetSvgResourceScopeMemory,
   resourceRenamePlan,
   rewriteUrlReferences,
   scopeSvgElement,
   urlReferenceIds,
+  type SvgScopeRecord,
 } from '@dsh-chamber/dsh-chamber-client-core/svg-resource-scope'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
@@ -654,6 +656,61 @@ test('the installer scopes a NESTED <svg> too (each svg owns its own scope)', ()
   assert.equal(String(definedIds(nested)[0]).startsWith('N'), true)
   assert.notEqual(definedIds(nested)[0], 'nested-clip')
   assert.equal(nested.children[0].getAttribute('clip-path'), 'url(#' + definedIds(nested)[0] + ')')
+})
+
+test('an observed portal move skips its old subtree and still scopes new and parked icons', () => {
+  const root = new FakeElement('body')
+  const firstSeat = new FakeElement('div')
+  const secondSeat = new FakeElement('div')
+  const container = new FakeElement('div')
+  const originalIcon = gearIcon('original-clip')
+  const node = (value: FakeElement): Node => value as unknown as Node
+  const scheduled: (() => void)[] = []
+  let emit: (records: readonly SvgScopeRecord[]) => void = () => assert.fail('observer missing')
+  root.append(firstSeat, secondSeat)
+  container.append(originalIcon)
+  markSvgScopeMovableRoot(element(container) as HTMLElement)
+  const dispose = installSvgResourceScope({
+    root: root as unknown as ParentNode,
+    observe: (_root, callback) => {
+      emit = callback
+      return { disconnect: () => {} }
+    },
+    schedule: run => { scheduled.push(run) },
+  })
+  const insert = { addedNodes: [node(container)] }
+  const remove = { removedNodes: [node(container)], addedNodes: [] }
+  const detach = (seat: FakeElement): void => {
+    seat.children.pop()
+    container.parentNode = null
+  }
+  firstSeat.append(container)
+  emit([insert])
+  scheduled.shift()?.()
+  assert.notEqual(originalIcon.getAttribute(SVG_SCOPE_ATTRIBUTE), null)
+
+  detach(firstSeat)
+  secondSeat.append(container)
+  emit([remove, insert])
+  assert.equal(scheduled.length, 0, 'the unchanged portal schedules no scan')
+
+  const newIcon = gearIcon('new-clip')
+  container.append(newIcon)
+  detach(secondSeat)
+  firstSeat.append(container)
+  emit([{ addedNodes: [node(newIcon)] }, remove, insert])
+  scheduled.shift()?.()
+  assert.notEqual(newIcon.getAttribute(SVG_SCOPE_ATTRIBUTE), null)
+
+  detach(firstSeat)
+  emit([remove])
+  const parkedIcon = gearIcon('parked-clip')
+  container.append(parkedIcon)
+  secondSeat.append(container)
+  emit([insert])
+  scheduled.shift()?.()
+  assert.notEqual(parkedIcon.getAttribute(SVG_SCOPE_ATTRIBUTE), null, 'detached changes are covered on reattachment')
+  dispose()
 })
 
 test('svg-local href / xlink:href self references are renamed with their definition', () => {

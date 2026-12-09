@@ -56,6 +56,16 @@ export const VENDOR_PATCH_MARKERS = [
     present: /\.getPropertyPriority\(["']color-scheme["']\)/u,
   },
   {
+    vendorFile: 'dsh-client-ui-renderer/src/client/scoped-slots.tsx',
+    what: 'the Chamber sidebar receives its source scope from the slot renderer',
+    present: /(?:\.chamberNavigationScope|\[["']chamberNavigationScope["']\])\s*=\s*[\w$]+\(/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx',
+    what: 'contextual menu cleanup removes its own IDREF from the current trigger controls',
+    present: /\.getAttribute\(["']aria-controls["']\)[\s\S]{0,320}?\.filter\(([\w$]+)\s*=>\s*\1\s*!==\s*[\w$]+\)[\s\S]{0,120}?\.removeAttribute\(["']aria-controls["']\)/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
     what: 'subscribed document viewports share resize-driven geometry',
     present: /getSnapshot:\s*\(\)\s*=>\s*[\w$]+\.size\s*===\s*0\s*\?[\s\S]{0,600}?new\s+[\w$]+\.ResizeObserver\([\w$]+\)[\s\S]{0,100}?\.observe\([\w$]+\.documentElement\)/u,

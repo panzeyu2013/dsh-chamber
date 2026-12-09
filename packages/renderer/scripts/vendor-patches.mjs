@@ -86,7 +86,6 @@
  * in reason, keep upstream behaviour reachable behind an explicit escape hatch
  * (never a silent permanent disable), carry a bundle marker, and be deleted
  * once upstream stops keying the branch off that carrier.
-
  *
  * SAME CLASS, SECOND ADMITTED FORM (ownership transfer, admitted by maintainer
  * ruling): a shared UI seat whose DECLARATION is owned by an upstream component
@@ -123,8 +122,7 @@
  * symptom and the accepted trade-off in reason, stay DOM-equivalent to upstream on
  * a single-instance page (one resource, removed on dispose, no chamber knob), and
  * carry `noRetireForm` until upstream defines a page-level singleton contract of
- * its own. Admitted entries may ride release builds (design 09 §3.6); the
- * class② measurement discipline above still governs future entries, and the
+ * its own. Admitted entries may ride release builds (design 09 §3.6). The
  * deletion conditions (`noRetireForm` / an upstream page-singleton contract) stay.
  *
  * RETIREMENT (I-7): every entry declares EITHER
@@ -146,6 +144,7 @@ import {
 import { deliveryHostPatches, deliveryViewPatches } from './vendor-deliverables-patches.mjs'
 import { settingsDividerPatches } from './vendor-settings-patches.mjs'
 import { SHORTCUT_DOM_EDITS } from './vendor-shortcut-patches.mjs'
+import { navigationPatches } from './vendor-navigation-patches.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -750,6 +749,7 @@ export const VENDOR_PATCHES = Object.freeze([
       ...SCROLL_DELIVERY_EDITS,
     ]),
   }),
+  ...navigationPatches,
   Object.freeze({
     idSuffixes: Object.freeze([
       'dsh-client-ui-renderer/src/client/styles/document-styles.ts',

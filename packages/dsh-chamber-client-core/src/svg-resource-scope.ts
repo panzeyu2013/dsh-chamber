@@ -20,6 +20,13 @@
 /** 处理过的 <svg> 上的标记属性（值 = 该 svg 的 token）；身份判定以 WeakSet 为准。 */
 export const SVG_SCOPE_ATTRIBUTE = 'data-chamber-svg-scope'
 
+const movableScopeRoots = new WeakSet<Element>()
+
+/** Opt an HTML portal container into scan reuse when it moves within the observed tree. */
+export function markSvgScopeMovableRoot(root: HTMLElement): void {
+  movableScopeRoots.add(root)
+}
+
 /**
  * 承载资源引用的属性面。刻意**不**包含 aria-* / for / class / data-*：那些不是
  * SVG 资源引用，改名会破坏 a11y 与 React 托管属性。
@@ -580,9 +587,10 @@ export interface SvgScopeObserver {
   disconnect(): void
 }
 
-/** 观察记录面：只读 addedNodes（真实 MutationRecord 结构上满足）。 */
+/** 观察记录面：DOM MutationRecord 提供新增与移除节点。 */
 export interface SvgScopeRecord {
   readonly addedNodes: ArrayLike<Node>
+  readonly removedNodes?: ArrayLike<Node>
 }
 
 export interface SvgResourceScopeDeps {
@@ -690,6 +698,7 @@ export function installSvgResourceScope(deps: SvgResourceScopeDeps = {}): () => 
   const pending = new Set<Element>()
   let scheduled = false
   let active = true
+  const scannedMovableRoots = new WeakSet<Node>()
   const watchedLinks = new WeakSet<Element>()
   const linkHandlers = new Set<{ element: Element; handler: () => void }>()
 
@@ -712,7 +721,10 @@ export function installSvgResourceScope(deps: SvgResourceScopeDeps = {}): () => 
     // 每个 pending 节点一次迭代式 DFS：原先五遍（a11y 引用 / 样式表探测 / link 收集 /
     // svg 收集 / 资源内容探测）各自重走的同一棵子树，现在一遍读完得出全部事实。
     const facts: PendingNodeFacts[] = []
-    for (const node of nodes) facts.push(collectPendingFacts(node, watchedLinks))
+    for (const node of nodes) {
+      facts.push(collectPendingFacts(node, watchedLinks))
+      if (movableScopeRoots.has(node)) scannedMovableRoots.add(node)
+    }
     // 批次阶段顺序是契约：样式与 a11y 引用面**先**读（同一批新插入的 <style>/aria 引用必须
     // 在改名之前进保留集）→ 挂 link 监听 → 逐 svg scope → 只对资源内容为真的节点重扫。
     for (const fact of facts) for (const id of fact.idRefs) documentPreservedIds.add(id)
@@ -745,13 +757,26 @@ export function installSvgResourceScope(deps: SvgResourceScopeDeps = {}): () => 
   }
 
   const observer = observe(root as Node, records => {
+    let removedRoots: Set<Node> | undefined
     for (const record of records) {
+      const removed = record.removedNodes
+      for (let index = 0; removed !== undefined && index < removed.length; index += 1) {
+        const node = removed[index]
+        if (scannedMovableRoots.has(node)) (removedRoots ??= new Set()).add(node)
+      }
       const added = record.addedNodes
       for (let index = 0; index < added.length; index += 1) {
         const node = added[index]
+        // A previously scanned portal moved inside the same observation. New
+        // descendant insertions still arrive as their own mutation records.
+        if (removedRoots?.delete(node)) continue
         // 自产副本不算新增内容：否则「复制 → 回灌 → 重扫 → 再复制」自激，预算只按次生效。
         if (isElementNode(node) && !selfProducedNodes.has(node)) enqueue(node)
       }
+    }
+    // A parked subtree can change while detached. Its next insertion needs a full scan.
+    if (removedRoots !== undefined) {
+      for (const node of removedRoots) scannedMovableRoots.delete(node)
     }
   })
 

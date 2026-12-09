@@ -79,6 +79,7 @@ export const GROUPS = {
     // P1-3 搜索 reveal：纯 fold target + painted/owning/window/click 接线锁。
     'test/session-rows/search-reveal.test.ts',
     'test/session-rows/search-reveal-wiring.test.ts',
+    'test/session-rows/navigation-placement.test.ts',
     // 官方「创建于 {time}」悬停行：zh/en 日期模板 + createdLabel 组合（无时钟行为测）。
     'test/session-rows/hover-created-label.test.ts',
     'test/session-rows/todo-attention.test.ts',

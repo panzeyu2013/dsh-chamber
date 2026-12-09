@@ -327,10 +327,11 @@ flowchart LR
   Seats --> Shell
 ```
 
-1. **先复用导航结构。** 页面根渲染一次 Chamber 负责的来源列表、工作区和会话行，复用现有事实投影与按来源投递的命令。现有侧栏插件在 ctx effect 中发布面板入口，背景来源的点击由目标来源消费。会话行 `leading`、`trailing` 和 `hover` 座席目前在所属来源的渲染器里解析。单一侧栏须复用面板轴，为这类座席保留按来源 ID、指纹与挂载代际绑定的真实渲染入口。品牌、New Session 装饰、footer 和快捷键也逐项核对所有权。比较两来源稳态的 DOM 数和实际贡献清单。 [面板发布与选中](../../packages/dsh-chamber-client-ui-sidebar/src/client/index.ts) · [会话行座席](../../packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionRows.tsx) · [侧栏座席](../../packages/dsh-chamber-client-ui-sidebar/src/client/SidebarRoot.tsx)
-2. **为来源设置保留可独立挂载的真实座席。** A 的正文在屏时可以编辑 B 的设置。B 的插件 ledger 和 locale 由 ctx 发布，renderer 绑定的标准座席由实际渲染过的 `SettingsShell` 发布，二者都就绪才能展示 B 的分节。试验须先证明能够为 B 单独承载真实 provider、portal 和命令权限，并随设置目标及来源代退役。若上游仍只能整树挂载，B 的设置继续使用现有完整壳。 [设置 runtime 发布](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/index.ts) · [实际座席及目标 hold](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx) · [设置就绪判据](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/settings-source-face.ts)
-3. **再拆主栏的渲染寿命。** 保留各来源 ctx，验证单独挂卸主栏能否保住会话引用、阅读锚点和输入所有者，并在解除草稿 writer 前确认最新修订可恢复。主栏按来源 ID、指纹、挂载代际和会话 ID 交接，旧主栏最多留到新正文可呈现。卸载只撤自己的呈现引用、portal、快捷键、焦点和尺寸观察。右栏浏览器 guest 现由来源 ctx 处置，来源切换时须验证标签、几何、焦点及租约遵循既有契约。插件热装卸、网络迟到结果和来源换代按各自拥有者收敛。 [呈现所有权](../design/control-plane/05-connection-manager.md#42-多实例挂载boot-串行与切换既有契约) · [浏览器 guest 生命周期](../design/client/28-remote-browser.md)
-4. **最后缩减后台 ctx。** 能用独立事实投影完成未读和连接展示的来源可按需启动 ctx。仍持有草稿、需要用户动作、设置座席或持续插件服务的来源保留必要的运行时。以插件能力、会话接力和全程切换延迟作为退出判据，理想稳态是新增空闲来源只增加导航行，主栏 DOM 随活动正文窗口增长。控制面负责连接和反代，后台执行及其权限仍归目标宿主。 [现行职责边界](../design/01-overview.md) · [无壳事实订阅](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts)
+共享导航的呈现和插件归属见 [侧栏设计](../design/client/06-sidebar-enhancements.md#25-页面共享导航与来源插槽)。原生长列表切源的帧时间、真实来源插件贡献与焦点按 [导航交接](#42-验收与撤回条件) 核对。
+
+1. **为来源设置保留可独立挂载的真实座席。** A 的正文在屏时可以编辑 B 的设置。B 的插件 ledger 和 locale 由 ctx 发布，renderer 绑定的标准座席由实际渲染过的 `SettingsShell` 发布，二者都就绪才能展示 B 的分节。试验须先证明能够为 B 单独承载真实 provider、portal 和命令权限，并随设置目标及来源代退役。若上游仍只能整树挂载，B 的设置继续使用现有完整壳。 [设置 runtime 发布](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/index.ts) · [实际座席及目标 hold](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx) · [设置就绪判据](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/settings-source-face.ts)
+2. **再拆主栏的渲染寿命。** 保留各来源 ctx，验证单独挂卸主栏能否保住会话引用、阅读锚点和输入所有者，并在解除草稿 writer 前确认最新修订可恢复。主栏按来源 ID、指纹、挂载代际和会话 ID 交接，旧主栏最多留到新正文可呈现。卸载只撤自己的呈现引用、portal、快捷键、焦点和尺寸观察。右栏浏览器 guest 现由来源 ctx 处置，来源切换时须验证标签、几何、焦点及租约遵循既有契约。插件热装卸、网络迟到结果和来源换代按各自拥有者收敛。 [呈现所有权](../design/control-plane/05-connection-manager.md#42-多实例挂载boot-串行与切换既有契约) · [浏览器 guest 生命周期](../design/client/28-remote-browser.md)
+3. **最后缩减后台 ctx。** 能用独立事实投影完成未读和连接展示的来源可按需启动 ctx。仍持有草稿、需要用户动作、设置座席或持续插件服务的来源保留必要的运行时。以插件能力、会话接力和全程切换延迟作为退出判据，理想稳态是新增空闲来源只增加导航行，主栏 DOM 随活动正文窗口增长。控制面负责连接和反代，后台执行及其权限仍归目标宿主。 [现行职责边界](../design/01-overview.md) · [无壳事实订阅](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts)
 
 | 复用对象或替代路线 | 评审取舍 |
 |---|---|

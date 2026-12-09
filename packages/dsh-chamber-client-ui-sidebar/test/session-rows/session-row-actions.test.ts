@@ -37,7 +37,7 @@ const CSS = readCss('../../src/client/sidebar-chamber.module.css')
 const BLANK_GATE = 'rowMenu !== undefined && ('
 /** The row action strip's opening tag. */
 const CLUSTER = 'className={clsx(cc.rowActions, (menuOpenRow || keyboardFocus) && cc.rowActionsVisible)}'
-const MENU_BUTTON = "renderFactorySlot('contextMenu.button'"
+const MENU_BUTTON = '<SidebarRowMenuButton'
 
 test('the session row renders the upstream archive hover button inside the action cluster', () => {
   const gate = ROWS.indexOf(BLANK_GATE)

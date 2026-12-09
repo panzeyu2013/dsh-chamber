@@ -46,6 +46,7 @@ import {
   type PluginGraphDiagnostic,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { setPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import { SidebarNavigationHost } from '@dsh-chamber/dsh-chamber-client-ui-sidebar/navigation-host'
 import { cancelSessionNavigation, getSessionSelection } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 // Desktop-observed stall evidence：桌面帧/输入探针的打击计数进页内注册表，供恢复阶梯同源消费。
 import { publishRendererStallObservation } from './renderer-stall-evidence.ts'
@@ -109,7 +110,6 @@ import { bootGapNotice } from './boot-gap.ts'
 import { setPageActiveSource } from './page-language.ts'
 // 揭示门（纯叶子）：持有窗/立即揭示的全部规则在那里，本文件只做接线。
 import { useViewReveal } from './app-hooks/use-view-reveal.ts'
-import { getSidebarScrollAnchor, observeSidebarScrollAnchor, restoreSidebarScroll } from './sidebar-scroll-sync.ts'
 import { bindMarkdownViewStore } from './settled-markdown.tsx'
 import {
   AggregateRefreshQueue,
@@ -268,7 +268,6 @@ export default function App() {
     setPaintedSource(paintedView)
     chamberBridge.setActiveSource(paintedView)
     setPageActiveSource(paintedView)
-    return observeSidebarScrollAnchor(paintedView)
   }, [paintedView])
   const [mountedViews, setMountedViews] = useState<string[]>([LOCAL_INSTANCE_ID])
   // 来源生命周期账本 + 派发 + 四个 live view（预热抑制 / 收割 / 隐藏窗）：实现在
@@ -1074,7 +1073,7 @@ export default function App() {
   } = useViewSelection({
     remotesStore, viewStore, liveServerIdsRef, abandonedViewsRef, autoPrewarmedRef,
     prewarmSuppressedRef, harvestStateRef, harvestIntentRef, pendingViewRef, setMountedViews, setRetryTokens,
-    recordPrewarm, harvestSatisfied, getSidebarScrollAnchor, restoreSidebarScroll,
+    recordPrewarm, harvestSatisfied,
   })
 
 
@@ -1354,6 +1353,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="app">
+        <SidebarNavigationHost sourceId={paintedView} />
         {auth && !controlUnreachable && activeShellError === null && (
           <AuthenticationRetryNotice message={t('sourceAuth.rejected', { source: servers.find(s => s.id === activeView)?.label ?? activeView })}
             action={t('sourceAuth.retry')} retry={() => pageRecovery.retryAuthentication(activeView, auth)} />

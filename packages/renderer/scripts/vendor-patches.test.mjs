@@ -100,6 +100,8 @@ const FILES = {
   // document-styles page-global entry dedupes for N-ctx.
   iconSprite: VENDOR + 'dsh-client-ui-theme/src/client/icon-sprite.ts',
   documentStyles: VENDOR + 'dsh-client-ui-renderer/src/client/styles/document-styles.ts',
+  scopedSlots: VENDOR + 'dsh-client-ui-renderer/src/client/scoped-slots.tsx',
+  menu: VENDOR + 'dsh-client-ui-primitives/src/client/Menu.tsx',
   documentViewport: VENDOR + 'dsh-client-ui-renderer/src/client/document-viewport.ts',
   themePresenter: VENDOR + 'dsh-client-ui-layout/src/client/theme-presenter.ts',
   chatViewport: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
@@ -1495,6 +1497,42 @@ test('local history backfill blocks automatic paging and still allows a manual r
   assert.equal(control.requests(), 1, 'upstream mistakes the temporary top for the history edge')
 })
 
+test('outgoing and incoming contextual menus release their own controls on a shared trigger', () => {
+  const source = readFileSync(FILES.menu, 'utf8')
+  const id = '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/Menu.tsx'
+  const { code } = applyVendorPatches(id, source)
+  const run = (module, firstClose) => {
+    let value = 'related-control'
+    const trigger = {
+      getAttribute: () => value,
+      setAttribute: (_, next) => { value = next },
+      removeAttribute: () => { value = null },
+    }
+    const attach = (menuId) => {
+      let cleanup
+      evaluateSlice(module, {
+        from: '  useLayoutEffect(() => {\n    const trigger = returnFocus?.()',
+        to: '  /** Index the arrow walk',
+        binding: 'undefined',
+        params: { menuId, open: true, contextual: true, returnFocus: () => trigger,
+          useLayoutEffect: callback => { cleanup = callback() },
+        },
+      })
+      assert.equal(typeof cleanup, 'function', 'the contextual menu linked its trigger')
+      return cleanup
+    }
+    const close = [attach('local-menu'), attach('remote-menu')]
+    assert.equal(value, 'related-control local-menu remote-menu')
+    close[firstClose]()
+    const shared = value
+    close[1 - firstClose]()
+    return [shared, value]
+  }
+  assert.deepEqual(run(code, 0), ['related-control remote-menu', 'related-control'])
+  assert.deepEqual(run(code, 1), ['related-control local-menu', 'related-control'])
+  assert.deepEqual(run(source, 0), ['related-control', 'related-control local-menu'])
+})
+
 test('explicit turn navigation directs Markdown work until the reader takes over', async () => {
   const source = readFileSync(FILES.chatNavigation, 'utf8')
   const { code } = applyVendorPatches(IDS.chatNavigation, source)
@@ -2627,6 +2665,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-workspace/src/client/index.ts', key: 'workspaceIndex', real: IDS.workspaceIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts', key: 'iconSprite', real: IDS.iconSpriteReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/styles/document-styles.ts', key: 'documentStyles', real: IDS.documentStylesReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-renderer/src/client/scoped-slots.tsx', key: 'scopedSlots', real: FILES.scopedSlots, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx', key: 'menu', real: FILES.menu, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts', key: 'documentViewport', real: IDS.documentViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts', key: 'themePresenter', real: IDS.themePresenter, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-layout/src/client/index.ts', key: 'layoutIndex', real: IDS.layoutIndex, loader: 'ts', route: '' },

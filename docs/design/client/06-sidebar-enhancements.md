@@ -18,7 +18,7 @@
 - **位置**：每来源分组头内搜索图标按钮（`sourceHeader` 内、状态徽标旁），点击在头下展开新行（胶囊 input + 清除按钮），wide 态专属（rail 不做）。
 - **状态（共享控制器）**：每来源搜索状态与防抖 job 整体移入 `packages/dsh-chamber-client-core/src/search-state.ts` 共享单例（vite shared chunk，所有 ctx 同一实例）——`expandSearch`/`collapseSearch`/`setSearchQuery`/`clearSearch`/`getSearchStates`/`subscribeSearch`；页面快捷键的焦点请求用 `focusRequest` + `focusRequestAcknowledged` 一次性消费（`acknowledgeSearchFocus`），hidden 快照或胶囊重挂不会重放；组件只镜像渲染 + 持 DOM ref（outside-click 包含判定与 focus）。视图切换后搜索仍存活（可见侧边栏换 shell，共享状态不换）；job 单一所有者，杜绝 N shell 对同一查询重复发起/互相中止（单来源击键不打扰其他来源在途搜索，30s 超时与「被替换」区分）。
 - **流程**：输入 → sanitize（去 `\0`、500 UTF-16 截断、trim）→ 空则回 idle；非空建 `AbortController` → 250ms 防抖 → `searchSessions(client, query, signal)` → 未中止则提交 ready/error。Escape 清空并收起；outside-click 仅在 query 为空时收起（官方语义）。断连来源的搜索状态被裁剪（重连从干净收起态开始）。
-- **结果渲染**：query 非空时该来源的 `workspaceList` 整体替换为结果列表（来源头与状态保留；折叠入口隐藏）。行 = 标题（聚合解析：官方链 `durable title → cwd 目录名 → 会话 id`，**永不为空**，见 05 §2.1）+ 所属 workspace 标签（本地命中行）+ snippet 行（远程内容命中携带，同会话双命中时补入）。**点击顺序 = `requestSearchReveal` → `clearSearch` → `chamberBridge.requestOpenSession`**：reveal 是独立于 `SourceSearchState` 的页面级 map（`search-reveal.ts`，collapse 不删它），只由 painted 且 `server.id === chamberInstanceId` 的目标壳消费；目标壳展开 source/workspace/worktree 或 checkout family main/tree 祖先，把目标下标并入单调窗口水位（不受 200 行窗口/50 自动上限约束），目标行 `scrollIntoView({ block: 'nearest' })`，仅键盘/AT 激活（`event.detail === 0`）再把焦点交给行（`tabIndex=-1`，会话行 Tab 可达另项），最后 ack。目标在投影中缺失时不立即 ack（`aggregateReady` 可能是 unary 兜底；120s 定时器兜底），点击侧在目标已从投影消失时只 open、不 request reveal，保留搜索与 inline 错误；打开失败清 reveal、不恢复 query；归档命中只提示。状态行：loading → `search.pending`；error → `search.unavailable` 横幅（**本地命中仍显示**——内容搜索失败不吞本地元数据命中；文案为「仅显示名称匹配」）；空 → `search.noMatches`；`hasMore` → `search.hasMore`（n=20 取常量）。**结果树可访问名**：`role="tree"` + `search.results.aria`（浏览树同批补名，§7 a11y）；命中行不渲染 chamber 自有 schedule 标记（活动 schedule 标记只在 owning 行首座席由上游 occupant 渲染，§4.3）。
+- **结果渲染**：query 非空时该来源的 `workspaceList` 整体替换为结果列表（来源头与状态保留；折叠入口隐藏）。行 = 标题（聚合解析：官方链 `durable title → cwd 目录名 → 会话 id`，**永不为空**，见 05 §2.1）+ 所属 workspace 标签（本地命中行）+ snippet 行（远程内容命中携带，同会话双命中时补入）。**点击顺序 = `requestSearchReveal` → `clearSearch` → `chamberBridge.requestOpenSession`**：reveal 是独立于 `SourceSearchState` 的页面级 map（`search-reveal.ts`，collapse 不删它），只在导航已放进屏上来源且 `server.id === chamberInstanceId` 时消费；导航展开 source/workspace/worktree 或 checkout family main/tree 祖先，把目标下标并入单调窗口水位（不受 200 行窗口/50 自动上限约束），目标行 `scrollIntoView({ block: 'nearest' })`，仅键盘/AT 激活（`event.detail === 0`）再把焦点交给行（`tabIndex=-1`，会话行 Tab 可达另项），最后 ack。目标在投影中缺失时不立即 ack（`aggregateReady` 可能是 unary 兜底；120s 定时器兜底），点击侧在目标已从投影消失时只 open、不 request reveal，保留搜索与 inline 错误；打开失败清 reveal、不恢复 query；归档命中只提示。状态行：loading → `search.pending`；error → `search.unavailable` 横幅（**本地命中仍显示**——内容搜索失败不吞本地元数据命中；文案为「仅显示名称匹配」）；空 → `search.noMatches`；`hasMore` → `search.hasMore`（n=20 取常量）。**结果树可访问名**：`role="tree"` + `search.results.aria`（浏览树同批补名，§7 a11y）；命中行不渲染 chamber 自有 schedule 标记（活动 schedule 标记只在 owning 行首座席由上游 occupant 渲染，§4.3）。
 - **取舍**：聚合拉取失败（`aggregateError`）的来源隐藏搜索入口（标题无法解析，与"错误行替换列表"一致）；已挂载来源标题随 store 事件即时更新；仅未挂载或 reconnect baseline 不完整的来源可能在 30s 兜底窗口内暂显兜底名。
 - **正文入口**：宿主缺少 `sessionQuery` 或明确返回索引 `openAt: never` 时，胶囊显示当前来源仅支持名称匹配。该来源后续输入在 30 秒内复用这一观察，期限届满后由该来源的下一次新输入触发正文查询。收起重开、断连和来源换代清除观察。宿主的其余失败显示暂不可用，下一条查询照常派发。来源换代撤销旧查询，迟到的结果或错误随该请求丢弃。
 
@@ -56,7 +56,7 @@
   **行内形态**：workspace 重命名编辑框**嵌入表头行本身**——标题、失效路径徽标、Git 动作与其他悬停操作原位替换为输入框 + 保存/取消，行首折叠钮与图标槽保留（行身份与位置不变，**不**在表头下方追加输入行；编辑期行高放宽（输入框为官方行内 14/20 + `padding: 0 2px`，21px 盒：编辑期表头只长 ≈1px）、折叠字形 hover 切换抑制、悬停卡片禁用）；因此**折叠态 workspace 的 kebab 重命名同样可见**（编辑框随表头渲染，不依赖展开），rename/delete/拖拽失败的 inline 错误行也不受折叠门控。
   **停冒泡控件的 pending 清理纪律**：**任何 stopPropagation 控件必须自己 clearPendingClick**（折叠/新建/kebab（含归档动词）+ 来源头排序/添加工作区/搜索）——React 的 stopPropagation 同时停掉原生事件，document 级监听看不到这些点击，残留的 pending 会让窗口内下一次同会话点击误入重命名。**空白"新建会话"行不参与双击重命名**（同款 `blank` 门控）。
   **离开空白会话**。沿用上游 `ui-workspace` 的可见性规则。空白会话在失去当前身份的那次投影中移出列表，浏览树按普通行移除交给 `AnimatedRows`。退出副本只用于淡出，双击重命名以标题上的首按和同一会话身份为准。 [行可见性](../../../packages/dsh-chamber-client-core/src/derive.ts)
-  **跨 shell 滚动锚点同步**。屏上侧栏随滚动记录最新偏移，布局后合并采样顶部可见行。列表重排或尺寸变化使旧行失效，下一次采样前沿用原始偏移。只有已经滚动的可见列表才观察行变动，列表的祖先只观察直系子节点，以便移除或换代时释放观察。采样优先命中测试视口上沿，落在空隙时对静止行的底边二分，单独测量正在位移的行，取 DOM 顺序中的首个匹配。采样和恢复都跳过 inert 退出副本。切换时读取已有记录，未取得观测时沿用目标侧栏位置。已挂载的目标侧栏在尺寸观察首次交付时复制偏移，未挂载的侧栏待出现时复制。首轮可见布局可补一次隐藏期被钳制的位置。目标行可测时精确对齐一次，目标行暂未渲染时保留已复制的位置。对齐被钳制时，记录实际偏移供下一次切换。滚轮、滚动条、键盘、指针和触控接手或下一次跨来源选择会取消在途恢复。 [锚点实现](../../../packages/renderer/src/sidebar-scroll-sync.ts)
+  **侧栏滚动位置**。暖切复用同一个滚动容器。浏览器支持保留状态的 DOM 移动时沿用当前偏移。普通重挂、列表恢复和 rail 展开以最近一次滚动事件的偏移恢复。页面只记录偏移，新的滚动节点挂载时就接过该值。来源切换的放置先于搜索结果行的定位，显式搜索定位可以覆盖该偏移。 [滚动位置](../../../packages/dsh-chamber-client-ui-sidebar/src/client/navigation-host.tsx) · [导航放置](../../../packages/dsh-chamber-client-ui-sidebar/src/client/navigation-placement.ts)
 
 ### 2.3 代码落点
 
@@ -69,16 +69,19 @@
 - **来源级收拢（server 折叠）**：来源头左侧折叠开关（与 workspace 头同款槽位：常态 **MONITOR 电脑字形**（folder = workspace、monitor = server；workspace 组头同槽的 folder 字形自带折叠状态——展开=开启 / 折叠=闭合，[08](../plugins/08-git-worktree-plugin.md) §3.2），行 hover/focus 换入折叠 chevron，16px 槽位无位移），点击收拢该来源**整个 workspace 列表**（搜索胶囊、来源级 git 告警与 workspace 列表一并隐藏；搜索状态本身不动，展开后原查询恢复）。**刻意独立于每 workspace 的 `folded`**——收拢服务器**不折叠 workspace 内的对话**，展开后各 workspace 及其会话原样恢复。
 - **来源拖拽排序（显示序偏好）**。来源头为拖柄，可在来源 section 上落放。section 边界渲染 `dropBefore` 或 `dropAfter`。拖出来源 section 后清除 marker，列表外释放和 ESC 均取消。有效的 `drop` 通过 `nextServerOrder` 算锚点，位置不变时跳过写入，结果写入 §3 共享存储的 `serverOrder`。`orderServersForDisplay` 按此偏好排列侧栏与 rail，未列出的来源保留投影序并置于末尾。来源从注册表删除后由写入裁剪旧 ID。
 
-### 2.5 隐藏壳侧栏冻结（N-ctx 渲染放大器的闸）
+### 2.5 页面共享导航与来源插槽
 
+- 页面直接订阅最新的导航投影和视图偏好，持有一棵包含来源头、工作区、会话行、待办区和 rail 来源入口的导航树。来源壳发布布局位置、交互与插槽绑定。暖切把同一个导航容器放进已揭示来源的侧栏，宽态以来源 ID、指纹和原行身份复用行。徽标、新建会话及其装饰、页脚和设置由各壳渲染。 [页面挂载](../../../packages/dsh-chamber-client-ui-sidebar/src/client/navigation-host.tsx) · [来源侧栏](../../../packages/dsh-chamber-client-ui-sidebar/src/client/SidebarRoot.tsx)
+- 目标布局位置缺席时，页面把同一棵导航暂存于文档外并暂停其效果。最近的布局宽态、滚动偏移和手动展开状态随树保留，目标位置就绪后接回。暂存只使用仍在注册的来源包装器，全部包装器退役时释放导航树。 [导航放置](../../../packages/dsh-chamber-client-ui-sidebar/src/client/navigation-placement.ts)
+- 来源壳提供的导航包装器使用该来源的 renderer host、根标准座席与 scope。会话行插件和工作区 Git 通过各自的上游插槽登记重绑。面板图标和扩展菜单按来源壳代际挂载，跨来源面板选择交给所属来源。会话和工作区的菜单沿屏上来源的菜单服务打开，动作按行的来源 ID 和指纹解析。三点按钮和可聚焦的行随导航复用，每个菜单只清理触发元素上自己写入的 `aria-controls` 标识。独立侧栏环境缺少包装器时沿用内联导航。 [来源绑定与菜单关联](../../../packages/renderer/scripts/vendor-navigation-patches.mjs) · [面板入口](../../../packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionHeader.tsx)
 - Renderer 的 view store 经 [`painted-source.ts`](../../../packages/dsh-chamber-client-core/src/painted-source.ts) 发布唯一的屏上来源事实。壳 id 或页面事实未知时视为可见。[`usePaintedExternalStore`](../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-painted.ts) 在隐藏期保留最后一次可见快照并解除订阅，在 reveal 的同一次 render 读取实时快照，随后恢复订阅。
-- 侧栏投影、视图偏好、会话选择、搜索、面板轴、待办偏好和 reading seat 共用可见性门控。Git 布局版本在隐藏期读 `-1`。常规列表在揭示首帧直接落位，跨来源新建空白会话的行高动画见 §7。
+- 各壳的拖放、对话框和排序写回读取可见性门控下的投影与偏好。共享导航的列表在同次揭示读取页面快照。页面只渲染一份会话选择、搜索、面板轴、待办与 reading seat 的导航订阅。Git 布局版本在隐藏期读 `-1`。跨来源新建空白会话的行高动画见 §7。
 - 搜索状态按来源通知。分组订阅自身的快照，排序菜单只比较其来源的胶囊是否展开。仅在可见侧栏有空搜索胶囊时处理外部点击。跨壳双击的 document 点击守卫与行位移的指针跟踪各在页面上注册一次。指针移动只解除已经门控的分组。
 - 滚动条的指针跟踪只绑定可见侧栏。停靠态在布局后的尺寸通知或合并的帧回调中更新几何，抽屉随指针移动每帧最多更新一次。
 
-#### Rejected alternatives（隐藏壳冻结）
+#### Rejected alternatives（导航共享）
 
-卸载常驻壳会丢失会话保活与预热。揭示时用 layout `setState` 补读外部偏好会增加一次渲染。整页按帧发送搜索变更仍会唤醒无关来源，同时推迟输入框的受控状态更新。
+沿用目标来源的冻结快照会在揭示时短暂缩短列表，触发旧行卸载和浏览器滚动钳位。切换时重建列表或单个菜单触发元素会丢失原节点上的焦点与属性。逐座席跨 React 根传送会为每个挂载点注册事件监听，切换成本会随插槽数量增长。跨来源直接共用插件 ctx 会把同名注册和状态混在一起。
 
 ### 2.6 侧栏投影与会话行订阅
 
@@ -499,7 +502,7 @@
 
 置顶块的排序单独按来源保存。将 pin 位置写回宿主会话顺序会挪动取消置顶后的自然位置，也会把客户端布局选择广播给其他客户端。键盘在适配器入口切换所有权，允许待机壳继续注册命令并准备目录。等命令回调自行检查可见性会让隐藏壳先消耗按键。搜索胶囊沿用来源下方的布局，以尊重 reduced motion 的宽度入场完成提示，远程等待且没有已知结果时展示骨架。会话、工作区和来源行的拖拽预览由上游快照钩子回收。
 
-1. **拖拽边缘滚动绑在 `.chamberList` ref 上**（列一个 ref、在列表内监听）：列表在 N-ctx 折叠/重挂或来源切换时卸载，ref 监听会随节点丢失；document capture 从事件 target 解析当前列表，重挂后自然继续。
+1. **拖拽边缘滚动绑在 `.chamberList` ref 上**：列表在折叠成 rail 时卸载，在目标布局位置缺席时暂存。document capture 从事件 target 解析当前在页的列表。
 2. **由滚动器取消空白落点上的拖拽**。上游行状态持有最后有效落点，也负责判断复制目标是否已消费。把提交条件放进滚动器会改变已有排序手势。
 3. **搜索 reveal 塞进 `SourceSearchState`**：点击流程先 `clearSearch` 删状态，reveal 会一并丢失；页面级独立 map 才能在清 query 后等目标行消费，也避免 `chamberBridge.subscribe` 的 `states.size===0` 早退绕过清理。
 4. **目标不在当前投影时立即 ack**：`aggregateReady` 可能是 unary 兜底，权威基线稍后才到；立即 ack 会让目标永远不展开。改为不立即 ack + 120s 定时兜底；打开失败/其他显式导航才提前取消。

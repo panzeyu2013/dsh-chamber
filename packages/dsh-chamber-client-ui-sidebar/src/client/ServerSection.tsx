@@ -18,6 +18,7 @@ import {
   IconFolderCloseRegular, IconFolderOpenOutlineRegular, IconTrashOutlineRegular, isBehindModal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { RowHoverCard } from './RowHoverCard.tsx'
+import { SidebarRowMenuButton } from './SidebarRowMenuButton.tsx'
 import { noticeLocaleKey } from './sidebar-notices-model.ts'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
 import { chamberBridge, type ChamberServerAggregate, type ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
@@ -77,7 +78,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     rowErrors,
     useContextMenu,
     rowMenuOpener,
-    renderFactorySlot,
     renaming,
     setRenaming,
     onDeleteWorkspace,
@@ -902,12 +902,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                       onClickCapture={clearPendingClick}
                                       onClick={event => { event.stopPropagation() }}
                                     >
-                                      {workspaceMenu !== undefined && renderFactorySlot('contextMenu.button', {
-                                        target: workspaceMenu,
-                                        label: t('action.menu.workspace', { name: workspace.title }),
-                                        size: 'row',
-                                        opener: menuOpener,
-                                      })}
+                                      {workspaceMenu !== undefined && <SidebarRowMenuButton target={workspaceMenu}
+                                        label={t('action.menu.workspace', { name: workspace.title })}
+                                        opener={menuOpener} expanded={menuOpen} />}
                                       <ServerSectionNewSessionButton sourceId={server.id} workspace={workspace} shortcut={newSessionShortcut} />
                                     </span>
                                   )}

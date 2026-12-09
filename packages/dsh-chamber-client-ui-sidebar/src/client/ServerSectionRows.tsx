@@ -17,6 +17,7 @@ import { clearPendingClick, consumePendingSessionRowClick, noteSessionRowClick }
 import { acknowledgeSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
 import { RowHoverCard } from './RowHoverCard.tsx'
+import { SidebarRowMenuButton } from './SidebarRowMenuButton.tsx'
 import { readingReadyOf } from './reading-seat.ts'
 import { usePaintedExternalStore, useSidebarRowFacts } from './sidebar-painted.ts'
 import { findConnectedSidebarSource, sidebarRowMenu } from './sidebar-row-menu.ts'
@@ -124,7 +125,6 @@ const SessionRow = memo(function SessionRow({
     useContextMenu,
     rowMenuOpener,
     workspaceT,
-    renderFactorySlot,
     renderSessionSeat,
     chamberInstanceId,
     onMarkSessionRead,
@@ -388,12 +388,8 @@ const SessionRow = memo(function SessionRow({
         }}
         onClick={(event) => { event.stopPropagation() }}
       >
-        {renderFactorySlot('contextMenu.button', {
-          target: rowMenu,
-          label: t('action.menu.session', { name: sessionTitleText }),
-          size: 'row',
-          opener: menuOpener,
-        })}
+        <SidebarRowMenuButton target={rowMenu} label={t('action.menu.session', { name: sessionTitleText })}
+          opener={menuOpener} expanded={menuOpenRow} />
         {/* 独立归档钮：上游 `session-actions/ArchiveSession.tsx` 的
             `ArchiveSessionRowButton`（注册进 `sidebar.workspaces.session.row.action`，
             order 100）——同一动作簇里 kebab 之后的第二个成员。归档行上该钮翻转为
