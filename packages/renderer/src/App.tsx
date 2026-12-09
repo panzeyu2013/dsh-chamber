@@ -114,7 +114,7 @@ import { bindMarkdownViewStore } from './settled-markdown.tsx'
 import {
   AggregateRefreshQueue,
   invalidateRemovedAggregateSources,
-  remoteRetiredSourceIds,
+  remoteRetiredSourceIds, matchingRetiredSources,
   retireSelectedSource,
   withoutRemovedSourceIds,
   withoutRemovedSourceKeys,
@@ -279,7 +279,7 @@ export default function App() {
   } = useSourceLifecycle(sourceLifecyclesRef)
   // reclaimView 的 ref 镜像：定义在下方（依赖 mountedViews），而 handleShellState / onInstanceSnapshot
   // 是 [] 依赖的回调——它们只能经此拿到最新闭包（同 reclaimHiddenViewsRef 纪律）。
-  const reclaimViewRef = useRef<(id: string, reason?: ViewReclaimReason) => void>(() => undefined)
+  const reclaimViewRef = useRef<(id: string, reason?: ViewReclaimReason) => boolean>(() => false)
   // chamber：每视图 shell 终态（InstanceView 经 onStateChange 上报）——活动视图 boot 失败时由 App
   // 渲染统一失败覆盖层（失败报告 + 重试 + 服务器切换）。retryTokens 递增驱动 InstanceView 重 boot。
   const [shellStates, setShellStates] = useState<Record<string, ShellState>>({})
@@ -904,10 +904,10 @@ export default function App() {
     // Listener-before-snapshot closes the bridge-hydration lost-update window: a registry mutation
     // cannot land between a successful initial instances_get and the onInstancesChanged subscription.
     const unsubscribeInstances = subscribeRosterBeforeRefresh(
-      listener => ssh.onInstancesChanged(({ retiredIds }) => {
+      listener => ssh.onInstancesChanged(({ retiredIds, retiredSources }) => {
         // The trusted desktop delta is the only observation that survives two overlapping pulls both
         // seeing the final same-id re-add; retirement must precede invalidating/refreshing the roster.
-        retireSources(remoteRetiredSourceIds(retiredIds))
+        retireSources(retiredSources === undefined ? remoteRetiredSourceIds(retiredIds) : matchingRetiredSources(retiredSources, sourceId => sourceLifecyclesRef.current!.capture(sourceId)?.fingerprint))
         listener()
       }),
       refreshAuthoritativeRoster,

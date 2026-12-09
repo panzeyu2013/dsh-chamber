@@ -19,7 +19,7 @@
 /** 常驻壳硬上限（挂载总数，local 计入）：超过后每轮最多释放一个。 */
 export const RESIDENT_HARD_CAP = 12
 
-/** 输入保护窗：最近一次输入距今不足该值的壳不参与任何释放（= 10 分钟）。 */
+/** 输入保护窗：最近一次输入距今不足该值的壳不参与硬上限或压力释放（= 10 分钟）。 */
 export const INPUT_GRACE_MS = 10 * 60_000
 
 /** 内存压力分档：critical 需要连续 2 次观测（避免一次瞬时抖动拆壳）。 */
@@ -75,9 +75,8 @@ export interface PressureInput {
 }
 
 /** 最近一次输入是否仍在保护窗内（缺记录 = 从未输入 = 不保护）。 */
-function inputProtected(ctx: ReleaseContext, id: string): boolean {
-  const lastInput = ctx.lastInputAt[id]
-  return lastInput !== undefined && ctx.now - lastInput < INPUT_GRACE_MS
+export function inputProtected(lastInput: number | undefined, now: number): boolean {
+  return lastInput !== undefined && now - lastInput < INPUT_GRACE_MS
 }
 
 /** 一个壳是否命中任一保护面（见模块头的保护面清单）。 */
@@ -87,7 +86,7 @@ function isProtected(ctx: ReleaseContext, id: string): boolean {
   if (ctx.settingsTargetId !== null && id === ctx.settingsTargetId) return true
   if (ctx.bootingIds.has(id)) return true
   if (!ctx.residentIds.has(id)) return true
-  return inputProtected(ctx, id)
+  return inputProtected(ctx.lastInputAt[id], ctx.now)
 }
 
 /**

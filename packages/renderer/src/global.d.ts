@@ -223,6 +223,7 @@ export interface SshInstancesChangedPayload {
   removedIds: string[]
   /** Deleted ids plus stable-id transport identity replacements. */
   retiredIds: string[]
+  retiredSources?: Array<{ sourceId: string; fingerprint: string }>
 }
 
 /** Remote systemd exec result over IPC: the fresh projection or {error}. */

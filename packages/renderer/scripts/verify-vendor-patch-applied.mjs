@@ -238,8 +238,28 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
-    what: 'conversation scheduler carries arrival times and a single fallback timer',
-    present: /lastFlushAt[^\n]{0,40}?lastArrivalAt[^\n]{0,40}?flushTimer/,
+    what: 'conversation schedules live updates and extends staged history on an older page',
+    present: /lastFlushAt[^\n]{0,40}?lastArrivalAt[^\n]{0,40}?flushTimer[\s\S]{0,30000}?case\s*["']prepend["']:[\s\S]{0,150}?\.updateStagedWindow\(/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-conversation/src/client/conversation/location-index.ts',
+    what: 'the Location index has a guarded prefix path',
+    present: /\.prefixRebuildSafe[\s\S]{0,180}?\.indexedHead/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/conversation-nodes/chat-snapshot-builder.ts',
+    what: 'the Chat index reuses positions for the unchanged suffix',
+    present: /\.earliestAnchor[\s\S]{0,320}?\.getTurn\(/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatFlow.tsx',
+    what: 'the transcript flow renders measured gaps between retained ranges',
+    present: /["']data-chamber-transcript-gap["']:[\s\S]{0,70}?["']data-chamber-transcript-next["']/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx',
+    what: 'the group restores its remembered inner scroll position',
+    present: /\.scrollTop\s*=\s*[\w$]+\.top[\s\S]{0,1900}?["']data-step-process-body["']/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',

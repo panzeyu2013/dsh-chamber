@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
-import { shouldRunBackgroundPhase } from '../../src/background-phase.ts'
+import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from '../../src/background-phase.ts'
 import {
   currentPageForeground,
   pageForegroundOf,
@@ -99,6 +99,28 @@ function makeFakePageTarget(): FakePageTarget {
 
 const readRepoFile = (relative: string): string =>
   readFileSync(new URL('../../../../' + relative, import.meta.url), 'utf8')
+
+test('combined visibility emits one edge and cleans up subscriptions from both owners', () => {
+  const shell = makeFakeTarget()
+  const page = makeFakePageTarget()
+  const document = { ...page.target, visibilityState: 'visible' as DocumentVisibilityState }
+  const uninstall = installShellVisibilityListener(shell.target)
+  const observed: boolean[] = []
+  const unsubscribe = subscribeBackgroundPhase(document, phase => observed.push(phase))
+  try {
+    shell.emit({ visible: true, occluded: true })
+    document.visibilityState = 'hidden'
+    page.emit('visibilitychange')
+    shell.emit({ visible: true, occluded: false })
+    document.visibilityState = 'visible'
+    page.emit('visibilitychange')
+    assert.deepEqual(observed, [false, true])
+  } finally {
+    unsubscribe()
+    uninstall()
+  }
+  assert.equal(page.listenerCount(), 0)
+})
 
 test('无事件时默认可见：前台相位门保持旧行为', () => {
   assert.deepEqual(currentShellVisibility(), { visible: true, occluded: false })
@@ -348,21 +370,22 @@ test('接线锁：background-phase 单一叠加壳可见性，十个相位消费
   }
 })
 
-test('接线负控：门序/四处相位门/通知事实与壳边沿回退都会变红', () => {
+test('接线负控：门序/压力采样相位/通知事实与壳边沿回退都会变红', () => {
   const compensation = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-visibility-compensation.ts'))
   const gateAt = compensation.indexOf('if (!shouldRunBackgroundPhase(document.visibilityState)) return')
   const dedupeAt = compensation.indexOf('lastCompensationAt = now')
   assert.ok(gateAt !== -1 && dedupeAt !== -1 && gateAt < dedupeAt,
     '补偿必须先过统一相位门再记录 250ms 去重时间戳')
-  const resident = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-resident-guard.ts'))
-  assert.equal((resident.match(/shouldRunBackgroundPhase\(/gu) ?? []).length, 4,
-    '压力阀四处（入口 / 快照后 / 错峰释放 / 页面恢复）都必须经统一门')
-  assert.match(resident, /if \(stopped \|\| sampling \|\| !shouldRunBackgroundPhase\(/u, '入口门')
-  assert.match(resident, /if \(stopped \|\| !shouldRunBackgroundPhase\(document\.visibilityState\)\) return/u, '快照后门')
+  const residentGuard = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-resident-guard.ts'))
+  const pressureStart = residentGuard.indexOf('const pressureArmed =')
+  assert.ok(pressureStart >= 0)
+  const resident = residentGuard.slice(pressureStart)
+  assert.match(resident, /if \(stopped \|\| sampling \|\| !runnable\) return/u, '入口门')
+  assert.match(resident, /if \(stopped \|\| phase !== observedPhase \|\| !shouldRunBackgroundPhase\(document\.visibilityState\)\) return/u, '快照后门')
   assert.match(resident,
-    /setTimeout\(\(\) => \{[\s\S]{0,160}?shouldRunBackgroundPhase\([\s\S]{0,160}?releaseSource\(id, 'pressure'\)/u,
+    /setTimeout\(\(\) => \{\s+if \(!stopped && phase === observedPhase && depsRef\.current\.shellStates\[id\] === shell\s+&& shouldRunBackgroundPhase\(document\.visibilityState\)\) releaseSource\(id, 'pressure'\)/u,
     '错峰释放的 setTimeout 内必须再判一次统一门')
-  assert.match(resident, /const onVisibility = \(\): void => \{ if \(shouldRunBackgroundPhase\(/u, '页面恢复门')
+  assert.match(resident, /subscribeBackgroundPhase\(document, onPhase\)/u, '页面和窗口共用恢复门')
   const notifications = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-notifications.ts'))
   assert.match(notifications,
     /const requireHidden = viewStore\.getSnapshot\(\)\.painted === entry\.sourceId[\s\S]{0,240}?current === entry\.sessionId[\s\S]{0,160}?currentPageForeground\(\)/u,

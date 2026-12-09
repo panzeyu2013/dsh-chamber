@@ -26,7 +26,7 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 
 const entryPath = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', 'sidecar-entry.ts')
 const source = stripComments(readFileSync(entryPath, 'utf8'))
-const settingsPath = entryPath.replace('sidecar-entry.ts', 'shell-ipc-settings.ts')
+const settingsPath = entryPath.replace('sidecar-entry.ts', 'shell-ipc-delivery.ts')
 const settingsSource = stripComments(readFileSync(settingsPath, 'utf8'))
 
 test('sidecar entry: the login-shell probe is hoisted above the headless ctx assembly', () => {
@@ -103,7 +103,7 @@ test('shell ipc: pageReady is emitted once, from the renderer handshake', () => 
   const markAt = settingsSource.indexOf("perfMark('pageReady')") >= 0
     ? settingsSource.indexOf("perfMark('pageReady')")
     : settingsSource.indexOf("[perf] sidecar pageReady")
-  assert.ok(markAt >= 0, 'shell-ipc-settings must emit the pageReady mark')
+  assert.ok(markAt >= 0, 'shell-ipc-delivery must emit the pageReady mark')
   assert.ok(settingsSource.includes('NOTIFICATIONS_READY'), 'it rides the renderer readiness handshake')
   assert.match(settingsSource, /let pageReadyMarked = false/u, 'a once-guard keeps it one line per process')
   assert.match(settingsSource, /if \(!pageReadyMarked\)/u, 'the guard must gate the emit')

@@ -8,12 +8,13 @@
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { ActiveRegistrationRegistry } from './active-registration.ts'
 import type { ChamberSettings } from './chamber-settings.ts'
-import { LOCAL_RUNNING_STATES, RUNTIME_ABORT_REASON } from './shell-core.ts'
+import { LOCAL_RUNNING_STATES } from './shell-core.ts'
 import type { RuntimeStartupHostState } from './runtime-startup-host.ts'
 import type { TransportManager } from './transport-manager.ts'
 
 export interface HostExitDeps {
   runtimeState: RuntimeStartupHostState
+  disposeRuntimeHost: () => void
   transportManager: TransportManager | null
   disposeRuntimeInstaller: () => Promise<void>
   sessionRefresh: { dispose: () => void }
@@ -36,9 +37,7 @@ export function createHostExit(deps: HostExitDeps) {
   } = deps
   const dispose = async (): Promise<void> => {
     deps.markQuitting()
-    runtimeState.startBlocked = true
-    // abort 文案单源（shell-core RUNTIME_ABORT_REASON）。
-    runtimeState.operationAbort?.abort(new Error(RUNTIME_ABORT_REASON))
+    deps.disposeRuntimeHost()
     try {
       await Promise.allSettled([
         transportManager?.disposeAsync().catch((err) => console.error(`${logTag} 传输层关闭失败：`, err)),

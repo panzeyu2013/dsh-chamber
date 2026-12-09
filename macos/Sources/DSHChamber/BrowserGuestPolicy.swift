@@ -806,8 +806,8 @@ struct BrowserGuestLeaseBook {
     }
 
     /// 来源退役/retarget：清掉该 source 的全部 lease（design 28:113）。
-    mutating func retire(sourceId: String) -> [BrowserGuestLease] {
-        let removed = entries.values.filter { $0.sourceId == sourceId }
+    mutating func retire(sourceId: String, fingerprint: String? = nil) -> [BrowserGuestLease] {
+        let removed = entries.values.filter { $0.sourceId == sourceId && (fingerprint == nil || $0.sourceFingerprint == fingerprint) }
         for entry in removed { entries.removeValue(forKey: entry.lease) }
         return removed
     }
@@ -828,6 +828,48 @@ struct BrowserGuestLeaseBook {
 enum BrowserGuestSourceRetirement {
     /// 既有 push 通道（已在 BridgeManifest.pushChannels；**不新增 A 桥通道**）。
     static let instancesChangedChannel = "desktop_ssh_instances_changed"
+
+    /// Nil means the legacy payload had no identity field; an empty list is authoritative.
+    /// Only a complete, well-formed authoritative roster can retire held identities.
+    static func authoritativeSources(_ payload: AnyCodable) -> [String: String]? {
+        guard case .object(let body) = payload, body["degraded"] == .bool(false),
+              body["rosterIncomplete"] == .bool(false),
+              case .object(let snapshot)? = body["snapshot"], snapshot["version"] == .number(1),
+              case .array(let rows)? = snapshot["instances"], rows.count <= 32 else { return nil }
+        var current: [String: String] = [:]
+        for row in rows {
+            guard case .object(let fields) = row, case .string(let kind)? = fields["kind"],
+                  case .string(let id)? = fields["id"], case .string(let fp)? = fields["sourceFingerprint"],
+                  (kind == "dsh" || kind == "gateway"), isInstanceId(id),
+                  fp.utf8.count == 64, fp.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            let sourceId = "\(kind)-\(id)"
+            guard current[sourceId] == nil else { return nil }
+            current[sourceId] = fp
+        }
+        return current
+    }
+
+    static func retiredIdentities(
+        held: [(sourceId: String, fingerprint: String)], current: [String: String]
+    ) -> [(sourceId: String, fingerprint: String)] {
+        held.filter { $0.sourceId != "local" && current[$0.sourceId] != $0.fingerprint }
+    }
+
+    static func needsReconciliation(_ payload: AnyCodable?) -> Bool {
+        guard case .object(let fields)? = payload else { return false }
+        return fields["reconcileSources"] == .bool(true)
+    }
+
+    static func sources(from payload: AnyCodable?) -> [(sourceId: String, fingerprint: String)]? {
+        guard case .object(let fields)? = payload, let raw = fields["retiredSources"] else { return nil }
+        guard case .array(let items) = raw else { return [] }
+        return items.compactMap { item in
+            guard case .object(let source) = item,
+                  case .string(let sourceId)? = source["sourceId"],
+                  case .string(let fingerprint)? = source["fingerprint"], !fingerprint.isEmpty else { return nil }
+            return (sourceId, fingerprint)
+        }
+    }
 
     static func sourceIds(from payload: AnyCodable?) -> [String] {
         guard case .object(let fields)? = payload else { return [] }

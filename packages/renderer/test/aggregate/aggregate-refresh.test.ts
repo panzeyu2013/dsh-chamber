@@ -16,6 +16,7 @@ import {
   refreshPullStillCurrent,
   retainSessionLabels,
   remoteRetiredSourceIds,
+  matchingRetiredSources,
   retireSelectedSource,
   shouldRebaselineFallbackView,
   shouldDropUnverifiedRunningFacts,
@@ -1084,4 +1085,11 @@ test('retainSessionLabels: durable new activity ends the carry (the hard bound)'
   assert.equal(retainSessionLabels(previous, [clearedRow('s1', '/w', 'w')])[0].title, 'Real name')
   // No previous timestamp ⇒ no advance evidence ⇒ carry.
   assert.equal(retainSessionLabels([titledRow('s1', 'Real name', '/w')], [advanced])[0].title, 'Real name')
+})
+
+test('a delayed retirement cannot remove a replacement with the same source id', () => {
+  const old = [{ sourceId: 'dsh-readd', fingerprint: 'old' }]
+  assert.deepEqual([...matchingRetiredSources(old, () => 'old')], ['dsh-readd'])
+  assert.deepEqual([...matchingRetiredSources(old, () => 'new')], [])
+  assert.deepEqual([...matchingRetiredSources(old, () => undefined)], [])
 })

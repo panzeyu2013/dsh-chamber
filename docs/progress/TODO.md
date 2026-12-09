@@ -2,16 +2,17 @@
 
 本页记录未排期或未定稿的工作。契约、取舍、验收程序与历史按各自文档维护。 [记录规则](./README.md) · [设计索引](../design/INDEX.md) · [阶段清单](../checklists/README.md)
 
-按阻塞来源查 A 上游、B 平台、C 功能和 D 工程。段内用 `§N`，跨部分用 `A§N`、`B§N`、`C§N` 或 `D§N`。冻结平台相关计划随复活流程处理。 [冻结范围](./electron-frozen.md)
+
+段内用 `§N` 引用，跨部分用 `A§N` 等引用。保留尚开放的旧编号，已移除条目的编号留空。
 
 ## 索引
 
-|部|内容|入口|
-|---|---|---|
-|A 上游|§1–§13 上游提案、§14 漂移收口、§15 UI 对齐、§16 完成/未读被动信号待裁、§17 客户端插件页面 base path 上游化|A§1–A§17|
-|B 平台|macOS Swift 壳、Windows v1（冻结，不排期）|B§1–B§2|
-|C 功能|账户登录、侧栏 subagents、open-in 超集|C§1–C§3|
-|D 工程|结构性重构、产物新鲜度、页面性能残项、多实例常驻后续研究、右栏浏览器 v3 落地债、唤醒信号读取面、本代 pin 基线后续、[主栏滚动与输入](#8-主栏滚动与输入)|D§1–D§8|
+| 类别 | 待办 |
+|---|---|
+| A 上游 | 会话与事实 §1、§3–§4、§6–§8、§12。插件、座席与资源 §2、§5、§9–§11、§13、§17–§18。升级与交互对照 §14–§15。 |
+| B 平台 | 冻结平台复活时的补验 §2。 |
+| C 功能 | 账户 §1，子代理导航 §2，Open In §3，被动提醒 §4，可选插件能力 §5。 |
+| D 工程 | 结构、产物和升级 §1–§2、§7。页面侧性能 §3、[多来源常驻与外壳](#4-多实例常驻的后续研究未排期)、[主栏滚动与输入](#8-主栏滚动与输入)。右栏浏览器 §5，通知结算 §6，[Sidecar 真机验收](#9-sidecar-功能重构)。 |
 
 ## A. 上游依赖（A 类）
 
@@ -21,14 +22,12 @@
 
 本节 §N 即 A§N（编号只增不重排），各节主题见下方小标题与文件顶部索引。
 
+
 ### 1. N-壳宿主下持久化 selection 需要按 shell/入口作用域
 
-- 事实：选择 store 仍是页面级 `persist: { name: 'dsh.sessions.current' }`（无 scope）；store 工厂已支持 `create(scopeKey)`，
-  缺的是调用点传 scope。后果 = A 的 current 被 B 读到、B 校验失败清空共享键；冷 boot 无可恢复会话 ⇒ `connectWorkspace()` 在远程宿主最近工作区造空白会话。
-- 改法：scope 来源 = 每 entry/壳一份（chamber 用该 entry 的有效代理前缀）；持久化名加 scope 后缀；`current === undefined`
-  只清自己的 scope。开放 = scope 权威来源、旧单键迁移、是否把会话/工作区 UI 选择整体纳入。
-- chamber 现状：design 05 §2.2.1 的 open 意图本地回显 + `early-open.ts` 只抢时间；vendor store 无法根治。
-- 退出：上游落地 scope 后删早开臂与本文。
+上游 Workspace selection 持久化名为 `dsh.sessions.current`。Chamber 的构建期补丁已按来源代理前缀及指纹隔离选择，能恢复已有本来源的选中记录。首次打开或没有有效记录时仍可能经过官方 blank fallback。 [现行补丁](../../packages/renderer/scripts/vendor-patches.mjs) · [入口契约](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写)
+
+等待上游提供入口 scope 后复验两来源持久化、旧键迁移、同 ID 换绑与无记录时的直达会话。上游能力覆盖相同场景后退役改键补丁。早开臂按其直达和首次空白会话的独立验收决定是否退役。 [选择与打开](../design/control-plane/05-connection-manager.md#221-打开意图工作区回声与会话回声)
 
 ### 2. 设置面的上游声明式贡献通道（T3）
 
@@ -37,13 +36,10 @@
 - 提议：P1 `dsh.client.contributes.settings`（sections/seats/requires）；P2 最小可注入服务集；P3 typert descriptor 目录。
 - 退出：完整桥接（design 05 §5/09 §4）不依赖它；其他宿主可参照，上游落地后简化。
 
+
 ### 3. 已归档会话的 wire 契约（根治，对齐 OpenCode）
 
-- 现状：dsh 无 delete-session、无归档可见查询；单条 `workspace.unarchiveSession` 已有；归档集在
-  `workspace.json` 的 `global.archivedSessionIds`，投影按 `!archived.has(id)` 排除。
-- 需补：`sessions.delete({ sessionId })`（删目录 + 级联子会话 + workspace 账目自愈 + 清 archived，复用
-  `host/session-removed`）；可选 `sessions.list` 行带 `archived` 标志/查询参数。
-- 退出：上游 delete 落地后 design 24 的清理域退役；浏览区 A/控制面直删 B 见 design 24 §11 的边界段。
+等待上游提供 `sessions.delete({ sessionId })`，覆盖目录删除、子会话级联、workspace 成员账目修复、清除归档位及 `host/session-removed`。另评估归档查询标志和批量端点。单条与批量能力分别按探针判据替代 Chamber 的清理域、墓碑与管理器逐条展开，退役清单由设计 24 与 capability registry 维护。 [清理域退役](../design/plugins/24-archived-session-cleanup.md) · [能力探针](../../scripts/upstream/verify/capabilities.json)
 
 ### 4. 会话事实通道的「静默丢帧」自愈
 
@@ -91,7 +87,7 @@
 
 ### 9. 桌面专属家族门应按宿主能力
 
-- 现象：`dsh-client-ui-settings-account` 门是 `'dshDesktop' in globalThis`；chamber 两 flavor 常驻该载体 ⇒
+- 现象：`dsh-client-ui-settings-account` 门是 `'dshDesktop' in globalThis`；现行 Swift 壳提供该载体 ⇒
   家族激活，`desktop-onboarding` 浮层把 `#root` 置 opacity 0 + inert，非官方桌面宿主无表单结算 ⇒ 永久 「正在加载设置…」。
 - 改法：门改宿主能力就绪（`dshOnboarding`/configForms 有值）；loading 态给期限/error 收敛。chamber 侧以构建期
   vendor 补丁关掉 `desktop-onboarding`，并从 DEFERRED 集群加载 `settings-account`；上游落地后 删补丁门控。
@@ -122,102 +118,41 @@
   容纳层只去 page padding/height/scroll、清 drag inset、给 slot 列宽；宿主列 564px。
 - 改法：`surface: 'page' | 'embedded'`（或拆 PluginManagerPanel）。退出：上游落地后删容纳层与三条 seam 锁。
 
-### 14. 漂移收口：剩余项、待退役块与工程环境债
 
-> 本节是容器：14.2 表列退役触发；14.3/14.4 各写触发/退出。
+### 14. 升级期的上游对照
 
-#### 14.2 待退役块（上游 wire 落地前不得删）
+#### 14.3 WorkspaceRegistry 锁步
 
-|块|规模|退役触发|
-|---|---|---|
-|`dsh-chamber-seed-archive-cleanup/src`（+~2490 测试）|~1560 行|`scripts/upstream/verify/capabilities.json` → `sessions.delete(sessionId).retireWhen`|
-|归档管理器逐条展开|~711 行|`sessions.deleteMany/bulk.retireWhen`|
-|purge 墓碑机制|~588 行|同单条 delete|
+在已物化的升级 pin 上以真实上游 `WorkspaceRegistry` 和 binding 替换归档清理域的 ad-hoc 行为替身。先对照现有失败和并发语义，退出条件是真实对象跑通相同归档读写与退役判据。 [归档 host 边界](../design/plugins/24-archived-session-cleanup.md)
 
-判据门：`node scripts/upstream/verify/verify-capabilities.mjs`（上游落地即红，红即退役）。
+#### 14.4 首屏依赖与侧栏座席检查
 
-#### 14.3 工程环境债
+在已物化的 pin 上扩展升级检查，验证首屏 covered 行的 inject 成员有实际 provider，并比对上游 `sidebar.*` 座席声明与 Chamber 的声明和渲染点。有意保留或省略的座席附设计依据。退出条件是升级探针能检出真实缺席、漏渲染，同时用负例锁住改名或有意省略的误报。 [升级触点与 C4](../checklists/upgrade/upstream-touchpoints.md)
 
-- 下一 pin 落地「真 `WorkspaceRegistry` + 真 binding」lockstep（当前 ad-hoc 形态；CI 走 node_modules 解析）；复核 vendor 补丁 retire 与 `RETIRED_PATCHES`（3 条退役：ReasoningRow sweep、util-values 比较、ui-theme styles 页面单例）。
-- `node-addon-require-builtin` 指纹表未收录当前 Electron pin ⇒ Electron flavor 托管宿主起不来（Electron 已冻结归档，复活按 `electron-frozen.md` §6 第 3 步）。
-- 触发：下一 pin 物化「真 `WorkspaceRegistry` + 真 binding」；退出：ad-hoc lockstep 换成真断言后删本条（Electron 指纹项随冻结归档，复活按 `electron-frozen.md` §6）。
 
-#### 14.4 升级期检查两条闭口（待 vendor 物化）
+### 15. 侧栏重命名交互
 
-- **P4 首屏 inject 闭合（并入 C4）**：对每个首屏 covered 行读 vendor client 入口 inject，断言成员由 covered id/factory/种子词提供；缺失即红（`shortcuts` 事故）。阻塞 = 无「包名→client 入口」映射、worktree 无 vendor 树；前置 = 在已物化 pin 上写只读探针 + 负例（`test:upgrade-tools`）。
-- **P3 侧栏声明−渲染差集**：上游 `sidebar.*` 声明 − 本仓声明/渲染，逐条判定「渲染 / 有意不渲染（带理由）/ 未决」；按 registry 声明表 + 实际渲染点 grep 落地；阻塞同 P4。
-- 触发：vendor 树物化且 pin 升级；退出：两条在某个已物化 pin 各跑通一次（含严格模式），负例覆盖「新增键被吞」与「改名假阳性」后删本节。
-
-### 15. UI 对齐：候选与维持差异
-
-判据口径：`SB`/`WS` = 安装包内未压缩 `ui-sidebar`/`ui-workspace` `lib/client.js` 行号；本仓 = `packages/dsh-chamber-client-ui-sidebar`；样式与契约见 design 06 §7、design 05 §2。
-
-#### 15.1 候选（未定稿）
-
-**U4 重命名**：本仓行内 `ServerSectionRenameForm`（双击，拖拽/pending-click 围着它写）vs 上游 `shell.overlay`
-`SessionRenameDialog`；换模态属交互层重写。
-
-#### 15.2 维持的差异与裁决
-
-- **品牌/文案/workspace 卡**：mark 保持 chamber `BrandWordmark`（rail 用上游 FishLogo）、name 洞空回退；搜索 aria 用 `search.sessions.aria`、workspace 复制用 `action.copy`；workspace 卡维持标题+路径+创建时间，不加会话数行。
-- **Windows 标题栏（ARCHIVED，Windows/Electron 冻结归档）**：随 design 23 复活时照抄 `[data-windows-titlebar]`；属性由 win32 preload 写入。
-- **路径/命中盒/菜单密度**：绝对路径不缩写；clear 钮 18px；`compact`（24px/11px，比列表行矮 2px），抬到 26px 用 `Menu.listClassName`。
-- **布局/交互**：26px 行/13px 标题/20px 命中盒、动作簇 4px/20px、来源 accent、折叠动画删除、`RowHoverCard` 自持、vibrancy 门、`sidebar.workspaces` 只声明、`toggle.badge` 不做、品牌蓝点、默认 manual（B1）、flat/tree/归档过滤 per-source、`data-chamber-row`、归档两段式、面板轴入口按来源下挂（owning=真身；其它已挂载来源=页面级 `panel-axis` 发布；未挂载且 connected=默认组合回落；回落字形表须随上游新 panellist 注册者维护）。
-- **会话卡状态行 0–1**：不兜底 `status.idle`。
-
-#### 15.3 清洁项（非裁决）
-
-- `row-render-cost` 的 13 faces 等号与 key==deps 对账是有意收紧（非缺陷）；`ServerSection.tsx` 两处 IIFE/12 空格缩进可无损改写但动行号与源码锁（收益低，最后处理）。
-
-#### 15.4 复用准则
-
-1. 上游有源码路径导出 → 经 `types/vendor-modules.d.ts` + registry `vendorSourceConsumers` 消费；
-2. 非导出纯函数 → 逐字拷入 + 出处注 + 语义锁。有公开导出后改为直接消费。
-3. 结构不同可见面 → 只复用片段（CSS/JSX/字典键），逐值对照。
-
-#### 15.5 同步采纳的上游扩展点
-
-- **`sidebar.session.action`（New Session 行 HOC 装饰座）**：采用上游形态——owner props `{ wide }`、占用者收 `children` 并返回「包裹后的内容 + 自有控件」、只装饰 `SidebarRoot` 的 New Session 行（字标快捷按钮 / `shell.leading` 单席 / workspace 行 `+` 不装饰）；契约见 design 05 §2、几何见 design 06 §7。本项不再是差异候选。残留 = 旧版 document-relative 插件的运行期 base 补齐与上游 seam（A§17）。
-
-### 16. 完成/未读被动信号的 pending 口径（待裁）
-
-> 触发（阻塞来源）：产品裁决（语义未定）；owner 指针 = design 06 §4.3（行尾状态 / 待办条带呈现）与 design 19 §3.7（完成未读 / 角标）。
-
-- **开放问题**：`pending`（ask / request，等批准 / 等回答）**是否计入离开前台后的被动信号**（侧栏品牌蓝点 / Dock 角标），以及其清除语义如何定义（是否与完成未读一样「返回前台即清、不设 ack」，还是必须交互处理后才消失）。
-- **现状（代码事实）**：现行被动面只由完成位（官方 `completionUnread` ∪ 修正臂）驱动；pending 只作窗口内徽标与待办区呈现，不进入蓝点 / 角标。
-- **候选**：A 不计入（维持现行；等待态只在窗口内提示）；B 计入并沿用注意力模型清除（返回前台即清）；C 计入但要求显式处理后才清。裁决后同批更新 design 06 §4.3 与 design 19 §3.7。
+需要对齐上游的重命名入口时，对照 Chamber 的行内表单与上游对话框。评估来源绑定、拖拽、双击、取消后的焦点和错误反馈，再决定是否换入口。 [侧栏交互](../design/client/06-sidebar-enhancements.md)
 
 ### 17. 客户端插件页面 base path 上游化
 
-> 阻塞来源 = 上游；chamber 侧公开契约 v1 见 design 09 §4，本条只记上游化路径。
+#### 17.1 上游宿主路由基址
 
-- **17.1**：上游 `ConnectionInstallOptions` 无 `basePath`（仅 chamber fork 有），且官方 web shell 的插件契约仍假定页面由宿主在 origin root 提供；上游若引入「页面挂载前缀 / 宿主路由基址」通用 seam（client ctx 服务或 boot 配置），chamber 改为消费该键并在至少一个正式发布版本内双读 `chamberBasePath` 后删私有键（CHANGELOG 为发布单源）。触发 = 上游接受 RFC 或 dsh 发布该 seam；退出 = 私有键删除、design 09 §4 改指上游键。
-- **17.2 运行期插件适配**。官方条目以[补丁表](../../packages/renderer/src/runtime-plugin-patch-sources.ts)为准。每次 pin 验证真实产物的锚点与策略。宿主路由改写按 17.1 的上游接口与双读期退出，HTML 载体和 Forge 审阅存储分别按 [HTML 预览](../design/client/09-client-plugin-runtime-loading.md#html-document-preview)与 [Forge 审阅存储](../design/client/09-client-plugin-runtime-loading.md#forge-review-storage) 的上游行为退出。另：第三方 profile 插件的装载期可选适配层（同一上游 seam 缺失期的有界实现，契约见 design 09 §4）是**数据驱动框架**——注册表在 `packages/renderer/src/profile-plugin-registry.ts`（唯一包名数据面），框架代码/design/测试/checklists 不写具体包与版本；要求正确宿主路由的条目在执行前失配时只省略受影响的客户端行，普通条目仍可回退原脚本；每条登记项用 `node packages/renderer/scripts/verify-profile-plugin-adapter.mjs --package <id> --artifact <path>` 留证据；删除条件 = 该插件读 `chamberBasePath` / 把状态移入 `apply`（逐条删数据，框架保留给同类插件）；注册表为空期间可用 `--adapter-json` 验证候选；首个登记项 PR 必须附真实产物证据并跑 gui §4.3 第 9 步；框架删除条件 = 17.1 上游 seam 落地且注册表为空。
+上游提供通用路由基址后，先证明本地及两来源插件的子请求、Worker 与相对动态资源可用，再消费上游键。`chamberBasePath` 保留至少一个正式版本的双读迁移。 [基址契约](../design/client/09-client-plugin-runtime-loading.md#4-信任模型与边界)
 
-## B. 平台、契约索引与冻结基线（B 类）
+#### 17.2 装载期兼容层退役
 
-> 阻塞来源 = 平台 / 发布面；本部分只留 macOS Swift 腿的决策索引、WBS 契约落点与冻结基线，**验收 / 实机 / 发布门禁不在此登记**（程序见 `docs/checklists/release/` 与 `docs/checklists/acceptance/`）。契约见 design 25、design 23（ARCHIVED）。
->
-> **范围**：只有 macOS Swift 腿继续排期；Windows v1 与 Electron 腿冻结归档（见 [electron-frozen.md](./electron-frozen.md)），B§2 仅在复活时执行。
+官方补丁在升 pin 时验证真实产物的锚点与策略。宿主路由改写按 §17.1 的接口与双读期退出。HTML 文档预览和 Forge 审阅存储按各自的上游行为退出。第三方插件采用上游能力后逐条退役适配，通用接口落地且注册表为空后再移除适配框架。 [补丁表](../../packages/renderer/src/runtime-plugin-patch-sources.ts) · [HTML 文档预览](../design/client/09-client-plugin-runtime-loading.md#html-document-preview) · [Forge 审阅存储](../design/client/09-client-plugin-runtime-loading.md#forge-review-storage) · [第三方适配契约](../design/client/09-client-plugin-runtime-loading.md#4-信任模型与边界)
 
-### 1. macOS Swift 原生壳 v1
+### 18. worktree 的 plugin-record API 上游化
 
-> 路线 A：Swift 写壳 + Node sidecar；契约见 `docs/design/desktop/25-macos-swift-native-shell.md`。本节只留 W-xx 索引与契约落点；决策 D1–D7、双线防漂移门禁、A1–A8 中止点、性能/产物体积 A/B 协议与 dev 约定的明细按收口删除（原文存 git 历史），W1–W7 判定已迁入 design 25 §8.5。
-> 契约落点 = design 25 §3–§9；本文件不记开放状态。
+等待上游提供公开的 plugin-record 写入入口或 worktree 服务的 record-without-enter 能力。确认写入结果和会话放置语义等价后，退役 seed 对实验包 `appendPluginRecord` 的私有调用。 [现行写入边界](../design/plugins/08-git-worktree-plugin.md) · [调用接缝](../../packages/dsh-chamber-seed-git-worktree/src/host-api/session-records.ts)
 
-#### 1.1 决策结果索引（D1–D7）
-D1–D7 取向（路线 A、双壳共存 `com.dshchamber.native`、更新 v1 blocked-available→Sparkle、`macos/` SwiftPM、原生 UI 渐进不做、Node 版本与架构、静态凭据 0600 明文）见 design 25 §5 与 §8（正式签核仍开放）。
+## B. 平台复活待办（B 类）
 
-#### 1.3 WBS 任务号索引（W-01…W-32 → 契约落点）
-W-01…W-32 的判定与契约落点以 design 25 §8.5 与 §3.2–§8.4 为准（本文件不手抄映射表，也不记开放状态）。
+### 2. Windows/Linux 桌面腿（冻结）
 
-### 2. Windows v1（**冻结，不排期**）
-
-> **冻结归档**：Windows 桌面腿随 Electron flavor 冻结、不发布、不排期（见 [electron-frozen.md](./electron-frozen.md)）；复活按 electron-frozen.md §6 与 design 23（ARCHIVED）执行。外部门禁 M0–M6、win32 基线登记口径与平台门控拒绝码基线是冻结期的验收/测试记账，原文保留在 git 历史（本文件不再复述）。
-
-#### 2.1 仍生效的取舍
-
-取舍唯一权威是 `docs/design/archive/23-windows-support.md` §5「妥协点（发布附注，唯一权威）」与根 `AGENTS.md`「当前版本范围」：F1 无进程组等价、能力先于开关（M2a 前只读/禁用）、Windows ACL 权限语义、C16 凭据仅内存、未签名发布身份均登记在彼，本文不复述（避免第三份副本漂移）。
+用户重开发布范围时按复活清单执行。Windows 用户路径的既有取舍见归档设计。Linux 装配腿恢复时，在 Linux CI 验证 `build-sidecar` 按架构选择 glibc Office 引擎，并验证打包态加载。 [复活清单](./electron-frozen.md#6-复活清单按序) · [Windows 归档设计](../design/archive/23-windows-support.md)
 
 ## C. 未实现功能想法（C 类）
 
@@ -233,288 +168,221 @@ W-01…W-32 的判定与契约落点以 design 25 §8.5 与 §3.2–§8.4 为准
 
 **剩余工作**：控制面根路径 `/oauth/callback` → 活动实例反代 + 可达 origin（多实例归属需裁决；`settings.launcher` 座被设置壳阴影后无渲染点）。UI 面（DEFERRED 载入 + vendor 补丁门控）与桌面 flavor 残余见 design 09 §3.5③，本节不复述。关联：design 05 §5（分节注册形状）、§7.4（传输 URL 不进 renderer）；上游最小改法见 A§9。
 
+
 ### 2. session 的 subagents 在侧边栏中的显示
 
-> 未设计、未排期。
-
-**触发/退出**：触发 = 侧栏需要子代理层级的用户诉求成立且先完成呈现形态裁决；退出 = 裁决为「不做」即删本节，采纳则转 owning design（06）并删本节。
-
-**动机**：侧边栏现只展示 session/workspace 行（`docs/design/client/06-sidebar-enhancements.md`）；会话运行时的 subagents（子代理）仅会话内可见，望侧边栏给出子层级/计数/状态。
-
-**现状对照**：侧边栏 = 每来源分组 + workspace/未分组桶 + session 行；行尾状态槽表达 running/completed/pending；每父会话 `runningSubagents` 计数徽标与 tooltip 由 design 06 §4.5 承担（经运行时事实通道上报、vendor `indexSubagentDescendants` 路由）。剩余开放 = 会话行下嵌套子层级（subagent 行缩进显示状态/会话）、层级折叠/截断、跨会话总览视图；逐子代理的可浏览行级列表 wire/store/UI 仍不存在，形态评估（chamber 插件 vs 不做）按 design 08 先例留待设计。
-
-**开放问题（设计时再定）**
-
-- 事实来源与拉取节奏：聚合轮询 / 运行时通道（06 §4.2 chamberBridge runtime report）/ 会话详情按需。
-- 呈现形态：会话行下嵌套 subagent 行（缩进）、行尾徽标计数，还是仅当前会话内面板（会话内若已有，侧边栏是否必要）。
-- 层级深度（subagent 的 subagent）与大量 subagent 时的折叠/截断。
-- 跨来源投影（远程实例的 subagent 在本地侧边栏的呈现）与断连清理。
-
-**关联**：`docs/design/client/06-sidebar-enhancements.md`（侧边栏形态、运行时事实通道）；v1 不做清单见 design 06 §2.2。
+现有父会话行已显示运行中子代理的计数与 tooltip。待办是按需浏览子代理行。出现明确需求后，先决定是否在父会话下展示可折叠子层级，再决定行级事实来自会话详情、运行时投影还是宿主摘要。验证多级层次、超长列表、远端来源与断线时的未知状态。采纳后写入侧栏设计，产品裁决结束后移出本节。 [当前计数与呈现](../design/client/06-sidebar-enhancements.md) · [上游完整性信号](#7-子代理生命周期计数与完整性信号p5)
 
 ### 3. Open In 扩展
 
-> 本节是容器：分批的触发/退出写在 §3.1。
-
-> fork & supersede 的契约见 `docs/design/desktop/20-open-in-registry.md`（§4 契约、§6 host 包与八处接线、§8 文件清单、§9 验证门）；实机验收与实施后开放项见 design 20 §10 与 `docs/checklists/acceptance/`。本节只留未排期超集分批与不做的边界。
-
 #### 3.1 编辑器与路径操作
 
-每批独立 PR、各自测试、不引入新运行时依赖。优先级与范围：
+- **远端交接。** 有对应编辑器或终端需求时验证 Cursor、Windsurf、JetBrains Gateway、`ssh://` 的实际 URI 语义。分别验收打开文件/项目与定位目录，已支持的 VS Code 走原验收流程。 [Open In 契约与实机入口](../design/desktop/20-open-in-registry.md)
+- **会话路径复制。** 工作区悬停卡已有路径复制，会话卡当前复制标题。出现会话级路径需求时评估增加独立的 `cwd` 操作，验证有无 `cwd`、来源归属及原标题复制。 [工作区行](../../packages/dsh-chamber-client-ui-sidebar/src/client/ServerSection.tsx) · [会话行](../../packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionRows.tsx)
 
-**触发/退出**：触发 = 对应批次的实机 scheme 语义验证通过；退出 = 批次合入后从本节删除（S4 的「不做」结论长期有效）。
+### 4. 离开前台后的 pending 提醒
 
-- **S1 远程编辑器与终端**：Cursor、Windsurf、JetBrains Gateway 和 `ssh://` 终端的系统交接。逐项用实际应用验证文件或项目 URI。终端的主机交接与定位工作目录需要各自验收。
-- **S3 复制路径（残余）**：工作区悬停卡复制 `workspace.path`（`ServerSection.tsx` 的 `copyText`）；会话行仍只复制标题（`ServerSectionRows.tsx`），待补 `cwd` 复制或裁决只保留工作区。零新 IPC/依赖；「复制 `ssh user@host`/复制 VS Code 深链」不做（结论见 design 20 §7.3）。
+当前 Dock 角标和侧栏品牌蓝点以完成未读驱动，待审批或待回答在窗口内提示。遇到离开前台遗漏待处理事项的需求，再裁决是否计入被动提醒，以及在返回前台或实际处理后消除。裁决时同步更新侧栏呈现与通知契约。 [侧栏状态](../design/client/06-sidebar-enhancements.md) · [角标口径](../design/client/19-notifications.md)
 
-- **S4 多入口**：不做（理由见 design 20 §7.3）：header 按钮与目标会话同排相邻，侧栏入口边际价值有限；会话行动作在行菜单（置顶/重命名/分叉/归档）+ 行内悬停归档钮与置顶钮（`packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionRows.tsx`），新增入口要么重复要么推翻它——不要把「会话行刻意没有 kebab」当理由（会话行有 kebab；刻意无 kebab 的是 worktree 派生的 workspace 行）。快捷键缺基建（vendor 无 keybinding 注册表，只有聊天输入框 keymap），自建 document 级监听还要处理「哪个 entry 是活跃视图」与 chord 冲突。边界（不做，design 20 §7.3 唯一权威）：远端宿主侧打开、扩本地执行面、主进程自行枚举本机应用。
+### 5. 可选插件能力
+
+- **Office 插件卡片。** Swift 用 Quick Look 提供原生快速查看。若插件库存仍向 Swift 用户呈现需原生纹理承载的 Office frame-forwarding bundle，卡片应说明该预览能力的适用范围。以可安装卡片、支持的 Quick Look 入口和远端场景的信息一致为验收。 [Swift Office 预览](../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)
+
 
 ## D. 工程债（D 类）
 
-> 阻塞来源 = 工程优先级（重构/性能/门禁）；未排期。范围 = `packages/**`；行数单一来源 =
-> `scripts/gates/registry/file-budgets.json`；核心指标 = 消除补丁式修改（根因、单源、先锁后删）。
-
 ### 1. 结构性重构与清理
 
-> 本节是容器：§1.1/§1.5 是计划（写触发/退出）；§1.2 是不做与保留结论，§1.3/§1.4/§1.6–§1.8 是参考口径与结论。
+#### 1.1 开放工作
 
-#### 1.1 开放工作（按优先级）
-
-|#|工作|现状|验收判据|
-|---|---|---|---|
-|1|settings 两分支剩余合流：`DshRuntimeSection` 的 gateway/local 数据权威与渲染体|selection/confirm controller 已单源（parity 测试已落：`packages/dsh-chamber-client-ui-settings-bridge/test/runtime/runtime-management.test.ts`、`confirm-machine-guards.test.ts`）；剩余 = 数据权威（local 主进程订阅 vs gateway 3s 轮询投影）与两段渲染体合并——需新文件与 client-core action-runner 边界|runtime-management / 设置桥套件绿；渲染体合并前先按已知差异（recovery 相位）裁决|
-|2|逐包棘轮收尾：file-budgets.json 只降不升（含新叶、`kind:ceiling` 单列与 FROZEN 行；行数与缺口**以表为准**，不在文档里复写）|目标与缺口一律看 node scripts/gates/checks/verify-file-budgets.mjs --report|verify:file-budgets 恒绿；**未决**：新模块仍需人工登记|
-|3|§1.5 的审计开放项|未动|各自条目内|
-|4|App 残余编排的依赖容器化（`retireSources`+`JSX`；`refreshRemotes` 已抽为 `packages/renderer/src/app-hooks/use-roster-commit.ts` 的显式入参）|未决：逐字搬剩余自由标识符会得到大入参对象，不如现状；需先裁决「单一 AppRuntime 容器」是否值得（会改变模块边界而非减少耦合）|裁决后要么引入容器并继续切，要么把「App 编排核心」登记为有意保留的边界|
-|5|单次 roster 快照（health+instances+generation 同一响应）|未排期：现行两次读 + seq 世代等价，无功能缺口；触发 = 扩冻结 preload 面 / sidecar 通道白名单裁决（[electron-frozen](electron-frozen.md) §5.2）|裁决后以单次响应替代两次读并补等价锁；未裁决不动宿主面|
-|5b|本地写者强制回收（forced reclaim）评估|未排期：退出证明未知时闩锁粘滞、只由重启应用再证明；触发 = 真机出现「无残留组但闩锁误粘滞」证据；修法 = 仅当 reaper 能证明组不存在时自动解锁|负控：人工注入 residual-group 时仍 fail-closed；verify:file-budgets 恒绿|
-|5c|宿主周期兜底 reconcile|未排期：现依赖事件（bindPlane 后启动 / 权威新增 / 唤醒）与 transport-manager 自身重试；触发 = 出现「意图允许但行长期 idle」的漏事件证据|注入时钟单测下不与 manager 重试重复动作；事件路径用例保持绿|
-|6|死导出/导出面收口：`verify:no-dead-exports` 的 own-entry skip 只覆盖 `import`，包自身 barrel 的 `export {…} from` 仍算消费者 ⇒ 已知 31 个 test-only runtime 导出保持绿（control-plane 15 / dsh-runtime 14 / client-core 1 / 其它 1）；另有 280 个 runtime 导出 + 799 个 type 导出「声明外零引用」（多数只是多余 `export` 关键字）|门禁注释是本条唯一登记处；该门 local-only（CI/发布不跑）|把 barrel-only 盲区补进门（或登记豁免表）后 31 归零；批量 `export` 收敛按文件分批做并保持 file-budgets/测试绿；出口 = 门禁能报出真零消费者导出且数归零，条目删除|
-|7|fork 复本依赖面裁剪（发布窗口外做）：`packages/dsh-client-connection` 的 `@deepseek-ai/dsh-credentials`；`packages/dsh-api-gateway` 的 `@deepseek-ai/dsh-timeout`/`schemastery`/`ws`；`packages/dsh-chamber-client-ui-git`/`open-in` 的 `sidebar`；`sidebar` 的 `wire` 移 devDependencies；connection `tsconfig.client.json`/`tsconfig.check-base.json` 两处 stale `dsh-credentials/types` 映射|registry 已记「按本仓消费面裁剪」，实测这些依赖零 import（Node-only `ws` 在客户端包安装图里、凭据面声明是安全审查信号）；改动会同步 pnpm-lock 与 THIRD_PARTY_NOTICES|四项同时删/移 + 两处 tsconfig 映射删除；`pnpm install` 后 frozen 安装、notices 无未审 diff、相关包 typecheck/测试绿；出口 = registry 裁剪清单与 package.json 一致|
-|8|pending durable 字段白名单双源：`notification-store.ts` 与 `complete-ledger.ts` 各写一份（deferred/completionSeq/absorbedSeq），注释自称同口径但 goalId 非法时 store 只丢字段、ledger 整条丢弃（生产链路 store 先清洗 ⇒ 当前不可达）|未来单侧改动会分叉，reload 路径可能静默丢 pending|抽共享叶函数（如 sanitizePendingCompletion）两处复用，或删 ledger 重复校验并加 load→constructor 幂等锁；出口 = 仅一处白名单 + 双路径幂等用例|
-|9|测试 runner 每文件超时与 CI job 超时：runner 自述「省略即无界」，22 个包清单只有 2 个传 timeoutMs；ci.yml/release.yml 无 timeout-minutes|子进程挂死时套件与 job 可被钉到 GitHub 默认 6h；实测最慢单文件 13.3s，暂无迫近风险|各清单传 timeoutMs（或 runner 给默认界）+ workflow job 加 timeout-minutes；出口 = 注入挂死用例在界内失败|
-
-#### 1.2 不做与保留（结论）
-
-- **vendor 声明成员并集**：上界 ≈100 行、需动 8 个 tsconfig，ROI 低 → 不做（入档）。
-- **有意的保留**：安全清理类残留（`.tmp` 残留 / askpass 旧目录 / autostart）保留，不删。
-
-#### 1.3 门禁与用法
-
-- 证据选择：`node scripts/gates/runners/run-checks.mjs <static|tests|typecheck|full>`（`--list` 看计划）；模式名与 ci.yml/release 一致；模式之外的门及其归属以 `scripts/gates/registry/gate-surfaces.json` 为准（本文件不复述清单）。
-- 门成员资格单源 = `scripts/gates/registry/gate-surfaces.json`（loader `gate-registry.mjs`，`run-checks` 只派生模式）；`ci.yml`/`release.yml` 的 static 步骤由 `gate-workflow-views.mjs` 从 registry 生成（四个标记块 + `--check` 保鲜）；不变量与生成视图细节归该单源；文档写作规则见 `docs/AGENTS.md`。
-- 本重构三门：`verify:import-cycles`（值环 0 + 类型环 allowance——现为空）、`verify:file-budgets`（只降不升，清单与阈值以 `scripts/gates/registry/file-budgets.json` 为准）、`verify:no-dead-exports`（零消费者导出即红）；执行面见 `scripts/gates/registry/gate-surfaces.json` 与 `scripts/gates/runners/run-checks.mjs`。
-
-#### 1.4 边界与不做
-
-- 不新增 utils/抽象包；不引入状态库；不做全仓重写。
-- 不动 design 14 会话权威链、上游 fork（dsh-client-connection / dsh-client-web / dsh-api-gateway / vendor）、
-  Swift 业务面与已移出项（design 01 §4/§5）。
-- 不把「再导出/转发」当成减量；不把格式化折叠当减量。
+| 工作 | 触发与退出条件 |
+|---|---|
+| 设置页运行时分支 | Gateway 与本地渲染体仍分开。下次修改版本管理时，先对照本地订阅、gateway 轮询和 recovery 状态，再评估共享渲染。确认动作、失败提示和恢复相位等价。 [当前入口](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/DshRuntimeSection.tsx) |
+| 文件预算 | 有新模块需纳入棘轮时评估自动发现，逐包判断 `ceiling` 或锁定行的归属。以文件预算报告和现有门为验收。 [登记表](../../scripts/gates/registry/file-budgets.json) |
+| App 编排 | 再次拆分 `retireSources` 与宿主 JSX 时，先裁决单一运行时容器能否缩小依赖面。以来源退役、换代与可见交付的行为等价为出口。 [现行编排入口](../../packages/renderer/src/App.tsx) |
+| Roster 快照 | 需要在一份响应内交付健康、来源和代际时，评估把现有顺序受保护的两次读改为一个通道。按 Swift 通道白名单规则登记，并验证 partial 和旧代响应的行为。 [Swift 通道范围](./electron-frozen.md) |
+| 本地写者闩锁与宿主 reconcile | 真机能证明进程组已空却长期持锁时，评估按 reaper 证明自动解锁，残留组负例须拒绝。出现允许自启的来源长期 idle 时，再验证周期 reconcile，检查事件恢复和 transport 自重试只有一次实际动作。 |
+| 死导出 | 下次跨包整理时处理普通包自己的 re-export 仍计为消费者的盲区。按受影响入口分批收窄，以能区分正式公共入口、外部 runtime 消费和仅测试消费为出口。 [判据与 client seam 规则](../../scripts/gates/checks/verify-no-dead-exports.mjs) |
+| Fork 依赖裁剪 | 在非发布窗口核对 connection 的 credentials 和类型映射、api-gateway 的 timeout/schemastery/ws、git/open-in 的 sidebar，以及 sidebar 对 wire 的运行时需求。确认消费者后缩小依赖面，并用 frozen 安装、notices 及相关类型/行为验证对账。 |
+| 持久通知 pending 白名单 | 改动 pending 字段时让落盘清洗和账本载入共用一套字段判据，或用载入到构造的幂等锁证明去掉重复校验。保留已落盘坏字段、旧记录和水位恢复行为。 [落盘清洗](../../packages/renderer/src/notification-store.ts) · [账本载入](../../packages/renderer/src/complete-ledger.ts) |
+| 测试超时 | 出现长时间卡住的测试工作流或调整 runner 时，给每文件和相关 CI job 定界。用挂死子进程用例验收按界退出与清理。 [执行器](../../scripts/gates/runners/run-checks.mjs) |
 
 #### 1.5 审计开放项（未排期）
 
-- **session-state 语义单源（A-1/A-2/A-3）**：协议常量、wire 类型、descriptor 解析、capability 分类与 turn-end 分类单源在 `packages/dsh-chamber-wire/src/session-state.ts`；mux 路径、`$events` 端点、follow 载荷、goal 投影白名单与 `goal/activation-changed` 归一化单源在 `packages/dsh-chamber-wire/src/mux-frame.ts`；`isPlainRecord`/`isRecord`/`isWatermark` 单源在 `packages/dsh-chamber-wire/src/json-guards.ts`（浏览器经 client-core 的 `./session-state`、`./mux-frame`、`./json-guards` 具名面）。**刻意的残余差异（不得「顺手统一」）**：①外层 frame 容器解析仍分两处（`parseMuxServerFrame` ⇄ `parseMuxFrame`，容器与返回形状不同，只共享内层语义）；②status args 的对象形仍只有 renderer 接受；③`packages/desktop/store-file-hygiene.ts` 的同名守卫是**宽松**变体（任意非数组对象），已在文件内注明；④fork `dsh-api-gateway/src/stream-protocol.ts` 按 pin 重放纪律保留；源码文本锁步测试只保留 fork 侧与瀑布字面量两类。
-- **第二实现复核**：`openPromise` 三态证据在 `packages/dsh-chamber-client-ui-open-in/src/client/session-stream-health-probe.ts`；`safeStorage` 访问器 5 份（gateway-provider / host-assembly / main / registry-projection / sidecar-ctx）；spec 分类的客户端对照文件需先重新取证再收口。
-- **client/seed god 文件与形态**：`PluginDialog.tsx`（约 32 个 useState）、`ConnectionsSection.tsx`、
-  `ServerSection.tsx`（JSX 内派生状态残留）等已在棘轮内；`packages/dsh-chamber-seed-git-worktree/src/core.ts`、 `packages/dsh-chamber-seed-archive-cleanup/src/core.ts`、`packages/renderer/src/live-graph.ts` 是否纳入棘轮由后续裁决定。
-- **注释/测试名里的历史批次码（过程债）**：写入注释/测试标题的历史批次号（`PRn`/`P#-#`/`RT-#`/`INC-#`/`R#-#`/`B#-#`/`P0x·P1x·P2x`/`FW#`/`V3-C` 等）实测 358 行 / 153 文件；计数与退出判据单源 = 本节末尾命令。清理只允许逐语言 AST/词法且只改注释与测试名——全树文本替换会误伤代码与散文。
-- 触发：对应收口裁决落地（单源收口 / 第二实现复核 / god 文件入棘轮）或下一轮注释/文档专项；退出：落地项从本节删除并写 owning design，批次码债 = 下列命令命中归零（当前 358 行 / 153 文件）：
+- **控制面组合边界。** `createControlPlane` 组装来源目录、本地宿主、管理接口、实例代理及页面载波。再次拆分前先裁决模块边界和对外类型出口，退出条件是启动、关闭和错误归属保持等价。 [组合入口](../../packages/control-plane/src/index.ts) · [文件预算](../../scripts/gates/registry/file-budgets.json)
+- **重复接口与大模块。** 下一次涉及第二套实现时先核实调用者与语义差异，范围包括活跃 Swift/shared 路径的 storage 访问、spec 分类和会话行转换。`PluginDialog`、`ConnectionsSection`、`ServerSection` 及 seed 和 live graph 模块按文件预算报告决定是否拆分或登记。退出条件是明确单一所有者或把有意差异写入 owning design，补足拆分会影响的行为用例。 [文件预算](../../scripts/gates/registry/file-budgets.json)
+- **过程批次号。** 下次集中整理注释与测试名时，定位仍需说明行为的旧批次码并换成行为描述。按语言区分注释、测试名与程序字段，逐批核对引用和语义。
 
-```bash
-grep -rEn '\b(PR[0-9]|P[0-9]-[0-9]|RT-?[0-9]+|INC-[0-9]+|R[0-9]-[0-9]+|B[0-9]-[0-9]+[A-Za-z]?|P(0|1|2)[0-9]{1}(-[A-Z])?|FW[0-9]+|V3-C|P2-E)\b' packages scripts macos types --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.cjs' --include='*.swift' | wc -l
-```
+#### 1.8 重构脚手架退役
 
-#### 1.6 跨包逐字重复复核（口径与结论）
+- 载波替换收敛到单一所有者、差分向量的退役条件都满足后，移除差分器、其 gate 登记及相关向量。 [差分退役条件](../../packages/dsh-stream-state/DIVERGENCE.md)
+- 流状态指标收口并裁决一次性基线无继续对照价值时，移除指标脚本、基线和工具测试，更新设计 14 的验证入口。 [会话与载波设计](../design/runtime/14-sleep-background.md)
 
-- 口径：多行函数体（≥3 行）逐字相同且跨包为重复；台账只统计较大函数体，两者差异属**口径**而非新增重复。
-- 结论：在既有约束（不新增抽象包、不动 fork、不引入反向依赖）下**可删 0 组**，登记而非强改。唯一成组的是
-  control-plane `win-probes.ts` ⇄ dsh-runtime `windows-process.ts` 的 parity 锁 （`test/protocol/win-probes-parity.test.ts` 钉住，删除即红）；其余为 3–5 行守卫/错误串助手与 fork 内部重复。
+### 2. vendor allowBuilds 锁步守卫（G7）
 
-#### 1.7 未删项与判面/锁步依据（非漏做）
+根 `pnpm-workspace.yaml` 和运行时 `ALLOW_BUILDS`/`DENY_BUILDS` 仍人工同步。新增原生依赖、实际漂移或排期到 G7 时，按两处的有意差异建立锁步断言。以漏 allow、漏 deny 的负例和 registry 登记更新为出口。 [现有守卫与豁免](../../scripts/gates/checks/artifact-freshness-registry.mjs) · [运行时白名单](../../packages/dsh-runtime/src/allow-builds.mjs)
 
-- 需先补跨端锁步测试再收口的 seam：`sessionStateNoteKey` / `SESSION_STATE_ROUTES`（读水位与路由字面量锁，待 §1.5 单源）、`pendingStats`（control-plane `dsh-client.ts`，settle-once 诊断缝）；删前依据见各文件注释与对应测试。
-- `dsh-stream-state/swift` 的 Swift 镜像只剩 `CarrierDecision.swift`（`LoadState` 镜像归 design 14 §D4）；client-ui `./client/**` 整包在 `RUNTIME_LOADED_PACKAGES`，扩死导出门需逐包注册客户端 seam，独立一轮；`safeStorage` 访问器 5 份 / spec 分类两套 / session-row 三转换 / reconnect 第四臂归 §1.5 单源条目。
 
-#### 1.8 重构脚手架退役（B1/B7 收口后）
+### 3. 页面侧性能残项（未排期）
 
-- **B1 收口**（`DIVERGENCE.md` 退役条件满足：三条旧替换入口删除、`CarrierSupervisor` 单一所有者）：整批删除差分门 `scripts/refactor/equivalence.mjs` + `gate-surfaces.json` 的 `refactor.equivalence` 条目 + `packages/dsh-stream-state/test/refactor/*` + `DIVERGENCE.md`，并同步 `scripts/README.md`。
-- **B7 收口**：删除 `scripts/refactor/stream-state-metrics.mjs`、`stream-state-baseline.json` 与其 `metrics-tool.test.ts`，并移除 design 14 §D4 ⑤ 的 `--check` 引用。
-- 两条均为未排期；触发 = 对应收口裁决落地。
+#### 3.1 侧栏重渲染与来源缓存
 
-### 2. 产物新鲜度守卫（G7；未排期）
+行已从大部分 section 状态中隔离，来源搜索也有 painted 门。若在搜索、行菜单或工作区编辑时仍有明显长帧，用 render 计数先分清 section、行 props 和搜索投影的成本。只对仍热的来源派生评估缓存或合帧，验证菜单与重命名交接、输入反馈和来源被移除后的缓存释放。 [行 context](../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-context.ts) · [来源搜索门](../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-painted.ts)
 
-> 现有守卫：`desktop/dist/web/**` 的 G3 输入摘要（`.build-manifest.json`，构建末尾写、`verify-artifact-freshness` 比对）、`desktop/dist/host-*-package/**` 是 Electron 冻结腿打包副本（默认按冻结归档 loud SKIP、`--include-electron` 严格档才逐行比对，[electron-frozen](electron-frozen.md) §2）、`desktop/dist/control-plane/**`/`gateway/dist/**`（标记守卫）、`preload.cjs`、`renderer/src/generated/**`、`gateway/dist/index.js`（重建-比对，`scripts/gates/checks/verify-artifact-freshness.mjs`；**非注册门**，发布 checklist §4 构建后手动 `--require-compare`）、G5 打包前兜底（`packages/desktop/scripts/build-sidecar.mjs` CLI 装配成功后跑 `assertPackArtifactsFresh({mode:'sidecar'})`；失败带重建命令）；seed `dist/index.js` ×4 + `dsh-runtime/dist/index.js` 归 C8（`scripts/lib/build-artifacts.mjs` 单源）；G1/G4/G6 = `verify:test-wiring`。G2/G8 的唯一登记 = `scripts/gates/checks/artifact-freshness-registry.mjs`（`verify-artifact-freshness` 默认档校验，并与门自身观测的 freshness id 双向锁步；新增比较或新产物不同批登记即红）。本节只留仍无守卫的产物（§2.1）与剩余最小守卫建议（G7）；开放状态见 design 21 §7 与 `scripts/gates/registry/gate-surfaces.json`。
+放大窗口或通过搜索跳到较深行时，工作区会话列表会保留更长的渲染前缀。若长运行取数仍由侧栏列表主导，按工作区测进入、离开和返回后的挂载行数，评估围绕视口保留行并保持搜索定位、键盘、重命名及拖拽。 [工作区列表](../../packages/dsh-chamber-client-ui-sidebar/src/client/ServerSection.tsx)
 
-**触发/退出**：触发 = 发布链实际出现一次 vendor allowBuilds 漂移或 G7 被排期；退出 = 守卫接线并登记 `gate-surfaces.json` 后删本节。
+#### 3.2 首屏依赖与体积
 
-#### 2.1 仍无守卫的产物
-
-|产物|生成者|提交？|当前守卫|陈旧后果|
-|---|---|---|---|---|
-|vendor `allowBuilds` 锁步（根 `pnpm-workspace.yaml` ↔ `packages/dsh-runtime/src/allow-builds.mjs`）|人工同步|提交|无|新增原生依赖漏登或漏 deny 会静默漂移|
-
-`dist/` 整族在 `.gitignore`：干净 checkout 的「缺失」是正常态——首批 host/dsh-runtime 产物须先由 `pnpm run build:artifacts` 自举，其余按需构建；要防的是本地/打包态的「存在但陈旧」——CI 每次全新构建， 看不到这一类。上表 `scripts/*` 指 `packages/desktop/scripts/*`（Electron 构建脚本；gateway 侧 `packages/gateway/scripts/*`），非仓库根 `scripts/`。上表剩余的 vendor allowBuilds 已在 G2/G8 登记表登记为带理由的 `exemption`；
-`verify-artifact-freshness` 对「门观测到但未登记」「登记了但门没观测」两个方向都判红。
-
-#### 2.2 最小守卫建议
-
-- **P2 G7 vendor allowBuilds 锁步**：断言根 `pnpm-workspace.yaml` 的 `allowBuilds` 与
-  `packages/dsh-runtime/src/allow-builds.mjs` 的 `ALLOW_BUILDS`/`DENY_BUILDS` 镜像关系。成本低；收益：把 AGENTS 的硬事实从人工同步变成门。
-
-#### 2.3 开放问题
-
-- 标记串与输入摘要（G3）当前并存：标记只证明「构建发生过」，摘要才判「输入没变」，两者语义不同，保留。失败信息带重建命令已是实现约束（G3/G5 共用），新增守卫必须沿用。
-- Swift `.app` 装配腿（`macos/scripts/build-swift-app.mjs`）在 `--skip-sidecar` 复用旧装配时没有等价 G5 兜底——是否接线到该脚本需 macos owner 决定（同一 `assertPackArtifactsFresh` 一行调用）。G3 输入集的 vendor 只按 `harness.commit` 计入（不逐文件哈希 2 万文件/190MB），同 semver 范围内第三方小版本漂移不改变 `inputsHash`；发布/打包链靠「全新构建 + 构建顺序」兜底。
-
-### 3. 页面侧性能残项（推迟中）
-
-> 本节只承载页面侧性能修订中**未实现**的残项（侧栏 T2、E2 首屏 markdown 按需化、A5 重订阅修正、B2 style 归属测量、B5 虚拟化 spike、A7 剩余、3.7 切会话放大器、3.8 侧栏宽度测量、3.9 唤醒/快捷键/vendor-RO 扩面（M2/M3/M6））；
-> 既有实现面契约见 `docs/design` 的 05 §3（发布门与投影缓存）、14 §7（观察者对账与页面恢复：隐藏期不采样）、19 §3.5（覆盖边界与诚实性：`factAt` 1s 签名桶、facts/mux 空帧去重）、
-> 24 F5（purged 孤儿键收敛）。各项都保留证据与设计以便下次决策，落地前不进入任何提交面。本节条目 ID（E2/A5/B2/B5/A7 与 E1/W2/D4/B1/B6 等）是渲染 P0 批的工作名，只在本节内有效；与各 design 文档的既有编号（design 25 §5 的 E2/E7/E21、[design 14](../design/runtime/14-sleep-background.md) §D4 唤醒恢复、design 25 §8 的 W2 菜单快捷键、design 06 §3.4 的 B6「本地账号成员集」、[remote-browser-acceptance.md](../checklists/acceptance/remote-browser-acceptance.md) §E2 等）无关。
->
-> **触发/退出**：触发 = 某项被重新排期且有实机证据；退出 = 该项落地或裁决不做后从本节删除。
-
-#### 3.1 侧栏 T2：更细的上下文拆分与按来源缓存
-
-**证据（代码）**：sidebar 的行状态把 menuOpen/renaming/rowErrors 与全量字段 ctxValue 放在同一条更新通道上， 任何一处的交互都会走到全部 ServerSection 与全部行；搜索通道（client-core 的 search-state.ts）每个按键立即 notify，menus.ts 与 ServerSection.tsx 都订阅它，所以一次键入会重渲染所有壳的全部行；
-sessionsOf/orderedWorkspaces/dropEnv 每次渲染按来源重算。
-
-**已知前置**：`ctxValue` 的 useMemo 覆盖全量字段；动作回调已由 `useStableHandlers` 冻结身份（[SidebarRoot.tsx](../../packages/dsh-chamber-client-ui-sidebar/src/client/SidebarRoot.tsx)），因此「动作回调每次渲染重建」不再是当前判据——ctxValue 命中率取决于其余字段与 memo 依赖，是否仍值得拆 context 需先用 render 计数重新取基线。
-
-**设计**：menuOpen/renaming/rowErrors 拆成独立 context（只有需要它们的行与 section 订阅）；
-sessionsOf/orderedWorkspaces/dropEnv 按 (server 身份, 相关 prefs 字段) 加一层按来源缓存；搜索通知合并到一次 （微任务或帧级），把「每键通知」降为「每帧至多一次」。
-
-**预期收益**：交互提交从 O(全部 section x 全部行) 降到 O(1) 行加 O(1) section；搜索键入从壳数 x 全行降到一次通知；
-派生对象数按来源从每次渲染 N 个降到变化时才新建。结构性倍数，不承诺毫秒。
-
-**风险与验证**：context 拆分会让「同一事实两个座位」的同步面变多（menuOpen 与 renaming 当前共用一个状态源，拆开要保持同一行不会出现半开菜单）；搜索通知合帧后，键入的可见反馈上界从「立即」变成「下一帧」，需要实机确认主观延迟。现有源码文本锁（session-row-state.test.ts 把 7 个侧栏源文件——6 个 tsx + server-section-model.ts——读成文本 正则断言）在拆分时必须同步更新，否则锁会失真。验证 = sidebar 包全部测试 + renderer 接线锁；实机用 Web Inspector 记录「单击 kebab 后的重渲染行数」与「搜索键入一次的通知次数」前后对比。
-
-#### 3.2 E2 首屏 markdown 家族按需化（mainGraph 唯一大池）
-
-**证据（结构实测，数值随构建漂移）**：mainGraph / chamberEntry / headCss 的实测值以 `packages/desktop/dist/web/perf-sizes.json` 为准（不在此写死；阈值见 `packages/renderer/scripts/check-chunk-budgets.mjs`）；结构面 = vendor `ui-primitives` 的 markdown 家族静态 import（shiki core/JS engine + boot grammar、katex + katex.min.css、micromark）占静态 `langs/vendor` chunk 的主体，katex + shiki 家族在 map sourcesContent 中占比最高；可移出面比例与 KB 数按本节方法在改动前用同一构建重算，不在此写死（docs/AGENTS 派生数字纪律）。次大 = zod。
-
-**设计**：markdown 高亮/公式渲染改动态 import（首块先纯文本、空闲后升级，或按会话是否已出现代码块/公式预取）；zod 侧改 `zod/mini` 或把非 boot 路径（sidebar-right persistence 等）改惰性 import。shiki/katex 在 vendor 源内，需 vendor patch（第二类准入 = macOS 同机 A/B：首个代码块/公式 TTI + 帧成本）或上游接受；chamber 自有副本（connection/web）的 zod 可先改。
-
-**风险与验证**：首块纯文本回落带来视觉抖动与时序契约变化，首屏 TTI 与块级体验冲突需真机 A/B；动态 import 后的 chunk 预算与预取策略要同批核。验证 = `build:renderer` 前后 perf-sizes（mainGraph/headCss/chunk 数）；macOS Web Inspector 记录首个代码块/公式 TTI、滚动帧时；失败即回退（不改 vendor 静态图）。
+已结算旧回复的 Markdown 解析有 worker 和缓存路径。独立待办是压缩首屏静态图。下次可复现首屏体积或代码块、公式首显退化时，先用同一构建的 `perf-sizes.json` 和 source map 确认高亮、公式、schema 或目录选择器各占多少。按实际贡献决定延迟加载、调预算或走上游；验收比较首屏图、首个代码块/公式可见、滚动与加载时的布局稳定。构建告警以当次产物为准。 [构建预算](../../packages/renderer/scripts/check-chunk-budgets.mjs) · [正文解析契约](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入)
 
 #### 3.3 page-channel/sessionFacts 重订阅修正（A5）
 
-**证据（实机计数 + 代码）**：2026-11 取证每来源 sessionFacts 29–31 次重订阅。判据（零新仪表）：`[session-facts] session-facts channel failed (<code>)` 诊断行 + page-channel 证据账本 code 分布——`channel_closed` = socket 级（全体同拍；最可疑 30s 心跳漏 1 拍拆链 / 控制面 1012），`upstream_end` = 订阅级（gateway SSE 背压/实例重启），`instance_unavailable` = link park。
+如长运行或唤醒复现重订阅峰值，按证据账本区分同拍 `channel_closed`、单路 `upstream_end` 及 `instance_unavailable`。前两者分别检查心跳与载体重建、gateway SSE 消费及背压。用相同的 30 分钟窗口对比断流原因、活性恢复时延、重订阅次数和通知完整性，再决定是否调整窗口或调度。 [页面载波](../design/client/26-page-channel.md) · [心跳阈值](../../packages/control-plane/src/proxy-forward.ts) · [SSE 背压](../../packages/gateway/src/session-state/sse.ts)
 
-**设计（按性价比）**：① socket 级若为心跳拆链：`WS_PING_MISSES_BEFORE_TEARDOWN` 1→2–3（真死链晚报 30–60s）或隐藏期放宽判定（用 D2 可见性事实）；② 订阅级：查实例重启节奏与 gateway SSE `MAX_SSE_PENDING_FRAMES` 是否被慢 ack 打穿；③ link park 只做归因不改。真机 code 分布确认前不动代码。
+#### 3.4 N-ctx 样式与资源归属
 
-**验证**：macOS 真机 30 分钟采集 code 分桶（诊断行 + 证据账本）；修复后同口径重订阅次数、断流恢复时延与通知完整性回归。
+若 style 或 sprite 总量随壳数增长，按源码包和实际拥有者计数，确认哪些是页面去重的模块样式、哪些是 ctx effect 注入。只对测出跨壳重复或销毁后恢复错位的资源评估页面所有权。样例包含 hairline 变量，验收一壳拆除后另一壳绘制及缩放仍正确。SVG instance ID 隔离按 A§5 的契约核对。 [样式与构建](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写) · [SVG 归属](../design/control-plane/05-connection-manager.md#44-文档级-svg-资源-id-归属n-ctx-失绘不变量)
 
-#### 3.4 N-ctx style 归属测量（B2 收口前置）
+#### 3.6 facts 快照分配与投影 memo
 
-**证据（代码纠正）**：插件 `.module.css` 已是页级一份（构建期 tagId 去重 + 页级 module table），「每壳一份」按代码不成立；theme 样式表的 per-shell 重复随上游 `plain CSS imports` 消失（chamber 补丁已移入 `RETIRED_PATCHES`，design 09 §3.6），每壳重复只剩 ctx.effect 内联样式。实机 575 `<style>` 的归属未证实。
-
-**测量协议（macOS）**：Web Inspector 里按 `style[data-plugin]`/`data-plugin-css` 分组计数并记录每壳归属（同一时刻壳数 N、隐藏壳数），对照 `[data-dsh-icon-sprite]` 数；若仍有按壳重复的包 ⇒ 按方案 B（chamber 侧包补丁，0.5–2 人日/条 + 每 pin 0–0.5）逐包页面单例化；若总量来自非模块注入（shiki/katex/内联），转 §3.2 或其他条目。**不得**用总 style 数当判据。
-
-**验证**：打/不打 W2 两版对比 style/sprite/symbol 计数与隐藏壳切换后的增长。
-
-#### 3.5 B5 聊天行虚拟化（唯一值得 fork 的路线，spike 先行）
-
-**证据**：vendor `ChatFlow` 对全部 entries map 成行；行级 content-visibility 已否决（rail 落点/scrollHeight/跟随/active mark 被估算破坏，`packages/renderer/src/styles.css`）。上游唯一横向手段 = 真行虚拟化（fork ui-chat + ui-conversation）。
-
-**判据（任一红即停）**：rail 跳转、scrollHeight/settledContent、跟随（FOLLOW_THRESHOLD/scrollend settle）、active mark 四几何消费者回归；前置测量（macOS）= 240-turn 合成会话的行数/DOM 节点数/`document.getAnimations()` 数、滚动 10s 帧时/长任务/layout 次数、`[shell-fps]`、四消费者各 10 样本 A/B 基线。成本口径 = 热点 4 包 72–128 人日、深改 107–208、每 pin 8–21；虚拟化单项 60–120（spike 先行）。
-
-**验证**：spike 通过后按四消费者回归 + macOS A/B；不通过即停，不进入 fork 脚手架。
-
-#### 3.6 facts 快照账本化与投影 memo（A7 剩余）
-
-**证据（代码）**：无内容变化的 delta 仍构造成新 snapshot/rows map（`session-facts-source.ts` 的 `applySessionFactsDelta` 返回对象 + `applyItem` 覆盖 `lastEventAt`）；`mergeRuntimeFacts` 每次新 sessions map + 逐行 spread（`derive.ts`）；`sessionProjectionRow` 每来源每发布全量重建成新行对象。
-
-**设计**：① 把 cursor/lastEventAt 从快照对象移入内部账本，下一次真实交付再合成快照（需同批改 4 处游标门：`applyItem`、`publishCompleteSnapshot`、`publishProbe` priorCursor、reset/stop）；② `mergeRuntimeFacts` 按 (runtime, correctionArms, overlay, stale) 四元组身份 memo——前置是 `factsOverlay` 按快照身份 memo（否则 overlay 每次新建、零命中）；③ `sessionProjectionRow` 按 (行对象身份, archived/pinned/pinSetKnown) memo；④ mux 交付摘要的每事件 O(rows) 分配：`snapshotDigest` 对全量行算 `sessionFactsRowSignature`（JSON.stringify），行对象身份稳定时可对签名做按行对象 WeakMap 缓存（须先证 source-mux-facts 复用 row 身份、不原地改行），收益 = 省每事件全表序列化。
-
-**风险与验证**：① 会让 `data-chamber-fact-at` 在内容不变期更旧（渲染字段语义变化，需裁决）；②③ 收益在 A2a/A1' 后约每来源 ≤1 次/秒，需 heap allocation profile 证明占比再落地。验证 = 现有回归集 + 新不变量测试；macOS heap profile / `__dshChamberRenderCounters` 前后对比。
-
-**未闭环测试 / owner 登记**：⑤ A6/A7⑤ 签名缓存的行为测试需把 `reportSignatureOf`/`snapshotSignatureOf` 抽成纯工厂（当前仅源码锁）；⑥ Swift 纯函数缺 XCTest（macOS 测试 target；本机 NOT RUN）：`MainWindowController` 的 `shellVisibilityFacts`/`shellVisibilityScript` 与 `SwiftEdgeHostLegs` 的 keep-awake `desired = keepAwakeRequested && windowVisible` 判据；`pushShellVisibility` 接线（AppDelegate 4 处恢复入口 + 3 处 orderOut 双保险、SwiftEdgeHostLegs focusMainWindow 腿）同样缺 XCTest/源文本锁；⑦ W2 hairline `--dsh-hairline-width` 页面级 refcount（每个 ctx.effect 各自写/还原，A dispose 会删仍在的 B 的值；上游同形态，本补丁未扩大）；⑧ D2 恢复补偿 hook 行为测（当前源码锁；门序已改为先判统一相位门、后记 250ms 去重，仍缺行为测试）；⑨ A1 摘要行 key 与 `start()` 重置回归测试（同内容换 id 必须交付、新订阅寿命首帧必交付）；⑩ 1s 桶两份字面量（`source-mux-facts.ts` 的 `FACT_AT_PUBLISH_BUCKET_MS` 与 `derive.ts` 的 `FACT_AT_SIGNATURE_BUCKET_MS`）统一到单源；⑪ A3 打开态 A/B 必须包含「隐藏壳静默死亡 >~5min + 恢复」场景（mounted 为 sticky 权威位，observer 可能已不存在）。
+相同内容的增量已有发布去重，仍可能构造新的中间快照和行表。若堆采样仍归因到空帧分配或重复派生，再验证把 cursor/lastEventAt 移到观察者账本，或按行身份复用签名、合并与投影。先证明快照和行身份可安全复用。验收前后堆分配、发布/派生数，以及游标单调、重订阅首帧、同内容换会话 ID 和 `factAt` 新鲜度；签名边界的行为用例随受影响路径补齐。 [gateway facts](../../packages/renderer/src/session-facts-source.ts) · [mux 摘要](../../packages/renderer/src/source-mux-facts.ts) · [侧栏投影](../../packages/dsh-chamber-client-core/src/derive.ts)
 
 #### 3.7 交互卡顿：会话切换的 chamber 侧放大器
 
-会话正文滚动、冷开和解析调度的契约见 [会话滚动与输入](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入)，其余热点的取证条件见 [D§8](#8-主栏滚动与输入)。
-
-**证据**：每次会话点击（含点已选中行的 noop）触发 openIntent arm+release 的 ≥2 次全 fleet 派生/发布（publishes 1–3、rowDerivations 26–110）；`retainedBy` 与 `current` 同处投影 cacheKey，变更时逐源重建；`selectView` 每次点会话都调 `ssh.reverify`（源码路径显示收益小，先测再定）。
-
-**设计。** 缩小 `openIntent` 到 current 的派生范围。合并 arm 和 release 只发布终态会削弱 pending-open 语义，需单独裁决。`retainedBy` 变化可用窄签名跳过逐源重建。`openSession` 跳过 `ssh.reverify` 按本节单独取证。Markdown 与行数成本各按主栏的剖析结果决定。 [主栏取证条件](#8-主栏滚动与输入)
-
-**触发**：右栏 docked track 按 design 06 §13 改为瞬时落位后，若仍反馈切 session 慢，或需把 settle 从 ~0.5–1.3s 继续压缩时。
-
-**验收判据（重建后）**：①同源热开不得在冷 boot 期跳过 intent（壳未 settle 必须走完整 intent）；②同源点击 publishes 增量 ≤1、无 profile 级 derive 峰；③若做 `openSession` 跳过 `ssh.reverify`：先证明探针不在点击同步路径上的收益（fire-and-forget IPC），并保证 ready-but-dead 来源恢复时延不高于基线。
-
-主栏首次落位与侧栏锚点采样沿现行设计各自交付。会话切换的订阅和投影成本按本节判据评估。 [滚动与输入契约](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入)
-
-**验证**：运行页注入探针同口径 A/B（帧 p95/worst、≥50ms 帧、__dshChamberRenderCounters publishes/derivations）+ 相关包测试；真机生效需重建+重启（单独安排）。
+若真实冷开或需要 `armOpenIntent` 的切换仍出现过量发布，再查 `openIntent`、`retainedBy` 是否扩大了 current 或无关来源的派生范围。验证 pending-open 在准备、取消、揭示和失败时完整交付。测挂载热切时按 D§4 分段，优先按场景记录发布次数、首帧和首键。 [会话导航](../../packages/renderer/src/app-hooks/use-session-navigation.ts) · [热切取证](#42-验收与撤回条件)
 
 #### 3.8 侧栏停靠后会话宽度观察器
 
 左右停靠轨道即时落位后若仍有单次长帧，采样 `ui-conversation` 布局及 `ConversationWidthControls` 的宽度观察器。记录列宽变化后的回调次数、几何读取和 `--dsh-chat-user-width` 写入，验证手动拖拽期间的实时反馈。 [侧栏轨道契约](../design/client/06-sidebar-enhancements.md#13-侧栏停靠轨道的即时落位)
 
-#### 3.9 交互/长运行：扩面的残余（M2/M3/M6，未排期）
+#### 3.9 交互与长运行
 
-- **唤醒突发（M2）。** 多来源在同一恢复边沿同时重连时，记录 WS 与 `ssh.reverify` 的并发峰值。若它阻塞首个交互，再评估按来源定向派发、隐藏来源错峰及重新显示时补连。对照时量恢复后的首键与隐藏来源推送的陈旧时间，核对被延后来源在激活前的重连次数。 [后台与恢复](../design/runtime/14-sleep-background.md)
-- **快捷键派发（M3）。** 若流式时仍出现每键重复 modal 查询，先用调用栈区分 DOM 与原生适配器。现行 `changedModals` 补丁把失效范围收窄到可能改变 modal 集合的记录，复测需覆盖 modal 开闭和无关 DOM 变动。只有候选能覆盖屏上壳重建或失败窗口时，再评估页面级安装门。 [补丁准入和回落约束](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写)
-- **跨源揭示与布局。** 若跨服点击后仍有长帧，按同一窗口相位配对采样揭示、正文挂载与布局。停靠列落位后的会话宽度观察器见 §3.8，复测关注回调次数、帧间隔与拖拽反馈。 [跨来源揭示](../design/control-plane/05-connection-manager.md) · [侧栏停靠轨道](../design/client/06-sidebar-enhancements.md#13-侧栏停靠轨道的即时落位) · [原生交互取数](../../.agents/skills/chamber-perf-debug/references/interaction.md)
-- **低频开销。** 若堆或帧样本指向右栏控制器缓存、侧栏 hover card 或设置下拉定位，再分别核对长期 sessionId 累积、滚动时重复定位，以及几何读取后同步更新。 [浏览器控制器](../../packages/dsh-chamber-client-ui-browser/src/client/index.ts) · [侧栏卡片](../../packages/dsh-chamber-client-ui-sidebar/src/client/RowHoverCard.tsx) · [设置壳](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx)
-
+- **唤醒突发。** 多来源恢复时若 WS 和 `ssh.reverify` 的峰值占据首个交互，再评估按来源错峰与重新显示时补连。覆盖隐藏来源的事实陈旧时间、激活前的重连次数和补偿 hook 的相位门顺序。Swift 边沿改动时同步验证窗口可见性与 keep-awake 请求交集。 [后台与恢复](../design/runtime/14-sleep-background.md) · [可见性用例](../../macos/Tests/DSHChamberTests/HostPathCatalogTests.swift)
+- **快捷键。** 流式时仍出现每键重复 modal 查询，再对照 DOM 与原生适配器调用栈。除了 modal 开闭和无关 DOM 变动，新的页级安装方式须覆盖屏上壳重建及失败窗口。 [补丁准入](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写)
+- **低频开销。** 堆或帧采样指向右栏控制器、悬停卡或设置下拉时，再核对 sessionId 累积、滚动重定位与几何读取后的同步更新。 [浏览器控制器](../../packages/dsh-chamber-client-ui-browser/src/client/index.ts) · [侧栏卡片](../../packages/dsh-chamber-client-ui-sidebar/src/client/RowHoverCard.tsx) · [设置壳](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx)
 
 ### 4. 多实例常驻的后续研究（未排期）
 
-> 本条目的触发条件独立于 v1.1 落地；v1.1 只落 keep-all + 硬上限 + 压力阀（design 05 §4.1），
-> 下列工作不提前做；触发条件见下表（本仓不另设进度记录）。
+**优先顺序。** 使用诊断面板识别重来源，优先验证后台正文旧页缓存能否改善该来源的热回访。DOM 总量用于筛选样本，切换收益以各方向的实测为准。整壳自动释放需通过状态保护、会话接力和切换全程验收。对照时记录屏上正文窗口及后台来源各自的重量。 [导航与常驻契约](../design/control-plane/05-connection-manager.md#4-n-ctx-多实例与视图切换) · [正文窗口](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入)
 
-| # | 工作 | 触发条件 | 说明 / 验收方向 |
-|---|---|---|---|
-| 1 | 侧边栏单实例化 / 隐藏壳监听门控 | 来源 ≥8，或实测 p95（切源/首帧/流式）劣化 | N 壳共享一个 renderer：隐藏壳的 React 更新与监听仍跑。先有帧时/输入延迟度量面，再评估「仅屏上壳订阅/暂停隐藏壳监听」；不得改变「会话保活」契约。**2026-11 取证**：page-channel 9 subs / 8 upstreams、4 个 sessionFacts 与已挂载壳并存（`use-session-facts-lifecycle.ts` 的 spec 未按 `mountedSources` 门控）⇒ 触发条件已满足；注意 gateway facts teardown 会触发 S2 换代语义（假完成风险），需先定设计。**A3 实验面 = 默认关闭的调试开关** `__DSH_CHAMBER_A3_SKIP_MOUNTED_FACTS__`（只认显式 true；mounted 边沿走 teardown ⇒ S2 换代风险，只许 A/B），A/B 判据 = page-channel 订阅数/WebContent CPU/通知四项对拍，未通过不开默认 |
-| 2 | 独立 WKWebView 的进程和视图隔离 | 来源 >8，或一个来源的长任务造成整页停顿 | 在原生窗口采集帧间隔和主线程长任务，再对照 [设计 05 §9](../design/control-plane/05-connection-manager.md) |
-| 3 | 每壳内存归因 | 实测表明 N=5 稳态内存失控，或确需按壳归因 | 按 PID 采 Swift 和 WebContent 的 `ri_phys_footprint`。多壳共享一个 WebContent 时，以各壳 DOM 节点数定位可疑来源，字节归因需另取堆证据。 [进程计数](../../.agents/skills/chamber-perf-debug/references/standby.md) |
-| 4 | upstream freeze（vendor pin 升级冻结） | 常驻改造（D1–D4）未收口前冻结；出现上游安全修复/阻断则解冻单次并回归 | 避免 pin 升级把 vendor 隐藏壳行为/补丁面与常驻改造改动混进同一回归窗口；收口后按既有升级 checklist 恢复 |
+**触发证据。** 2026-12-09 的 Swift 实例在五个来源下有 67,756 个壳内 DOM 元素，其中一条远端正文占 1,113 个正文条目，其来源壳有 32,681 个元素。目标正文已挂载时，真实跨源点击到正文为 465–796 ms。随后用同一对会话在页面内交错复测，请求到逻辑揭示标记为 0–1 ms，标记后首次在帧回调看到正文还需约 330–440 ms。从重来源返回本地时，点击到发出切换请求为约 249–303 ms。原生线程样本指向样式解析与图层合成。强制跳过隐藏壳的保留布局例外，切换耗时基本相同。用户手动释放两个来源后，同一 WebContent 进程内的壳内元素降至 33,542，物理占用由约 2.4 GB 降至 1.6 GB，用户报告切换变顺。清理前后会话与负载有所变化，节点数与内存是现场对照，延迟收益仍需隔离复测。
+
+#### 4.1 近期方案
+
+1. **隔离复测重来源。** 使用诊断计数挑选样本。首组观测线可用 32,000 个后台元素，现场清理前约 60,900 个，清理后约 20,200 个。分别量点击到请求、目标正文提交、原生首帧和首键。 [计数与诊断发布](../../packages/renderer/src/app-hooks/use-resident-guard.ts) · [会话导航](../../packages/renderer/src/app-hooks/use-session-navigation.ts)
+2. **验证旧页缓存的全壳收益。** 对照上游 `bufferOlder()` 的可回收范围，并在真实本地和 SSH 会话验证保活、附件与阅读锚点。现有上游机制在最后一个计算引用离开、事件连接仍保留时收页。普通合成历史从 1,113 条缩到 51 条，工具结果集中在末轮时从 1,300 条缩到 1,051 条。带缺口的历史仍可能请求宿主，journal 换代会作废旧页缓存。 [历史调度](../../packages/renderer/src/transcript-history-schedule.ts) · [会话保活契约](../design/control-plane/05-connection-manager.md#42-多实例挂载boot-串行与切换既有契约)
+
+**后台减重对照。** 隔离 WKWebView 使用发布包的 `ChatFlow` 和同批合成数据挂载五个正文根。B 为包含 1,113 条的来源，A、C 为另外两个来源。各方案每方向 20 次，计时终点为目标尾部锚点出现在视口后下一次帧回调。下表延迟为中位数 / p95。此对照覆盖正文渲染与回访成本，真实 SSH、插件、草稿和首键交付由全壳验收覆盖。
+
+| B 在后台时的处理 | B 正文元素数 | A → C | C → A | 回访 B |
+|---|---:|---:|---:|---:|
+| 保留整段正文 | 19,218 | 42 / 44 ms | 35 / 37 ms | 78 / 85 ms |
+| 收起旧页，保留 51 条 | 886 | 40 / 45 ms | 35 / 37 ms | 15 / 22 ms |
+| 卸下正文，回访重建 | 0 | 39 / 41 ms | 34 / 36 ms | 242.5 / 274 ms |
+
+五个正文根的元素从 36,148 减至 17,816 后，A 与 C 互切中位数只缩短 0–2 ms。收起旧页本身的最长帧间隔为 39 ms，回访后把一页合成历史加回正文的中位数为 16 ms。同样保留整段正文时，B → A 的中位数为 60 ms，C → A 为 35 ms。先按切换涉及的正文重量分组验收，独立记录后台内存占用与回访速度。
+
+**收页的所有权。** Chamber 跨来源切换保留旧壳的 `mainView`，CSS 隐藏无法触发收页。上游清空主视图也会清除当前选择，释放最后的连接引用会断开该会话的事件流。附件草稿的独立引用使用 `connection: false`，只保留会话对象与输入状态。上游 `DefaultConversationViews` 绑定草稿持久化，正文计算引用归零还会清空当前正文模型。由上游会话与正文所有者提供后台收页接口，分别管理当前选择、事件连接、输入和插件座席的寿命。Chamber 负责验证来源身份和代际，只在已离屏、闲置、尾随且无翻页在途的会话试验。旧页阅读锚点先保留原窗口。 [Chamber 隐藏壳](../../packages/renderer/src/styles.css) · [来源揭示](../../packages/renderer/src/app-hooks/use-view-reveal.ts)
+
+**自动释放试验的前置条件。** `reclaimView()` 会调用 `disposeInstanceShell()`，进而销毁 `AppWebEntry` 的根 fiber。它同时拆掉视图、插件、会话引用与连接循环，页面级模块表只省去模块重载。硬上限与压力阀的 10 分钟输入保护是时间信号，设计 05 已记录现行内存压力释放可能丢失未提交草稿及未保存表单。将 DOM 超限用作新触发条件前需通过以下检查。 [释放所有者](../../packages/renderer/src/app-hooks/use-view-scheduler.ts) · [实例销毁与屏障](../../packages/renderer/src/shell.ts) · [入口销毁](../../packages/dsh-client-web/src/boot.ts) · [现行输入保护](../../packages/renderer/src/resident-policy.ts)
+
+| 代码对照 | 进入试验前须证明 |
+|---|---|
+| **语义草稿、附件和插件编辑。** 已安装 Swift 包的上游 `ui-conversation` 在 `DefaultConversationViews` 绑定草稿写入，`stores.ts` 按 session ID 从浏览器存储读回文本、引用等语义内容。`input/hub.ts` 为带附件的草稿持有会话引用。整 ctx 销毁仍会走输入壳 `dispose()`，中止客户端在途提交并释放还持有的附件。 | 由目标来源的状态所有者提供同代的可释放判定，覆盖所有仍保留的会话、空白会话、插件表单、临时附件、选取/上传、在途提交和 IME 组合。仍需保留页内状态的浏览器 guest 也参与判定。对允许释放的持久化草稿验证最后一次编辑已写入且能按来源、指纹与会话恢复，纳入两来源同会话 ID 和空白会话。只收集状态，草稿内容留在原所有者。选区、撤销和临时视图状态按产品语义验证恢复。缺席、过期或不能确认恢复能力时保留壳。 |
+| **前端保活与事实接力。** 释放路径保留宿主进程、隧道和任务。原来的会话引用、会话事件流及来源 runtime facts 随 ctx 退役。独立的页面事实订阅只覆盖具备对应能力的来源，且有自己的 authority 和 freshness 边界。 | 继续保护运行中、待审批/待答复和状态未知的来源。逐能力验证挂载事实退出时，同来源身份和代际有足够新鲜的事实承接未读与完成通知。重开可追上历史及交互状态。核对完成恰好发生在拆除窗口时的漏报和重复，以及断线、迟到事件和换绑。依据是事实权威和用户操作的可恢复性。 [事实订阅生命周期](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts) · [通知事实边界](../design/client/19-notifications.md#35-覆盖边界与诚实性) |
+| **释放提交与冷开。** 现有策略在执行前重读输入保护，最近释放以实际卸载为准。释放会抑制自动预热。用户回访要走同源 teardown 屏障、排队 boot、就绪等待与会话打开。 | 仅选已就绪且闲置的后台远端，提交前复检身份、代际和可释放状态。等挂载表确认才扣减预算。每轮至多释放一个，用冷热对照确定近期回访的保温窗口和释放间隔。验收计算卸载和下一次回访的全部成本。 [派发与诊断](../../packages/renderer/src/app-hooks/use-resident-guard.ts) · [释放与预热抑制](../../packages/renderer/src/app-hooks/use-view-scheduler.ts) · [冷开排队与屏障](../../packages/renderer/src/shell.ts) |
+
+旧页缓存仍无法达到测定的资源预算、且整壳对照证明收益足以覆盖冷开成本时，再满足表中前置条件并在 `resident-policy.ts` 试纯决策。连续超预算且前台安静时优先选能减去最多节点的安全候选，同量级优先投机壳，再按最近使用时间选择。安全候选耗尽或收益不足时停在观测阶段。预算试验单独记原因，系统压力释放沿用其现有契约。 [现行策略](../../packages/renderer/src/resident-policy.ts)
+
+#### 4.2 验收与撤回条件
+
+| 对照 | 证据与退出条件 |
+|---|---|
+| 后台 DOM 预算 | 同机隔离 Swift，固定窗口、链路、会话和 vendor pin，交错运行对照和候选。覆盖至少五个来源、重后台壳、重活动会话，以及驻留足够久后仍周期性回访重来源的序列。用同一点击序列汇报所有点击到可读正文与首键，另报温热开、释放后冷开及失败/超时，分解卸载、同源屏障、boot 队列、连接、取历史与正文首帧。记录回收次数、计数和卸载长帧。各臂各方向给样本数、中位数、最大值，至少 20 次才报 p95。整条序列须改善且重复回访的尾延迟须满足预先约定的预算，才能进入日常使用。 |
+| 导航交接 | 原生点击同一对会话，记录临时选中、请求、逻辑揭示、DOM 提交和首个可读帧，实际键入验证焦点归属。揭示后的长帧按进出重来源、同主题与不同主题分组，在同一条原生采样里标记壳显隐、页面主题发布、侧栏绘制和正文首帧。覆盖目标正文已就绪、同源打开、冷壳、快速 A→B→A、来源断线和换绑。 [揭示时的页面状态发布](../../packages/renderer/src/App.tsx) |
+| 后台正文减重 | 区分停在尾部和正在阅读旧页，测可回收的 DOM、收页本身的最长帧、同一 WebContent 的物理占用和回访首键。分别测普通旧页、最近一轮聚集大量工具结果、离屏期间有事件更新、缓存命中和断线修复。核对阅读位置、当前会话、草稿写入、附件和插件座席。 |
+| 生命周期与状态 | 覆盖无候选、多个释放原因同窗、下层拒绝释放、采样后输入/激活/换绑、释放后立即重开、应用遮挡及复显。逐项验收草稿最后一字、其他会话的附件、待审批/待答复和完成边沿。检查回收确认只记一次，同代挂载及订阅各自只有一个所有者。任一状态出现丢失、错源或交付回退时，DOM 预算回到只观测。 |
+| 单外壳插件能力 | 以 A 为屏上来源打开 B 的设置和面板，验证 B 自有座席、语言、远端请求和 portal。覆盖独有插件、同名座席、同包不同 rev、热装卸、来源换绑、浏览器标签和焦点回交。对照现行完整壳的能力及冲突诊断，任一代表性插件的来源权限、生命周期或渲染缺少等价路径时，该类视图继续用完整壳。 |
+
+隔离复测使用现有前台验收与交互探针。原始读数标记窗口相位、冷热和实际输入，另做关闭 Inspector 的原生复核。方案成立后将新回收条件写入设计 05，涉及正文生命周期及 vendor 补丁的部分写入设计 09。 [渲染与功耗验收](../checklists/acceptance/render-perf-acceptance.md) · [原生采样方法](../../.agents/skills/chamber-perf-debug/references/interaction.md)
+
+#### 4.3 Codex 桌面 SSH 对照
+
+这里以桌面端打开 SSH 项目为比较对象。公开文档确认，桌面端经 SSH 启动远端 Codex App Server，由客户端通过双向 JSON-RPC 使用远端能力。App Server 单独提供 thread 元数据和按游标分页的历史，内容可按摘要或完整项目读取，订阅也能独立解除。UI 因此可以使用同一套本地组件，把历史加载和订阅成本按当前 thread 管理。 [桌面 SSH 连接](https://learn.chatgpt.com/docs/remote-connections#connect-to-an-ssh-host) · [App Server 架构](https://openai.com/index/unlocking-the-codex-harness/) · [线程接口](https://learn.chatgpt.com/docs/app-server#api-overview)
+
+公开资料能核对的是协议和分层。Codex 桌面多主机的实际组件挂载数量、正文行是否虚拟化、切换长帧上限仍缺少同工况数据。官方也记录过长对话滚动和导航的优化。若需要把体感差异归因到客户端，使用同一台 Mac、固定刷新率和相近的历史层级，在两个 SSH 来源间分别量热切、冷读、可见正文和 WebContent 或 renderer 占用。两套产品的插件座席与工具卡片复杂度单列，协议支持分页这一事实只用于解释可行的架构。 [Codex 更新记录](https://learn.chatgpt.com/docs/changelog)
+
+#### 4.4 远期架构
+
+**首选一个 Chamber 外壳，保留各来源自己的插件 ctx 和真实座席。** `AppWebEntry.mountApp()` 目前直接挂载整个 `uiRenderer`。拆分的前置验证是同一来源能否分别拥有运行时、主栏和设置等座席的寿命。来源列表、工作区、未读与连接状态可以经现有投影留在页面。插件图、`slots`、`SyncedConfig`、请求前缀和权限由各来源自己提供。页面已共享的模块表沿用同包不同 rev 的冲突判定。 [无壳事实订阅](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts) · [入口生命周期](../../packages/dsh-client-web/src/boot.ts) · [多来源插件与去重](../design/client/09-client-plugin-runtime-loading.md#33-n-ctx-与去重)
+
+```mermaid
+flowchart LR
+  Hosts[各 dsh 来源] --> Facts[按来源的连接与事实投影]
+  Hosts --> Context[按需存活的来源 ctx]
+  Facts --> Shell[一套页面外壳与侧栏]
+  Shell --> Main[屏上会话主栏]
+  Context --> Main
+  Context --> Seats[来源插件座席]
+  Seats --> Shell
+```
+
+1. **先复用导航结构。** 页面根渲染一次 Chamber 负责的来源列表、工作区和会话行，复用现有事实投影与按来源投递的命令。现有侧栏插件在 ctx effect 中发布面板入口，背景来源的点击由目标来源消费。会话行 `leading`、`trailing` 和 `hover` 座席目前在所属来源的渲染器里解析。单一侧栏须复用面板轴，为这类座席保留按来源 ID、指纹与挂载代际绑定的真实渲染入口。品牌、New Session 装饰、footer 和快捷键也逐项核对所有权。比较两来源稳态的 DOM 数和实际贡献清单。 [面板发布与选中](../../packages/dsh-chamber-client-ui-sidebar/src/client/index.ts) · [会话行座席](../../packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionRows.tsx) · [侧栏座席](../../packages/dsh-chamber-client-ui-sidebar/src/client/SidebarRoot.tsx)
+2. **为来源设置保留可独立挂载的真实座席。** A 的正文在屏时可以编辑 B 的设置。B 的插件 ledger 和 locale 由 ctx 发布，renderer 绑定的标准座席由实际渲染过的 `SettingsShell` 发布，二者都就绪才能展示 B 的分节。试验须先证明能够为 B 单独承载真实 provider、portal 和命令权限，并随设置目标及来源代退役。若上游仍只能整树挂载，B 的设置继续使用现有完整壳。 [设置 runtime 发布](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/index.ts) · [实际座席及目标 hold](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx) · [设置就绪判据](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/settings-source-face.ts)
+3. **再拆主栏的渲染寿命。** 保留各来源 ctx，验证单独挂卸主栏能否保住会话引用、阅读锚点和输入所有者，并在解除草稿 writer 前确认最新修订可恢复。主栏按来源 ID、指纹、挂载代际和会话 ID 交接，旧主栏最多留到新正文可呈现。卸载只撤自己的呈现引用、portal、快捷键、焦点和尺寸观察。右栏浏览器 guest 现由来源 ctx 处置，来源切换时须验证标签、几何、焦点及租约遵循既有契约。插件热装卸、网络迟到结果和来源换代按各自拥有者收敛。 [呈现所有权](../design/control-plane/05-connection-manager.md#42-多实例挂载boot-串行与切换既有契约) · [浏览器 guest 生命周期](../design/client/28-remote-browser.md)
+4. **最后缩减后台 ctx。** 能用独立事实投影完成未读和连接展示的来源可按需启动 ctx。仍持有草稿、需要用户动作、设置座席或持续插件服务的来源保留必要的运行时。以插件能力、会话接力和全程切换延迟作为退出判据，理想稳态是新增空闲来源只增加导航行，主栏 DOM 随活动正文窗口增长。控制面负责连接和反代，后台执行及其权限仍归目标宿主。 [现行职责边界](../design/01-overview.md) · [无壳事实订阅](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts)
+
+| 复用对象或替代路线 | 评审取舍 |
+|---|---|
+| 各来源的正文、表单与第三方座席 | 共用组件定义和可安全缓存的解析结果，各自的 React 子树在所属 provider 下挂载。复用 DOM 的边界到页面导航结构为止，来源切换通过卸载和重绑交接 ref、监听、焦点与上下文。 |
+| 图标和样式 | 页面已复用模块表、主题写入者和图标 sprite。先测每图标 SVG 定义副本与成本，再评估简单静态图元的共享。`clip`、`mask` 与外部引用继续符合 WebKit 资源隔离和绘制验收。 [SVG 资源归属](../design/control-plane/05-connection-manager.md#44-文档级-svg-资源-id-归属n-ctx-失绘不变量) |
+| 全局 ctx | 同名注入、座席、配置和权限都会改所有者，当前以页面外壳共享、来源运行时隔离作为试验边界。 |
+| 每来源独立 WKWebView | 行窗口和单外壳试验后，若某来源的长任务仍能阻塞整页，再比较多进程的内存总额、原生焦点和首次打开成本。共享 WebContent 时，以壳 DOM 定位候选，按壳字节归因另取堆证据。 [隔离的重评条件](../design/control-plane/05-connection-manager.md#9-范围边界推迟与不做) · [进程计数](../../.agents/skills/chamber-perf-debug/references/standby.md) |
+
+#### 4.5 其余常驻研究
+
+双路径订阅出现可量的载体或 CPU 成本时，再评估默认关闭的 `__DSH_CHAMBER_A3_SKIP_MOUNTED_FACTS__`。A/B 要覆盖挂卸引起的 authority 交接、gateway facts 的 S2 换代与假完成、隐藏壳长时间静默后恢复。DOM 预算试验以默认的独立 facts 订阅为对照。 [订阅规划](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts) · [通知事实边界](../design/client/19-notifications.md#35-覆盖边界与诚实性)
+
 ### 5. 右栏浏览器 v3 落地债（未排期）
 
-> 契约 = [design 28](../design/client/28-remote-browser.md) / [ADR-0004](../design/decisions/0004-swift-guest-per-tab.md)；验收 = [remote-browser-acceptance.md](../checklists/acceptance/remote-browser-acceptance.md) §E2。此处只记未排期的计划与触发条件，不记状态。表内 `#` 是条目 id（删除后不复用；引用写 `#N`，不按行序）。
+表内 `#` 是稳定条目 ID。真机用例及验收记录归浏览器验收清单。 [浏览器契约](../design/client/28-remote-browser.md) · [真机验收](../checklists/acceptance/remote-browser-acceptance.md)
 
-|#|工作|触发 / 范围|退出|
-|---|---|---|---|
-|0|通用 alias→逻辑 URL 反查（**降级已裁决**）：只保持同一 forward alias origin 内的逻辑地址；不做 record 表通用反查、无未知 alias 显式提示（地址栏/历史会原样显示离开 origin 的 alias URL）|W-26 真机；产品要求地址栏永不暴露 alias 时|反查纯函数 + 状态表达式落地，W-26 该半段有可执行判据并 PASS|
-|1|统一浮层生命周期信号。当前已观察候选增删与属性变化，搜索菜单随候选矩形驱动复检。|需要覆盖候选 selector 之外的自定义浮层时。|浮层统一发布可见性，候选几何作为兜底。|
-|2|verifySource 专用通道：当前借 `dsh-chamber:forward-list`（诊断面）返回 `ok:true` 做 source 指纹证明（失败/异常 = 拒绝并写审计日志）；替代 = Swift↔sidecar 专用 prove 通道（**不动 E1 manifest 的通道表**前提下评估复用/内部通道）|E1 通道表冻结期；`forward.list` 语义变化前|浏览器信任面不再耦合 forward 诊断面；`forward.list` 语义变化不静默破 browser|
-|3|forward 类型两处镜像去重：`packages/dsh-chamber-wire/src/forward.ts` 与 client 侧 `shared/forward-bridge.ts` 的 ForwardRecord/错误码表重复；合并需 `package.json` workspace 依赖（当前 client 包零依赖契约）|下次 workspace 依赖调整同批|单一类型源，镜像测试删除|
-|4|`browser.state` 的 `visible/occluded` 死可选字段清理：Swift 的 state push 不发这两个字段（遮挡走几何检测 + `setOccluded` seam），renderer 类型与服务侧保留可选仅为向前兼容|下次 state 载荷变更同批|字段从类型/解析删除或由 Swift 真实生产；删除前确认向前兼容臂不依赖|
-|6|content rule 残面扩展：正则子集无法做地址归一，未枚举的混合进制/任意前导零逐段写法、其它 IPv6 展开写法与带 userinfo 的子资源 URL 仍可能绕过（S-59）|真机 W-17/W-25 出现绕过，或产品要求更强的资源级门|残面收敛为有证据的已知限制或资源级 seam 扩展；S-59 退役条件成立|
-|7|browser 面 invoke 的 renderer 侧 deadline：`browser` 命名空间由 Swift 本地 `BrowserIPCRouter` 分派、不经 A 桥 45s deadline；renderer 未设独立超时（等待期只由 push 投影失败条兜底）|真机出现永久 loading，或内容规则编译/来源证明等待明显时|renderer 侧截止与失败投影有可执行判据|
+| # | 工作 | 触发与退出条件 |
+|---|---|---|
+| 0 | 通用 alias 到逻辑 URL 反查 | 地址栏需要覆盖跨 alias origin 时，补反查与未知 alias 的呈现判据，以 W-26 验收。 |
+| 1 | 统一浮层生命周期信号 | 候选几何检测覆盖不到真实浮层时，接可见性信号，同时验证几何回落与 W-19。 |
+| 2 | 浏览器来源证明 | `forward.list` 诊断语义需要变更时，评估把来源指纹证明收拢到独立入口，拒绝失败与不匹配的判据由 Swift/sidecar 联合验证。 |
+| 3 | Forward 类型单源 | 有 workspace 依赖调整时复用 wire 类型与错误码。验证两侧解析形状及桥接兼容后退役镜像。 |
+| 4 | `browser.state` 的 `visible/occluded` 兼容字段 | 下次改 state 载荷时核对真实 Swift 生产者、旧客户端兼容解析及几何 seam，再决定删除或明确生产，覆盖混合版本。 |
+| 6 | Guest 资源级拦截边界 | W-17/W-25 暴露差异或产品要求加强资源级门时，再取真机证据和覆盖判据，按设计 28 的 S-59 退役条件收口。 |
+| 7 | 浏览器调用截止 | 真机出现长时间等待来源证明或规则编译时，验证 renderer 的截止与失败投影，含迟到响应及重试。 |
 
 ### 6. 唤醒信号的读取面（design 19 §3.5 边界③④⑤⑨ 的收敛面）
 
-> 契约与边界判据见 [design 19](../design/client/19-notifications.md) §3.5 / §3.2.10；此处只记未实施的计划与待裁问题。
+当上述通知边界可重现或需收敛时，评估从 `session/follow` 的 records 识别 `user/message.source.kind=subagent-settled`。P2a/P2b 可沿已有尾部读取，P1 需评估不激活会话的有界读取。先验证 `FOLLOW_MAX_MESSAGES` 窗口覆盖唤醒信号，复测静默结清、两条都是真完成、恢复边沿和漏/重报。以可观察的唤醒事实决定是否改变结算语义。 [通知语义及已知边界](../design/client/19-notifications.md#35-覆盖边界与诚实性) · [读取窗口](../../packages/dsh-chamber-wire/src/mux-frame.ts)
 
-- 现成事实：P2a/P2b 每个完成边沿已发一次 `session/follow` 并读同一份 records（只抽 turn/end）；记录里 `user/message.source.kind=subagent-settled` 即「唤醒即将发生」，纳入分类**零额外 RPC**。
-- 待裁：是否把该来源纳入收尾判定以关闭边界③④⑤⑨；两个约束 = `FOLLOW_MAX_MESSAGES=8` 窗口（溢出即取不到，需调大或加 turnWindow）与「何时判定收尾」的语义面变更（并需回归「两条都是真完成」的极窄竞态，见 design 19 §3.2.9 #4）。挂载壳（P1）侧没有 follow 读，可用不激活的一次性 `session/follow`（每边沿一次 RPC）。
-- 在此之前不加计数/时间/定时器启发。
+### 7. 升级工具与真实 ctx 验证（未排期）
 
-### 7. 本代 pin 基线后续（未排期）
-
-- **seed 私有 plugin-record API 上游化**：`packages/dsh-chamber-seed-git-worktree/src/host-api/session-records.ts` 仍调用上游实验包 `appendPluginRecord`；替代 = 上游公开 plugin-record API 或 worktree 服务提供 record-without-enter。退出口 = seam 删除、seed 不再依赖实验包私有函数。
-- **`ui-responsive` 双图行为测试**：现有覆盖 = covered/factory/register 的源文本锁 + `AUDITED_FIRST_SCREEN_FACES` + provider 表；缺「本代 pin 图与删除该行的降级图下 `ctx.get('uiResponsive')` 均非空」的运行期用例（需要能构造真 cordis ctx 的测试载体）。
-- **office 原生预览卡片说明（Swift）**：插件页把 office frame-forwarding bundle 列为可开，但 Swift 壳无纹理接收面；需要在卡片上给出「Swift 不可用」的说明（Swift 快速查看入口和文档适用范围见 [原生壳设计](../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)）。
-- **Linux glibc 引擎的 CI 覆盖**：`build-sidecar` 已按 Kit 新代映射 `libreoffice-kit-linux-<arch>-glibc`，但该断言只在 `test:macos` 腿（darwin）覆盖；Linux 装配腿冻结，复活时把引擎名正例纳入 Linux CI。
-- **registry canonical 行为已知限制**：`scripts/upstream/registry/registry.mjs` 的 `sortedStrings` 退化、re-export 递归深度与 24-24 口径未改；改动会夹带与 pin 无关的风险，归后续结构批。
-
-- **chunk 软门（页面预算）**：`check-chunk-budgets` 的 `chamberEntryRaw`/`headCssRaw` 当前超 warn（数值以 `packages/desktop/dist/web/perf-sizes.json` 为准，不在此写死）；目标 = 先记录“接受上游漂移/目录选择器 auto 增量”的裁决，或按 D§3.2 拆首屏 markdown/auto 行；退出口 = warn 不再常驻，或阈值调整有 owning design 的 review-justified 记录。
+- **`ui-responsive` 双图行为。** 下一次能物化 pin 和真实 Cordis ctx 时，用完整图及移除 `ui-responsive` 行的降级图验证 `ctx.get('uiResponsive')`，并核对注册与注入次序。退出条件是行为覆盖与 A§14 的静态闭合检查能分别识别失败。 [首屏覆盖与依赖](../design/client/09-client-plugin-runtime-loading.md)
+- **Registry canonical 与 re-export 复核。** 下一次触点升级出现误报或同一形状产生不稳定 diff 时，再复核字符串排序与 re-export 遍历边界。用真实登记的反例和生成视图稳定性作为退出判据。 [当前 canonical 实现](../../scripts/upstream/registry/registry.mjs) · [升级维护](../checklists/upgrade/upstream-touchpoints.md)
 
 ### 8. 主栏滚动与输入
 
-Swift 主栏沿用官方会话事实、连续历史窗口和正文组件。Chamber 的首次落位、阅读恢复、侧栏采样和解析调度以各自的布局与视图所有者收敛。输入可用、正文可读、阅读位置稳定各自取证。 [现行设计](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入) · [前台验收](../checklists/acceptance/render-perf-acceptance.md)
+单个超长回复或工具组主导时，分别量该块的解析、传输和组件挂载。取前台正文可读、位置稳定和输入可用三个时点。 [正文窗口](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入) · [前台验收](../checklists/acceptance/render-perf-acceptance.md)
 
-#### 8.1 历史行数的触发条件
+#### 8.1 真实来源的长历史验收
 
-已加载的正文行会逐步挂载。若更长历史的前台样本显示 DOM 或布局持续主导长帧，按 D§3.5 验证动态行高与语义锚点，覆盖翻页、回合跳转、尾随、选区与原生查找。单个超长回复主导时，分开测该块的解析、传输与组件挂载。 [行数与几何验收](#35-b5-聊天行虚拟化唯一值得-fork-的路线spike-先行)
+在原本地和 SSH 来源各取一次非空旧页和一次首开回填期间的手动加载。分别记录网络首包、消费耗时、阅读锚点、首键、草稿附件和流保活。若长帧集中在跨回合边界的慢路径或一个极大的过程组，按实测区分索引重建与单座席渲染。 [前台取证](../design/client/09-client-plugin-runtime-loading.md#原生前台取证) · [翻页采样](../../.agents/skills/chamber-perf-debug/references/interaction.md#首键和滚动竞态)
 
 #### 8.2 输入与其他热点的触发条件
 
-优先依据原生前台的文字和候选可见时点。拼音长稿长尾发生在 `input` 之前。用同一段真实拼音的预编辑、转换和提交记录 `compositionupdate`、`beforeinput`、`input` 与首个可见改变，独立量 WebKit 编辑处理和 Lexical 提交。可复现的应用侧热点再确定编辑器改造范围。 [原生前台取证](../design/client/09-client-plugin-runtime-loading.md#原生前台取证) · [交互验收](../checklists/acceptance/render-perf-acceptance.md)
+长拼音样本的延迟在 `input` 之前。用同一真实预编辑、转换和提交记录 `compositionupdate`、`beforeinput`、`input` 与首次可见变化，分别量 WebKit 编辑处理和 Lexical 提交。能复现应用端热点时再改具体所有者。 [原生前台取证](../design/client/09-client-plugin-runtime-loading.md#原生前台取证)
 
-- **草稿。** 先沿用当前 `dsh.conversation.<sessionId>` 持久化，真实长尾若能定位到该同步调用，再启用仅对 Conversation store 的延后写。该方案以单写入者合并 `draft`、`view` 和 `viewRequest`，`InputHub` 和 store 复建均从同一个入口优先读最新待写记录。送达的更新以绑定代和单调修订校验，发送成功的清稿、主动清除和一次性视图请求结算使旧快照失效。键结构仍按现行记录读取。同一 session id 对应不同来源时，需先确定持久身份及旧记录的归属，再启用跨来源待写共享。隐藏、关闭与确认退出的补写发生在 WebView 仍可用的生命周期内，异常终止的损失窗口与批写间隔一起记录。热回访验编辑器原有选区，重启验 `DraftSnapshot` 的文本、命令、引用和引文。React 订阅下移或 Lexical 投影增量化各取自己的长帧证据。 [当前输入改写组](../../packages/renderer/scripts/vendor-patches.mjs) · [原生退出契约](../design/desktop/25-macos-swift-native-shell.md)
+- **草稿写入。** 复现并定位到 Conversation store 同步写的长尾时，再试由其单写入者合并 `draft`、`view`、`viewRequest`。按绑定代和修订校验读写，发送成功、主动清稿及视图请求结算使旧快照失效。先验证 `dsh.conversation.<sessionId>` 的来源隔离和旧记录归属，及复建、卸载、关闭和异常终止下的补写与损失窗口。该试验若进入 D§4 回收对照，要证明回收判定能看见尚未落盘的编辑。 [当前输入补丁](../../packages/renderer/scripts/vendor-patches.mjs) · [草稿保护](#41-近期方案)
+
 - **命令。** 继续使用上游按会话合并的 `CommandDirectory.ensureReady`，保留会话出现时的目录预热与提交判定。冷目录 RPC、热候选 CPU 和回车判定分别取数。若菜单长帧落在目录返回后的过期查询处理，先补取消后的早退。只有搜索热点稳定出现时复用不可变目录部分的搜索索引，可用性、语言、输入位置和插件目录版本参与失效或当次筛选。 [输入交互取证](../../.agents/skills/chamber-perf-debug/references/interaction.md)
-- **远端窗口。** 继续使用紧凑首开、连续性核验及保留可见前缀的回退。热复连沿用原子发布，避免临时尾部造成视口裁剪。若另一个样本确认前插索引或整窗装配成为热点，先用相同事件窗验证增量索引与完整重建结果等价，覆盖缺失前驱、相邻回合边界、引用和助手结算。若还需分批准备热替换，准备中的装配代只接收当前修订的连续增量，原子切换视图订阅、导航及助手投影。切换失败沿用已发布窗口和原恢复路径。网络首包延迟若成为独立瓶颈，字节预算和超长记录分片走宿主协议设计。 [远程历史边界](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写) · [日志复连实现](../../packages/dsh-api-gateway/src/client/journal-stream.ts)
+- **远端热复连。** 整窗替换仍在同一次发布中交付。若真实复连时仍有装配尖峰，试验分批准备替换窗口，原子切换视图订阅、导航和助手投影。切换失败沿用已发布窗口和现有恢复路径。网络首包延迟占主导时，按宿主协议评估字节预算与超长记录分片。 [远程历史边界](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写) · [日志复连实现](../../packages/dsh-api-gateway/src/client/journal-stream.ts)
+
+### 9. Sidecar 功能重构
+
+使用独立数据目录的打包 Swift 应用，验证物理休眠唤醒、原生通知点击和关闭后重开时的投递与重放。在真实 SSH 和 Gateway 上复核断连后唤醒、旧代续期和远端清理。按验收清单记录触发条件和用户可见结果。 [架构拆分与验收标准](./sidecar-refactor-plan.md)

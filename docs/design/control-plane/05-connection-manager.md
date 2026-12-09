@@ -73,7 +73,7 @@ Swift 窗口（WKWebView，单 frame，载控制面 origin）→ dsh 官方前�
 3. **boot 期早开臂**：目标 ctx 内的侧栏插件读**活**意图，在 sessions 列表可寻址的瞬间调用官方视图所有者的 `uiWorkspace.openSession(intent)`（`packages/dsh-chamber-client-ui-sidebar/src/client/early-open.ts`：预算 8s、50ms 节奏、按 id 探针（不物化 id 集合）、一次成功即退位、绝不自行上报终态——终态报告归 App 分发）。presentation 归 ui-workspace：`openSession` 用 `retain(target,{source:'mainView'})` 持有目标并释放被替换的 reference，同时把 `mainReference` 立起来——官方 `UiWorkspaceService.watchNavigation()` 的初始导航策略只要看到 `mainReference !== undefined` 就跳过自己的 restore/新建（该策略需 workspace + session **两条**基线 ready 才会"复用或新建（宿主侧 `session.create`！）blank 会话并打开"），因此本臂胜出时宿主上**不再留 blank**，不再只是抢在两条基线之前的竞速。**诚实边界**：策略若已先进入 `restoreSelection` 的异步 `connectWorkspace`（宿主侧 `session.create` 已在飞），本臂无法取消它，blank 仍可能出现；此时挡住可见性的是上面两道闸门而非本臂。
 4. **取消**。页面导航换代会作废旧请求的绘制任务、冷启动队列、列表轮询和待揭示正文。冷壳的早开臂只能读取仍有效的意图。分发和呈现各自结算，行内结果由仍持有页面导航和来源世代的请求发布。壳分发器按来源标记同一在途请求的身份。 [壳分发器](../../../packages/renderer/src/shell.ts)
 
-Swift 从侧栏打开会话时，先发布来源 ID、来源指纹和会话 ID，侧栏以此更新选中态。前台给侧栏一次绘制机会，再分发来源切换与打开。目标已在屏上且可以呈现时直接分发。会话正文可读、空会话的输入框可编辑，或目标已绑定的编辑器可用时，主栏按 [揭示判据](../../../packages/renderer/src/app-hooks/use-view-reveal.ts) 接手。跨来源已绑定编辑器可在 200 ms 后揭示，历史继续加载。主栏呈现和侧栏的正式 current 投影都命中后，撤销临时选中态。
+Swift 从侧栏打开会话时，同一次点击发布临时选中并登记主栏打开请求。侧栏按来源 ID、来源指纹和会话 ID 更新选中态，主栏直接进入选择、挂载或打开队列。已挂载的壳在点击调用栈退出后的微任务分发给官方会话所有者，冷壳在 boot 就绪后分发。主栏按 [揭示判据](../../../packages/renderer/src/app-hooks/use-view-reveal.ts) 交接，目标正文可读或空会话可编辑即呈现。目标编辑器已绑定且正文仍在加载时，可以在 200 ms 后先揭示编辑器。主栏呈现和侧栏的正式 current 投影都命中后，撤销临时选中态。
 
 冷来源的工作区「+」可在发送创建请求后并行读取一次客户端插件图。应用最多保留一个预读，按来源身份校验，超时上限为 2 秒。创建成功并请求打开后，目标壳一次性接用有效结果，失败或过期时由正常启动路径重新读取。会话分发等待官方列表时订阅目标 id 的出现，列表或导航服务尚未注册时沿用有界轮询。 [壳启动与会话分发](../../../packages/renderer/src/shell.ts)
 
@@ -83,9 +83,9 @@ Swift 最多短留上一个屏上壳的布局 3 秒，以降低快速折返的�
 
 等待目标期间，旧主栏的正文和输入控件暂时禁用，侧栏可以继续导航。同源切换也只向匹配会话的编辑器交还交互。等待达到 160 ms 时显示状态。目标来源需要连接或重试时，当前主栏提供该操作。目标壳启动失败、分发被拒或呈现超过 [共享期限](../../../packages/dsh-stream-state/src/tables.ts) 时，撤回尚未揭示的选择，并在请求行显示错误。待揭示来源被移除时保留仍可用的屏上来源。已揭示会话的历史错误由主栏的会话恢复面呈现。 [会话呈现与交接](../../../packages/renderer/src/app-hooks/use-session-selection-presentation.ts)
 
-**Rejected alternatives（会话切换）**。把临时选择写进 runtime current 会把一次点击当成会话已显示，并触发来源列表重算。随点击同步分发会让侧栏反馈等待主栏挂载。切换时锁住整壳会让后续点击无法取代当前请求。保留旧编辑器的操作能力会把输入发给上一个会话。用历史全量加载作为就绪条件会拖延已经绑定目标的编辑器。
+**Rejected alternatives（会话切换）**。把临时选择写进 runtime current 会把一次点击当成会话已显示，并触发来源列表重算。在点击调用栈中直接运行官方打开会把会话初始化成本放进侧栏事件。先等侧栏绘制再登记主栏请求会让上一帧的开销推迟本次打开。切换时锁住整壳会让后续点击无法取代当前请求。保留旧编辑器的操作能力会把输入发给上一个会话。用历史全量加载作为就绪条件会拖延已经绑定目标的编辑器。
 
-**Rejected alternatives（Swift 暖壳切换与布局短留）**：① 对所有跨源切换都先 arm 打开意图再揭示（暖壳上多两次全 fleet 派生与 App render，无收益）；② 不用 `afterNextPaint` 直接同步揭示（侧栏行的点击反馈被同一提交吞掉）；③ 用 View Transition 承载 Swift 切换（WKWebView 整文档快照 + 强制 React 提交成本高于原生一帧替换）；④ 常留全部隐藏壳布局（内存与耗电不可控；3s 有界保留 + 结束后恢复隐藏容器限制是折中）；⑤ 切换时重建外壳替代布局保留（快速折返重新 layout，正是要消除的成本）；⑥ 只按壳 booted 或 runtime current 揭示——两者都可能领先正文，单独作为揭示依据会先画一帧无正文的目标视图。
+**Rejected alternatives（Swift 暖壳切换与布局短留）**。对所有跨源切换都登记冷开意图会增加暖壳的投影派生。只靠壳 booted 或 runtime current 揭示可能显示无正文的目标。View Transition 会增加 WKWebView 整文档快照和同步提交开销。保留所有隐藏壳的布局会推高常驻成本。切换时重建外壳会让快速折返重做布局。
 
 **揭示门的会话面信号（"白屏 / 直接显示载入中"交替的可见形态）**：上面第 2 条的持有判据完全建立在 App 侧两个**异步镜像事实**上——`runtimeFacts[viewId].current`（推送）与聚合里的 session `blank` 行（未知按 blank 处理）——两者迟到或抖动时，遮罩会挂在**已经渲染好的壳**上直到 open 预算烧完（单次 8s、排队 68s 后才失败），同一动作时快时慢。设计把它收敛到**壳自己暴露的 DOM 事实**：官方会话根 `div[data-phase]`（上游锚点，见 `docs/checklists/upgrade/upstream-touchpoints.md` §4）。语义按相位分档：
 
@@ -144,7 +144,7 @@ App 记入渲染端账本，并在同一汇合点按固定顺序并入（第 1�
 **已知残余**：
 
 - 会话侧的**外部变更**（另一个客户端、宿主侧直接改动）仍只有两条收敛通道（已挂载来源的宿主广播 / 挂载 push、未挂载来源的 30s unary 兜底）——**未挂载来源上刚在别处出现的会话行仍要等该来源被点开**（其成员位只存在于挂载 follow 基线里，属 §2.3 的整源降级面）；覆盖的是**应用内**发起的创建。**别处归档**同理（本页自己归档的已由归档墓碑覆盖），且墓碑租约到期后那条行会回浮，直到该来源被挂载。
-- 未被早开臂抢先时宿主上仍会留下一个 blank 会话（同一工作区复用，不增长；后台预热 / 基线收割 boot 也会各造一个）；根治需上游按 shell 作用域拆开"当前会话选择"的持久化——见 `docs/progress/TODO.md` A§1；
+- **首次打开的 blank fallback**。Workspace selection 的本地存储键已按来源代理前缀及来源指纹隔离。没有有效的本来源选择、且早开尚未接管时，官方导航仍可在最近工作区复用或新建 blank 会话。后台预热和基线收割也可能走到该分支。等待上游提供持久化 scope 以替换构建期补丁，并独立验证无选择记录时的打开路径。 [上游 scope 待办](../../progress/TODO.md#1-n-壳宿主下持久化-selection-需要按-shell入口作用域) · [改键补丁](../../../packages/renderer/scripts/vendor-patches.mjs)
 - 未挂载来源的**工作区集合**仍只有"回声 + 挂载 push"两个来源：**别处**创建 / 改名 / 删除的工作区与工作区**顺序**仍要等该来源被挂载（用户点开）才收敛（§2.3 的降级面）；刻意不引入"每次变更付一次后台 boot"的收敛臂。**应用内**发起的工作区变更已由唯一出口覆盖（第二入口），不属于本残余。
 
 **被否方案（Rejected alternatives）**：
@@ -267,17 +267,8 @@ chamberBridge = {
   Chromium/WKWebView 都不提供按壳归属的堆读数（单 renderer 架构的已知取舍，不是待修缺陷）。可得的是
   页面级事实（`residentBridge` 快照：状态/隐藏时长/DOM 节点数/后台槽归属/设置面目标）与整机系统内存
   （`settings.get` 的可选 `system`），由设置→通用「性能与内存」只读组呈现（design 15 §D5）——该面**仅在调试模式开启时挂载**：关闭调试模式即无面板读数（页面级快照仍在内存 store，零渲染成本），宿主回读 `inspectable` 不是它的可见性条件。
-- **性能预算**：N=5 稳态 = **无 20s 回收 tick**（条件 watchdog 只在未 settle/待收割时武装；压力阀
-  30s 采样是 >1 挂载时的唯一周期任务）、**零新 IPC 通道**（resident 快照走页面级内存 store）；
-  `settings.get` 只在压力阀武装时按 30s TTL 缓存采样、面板挂载（= 调试模式开启）时读一次；**零新渲染**（面板未挂载时不渲染
-  额外 UI；快照发布不触发框架重渲染，除非面板订阅）、**DOM 计数只在面板订阅时采集**（`residentBridge`
-  的订阅计数决定是否估读各壳子树的节点数；面板挂载时 `requestRefresh` 补一帧完整快照）、**每次相关提交
-  只发布一次**（单一 publish effect）。释放错峰（250ms）避免 teardown 长任务与帧抖动。面板挂载期间另有
-  一个 1s 显示时钟（design 15 D5），只重算隐藏时长的格式化，不读任何数据面。**调试模式关闭 ⇒ 面板不挂载 ⇒ 零订阅、零 DOM 节点采集、零显示时钟**（挂载门而非 CSS 隐藏，design 15 D5）：面板因此是调试专用面，测量成本只在用户显式打开调试面时存在。
-- **不变量**：① local 恒留、永不被自动释放；② active/painted/pending/settings-target/booting 壳永不被
-  自动释放；③ 最近输入（`packages/renderer/src/resident-policy.ts#INPUT_GRACE_MS` = 10min）内的壳不被硬上限/压力阀释放；④ 释放只走唯一拆除
-  入口（dispose shell 撤 producer，随后清插件诊断与降级自愈事实）；⑤ 释放不改变来源注册表、不碰数据面键空间（会话事实
-  仍由 producer/30s unary 收敛）。
+- **性能预算**。条件 watchdog 只在未 settle 或仍待收割时启动。压力阀是多个壳常驻时唯一的周期采样，`settings.get` 使用 30s TTL。应用只在诊断面板有订阅时测 DOM。面板打开、壳挂载状态变化或窗口恢复可见会请求采样，视图稳定后按每帧一壳计数，结果跟随该次挂载。遮挡和隐藏会取消采样。普通状态提交直接读取已有计数，扫描完成时另发布一次。快照留在页面内存，面板挂载期间的 1s 时钟只更新隐藏时长的显示。 [采样与快照](../../../packages/renderer/src/app-hooks/use-resident-guard.ts) · [面板数据](../client/15-chamber-settings-page.md)
+- **释放不变量**。本地、屏上、选中、待开、设置占用及尚在启动的壳受保护。硬上限和压力阀在执行时重读 10 分钟内的输入活动，250 ms 错峰的候选还需要匹配原来的挂载。唯一拆除入口接受释放后，诊断等壳从挂载表退出才更新最近一次释放。来源注册、宿主任务和场外事实订阅继续按各自生命周期运行。 [释放策略](../../../packages/renderer/src/resident-policy.ts) · [执行与确认](../../../packages/renderer/src/app-hooks/use-resident-guard.ts)
 - **已知取舍**：① 设置面板后台挂载的源在面板关闭后成为普通常驻壳（面板 hold 只保证打开期间不被释放，
   之后不再自动释放）；② `critical` 压力下释放可能丢掉该壳内未提交的草稿/未保存表单（活动/屏上壳永不
   在候选内，但后台壳的编辑态无法在释放前保存）；③ 系统内存是 30s 采样，critical 释放可能滞后一个

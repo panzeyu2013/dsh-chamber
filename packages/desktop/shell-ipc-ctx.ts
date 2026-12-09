@@ -10,11 +10,12 @@
  * so shell-core's single construction point (with its getter object) stays the
  * one wiring site.
  */
+import type { createRendererDelivery } from './renderer-delivery.ts';
 import type { ChamberSettings, ChamberSettingsStatus } from './chamber-settings.ts';
-import type { BoundedAckDeliveryQueue, VscodeLaunchRequest } from './deep-link.ts';
+import type { VscodeLaunchRequest } from './deep-link.ts';
 import type { DshRuntimeController } from './dsh-runtime-controller.ts';
 import type { HostEdges } from './host-edges.ts';
-import type { NotificationOpenIntent, NotificationSourceIncarnations, BoundedRateLimiter, ShownReceiptsSeam } from './notifications.ts';
+import type { NotificationSourceIncarnations, BoundedRateLimiter, ShownReceiptsSeam } from './notifications.ts';
 import type { NotificationSourceToken } from './notifications.ts';
 import type { OpenInLaunchContext } from './open-in.ts';
 import type { ChamberHostPackageSeed, PluginProtectionFacts } from './plugin-sync.ts';
@@ -25,8 +26,6 @@ import type { TransportInstanceSpec } from './transport-provider.ts';
 /** 渲染器投递状态机的可变三态（shell-ipc-settings.ts 经 ctx.state 读写；
  *  单一权威，destructure 拷贝会使深链/徽标就绪位失联）。 */
 export interface ShellMutableState {
-  notificationOpenDrainReady: boolean
-  deepLinkRendererReady: boolean
   /** W4：最近一次 renderer 计数**意图**（电平），由 core 按当前设置裁决后重放。 */
   badgeTarget: number | null
 }
@@ -44,6 +43,7 @@ export interface ShellIpcDeps {
   edges: Pick<
     HostEdges,
     | 'rendererPush'
+    | 'rendererPushResult'
     | 'showNativeNotification'
     | 'notificationSupported'
     | 'setBadge'
@@ -70,15 +70,13 @@ export interface ShellIpcDeps {
  *  shared local helpers/module state they close over. */
 export interface ShellIpcCtx {
   deps: ShellIpcDeps
+  rendererDelivery: ReturnType<typeof createRendererDelivery>
   MACOS_NOTIFICATION_SETTINGS_URL: string
   applyBadgePresentation: (count: number) => Promise<boolean>
   applySettingsPatch: (patch: Partial<ChamberSettings>) => Promise<{ ok: true } | { ok: false; error: string }>
   captureVscodeSource: (instanceId: string) => NotificationSourceToken | null
   chamberSettingsStatus: () => ChamberSettingsStatus
   confirmRuntimeMutation: (message: string, detail: string, confirmLabel: string) => Promise<boolean>
-  deepLinkRendererReady: boolean
-  drainPendingNotificationOpens: () => boolean
-  drainPendingRendererDeepLinkIntents: () => boolean
   enqueueNotificationOpen: (sourceToken: NotificationSourceToken, sessionId: string) => void
   enqueueRendererDeepLinkIntent: (intent: VscodeLaunchRequest, sourceToken: NotificationSourceToken) => void
   localProtectionFacts: () => PluginProtectionFacts
@@ -86,13 +84,10 @@ export interface ShellIpcCtx {
   nativeNotificationRateLimiter: BoundedRateLimiter
   /** 已显示回执的持久去重面（design 19 §6；缺省 = 纯内存，settings-only harness 用）。 */
   notificationReceiptsSeam?: ShownReceiptsSeam
-  notificationOpenDrainReady: boolean
   notificationSourceIncarnations: NotificationSourceIncarnations
   openInCtx: OpenInLaunchContext
   ownsNotificationSource: (token: NotificationSourceToken) => boolean
   badgeTarget: number | null
-  pendingNotificationOpens: BoundedAckDeliveryQueue<NotificationOpenIntent>
-  pendingRendererIntents: BoundedAckDeliveryQueue<RendererVscodeIntent>
   projectInstances: (instances: readonly TransportInstanceSpec[], options?: { retainMissing?: boolean }) => ProjectedRegistryInstance[]
   pushSettingsChanged: () => void
   quittingLeaf: () => boolean

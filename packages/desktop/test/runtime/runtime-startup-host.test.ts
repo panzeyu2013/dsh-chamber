@@ -9,9 +9,14 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   RuntimeOperationFence,
+  activationJournalPath,
+  readActivationJournalState,
+  writeActivationJournal,
+  snapshotDshHome,
+  type RuntimeProbeCall,
   writeActivationIntent,
   writeCurrentPointer,
   writeOverride,
@@ -32,6 +37,7 @@ interface Harness {
   run: () => Promise<Awaited<ReturnType<ReturnType<typeof createRuntimeStartupHost>['runRuntimeStartup']>>>
   state: RuntimeStartupHostState
   startCalls: () => number
+  host: ReturnType<typeof createRuntimeStartupHost>
 }
 
 /** The minimum host surface: writer fence, lazy plane and a temp userData root.
@@ -41,6 +47,10 @@ function harness(userData: string, options: {
   envOverrideActive?: boolean
   localProcessAlive?: boolean
   builtinDshWorkspace?: string | null
+  writersQuiescent?: boolean
+  fence?: RuntimeOperationFence
+  stopLocal?: () => Promise<void>
+  runtimeProbeCall?: RuntimeProbeCall
 } = {}): Harness {
   const state: RuntimeStartupHostState = {
     startBlocked: false,
@@ -53,23 +63,21 @@ function harness(userData: string, options: {
   let startCalls = 0
   const plane: RuntimeStartupHostPlane = {
     connectionState: () => 'stopped',
-    localWritersQuiescent: () => true,
+    localWritersQuiescent: () => options.writersQuiescent !== false,
     localProcessAlive: () => options.localProcessAlive === true,
     localDshPort: () => 17510,
     seededProbeDomains: () => [],
     startLocal: async () => { startCalls += 1 },
-    stopLocal: async () => {},
+    stopLocal: options.stopLocal ?? (async () => {}),
     refreshLocalExposure: () => {},
   }
   const host = createRuntimeStartupHost({
     logTag: 'runtime-startup-host-test',
-    rendererPush: () => false,
-    windowAlive: () => false,
     isQuitting: () => false,
     settings: { registryOrigin: 'https://registry.npmjs.org' },
     plane,
     state,
-    writerFence: new RuntimeOperationFence(),
+    writerFence: options.fence ?? new RuntimeOperationFence(),
     runtimeBaseDir: userData,
     localDshHome: join(userData, 'dsh-home'),
     builtinDshWorkspace: options.builtinDshWorkspace ?? null,
@@ -82,8 +90,9 @@ function harness(userData: string, options: {
     pnpmEntry: '/nonexistent/pnpm',
     runtimeNodeExecutor: () => ({ file: process.execPath, args: [], env: {} }),
     runStorePruneIfNeeded: async () => {},
+    runtimeProbeCall: options.runtimeProbeCall,
   })
-  return { run: host.runRuntimeStartup, state, startCalls: () => startCalls }
+  return { run: host.runRuntimeStartup, state, startCalls: () => startCalls, host }
 }
 
 test('M02 T10: a pending target below the builtin floor is refused before any spawn', async () => {
@@ -247,5 +256,298 @@ test('M02 T10c: a readable managed current tree below the builtin floor is refus
     if (previousEnv === undefined) delete process.env.DSH_CHAMBER_DSH_PATH
     else process.env.DSH_CHAMBER_DSH_PATH = previousEnv
     rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+
+test('restart exhaustion releases only its own gate for a safe builtin selection', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exhausted-builtin-'))
+  const builtin = join(root, 'builtin')
+  mkdirSync(builtin)
+  writeFileSync(join(builtin, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': BUILTIN_VERSION } }))
+  const h = harness(root, { builtinDshWorkspace: builtin })
+  try {
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    await h.host.runRestartExhaustedRollback()
+    assert.deepEqual(h.host.canStartLocal(), { ok: true })
+    h.state.startBlocked = true
+    h.state.startBlockedReason = 'earlier failure'
+    await h.host.runRestartExhaustedRollback()
+    assert.deepEqual(h.host.canStartLocal(), { ok: false, reason: 'earlier failure' })
+  } finally { h.host.dispose(); rmSync(root, { recursive: true, force: true }) }
+})
+
+test('restart exhaustion preserves a writer-quiescence failure', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exhausted-writer-'))
+  const h = harness(root, { writersQuiescent: false })
+  try {
+    await h.host.runRestartExhaustedRollback()
+    const gate = h.host.canStartLocal()
+    assert.equal(gate.ok, false)
+    if (!gate.ok) assert.match(gate.reason, /writer ownership/)
+  } finally { h.host.dispose(); rmSync(root, { recursive: true, force: true }) }
+})
+
+test('public startLocal starts one builtin instance after restart exhaustion', async () => {
+  const { createControlPlane } = await import('../../../control-plane/src/index.ts')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exhausted-public-'))
+  const builtin = join(root, 'builtin')
+  mkdirSync(builtin)
+  writeFileSync(join(builtin, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': BUILTIN_VERSION } }))
+  const h = harness(root, { builtinDshWorkspace: builtin })
+  let spawns = 0
+  const plane = createControlPlane({
+    port: 0, stateDir: join(root, 'plane'),
+    logger: { log() {}, warn() {}, error() {} },
+    getDshWorkspacePath: () => builtin,
+    canStartLocal: h.host.canStartLocal,
+    localConnectionDeps: {
+      spawnDsh: async () => {
+        spawns += 1
+        return { child: { on() {}, exitCode: null }, port: 17510, stop: async () => {} }
+      },
+      probeHostIdentity: async () => true,
+    },
+  })
+  try {
+    await plane.start()
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    mkdirSync(join(root, 'dsh-runtime'), { recursive: true })
+    writeFileSync(activationJournalPath(root), '{broken')
+    await h.host.runRestartExhaustedRollback()
+    await assert.rejects(plane.startLocal(), /journal is corrupt/)
+    assert.equal(spawns, 0)
+    rmSync(activationJournalPath(root))
+    h.host.setRuntimeGate(false)
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    await h.host.runRestartExhaustedRollback()
+    await plane.startLocal()
+    await plane.startLocal()
+    assert.equal(spawns, 1)
+  } finally {
+    h.host.dispose()
+    await plane.stop()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+
+test('restart exhaustion refuses a corrupt activation journal', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exhausted-corrupt-'))
+  const builtin = join(root, 'builtin')
+  mkdirSync(builtin)
+  writeFileSync(join(builtin, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': BUILTIN_VERSION } }))
+  mkdirSync(join(root, 'dsh-runtime'), { recursive: true })
+  writeFileSync(activationJournalPath(root), '{broken')
+  const h = harness(root, { builtinDshWorkspace: builtin })
+  try {
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    await h.host.runRestartExhaustedRollback()
+    const gate = h.host.canStartLocal()
+    assert.equal(gate.ok, false)
+    if (!gate.ok) assert.match(gate.reason, /journal is corrupt/)
+  } finally { h.host.dispose(); rmSync(root, { recursive: true, force: true }) }
+})
+
+
+test('user rollback rereads the journal under the shared fence and merges duplicate exhaustion', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exhausted-user-'))
+  const builtin = join(root, 'builtin')
+  mkdirSync(builtin)
+  writeFileSync(join(builtin, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': BUILTIN_VERSION } }))
+  makeValidTree(root, '0.3.0')
+  mkdirSync(join(root, 'dsh-runtime', 'snapshots', '0.2.0-1700000000000'), { recursive: true })
+  writeOverride(root, { shellVersion: SHELL_VERSION, chosenVersion: '0.3.0', resolvedVersion: '0.3.0', pending: null, swapAttempted: false })
+  writeCurrentPointer(root, '0.3.0')
+  const fence = new RuntimeOperationFence()
+  const held = fence.tryAcquire('test:writer')!
+  let releaseStop!: () => void
+  let reachedStop!: () => void
+  const atStop = new Promise<void>(resolve => { reachedStop = resolve })
+  const waitStop = new Promise<void>(resolve => { releaseStop = resolve })
+  const h = harness(root, { builtinDshWorkspace: builtin, fence, stopLocal: async () => { reachedStop(); await waitStop } })
+  const nextIntent = { targetVersion: '0.4.0', targetIsBuiltin: false, manualRollback: false, intentKind: 'version-switch' as const }
+  try {
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    const first = h.host.runRestartExhaustedRollback()
+    assert.ok(first)
+    assert.equal(h.host.runRestartExhaustedRollback(), null, 'duplicate event joins the existing transaction slot')
+    assert.equal(h.host.canStartLocal().ok, false)
+    writeActivationJournal(root, {
+      schemaVersion: 1, phase: 'applied-monitoring', targetVersion: '0.3.0', targetIsBuiltin: false,
+      manualRollback: false, intentKind: 'version-switch', sourceVersion: BUILTIN_VERSION, sourceIsBuiltin: true,
+      sourceWasKnownGood: true, knownGoodVersion: null, preSwapSnapshotName: '0.2.0-1700000000000',
+      manualDataSnapshotName: null, preRollbackStashName: null, rollbackTarget: null, nextIntent,
+      startedAt: '2026-08-23T09:00:00.000Z', updatedAt: '2026-08-23T09:01:00.000Z',
+    })
+    held.release()
+    const outcome = await Promise.race([atStop.then(() => 'stop'), first.then(value => JSON.stringify(value))])
+    assert.equal(outcome, 'stop')
+    const journal = readActivationJournalState(root)
+    assert.equal(journal.kind, 'valid')
+    if (journal.kind === 'valid') {
+      assert.equal(journal.journal.phase, 'rollback-needed')
+      assert.deepEqual(journal.journal.nextIntent, nextIntent)
+    }
+    assert.equal(h.host.canStartLocal().ok, false)
+    releaseStop()
+    await first
+    const after = readActivationJournalState(root)
+    assert.equal(after.kind, 'valid')
+    if (after.kind === 'valid') assert.deepEqual(after.journal.nextIntent, nextIntent)
+  } finally {
+    held.release(); releaseStop(); h.host.dispose()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('exit aborts an exhausted rollback waiting for the writer fence', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exhausted-cancel-'))
+  const fence = new RuntimeOperationFence()
+  const held = fence.tryAcquire('test:writer')!
+  const h = harness(root, { fence })
+  try {
+    const operation = h.host.runRestartExhaustedRollback()
+    assert.ok(operation)
+    h.host.dispose()
+    await operation
+    assert.equal(readActivationJournalState(root).kind, 'missing')
+    assert.equal(h.host.canStartLocal().ok, false)
+  } finally {
+    held.release()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a valid but mismatched monitoring journal keeps the user runtime blocked', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exhausted-mismatch-'))
+  const builtin = join(root, 'builtin')
+  mkdirSync(builtin)
+  writeFileSync(join(builtin, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': BUILTIN_VERSION } }))
+  makeValidTree(root, '0.3.0')
+  writeOverride(root, { shellVersion: SHELL_VERSION, chosenVersion: '0.3.0', resolvedVersion: '0.3.0', pending: null, swapAttempted: false })
+  writeCurrentPointer(root, '0.3.0')
+  writeActivationJournal(root, {
+    schemaVersion: 1, phase: 'applied-monitoring', targetVersion: '0.4.0', targetIsBuiltin: false,
+    manualRollback: false, intentKind: 'version-switch', sourceVersion: BUILTIN_VERSION, sourceIsBuiltin: true,
+    sourceWasKnownGood: true, knownGoodVersion: null, preSwapSnapshotName: '0.2.0-1700000000000',
+    manualDataSnapshotName: null, preRollbackStashName: null, rollbackTarget: null, nextIntent: null,
+    startedAt: '2026-08-23T09:00:00.000Z', updatedAt: '2026-08-23T09:01:00.000Z',
+  })
+  const h = harness(root, { builtinDshWorkspace: builtin })
+  try {
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    await h.host.runRestartExhaustedRollback()
+    const admission = h.host.canStartLocal()
+    assert.equal(admission.ok, false)
+    if (!admission.ok) assert.match(admission.reason, /journal-target-mismatch/)
+    assert.equal(h.startCalls(), 0)
+  } finally { h.host.dispose(); rmSync(root, { recursive: true, force: true }) }
+})
+
+test('exposure reads the latest notified runtime state without a filesystem projection per request', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exposure-cache-'))
+  const h = harness(root)
+  try {
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    const original = h.host.runtimeInstance.getState.bind(h.host.runtimeInstance)
+    let projections = 0
+    h.host.runtimeInstance.getState = () => { projections += 1; return original() }
+    for (let i = 0; i < 100; i += 1) assert.equal(h.host.canExposeLocal(), true)
+    assert.equal(projections, 0)
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: true, runtimeBlockedReason: 'blocked' })
+    assert.equal(h.host.canExposeLocal(), false)
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    assert.equal(h.host.canExposeLocal(), true)
+    assert.ok(projections > 0, 'controller changes still publish authoritative state')
+  } finally { h.host.dispose(); rmSync(root, { recursive: true, force: true }) }
+})
+
+
+test('successful user rollback keeps a prior block and preserves the deferred intent', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-rollback-success-'))
+  const builtin = join(root, 'builtin')
+  const home = join(root, 'dsh-home')
+  mkdirSync(builtin)
+  mkdirSync(home)
+  writeFileSync(join(builtin, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': BUILTIN_VERSION } }))
+  writeFileSync(join(home, 'settings.yaml'), 'before: true\n')
+  const snapshot = await snapshotDshHome(root, home, BUILTIN_VERSION)
+  makeValidTree(root, '0.3.0')
+  writeOverride(root, { shellVersion: SHELL_VERSION, chosenVersion: '0.3.0', resolvedVersion: '0.3.0', pending: '0.4.0', swapAttempted: false })
+  writeCurrentPointer(root, '0.3.0')
+  const nextIntent = { targetVersion: '0.4.0', targetIsBuiltin: false, manualRollback: false, intentKind: 'version-switch' as const }
+  writeActivationJournal(root, {
+    schemaVersion: 1, phase: 'applied-monitoring', targetVersion: '0.3.0', targetIsBuiltin: false,
+    manualRollback: false, intentKind: 'version-switch', sourceVersion: BUILTIN_VERSION, sourceIsBuiltin: true,
+    sourceWasKnownGood: true, knownGoodVersion: null, preSwapSnapshotName: basename(snapshot),
+    manualDataSnapshotName: null, preRollbackStashName: null, rollbackTarget: null, nextIntent,
+    startedAt: '2026-08-23T09:00:00.000Z', updatedAt: '2026-08-23T09:01:00.000Z',
+  })
+  const runtimeProbeCall: RuntimeProbeCall = async (_base, method) => {
+    if (method === 'commands/execute') throw Object.assign(new Error('missing'), { code: 'session/not-found' })
+    return { result: { value: method === 'settings/describe' ? { namespaces: [], hasDocument: true } : true } }
+  }
+  const h = harness(root, { builtinDshWorkspace: builtin, runtimeProbeCall })
+  const exposures: boolean[] = []
+  const unsubscribe = h.host.runtimeInstance.onChanged(() => { exposures.push(h.host.canExposeLocal()) })
+  try {
+    h.host.setRuntimeGate(true, 'earlier independent block')
+    const result = await h.host.runRestartExhaustedRollback()
+    assert.equal(result?.applyOutcome?.status, 'rolled-back', JSON.stringify(result))
+    assert.ok(exposures.length > 0)
+    assert.ok(exposures.every(value => !value), 'no emitted state may expose the host')
+    assert.deepEqual(h.host.canStartLocal(), { ok: false, reason: 'earlier independent block' })
+    const journal = readActivationJournalState(root)
+    assert.equal(journal.kind, 'valid')
+    if (journal.kind === 'valid') assert.equal(journal.journal.targetVersion, nextIntent.targetVersion)
+  } finally {
+    unsubscribe(); h.host.dispose(); rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('successful rollback does not overwrite a newer independent block', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-rollback-success-'))
+  const builtin = join(root, 'builtin')
+  const home = join(root, 'dsh-home')
+  mkdirSync(builtin)
+  mkdirSync(home)
+  writeFileSync(join(builtin, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': BUILTIN_VERSION } }))
+  writeFileSync(join(home, 'settings.yaml'), 'before: true\n')
+  const snapshot = await snapshotDshHome(root, home, BUILTIN_VERSION)
+  makeValidTree(root, '0.3.0')
+  writeOverride(root, { shellVersion: SHELL_VERSION, chosenVersion: '0.3.0', resolvedVersion: '0.3.0', pending: '0.4.0', swapAttempted: false })
+  writeCurrentPointer(root, '0.3.0')
+  const nextIntent = { targetVersion: '0.4.0', targetIsBuiltin: false, manualRollback: false, intentKind: 'version-switch' as const }
+  writeActivationJournal(root, {
+    schemaVersion: 1, phase: 'applied-monitoring', targetVersion: '0.3.0', targetIsBuiltin: false,
+    manualRollback: false, intentKind: 'version-switch', sourceVersion: BUILTIN_VERSION, sourceIsBuiltin: true,
+    sourceWasKnownGood: true, knownGoodVersion: null, preSwapSnapshotName: basename(snapshot),
+    manualDataSnapshotName: null, preRollbackStashName: null, rollbackTarget: null, nextIntent,
+    startedAt: '2026-08-23T09:00:00.000Z', updatedAt: '2026-08-23T09:01:00.000Z',
+  })
+  const runtimeProbeCall: RuntimeProbeCall = async (_base, method) => {
+    if (method === 'commands/execute') throw Object.assign(new Error('missing'), { code: 'session/not-found' })
+    return { result: { value: method === 'settings/describe' ? { namespaces: [], hasDocument: true } : true } }
+  }
+  const h = harness(root, { builtinDshWorkspace: builtin, runtimeProbeCall })
+  const exposures: boolean[] = []
+  let newerSet = false
+  const unsubscribe = h.host.runtimeInstance.onChanged(state => {
+    exposures.push(h.host.canExposeLocal())
+    if (!newerSet && state.phase === 'applying') { newerSet = true; h.host.setRuntimeGate(true, 'newer independent block') }
+  })
+  try {
+    h.host.setRuntimeGate(true, 'earlier independent block')
+    const result = await h.host.runRestartExhaustedRollback()
+    assert.equal(result?.applyOutcome?.status, 'rolled-back', JSON.stringify(result))
+    assert.ok(exposures.length > 0)
+    assert.ok(exposures.every(value => !value), 'no emitted state may expose the host')
+    assert.deepEqual(h.host.canStartLocal(), { ok: false, reason: 'newer independent block' })
+    const journal = readActivationJournalState(root)
+    assert.equal(journal.kind, 'valid')
+    if (journal.kind === 'valid') assert.equal(journal.journal.targetVersion, nextIntent.targetVersion)
+  } finally {
+    unsubscribe(); h.host.dispose(); rmSync(root, { recursive: true, force: true })
   }
 })

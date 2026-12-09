@@ -25,7 +25,8 @@
  * most once per relevant React commit (one dedicated publish effect).
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from '../background-phase.ts'
+import { afterNextPaint } from '../frame-coalescer.ts'
 import { useInputActivity } from './use-input-activity.ts'
 import {
   residentBridge,
@@ -33,6 +34,7 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core'
 import {
   classifyPressure,
+  inputProtected,
   pickHardCapRelease,
   pickPressureReleases,
   RESIDENT_HARD_CAP,
@@ -53,6 +55,11 @@ export interface ResidentViewSnapshot {
   readonly painted: string
 }
 
+interface PendingRelease {
+  readonly shell: ResidentShellStateLike
+  readonly fact: ResidentReleaseFact
+}
+
 export interface ResidentGuardDeps {
   readonly mountedViews: readonly string[]
   readonly activeView: string
@@ -69,8 +76,8 @@ export interface ResidentGuardDeps {
   readonly autoPrewarmed: { has(id: string): boolean }
   /** Roster label per source id (local included). */
   readonly labels: Readonly<Record<string, string>>
-  /** The single disposal entry (App's reclaimView). */
-  readonly reclaimView: (id: string, reason?: 'release' | 'harvest' | 'pressure') => void
+  /** Whether the scheduler accepted the disposal and enqueued the unmount. */
+  readonly reclaimView: (id: string, reason?: 'release' | 'pressure') => boolean
   readonly pressurePrewarmPending: boolean
   readonly resumePressurePrewarm: () => void
 }
@@ -83,6 +90,8 @@ const PRESSURE_POLL_MS = 30_000
 const RELEASE_STAGGER_MS = 250
 /** Hard-cap retry cadence when a pass made no progress (all candidates protected / disposal refused). */
 const CAP_RETRY_MS = 10_000
+/** Only sample a stable set of views while the diagnostic panel is listening. */
+const DOM_SAMPLE_QUIET_MS = 1_000
 
 function monotonicNow(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -90,7 +99,7 @@ function monotonicNow(): number {
     : Date.now()
 }
 
-function isSettledShell(state: ResidentShellStateLike | undefined): boolean {
+function isSettledShell(state: ResidentShellStateLike | undefined): state is ResidentShellStateLike {
   return state !== undefined && (state.booted || state.error !== null)
 }
 
@@ -127,9 +136,11 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
   const everMountedRef = useRef<Set<string>>(new Set())
   const wasMountedRef = useRef<Set<string>>(new Set())
   const releasedRef = useRef<Set<string>>(new Set())
-  const inFlightRef = useRef<Set<string>>(new Set())
+  const releasingRef = useRef(new Map<string, PendingRelease | undefined>())
   const lastReleaseRef = useRef<ResidentReleaseFact | undefined>(undefined)
   const pressureRef = useRef<PressureDecision | null>(null)
+  const lastPressureCapture = useRef<number | undefined>(undefined)
+  const domCountsRef = useRef(new WeakMap<ResidentShellStateLike, number>())
   const [memoryAllowsLayout, setMemoryAllowsLayout] = useState(true)
 
   /** Last-input timestamps for mounted sources (budget: mounted only). */
@@ -171,7 +182,7 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
     }
   }, [])
 
-  /** Publish the page-level snapshot (pure projection; DOM counts only while the panel subscribes). */
+  /** Publish logical state and the last sampled counts without walking a live subtree. */
   const publish = useCallback(() => {
     const d = depsRef.current
     const view = liveView(d)
@@ -191,7 +202,10 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
       lastActiveAt: lastActiveAtRef.current,
       now: monotonicNow(),
       settingsTargetId: d.settingsTarget.current ?? null,
-      ...(collectDomNodes ? { domNodes: shellDomNodes } : {}),
+      ...(collectDomNodes ? { domNodes: (id: string) => {
+        const shell = d.shellStates[id]
+        return shell === undefined ? undefined : domCountsRef.current.get(shell)
+      } } : {}),
       ...(lastReleaseRef.current === undefined ? {} : { lastRelease: lastReleaseRef.current }),
     }))
   }, [])
@@ -199,20 +213,24 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
   const releaseSource = useCallback((id: string, reason: ResidentReleaseFact['reason'] = 'manual'): boolean => {
     const d = depsRef.current
     const view = liveView(d)
-    if (id === d.localId || inFlightRef.current.has(id)) return false
+    if (id === d.localId || releasingRef.current.has(id)) return false
     if (!d.mountedViews.includes(id)) return false
     if (id === view.active || id === view.painted) return false
     if (id === d.pendingView.current || id === d.settingsTarget.current) return false
-    if (!isSettledShell(d.shellStates[id])) return false
-    inFlightRef.current.add(id)
+    const shell = d.shellStates[id]
+    if (!isSettledShell(shell)) return false
+    if (reason !== 'manual' && inputProtected(lastInputAt(id), monotonicNow())) return false
+    releasingRef.current.set(id, undefined)
+    let accepted = false
     try {
-      d.reclaimView(id, reason === 'pressure' ? 'pressure' : 'release')
+      accepted = d.reclaimView(id, reason === 'pressure' ? 'pressure' : 'release')
     } finally {
-      inFlightRef.current.delete(id)
+      if (!accepted) releasingRef.current.delete(id)
     }
-    lastReleaseRef.current = { sourceId: id, reason, at: monotonicNow() }
+    if (!accepted) return false
+    releasingRef.current.set(id, { shell, fact: { sourceId: id, reason, at: monotonicNow() } })
     return true
-  }, [])
+  }, [lastInputAt])
 
   // Observe the painted shell for the LRU clock and the auto-release settle gate.
   useEffect(() => {
@@ -227,6 +245,15 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
   // window, a fully protected candidate set, or a disposal refusal must never wedge the cap.
   useEffect(() => {
     const d = depsRef.current
+    for (const [id, release] of releasingRef.current) {
+      if (release === undefined) continue
+      if (!d.mountedViews.includes(id)) {
+        lastReleaseRef.current = release.fact
+      } else if (d.shellStates[id] === release.shell) {
+        continue
+      }
+      releasingRef.current.delete(id)
+    }
     for (const id of d.mountedViews) {
       everMountedRef.current.add(id)
       const wasReleased = releasedRef.current.delete(id)
@@ -279,8 +306,51 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
   // Manual release requests from the settings panel (page-level command channel).
   useEffect(() => residentBridge.onReleaseRequest((sourceId) => { releaseSource(sourceId, 'manual') }), [releaseSource])
 
-  // Panel opened: republish now that DOM counts are worth collecting (the panel subscribes first).
-  useEffect(() => residentBridge.onRefresh(() => { publish() }), [publish])
+  // DOM walks are driven by diagnostics, one shell after each paint for a settled view.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    let cancelSample: (() => void) | undefined
+    let runnable = shouldRunBackgroundPhase(document.visibilityState)
+    const refresh = (): void => {
+      cancelSample?.()
+      cancelSample = undefined
+      if (!runnable || residentBridge.subscriberCount() === 0) return
+      const d = depsRef.current
+      const view = liveView(d)
+      if (view.active !== view.painted || d.mountedViews.length === 0) return
+      let index = 0
+      const sample = (): void => {
+        cancelSample = undefined
+        const current = liveView(d)
+        if (!runnable || residentBridge.subscriberCount() === 0
+          || current.active !== view.active || current.painted !== view.painted) return
+        const id = d.mountedViews[index++]!
+        const shell = d.shellStates[id]
+        if (shell !== undefined && depsRef.current.shellStates[id] === shell) {
+          const count = shellDomNodes(id)
+          if (count === undefined) domCountsRef.current.delete(shell)
+          else domCountsRef.current.set(shell, count)
+        }
+        if (index === d.mountedViews.length) publish()
+        else cancelSample = afterNextPaint(sample, { requireFrame: true })
+      }
+      const quiet = setTimeout(() => {
+        cancelSample = afterNextPaint(sample, { requireFrame: true })
+      }, DOM_SAMPLE_QUIET_MS)
+      cancelSample = () => clearTimeout(quiet)
+    }
+    const unsubscribe = residentBridge.onRefresh(refresh)
+    const unsubscribeVisibility = subscribeBackgroundPhase(document, next => {
+      runnable = next
+      refresh()
+    })
+    refresh()
+    return () => {
+      cancelSample?.()
+      unsubscribe()
+      unsubscribeVisibility()
+    }
+  }, [deps.mountedViews, deps.shellStates, deps.activeView, deps.paintedView, publish])
 
   // v1.1 pressure valve: armed only while the front phase is runnable with more than one
   // mounted shell (page visible + shell window visible/unoccluded; one upstream gate). The
@@ -292,23 +362,35 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
     let stopped = false
     let sampling = false
     let normalSamples = 0
+    let phase = 0
+    let runnable = false
+    let timer: ReturnType<typeof setInterval> | undefined
     const poll = async (): Promise<void> => {
-      if (stopped || sampling || !shouldRunBackgroundPhase(document.visibilityState)) return
+      if (stopped || sampling || !runnable) return
       if (depsRef.current.mountedViews.length <= 1 && !depsRef.current.pressurePrewarmPending) return
       const settings = (window as unknown as { dshChamber?: { settings?: { get?: () => Promise<unknown> } } }).dshChamber?.settings
       if (settings?.get === undefined) return
       sampling = true
+      const observedPhase = phase
       try {
-        const status = await settings.get() as { system?: { availableBytes?: unknown; totalBytes?: unknown } } | null
+        const status = await settings.get() as { system?: {
+          availableBytes?: unknown
+          totalBytes?: unknown
+          capturedAt?: unknown
+        } } | null
+        if (stopped || phase !== observedPhase || !shouldRunBackgroundPhase(document.visibilityState)) return
+        const capturedAt = status?.system?.capturedAt
+        const validCapture = typeof capturedAt === 'number' && Number.isFinite(capturedAt)
+        if (validCapture) {
+          if (capturedAt === lastPressureCapture.current) return
+          lastPressureCapture.current = capturedAt
+        }
         const available = status?.system?.availableBytes
         const total = status?.system?.totalBytes
-        const freeRatio = typeof available === 'number' && typeof total === 'number' && total > 0 ? available / total : null
+        const freeRatio = validCapture && typeof available === 'number' && typeof total === 'number' && total > 0
+          ? available / total : null
         const decision = classifyPressure({ freeRatio, previous: pressureRef.current, now: monotonicNow() })
         pressureRef.current = decision
-        // The front phase may have stopped while the snapshot was in flight (document
-        // hidden, or the shell window occluded/ordered out): a hidden window must not
-        // start tearing shells down.
-        if (stopped || !shouldRunBackgroundPhase(document.visibilityState)) return
         setMemoryAllowsLayout(decision.band === 'normal' && decision.pendingBand === undefined)
         if (freeRatio !== null && Number.isFinite(freeRatio) && freeRatio >= 0.15) {
           normalSamples += 1
@@ -317,22 +399,34 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
         if (decision.band === 'normal') return
         const releases = pickPressureReleases(buildContext(), decision.band)
         releases.forEach((id, index) => {
+          const shell = depsRef.current.shellStates[id]
           setTimeout(() => {
             // 错峰窗内可能已隐藏/遮挡：相位门在真正拆壳前再判一次（隐藏窗口不得拆壳）。
-            if (!stopped && shouldRunBackgroundPhase(document.visibilityState)) releaseSource(id, 'pressure')
+            if (!stopped && phase === observedPhase && depsRef.current.shellStates[id] === shell
+              && shouldRunBackgroundPhase(document.visibilityState)) releaseSource(id, 'pressure')
           }, index * RELEASE_STAGGER_MS)
         })
       } catch { /* unavailable snapshot: stay on the hard-cap path only */ }
       finally { sampling = false }
     }
-    void poll()
-    const timer = setInterval(() => { void poll() }, PRESSURE_POLL_MS)
-    const onVisibility = (): void => { if (shouldRunBackgroundPhase(document.visibilityState)) void poll() }
-    document.addEventListener('visibilitychange', onVisibility)
+    const onPhase = (next: boolean): void => {
+      runnable = next
+      phase++
+      if (timer !== undefined) clearInterval(timer)
+      if (!runnable) {
+        pressureRef.current = null
+        normalSamples = 0
+        return
+      }
+      void poll()
+      timer = setInterval(() => { void poll() }, PRESSURE_POLL_MS)
+    }
+    const unsubscribeVisibility = subscribeBackgroundPhase(document, onPhase)
+    onPhase(shouldRunBackgroundPhase(document.visibilityState))
     return () => {
       stopped = true
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
+      if (timer !== undefined) clearInterval(timer)
+      unsubscribeVisibility()
     }
   }, [pressureArmed, buildContext, releaseSource])
 

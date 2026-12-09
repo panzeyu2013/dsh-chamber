@@ -6,7 +6,6 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { PRESENTATION_THRESHOLDS } from '@dsh-chamber/dsh-stream-state'
 import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
-import { afterNextPaint } from '../frame-coalescer.ts'
 import type { FactsStore } from '../host/facts-store.ts'
 import type { ViewStore } from '../host/view-store.ts'
 import { frameText, readDocumentLocale } from '../locales.ts'
@@ -25,19 +24,6 @@ interface SessionNavigationInputs {
   selectView: ReturnType<typeof useViewSelection>['selectView']
   retryView: (sourceId: string) => void
   stepCompletionArmFor: (sourceId: string) => void
-}
-
-function waitForPaint(signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve()
-  return new Promise(resolve => {
-    const done = () => {
-      cancelPaint()
-      signal.removeEventListener('abort', done)
-      resolve()
-    }
-    const cancelPaint = afterNextPaint(done)
-    signal.addEventListener('abort', done, { once: true })
-  })
 }
 
 function waitForPresentation(signal: AbortSignal, deadline: number): Promise<boolean> {
@@ -78,8 +64,10 @@ export function useSessionNavigation({
       ? findInstanceView(sourceId) : null
     const alreadyVisible = visibleTarget !== null && (isSessionPresentationReady(visibleTarget, sessionId)
       || isSessionLoadingSurface(visibleTarget, sessionId))
-    const preview = swiftSidebar && !alreadyVisible
-    const signal = beginSessionNavigation(preview ? { sourceId, sourceFingerprint: owner.fingerprint, sessionId } : undefined)
+    const showPendingSelection = swiftSidebar && !alreadyVisible
+    const signal = beginSessionNavigation(
+      showPendingSelection ? { sourceId, sourceFingerprint: owner.fingerprint, sessionId } : undefined,
+    )
     const owns = () => !signal.aborted && lifecycles.owns(owner)
     const deadline = monotonicNow() + PRESENTATION_THRESHOLDS.surfaceMaxHoldMs
     const restorePainted = () => {
@@ -94,7 +82,8 @@ export function useSessionNavigation({
     signal.addEventListener('abort', abandonReveal, { once: true })
 
     try {
-      if (preview && document.visibilityState === 'visible') await waitForPaint(signal)
+      // Both consumers get this click in the same turn. The reveal gate owns
+      // when the new body replaces the old one, independently of sidebar paint.
       if (!owns()) return
       const hotOpen = viewStore.getSnapshot().painted === sourceId && isSettledShellState(targetShell)
       const revealSession = swiftSidebar && !hotOpen ? sessionId : undefined
@@ -114,7 +103,7 @@ export function useSessionNavigation({
         if (intentOwner !== undefined) releaseOpenIntent(sourceId, intentOwner)
       }
       if (!owns()) return
-      if (preview && !await waitForPresentation(signal, deadline)) {
+      if (showPendingSelection && !await waitForPresentation(signal, deadline)) {
         throw new Error(frameText(readDocumentLocale(), 'sessionOpen.failed'))
       }
     } catch (error) {

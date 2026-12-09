@@ -288,7 +288,7 @@
 - **归档筛选（`archivedFilter` 三态）**：见 §3.4；管理器（[24](../plugins/24-archived-session-cleanup.md)）仍是批量维护面，purge 是其独有能力。
 - **flat 单列表（per-source）**：该来源一条平铺列表（伪账号替换分组列表，不渲染工作区表头），manual 走 `flatOrder[sourceId]`、updated 走 `flatAccountKey(sourceId)` 哨兵账号；会话拖拽只写本地账号、不发 wire（上游 flat 账号同规则）。**不做跨来源平铺**（拒绝项见 §12）。
 - **按工作区树（家族优先）**：上游 `owningParentFolder` 的已注册父目录前缀嵌套；派生 checkout 行的显示父级取它 main 的父级，家族不被拆开（[08](../plugins/08-git-worktree-plugin.md) §3.3 连续家族不变式）；无 git 家族信息时退化为纯前缀。树只改缩进不改序：同级顺序仍由 wire 序与家族约束决定，父组折叠只隐藏自己的会话行。
-- 跨实例 `dsh.sessions.current` localStorage 共享键（last-writer-wins）：接受——镜像运行时既有行为，通道原样携带。**代价**：共享键使每个壳冷 boot 都"没有可恢复的会话"，官方初始导航随即在其最近工作区复用/新建（宿主侧 `session.create`）一个 blank 会话并打开——包括后台预热/基线收割这类用户没点过的挂载；chamber 的打开意图三闸门只消除**用户可感的中间态**，不阻止那次 create。偏差登记见 05 §2.2.1「登记残余」（远端空白会话为已知残余），根治提案见 `docs/progress/TODO.md` A§1。
+- **来源级会话选择**。构建期补丁把官方 `dsh.sessions.current` 存储键按来源代理前缀及来源指纹分开。侧栏依旧从对应来源的运行时事实读取 current。无有效选择记录时的 blank fallback 归打开流程，上游 scope 负责替换持久化改键补丁。 [打开与回声](../control-plane/05-connection-manager.md#221-打开意图工作区回声与会话回声) · [上游 scope 待办](../../progress/TODO.md#1-n-壳宿主下持久化-selection-需要按-shell入口作用域)
 - **完成未读对齐的明确放弃**——下列能力是「官方位唯一权威」的代价，逐条登记（判定/生命周期与上游相同，偏差只在呈现）：
   - **reload 丢臂、宿主重启全清**：官方位在宿主 reading records（宿主内存）：页面 reload 经 `sessionStatus/follow` 的 baseline 重取、官方位回来；修正臂是页面内存，reload/重启即空，且只覆盖隐藏来源 current 行与无壳来源——这些行要等下一次完成边沿才重新武装。宿主重启清空全部 reading records（官方位与臂都无）。chamber 没有 durable 账本，也不做任何恢复或播种。
   - **未挂载来源的官方完成位缺席**：无 ctx 即无官方 `completionUnread`（「正在阅读」的解除语义也只存在于挂载 ctx）；受控的**判定侧读回退**——facts-only provenance 的来源由修正臂按逐行 host 运行边沿补蓝点、facts 候选补完成通知（§4.1/§4.2、[19](./19-notifications.md) §3.2/§3.5），只在**无 ctx 上报**时生效。

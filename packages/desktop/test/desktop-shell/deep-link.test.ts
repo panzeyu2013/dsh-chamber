@@ -19,7 +19,6 @@ import {
   BoundedVscodeIntentQueue,
   buildVscodeFileUrl,
   buildVscodeRemoteUrl,
-  canDeliverRendererDeepLink,
   canRestoreMainWindow,
   decideDeepLinkProtocolRegistration,
   detectVscodeAvailability,
@@ -218,22 +217,6 @@ test('BoundedVscodeIntentQueue reports saturated when capacity is entirely in fl
     queue.enqueue({ instanceId: 'local', path: '/two' }),
     { accepted: true, dropped: null },
   )
-})
-
-test('renderer intent hold/replay waits when ready arrives before did-finish-load', () => {
-  const queue = new BoundedVscodeIntentQueue(2)
-  queue.enqueue({ instanceId: 'local', path: '/cold-start' })
-  const base = { ready: true, currentWindow: true, destroyed: false, crashed: false }
-  assert.equal(canDeliverRendererDeepLink({ ...base, loading: true }), false)
-  assert.equal(queue.pendingCount, 1, 'ready-before-finish must hold the intent')
-  assert.equal(canDeliverRendererDeepLink({ ...base, loading: false }), true)
-  const replayed = queue.shift()
-  assert.deepEqual(replayed, { instanceId: 'local', path: '/cold-start' })
-  queue.complete(replayed!)
-
-  assert.equal(canDeliverRendererDeepLink({ ...base, loading: false, currentWindow: false }), false, 'old windows cannot drain a new window queue')
-  assert.equal(canDeliverRendererDeepLink({ ...base, loading: false, destroyed: true }), false)
-  assert.equal(canDeliverRendererDeepLink({ ...base, loading: false, crashed: true }), false)
 })
 
 test('BoundedAckDeliveryQueue retains sent work until the exact attempt is acknowledged', () => {

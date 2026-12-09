@@ -10,7 +10,7 @@
  * - publish 同引用即静默（阀每次 effect 都会发布，引用未变不得惊动订阅者）；
  * - 订阅/释放/刷新监听各自隔离：一个 listener 抛错不得影响其余 listener，也不得冒泡给 publisher；
  * - subscriberCount 是发布端的预算信号：DOM 节点数等昂贵事实只在有面板订阅时采集；
- * - requestRefresh 让面板打开瞬间补一帧完整快照（subscribe 本身不触发发布）；
+ * - requestRefresh 让发布端安排 DOM 按壳采样（subscribe 本身不要求采样）；
  * - 不落盘、无 wire、无时钟依赖：本模块只拥有监听者集合与最近一次快照；
  * - 快照按发布者的不可变约定处理（类型全 readonly，本模块从不改写发布对象）。
  */
@@ -102,7 +102,7 @@ export const residentBridge = {
   subscriberCount(): number {
     return listeners.size
   },
-  /** 请求发布端立即重发一次快照（面板打开时用它补一帧带 DOM 计数的快照；没人监听时静默）。 */
+  /** 请求发布端刷新诊断读数。 */
   requestRefresh(): void {
     for (const listener of [...refreshListeners]) {
       try {
