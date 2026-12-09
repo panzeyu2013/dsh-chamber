@@ -279,7 +279,7 @@ export default function App() {
   } = useSourceLifecycle(sourceLifecyclesRef)
   // reclaimView 的 ref 镜像：定义在下方（依赖 mountedViews），而 handleShellState / onInstanceSnapshot
   // 是 [] 依赖的回调——它们只能经此拿到最新闭包（同 reclaimHiddenViewsRef 纪律）。
-  const reclaimViewRef = useRef<(id: string, reason?: ViewReclaimReason) => void>(() => undefined)
+  const reclaimViewRef = useRef<(id: string, reason?: ViewReclaimReason) => boolean>(() => false)
   // chamber：每视图 shell 终态（InstanceView 经 onStateChange 上报）——活动视图 boot 失败时由 App
   // 渲染统一失败覆盖层（失败报告 + 重试 + 服务器切换）。retryTokens 递增驱动 InstanceView 重 boot。
   const [shellStates, setShellStates] = useState<Record<string, ShellState>>({})

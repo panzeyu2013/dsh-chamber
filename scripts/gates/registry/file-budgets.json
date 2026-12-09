@@ -211,7 +211,7 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-view-scheduler.ts",
-      "lines": 368,
+      "lines": 366,
       "target": 369,
       "note": "View scheduler cluster (prewarm eligibility/harvest/conditional watchdog/background phase). The hidden-shell idle-reclaim arm and its hidden-window ledger retired; target 369 is the ratchet headroom."
     },

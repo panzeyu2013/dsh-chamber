@@ -180,11 +180,11 @@ N-ctx 同源壳要求每个实例的 API 走自己的反代前缀 `/api/i/<id>/*
 
 - **第②类的第二个构件：打开期整窗折叠成本（open-time fold cost）**：打开一个长会话时上游把整个连续窗口一次性 fold（`BoundConversation.foldWindow` / `replace` → `assembler.rebuildRegistry` / `replaceWindow` → 一次 flush），全部消息的 markdown 解析、React 节点构建与布局落在同一个主线程任务里，远程来源的首帧 RTT 又把这个任务推到用户已回到输入框的时刻。两条入口都要分片：冷开是 `replace`（先挂载空窗并跟随，会话窗口在 RTT 后到达），回暖/回访是 `foldWindow`。实测口径（Node/V8 直跑 pin 住的上游 micromark，gfm+math，min-of-3）：整窗 68–111 ms，单 step 3–8 ms，分片 3.7–8.1 ms（p50–p90），`step/start` 的字符量 p50 2.7k / p90 12k。chamber 无接缝：`BoundConversation` 与 `ConversationNodeAssembler` 都是模块私有类，从外面包装会成为读策略的第二个所有者。分段适用范围由尾部至少两步、累计至少 16k 字符且还有更早的 step 确定。首批只装配到最近一条可读消息所在的完整 step，并包含此后的控制事件。首批带上首个 step 所在回合的相邻起点和提问，并保留原尾段内正在运行的回合起点，供运行提示使用原计时。预计尾部没有可读消息时沿用完整尾段。其余历史按 20k 字符的目标与 `step/start` 对齐，逐片向前回填。每次绘制机会之后最多一个回填任务。整窗 fold 的窗口语义（`baseSeq` / `hasMore` / `projections` / 回执 / `observeSubmissionEvent`）仍按整窗算一次——**Session 的事件窗与 `session-controller` 不分片**，分片只发生在 `BoundConversation` 的 assembler 发布上。在途分片由 `foldWindow` 重入、follow 关闭、`dispose`、`replace`（窗口替换）、竞争 `prepend` 五处取消；fold/replace 或任一分片失败时回退整窗 fold 后再抛出原错误（回退自身的失败挂在 `cause`）；运行期开关 `globalThis.__dshChamberStagedWindow = false` 在每次 fold/replace 与每一片采样。**取舍（已知且接受）**：首帧只含尾部 step，依赖前驱的 Definition（`reader.previous` 一路，如 request-prompt / message 锚点）在对应分片回填前使用缺省值，回填后收敛；这是分级上屏的代价。适用边界：step 组少于 4、或尾部吃掉全部组时不分配；纯工具事件的窗口可能一都不是 step/start，因而产不出分片（整窗一次）；分片预算只统计可渲染正文（`assistant/message` 的 `message.content` 与其它事件的顶层 `content`，含 PTC 派发结果；普通 `tool/result` 的 `message.content` 不计）；边界 step 自身计入下一片，单个 step 超过预算时不可再分。上游当前以继承历史窗的 cut（`setInheritedHistoryFolded`；最新 `session/end-seed` 之前的行移出装配窗、`hasMore` 置真）参与同一窗口语义，chamber 分片必须叠在 cut 之后：`foldWindow`/`replace`/整窗回退都先 cut、输入 cut 后的 `entries`，末片 `hasMore` 取 cut 的 `window.hasMore || inheritedHidden`；`currentSnapshot` 同时保留 `inheritedHistoryFolded`（上游）与 `chamberStagedHistory`（chamber，两者语义不同不可合并）；staging 期间竞争的 prepend 以 cut 窗加本次载入页重建（后载入页不 cut），settle 回灌窗口同样先 cut 并把 cut 的 `hasMore` 回灌分片。删除条件 = 上游出现分批/惰性装配接缝；锚点漂移由 C9 的 `expect` 唯一命中硬失败暴露。
 
-高频正文发布按实际接收的增量合批。连续两次到达间隔在 44 ms 内时，密集流距前次发布满 80 ms 后由实际增量申请一次帧。合批期间保留一个尾段定时器，供后续增量停住时申请发布帧。新尝试、首次或稀疏增量以及非流式帧发布沿用上游三次绘制机会。控制事件和结算同步发布。替换窗口和竞争分页导致的整窗重建会撤销旧发布帧。
+高频正文发布按实际接收的增量合批。连续两次到达间隔在 44 ms 内时，密集流距前次发布满 80 ms 后由实际增量申请一次帧。合批期间保留一个尾段定时器，供后续增量停住时申请发布帧。新尝试、首次或稀疏增量以及非流式帧发布沿用上游三次绘制机会。控制事件和结算同步发布。替换窗口及会话卸载撤销旧发布帧。回填期间到达的旧页只更新未呈现的前缀，保留实时尾部及其待发帧。
 
 **流式发布取舍**。按帧重查会在正文没有新变化时持续安排帧。
 
-**历史首屏取舍**。冷开时把已经挂载的正文换成异步解析占位会让 WKWebView 的查找漏掉这些正文。首批用原有 Markdown 路径完成，尚未挂载的旧段在回填后进入查找范围。
+**历史首屏取舍。** 首批沿用原有 Markdown 路径，避免冷开时用异步占位替代已挂载的正文。回填后，旧段进入会话查找范围。
 
 Swift 长会话的编辑组保存在 [vendor 交互补丁](../../../packages/renderer/scripts/vendor-interaction-patches.mjs)：折叠属性等值写入与滚动测量去重、首次跟随窗口上限、Trajectory 订阅寿命和长流延后解析。已结算正文、历史游标、查找与折叠为回归面；准入状态与证据条件以补丁登记为准。
 
@@ -228,11 +228,21 @@ Swift 长会话的编辑组保存在 [vendor 交互补丁](../../../packages/ren
 
 **阅读所有权。** `ChatViewport` 合帧交付外层滚动。滚轮、触控位移、滚动键、滚动条和可能把焦点移出当前视口的事件可暂时保留外层位置。普通控件按下沿用分页交互。阅读状态机比较裁剪后的起点与当前位置，真实外层位移才接管滚动及仍在等待的打开锚点。内层滚动的 `scrollend` 和前一次落位的空 `scrollend` 都不能结算当前手势。50 ms 内未确认位移时恢复原所有者。临时尾部裁剪由尺寸观察或绘后落位处理。跳转回合、手动翻页、返回底部和本会话提交各有入口。 [滚动编辑组](../../../packages/renderer/scripts/vendor-interaction-patches.mjs)
 
+**长会话正文挂载。** 超过 80 个正文根条目时，Chamber 挂载阅读位置附近最多 80 个条目及尾部最多 12 个条目，重叠区合并。回合中的过程组以原座席为单位，可变高度保留已测值，尚未测量的区间用估算高度。完整的已加载事件和回合轨道继续提供导航及翻页。回合跳转和阅读恢复先挂载目标，再由 `ChatViewport` 做语义落位。窗口跨区时复用尾部占位。屏上的选区及焦点可以保留额外条目，切换来源时解除这些引用。打开的过程组单独保存展开状态和组内滚动偏移。正文座席由自己的实例上下文分派。 [挂载范围](../../../packages/renderer/src/transcript-window.ts) · [上游接点](../../../packages/renderer/scripts/vendor-transcript-patches.mjs)
+
+**查找已加载正文。** `⌘F` 在屏上的会话打开查找，分片读取已加载的消息、助手正文和工具文本。结果以条目为单位，提供上下文片段并滚动到匹配条目。跨越窗口时先挂载目标，折叠的过程沿座席已有的展开入口显示。切换来源、切换会话或隐藏窗口时结束查找。自定义插件只在 DOM 内生成的文字和尚未载入的历史不在正文数据的查找范围内。曾评估为原生查找临时挂载全文，该做法会恢复长历史的同步渲染尖峰，因此采用基于数据的查找。 [查找组件](../../../packages/renderer/src/transcript-find.tsx) · [定位接点](../../../packages/renderer/scripts/vendor-interaction-patches.mjs)
+
+**旧页合并。** 独立且闭合的事件前缀复用已加载后段的事件位置及轮次引用。新增正文排序并补齐原首行的相邻关系，回合轨道只重新计算受影响项。共享回合、缺失边界和不符合增量条件的修订沿完整重建路径。首开回填同样沿轮次和步骤切片。回填进行中收到旧页时，以最后已呈现的事件序号接续同一个队列，并采纳最新的历史结束状态。未呈现的助手结算随其所在片发布。 [前插索引](../../../packages/renderer/scripts/vendor-transcript-patches.mjs) · [回填实现](../../../packages/renderer/scripts/patches/assembly-staged.inject.txt)
+
+**长历史配对取证。** 同一 Swift WKWebView 使用相同合成事件、正文座席与显示环境，发布包和窗口版各跑三次。2,200 条正文起步，每页 50 条正文及 250 个事件，连续六页。消费到锚点校正后的第二次帧回调中位数从 74 ms 降至 25 ms，正文的 DOM 元素在回到底部后从 46,676 个降至 1,500 个，页接缝的阅读锚点偏移为 0 px。1,400 条历史在回填中遇到一页旧历史时，旧页到达后的第二次帧回调由 416–424 ms 提前到 6–8 ms，全部历史完成发布用时 407–416 ms，期间分 22 片推进。回合跳转和重挂阅读位置均落到 24 px 的指定位置。该夹具量客户端渲染阶段，真实来源另按验收清单检查网络与输入。 [前台验收](../../checklists/acceptance/render-perf-acceptance.md)
+
+**Rejected alternatives（长期历史）**。仅隐藏旧 DOM 仍保留座席、订阅和节点。按事件条数丢弃数据会改变阅读恢复和向旧回合跳转的行为。按固定行高计算滚动会在代码块展开、图像加载和过程组折叠后失去语义锚点。为新到页立即重建会挤占输入和实时发表的同一个主线程时段。
+
 **控制行布局。** 尺寸、内容和字体变化进入合并的度量。模型座席只有一份标签与努力等级。紧凑时标签从可见 flex 布局移出，度量展开需求时用该标签组与紧凑图标的宽度差补回，按原按钮上限裁剪。可见控件的读数来自已提交的盒。下一帧仅在值变化时写折叠属性。换行、第三方控制组及不同模型提供的标签沿原座席处理。 [控制行布局](../../../packages/renderer/src/composer-control-layout.ts)
 
 **首次落位。** 冷开和重挂载共用同一打开代。正文提交登记阅读意图，首次尺寸交付读取实际范围并落位。尺寸交付缺席时由一次绘后任务重试。无保存位置时按尾随意图落到物理底部。有保存位置时以语义行的实际对齐结算，临时范围裁剪期间保留原锚点。锚点自身和影响可达范围的待准备块先处理。本地分片和相关 Markdown 完结后仍越界时，保存一次可达的阅读位置。找不到可用行时保留原保存值。用户实际滚动、显式导航或提交可以接管。旧历史前插与异步正文展开同次提交时，沿同一个快照做一次阅读补偿。 [阅读与视口入口](../../../packages/renderer/scripts/vendor-interaction-patches.mjs)
 
-**已结算 Markdown。** 助手文本块达到 8,192 个 UTF-16 代码单元时，页面的同源 Worker 使用 pinned dsh 的 GFM 和数学解析器准备可克隆的树。页面同文本订阅合并，纯解析缓存沿用 128 项与 100 万来源字符的双上限。队列以同一份选择和屏上视图记录决定订阅。首次揭示时优先准备保存行及其几何依赖，或尾随模式中的最新块。显式跳转优先准备目标回合，读者移动或后续导航可改写该优先级。屏上可见的其他块按需处理，已装配的其余块在绘后补齐。每个视口共用一个交叉观察器。旧任务失去所有有效订阅且阻塞优先工作时，才回收对应的 Worker。交付校验 Worker、来源实例、会话、视图和文本修订。 [准备与交付](../../../packages/renderer/src/settled-markdown.tsx) · [解析队列](../../../packages/renderer/src/settled-markdown-queue.ts)
+**已结算 Markdown。** 助手文本块达到 8,192 个 UTF-16 代码单元时，页面的同源 Worker 使用 pinned dsh 的 GFM 和数学解析器准备可克隆的树。页面同文本订阅合并，纯解析缓存沿用 128 项与 100 万来源字符的双上限。队列以同一份选择和屏上视图记录决定订阅。首次揭示时优先准备保存行及其几何依赖，或尾随模式中的最新块。显式跳转优先准备目标回合，读者移动或后续导航可改写该优先级。屏上可见的其他块按需处理，已挂载的其余块在绘后补齐。每个视口共用一个交叉观察器。旧任务失去所有有效订阅且阻塞优先工作时，才回收对应的 Worker。交付校验 Worker、来源实例、会话、视图和文本修订。 [准备与交付](../../../packages/renderer/src/settled-markdown.tsx) · [解析队列](../../../packages/renderer/src/settled-markdown-queue.ts)
 
 Worker 启动完成后派发任务。启动和执行各有 5 秒可见相位预算。遮挡或隐藏期间暂停派发及计时，收到的解析结果或载体故障等到复显后按当前绑定结算。同一任务已有结果时，后来收到的载体故障只影响之后的派发。单块解析失败保留可读可复制原文，其余块继续准备。执行超时或载体故障后按需重建 Worker。Worker API 缺席、策略拒绝或一次启动重试失败时走同步兼容路径。正常树渲染中的引用、公式、文件路由和代码复制由当前视图绑定。准备状态与可读状态各自交付，已显示的流式前缀可以继续作为可读正文。编辑器沿会话面原有条件揭示。 [Worker](../../../packages/renderer/src/settled-markdown.worker.ts) · [会话面揭示](../../../packages/renderer/src/session-surface.ts)
 

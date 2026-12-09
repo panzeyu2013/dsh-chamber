@@ -36,14 +36,14 @@ test('a ready presentation skips the intent round-trip, a cold or different sess
   assert.match(INTENT, /export function shouldHoldViewVeil\(opts: \{/)
 })
 
-test('the sidebar highlight can paint before dispatch and WebKit feedback waits for presentation', () => {
-  assert.match(OPEN, /const signal = beginSessionNavigation\(preview \? \{ sourceId, sourceFingerprint: owner\.fingerprint, sessionId \}/)
+test('sidebar feedback and dispatch start from the same click, and presentation completes separately', () => {
+  assert.match(OPEN, /const signal = beginSessionNavigation\(\s*showPendingSelection \? \{ sourceId, sourceFingerprint: owner\.fingerprint, sessionId \}/)
   const begin = OPEN.indexOf('const signal = beginSessionNavigation')
-  const paint = OPEN.indexOf('await waitForPaint(signal)', begin)
-  const select = OPEN.indexOf('selectView(sourceId, undefined, paintReady, revealSession, signal)', paint)
+  const select = OPEN.indexOf('selectView(sourceId, undefined, paintReady, revealSession, signal)', begin)
   const dispatch = OPEN.indexOf('await openInstanceSession(sourceId, sessionId, signal)', select)
   const presented = OPEN.indexOf('await waitForPresentation(signal, deadline)', dispatch)
-  assert.ok(0 <= begin && begin < paint && paint < select && select < dispatch && dispatch < presented)
+  assert.ok(0 <= begin && begin < select && select < dispatch && dispatch < presented)
+  assert.doesNotMatch(OPEN.slice(begin, dispatch), /\bawait\b/)
 })
 
 test('an open rejection can end only its own withheld reveal', () => {

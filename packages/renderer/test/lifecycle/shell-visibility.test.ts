@@ -348,21 +348,23 @@ test('接线锁：background-phase 单一叠加壳可见性，十个相位消费
   }
 })
 
-test('接线负控：门序/四处相位门/通知事实与壳边沿回退都会变红', () => {
+test('接线负控：门序/压力采样相位/通知事实与壳边沿回退都会变红', () => {
   const compensation = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-visibility-compensation.ts'))
   const gateAt = compensation.indexOf('if (!shouldRunBackgroundPhase(document.visibilityState)) return')
   const dedupeAt = compensation.indexOf('lastCompensationAt = now')
   assert.ok(gateAt !== -1 && dedupeAt !== -1 && gateAt < dedupeAt,
     '补偿必须先过统一相位门再记录 250ms 去重时间戳')
-  const resident = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-resident-guard.ts'))
-  assert.equal((resident.match(/shouldRunBackgroundPhase\(/gu) ?? []).length, 4,
-    '压力阀四处（入口 / 快照后 / 错峰释放 / 页面恢复）都必须经统一门')
-  assert.match(resident, /if \(stopped \|\| sampling \|\| !shouldRunBackgroundPhase\(/u, '入口门')
-  assert.match(resident, /if \(stopped \|\| !shouldRunBackgroundPhase\(document\.visibilityState\)\) return/u, '快照后门')
+  const residentGuard = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-resident-guard.ts'))
+  const pressureStart = residentGuard.indexOf('const pressureArmed =')
+  assert.ok(pressureStart >= 0)
+  const resident = residentGuard.slice(pressureStart)
+  assert.match(resident, /if \(stopped \|\| sampling \|\| !runnable\) return/u, '入口门')
+  assert.match(resident, /if \(stopped \|\| phase !== observedPhase \|\| !shouldRunBackgroundPhase\(document\.visibilityState\)\) return/u, '快照后门')
   assert.match(resident,
-    /setTimeout\(\(\) => \{[\s\S]{0,160}?shouldRunBackgroundPhase\([\s\S]{0,160}?releaseSource\(id, 'pressure'\)/u,
+    /setTimeout\(\(\) => \{\s+if \(!stopped && phase === observedPhase && depsRef\.current\.shellStates\[id\] === shell\s+&& shouldRunBackgroundPhase\(document\.visibilityState\)\) releaseSource\(id, 'pressure'\)/u,
     '错峰释放的 setTimeout 内必须再判一次统一门')
-  assert.match(resident, /const onVisibility = \(\): void => \{ if \(shouldRunBackgroundPhase\(/u, '页面恢复门')
+  assert.match(resident, /const onPhase = \(\): void => \{\s+const next = shouldRunBackgroundPhase\(/u, '页面恢复门')
+  assert.match(resident, /subscribeShellVisibility\(onPhase\)/u, '窗口恢复门')
   const notifications = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-notifications.ts'))
   assert.match(notifications,
     /const requireHidden = viewStore\.getSnapshot\(\)\.painted === entry\.sourceId[\s\S]{0,240}?current === entry\.sessionId[\s\S]{0,160}?currentPageForeground\(\)/u,

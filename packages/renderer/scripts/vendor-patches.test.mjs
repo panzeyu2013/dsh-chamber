@@ -58,6 +58,10 @@ const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek
 
 /** Real pinned vendor files. */
 const FILES = {
+  chatFlow: VENDOR + 'dsh-client-ui-chat/src/client/chat/ChatFlow.tsx',
+  chatGroupSeat: VENDOR + 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx',
+  chatSnapshotBuilder: VENDOR + 'dsh-client-ui-chat/src/client/conversation-nodes/chat-snapshot-builder.ts',
+  conversationLocationIndex: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/location-index.ts',
   trajectoryAssembler: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
   sessionManager: VENDOR + 'dsh-api-session-controller/src/client/sessions/manager.ts',
   sessionService: VENDOR + 'dsh-api-session-controller/src/client/sessions/service.ts',
@@ -1522,6 +1526,34 @@ test('explicit turn navigation directs Markdown work until the reader takes over
   assert.equal(prioritized, null)
 })
 
+test('an already loaded turn lands after its row enters the transcript window', () => {
+  const { code } = applyVendorPatches(IDS.chatNavigation, readFileSync(FILES.chatNavigation, 'utf8'))
+  const ChatNavigation = evaluateSlice(code, {
+    from: 'export class ChatNavigation', to: '/**\n * Retain one navigation owner', binding: 'ChatNavigation',
+  })
+  let mounted = false
+  const requested = []
+  const landed = []
+  const busy = []
+  const viewport = {
+    stopPreserving: () => {}, cancelHistoryPrepend: () => {}, setNavigationMarkdown: () => {},
+    scrollToTurn: turn => mounted ? { turn } : null,
+    requestTranscriptAnchor: key => { requested.push(key); return true },
+  }
+  const reading = { pauseFollowing: () => {}, acceptNavigation: landing => landed.push(landing.turn) }
+  const navigation = new ChatNavigation(viewport, reading, {
+    loadThrough: () => assert.fail('a loaded turn needs no request'),
+  }, value => busy.push(value))
+  navigation.navigateToTurn({ turn: 12, anchor: { kind: 'loaded', key: 'turn:12' } })
+  assert.deepEqual(requested, ['turn:12'])
+  assert.deepEqual(landed, [])
+  assert.equal(busy.at(-1), 12)
+  mounted = true
+  navigation.reconcile()
+  assert.deepEqual(landed, [12])
+  assert.equal(busy.at(-1), null)
+})
+
 test('passive commits share a scheduled landing that resize and reader input can consume', () => {
   const source = readFileSync(FILES.reading, 'utf8')
   const { code } = applyVendorPatches(IDS.readingReal, source)
@@ -2584,6 +2616,10 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx', key: 'deliverables', real: IDS.deliverablesReal, loader: 'tsx', route: 'api/present.open' },
     { vendorFile: 'dsh-client-ui-deliverables/src/client/ReviewTab.tsx', key: 'reviewTab', real: IDS.reviewTabReal, loader: 'tsx', route: 'api/changes.open' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts', key: 'assembly', real: IDS.assembly, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatFlow.tsx', key: 'chatFlow', real: FILES.chatFlow, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx', key: 'chatGroupSeat', real: FILES.chatGroupSeat, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/conversation-nodes/chat-snapshot-builder.ts', key: 'chatSnapshotBuilder', real: FILES.chatSnapshotBuilder, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/location-index.ts', key: 'conversationLocationIndex', real: FILES.conversationLocationIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-attachment/src/client/drop-events.ts', key: 'attachmentDrop', real: IDS.attachmentDropReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx', key: 'attachmentComponent', real: IDS.attachmentComponentReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts', key: 'workspaceNavigation', real: IDS.workspaceNavigation, loader: 'ts', route: '' },
@@ -3400,6 +3436,70 @@ test('a staged prepend keeps the visible row and reports the shift to the pendin
   assert.deepEqual(result.landing.position, { anchorKey: row.dataset.chatAnchorKey, anchorTop: -8, scrollTop: 1_080 })
 })
 
+test('transcript Find searches loaded text and nested tool results without rendering rows', () => {
+  const source = readFileSync(new URL('../src/transcript-find.tsx', import.meta.url), 'utf8')
+  const excerpt = evaluateSlice(source, {
+    from: 'function* textContent(', to: 'interface SearchRequest', binding: 'transcriptExcerpt',
+  })
+  const user = { kind: 'user', data: { content: [
+    { type: 'image', text: 'not displayed as text' },
+    { type: 'text', text: 'a'.repeat(90) + ' 阅读锚点 ' + 'z'.repeat(100) },
+  ] } }
+  assert.match(excerpt(user, '阅读锚点'), /^…a+ 阅读锚点 z+…$/u)
+  assert.equal(excerpt(user, 'not displayed'), undefined)
+  const assistant = { kind: 'assistant-step', data: { blocks: [{ kind: 'reasoning', text: 'Earlier result' }] } }
+  assert.equal(excerpt(assistant, 'earlier'), 'Earlier result')
+  const tool = { kind: 'tool-call', data: { root: {
+    name: 'root', kind: 'tool-result', content: [], subCalls: [{
+      name: 'nested', kind: 'tool-result', content: [{ type: 'text', text: 'Child output' }], subCalls: [],
+    }],
+  } } }
+  assert.equal(excerpt(tool, 'child output'), 'Child output')
+  assert.equal(excerpt(tool, ''), undefined)
+})
+
+test('transcript Find lands only after materializing its target and cancels a pending landing', () => {
+  const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
+  const tasks = new Set()
+  const accepted = []
+  const calls = []
+  const content = { current: { input: { sessionId: 'current' } } }
+  const { locate, committed } = evaluateSlice(code, {
+    from: '  const pendingTranscriptMatch = useRef<', to: '  const anchorCommit = useRef<',
+    binding: '({ locate: locateTranscriptMatch, committed: () => pendingTranscriptMatch.current?.(false) })',
+    params: {
+      content, useRef: current => ({ current }), useCallback: callback => callback,
+      viewport: { scrollToTranscriptMatch(key, _opening, afterPaint) {
+        calls.push({ key, afterPaint })
+        return afterPaint ? null : { key }
+      } },
+      reading: { pauseFollowing() {}, acceptNavigation(landing) { accepted.push(landing.key) } },
+      navigation: { cancel() {} }, releaseOpeningRestore() {}, cancelPendingFollow() {},
+      performance: { now: () => 0 },
+      afterNextPaint(run) { tasks.add(run); return () => tasks.delete(run) },
+    },
+  })
+  const runFrame = () => {
+    const [run] = tasks
+    assert.ok(tasks.delete(run))
+    run()
+  }
+  locate('offscreen')
+  runFrame()
+  assert.deepEqual(accepted, [])
+  committed()
+  assert.deepEqual(calls, [{ key: 'offscreen', afterPaint: true }, { key: 'offscreen', afterPaint: false }])
+  assert.deepEqual(accepted, ['offscreen'])
+  assert.equal(tasks.size, 0)
+  locate('dismissed')()
+  assert.equal(tasks.size, 0)
+  locate('old-session')
+  content.current.input.sessionId = 'new'
+  runFrame()
+  assert.deepEqual(accepted, ['offscreen'])
+  assert.equal(tasks.size, 0)
+})
+
 test('Markdown and prepend snapshots share one reading compensation per React commit', () => {
   const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
   let captures = 0
@@ -3422,6 +3522,8 @@ test('Markdown and prepend snapshots share one reading compensation per React co
         },
       },
       content: { current: { opened: true } },
+      navigation: {},
+      restoreOpening: () => assert.fail('a settled view does not restore its opening position'),
       processContent: () => assert.fail('a settled view already owns the current content'),
     },
   })
@@ -4708,7 +4810,7 @@ function stagedHarness(code, options = {}) {
     replaceWindow: (loaded, nextHasMore) => { calls.push({ kind: 'replace', entries: loaded, hasMore: nextHasMore }); return 'none' },
     prepend: (loaded, nextHasMore) => { calls.push({ kind: 'prepend', entries: loaded, hasMore: nextHasMore }); hooks.onPrepend?.(loaded); return 'none' },
     append: event => { hooks.onAppend?.(event); return appendPublication },
-    settleAssistant: () => 'none',
+    settleAssistant: (attempt, entry) => { hooks.onSettle?.(attempt, entry); return 'none' },
   }
   let revision = 0
   let window = { revision: 0, change: { kind: 'replace' }, entries: initialEntries, hasMore }
@@ -5034,7 +5136,7 @@ test('a cold open keeps the prompt and turn start with the first readable body o
   }
 })
 
-test('replacing a staged window cancels the frame pending for its live text', () => {
+test('replacing a staged window cancels live text while an older page keeps both queues', () => {
   const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const entries = stagedEntries(6)
   for (const replace of [true, false]) {
@@ -5050,8 +5152,9 @@ test('replacing a staged window cancels the frame pending for its live text', ()
       const older = { event: { seq: -1, type: 'step/start', data: {} } }
       harness.emit({ kind: 'prepend', entries: [older] }, [older, ...withLive])
     }
-    assert.equal(harness.pendingFrames(), 0)
-    assert.equal(harness.pending(), 0)
+    assert.equal(harness.pendingFrames(), replace ? 0 : 2)
+    assert.equal(harness.pending(), replace ? 0 : 1)
+    harness.binding.dispose()
   }
 })
 
@@ -5084,7 +5187,7 @@ test('a window that still has older pages keeps hasMore true on every chunk (exe
     'the tail chunk reports the loaded window hasMore; a fully loaded window never publishes false')
 })
 
-test('a competing older-page arrival re-folds the new window exactly once (executed patched body)', () => {
+test('consecutive older pages extend the current fill without re-folding the live window', () => {
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const entries = stagedEntries(12)
   const harness = stagedHarness(patched.code, { initialEntries: entries })
@@ -5092,14 +5195,33 @@ test('a competing older-page arrival re-folds the new window exactly once (execu
   assert.ok(harness.pending() > 0, 'staging must be in flight')
   const rebuildsBefore = harness.calls.filter((call) => call.kind === 'rebuild').length
   const older = [{ event: { seq: -1, type: 'step/start', data: {} } }]
-  const full = [...older, ...entries]
-  harness.emit({ kind: 'prepend', entries: older }, full, true)
-  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').length, rebuildsBefore + 1,
-    'the competing arrival invalidates the cut and re-folds the complete window')
+  harness.emit({ kind: 'prepend', entries: older }, [...older, ...entries], true)
+  harness.runNext()
+  const earliest = [{ event: { seq: -2, type: 'turn/start', data: {} } }]
+  const full = [...earliest, ...older, ...entries]
+  harness.emit({ kind: 'prepend', entries: earliest }, full, false)
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').length, rebuildsBefore)
+  assert.ok(harness.pending() > 0, 'the first queued fill continues')
   harness.runAll()
   assert.deepEqual(harness.errors, [])
   assert.deepEqual(reconstructedSeqs(harness.calls), full.map((entry) => entry.event.seq),
-    'the re-fold publishes the new window exactly once and in order (no stale chunk survives)')
+    'the fill publishes both pages exactly once and in order')
+  assert.equal(harness.calls.at(-1).hasMore, false)
+})
+
+test('closed one-step Turns retain their headers when a staged slice advances', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12).flatMap(({ event }, index) => event.type === 'step/start'
+    ? [{ event: { seq: index * 2, type: 'turn/start', data: {} } }, { event: { ...event, seq: index * 2 + 1 } }]
+    : [{ event: { ...event, seq: index * 2 } }, { event: { seq: index * 2 + 1, type: 'turn/end', data: {} } }])
+  const harness = stagedHarness(code, { initialEntries: entries })
+  harness.binding.start()
+  harness.runAll()
+  const chunks = harness.calls.filter(call => call.kind === 'prepend')
+  assert.ok(chunks.length > 1)
+  assert.ok(chunks.every(call => call.entries[0].event.type === 'turn/start'
+    && call.entries.at(-1).event.type === 'turn/end'))
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map(entry => entry.event.seq))
 })
 
 test('the pinned upstream body folds the whole window in one pass (negative control)', () => {
@@ -5346,7 +5468,7 @@ test('the complete-window fallback also folds the post-cut window (executed patc
   assert.equal(rebuilds[0].hasMore, true, 'the full fold still reports inheritedHidden')
 })
 
-test('a competing older-page arrival keeps the loaded page and re-folds the rest post-cut (executed patched body)', () => {
+test('an older page extends a staged inherited cut without revealing the omitted rows', () => {
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const { loaded } = inheritedWindow(12)
   // The page loaded after the fold sits before the inherited marker: upstream's
@@ -5358,7 +5480,7 @@ test('a competing older-page arrival keeps the loaded page and re-folds the rest
   harness.binding.start()
   assert.ok(harness.pending() > 0, 'the initial fill is staged')
   harness.emit({ kind: 'prepend', entries: [page] }, [page, ...loaded], true)
-  assert.equal(harness.pending(), 0, 'the competing arrival cancels the staged fill')
+  assert.ok(harness.pending() > 0, 'the page joins the staged fill')
   harness.runAll()
   assert.deepEqual(harness.errors, [])
   const published = reconstructedSeqs(harness.calls)
@@ -5366,8 +5488,24 @@ test('a competing older-page arrival keeps the loaded page and re-folds the rest
   assert.ok(!published.includes(0), 'the inherited row the page never loaded stays hidden')
   assert.ok(published.every((seq) => seq === -1 || seq >= 0.5),
     'only the loaded page may precede the inherited marker')
-  const rebuild = harness.calls.filter((call) => call.kind === 'rebuild').at(-1)
-  assert.equal(rebuild.hasMore, true, 'the re-fold reports the cut window hasMore')
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').length, 1)
+  assert.equal(harness.calls.at(-1).hasMore, true, 'the final chunk reports the cut window hasMore')
+})
+
+test('a full-window recovery preserves a page explicitly requested after an inherited cut', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded, cut } = inheritedWindow(12)
+  const page = { event: { seq: -1, type: 'step/start', data: {} } }
+  const harness = stagedHarness(code, {
+    initialEntries: loaded,
+    hooks: { onPrepend: () => { throw new Error('failed slice') } },
+  })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  harness.emit({ kind: 'prepend', entries: [page] }, [page, ...loaded])
+  harness.runAll()
+  assert.equal(harness.errors.length, 1)
+  assert.deepEqual(harness.calls.at(-1).entries, [page, ...cut])
 })
 
 test('settle-assistant resumes the staged fill from the post-cut window (executed patched body)', () => {
@@ -5398,6 +5536,60 @@ test('a settled window replaces the staged fill hasMore (executed patched body)'
   const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
   assert.equal(last.hasMore, false,
     'the settled window hasMore replaces the start-of-fill flag on the last chunk')
+})
+
+test('settlement of a parked entry reaches the staged prefix exactly once', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const transient = { type: 'transient', event: { type: 'assistant/live-chunk', seq: 2.5, data: { attemptId: 'old' } } }
+  const settled = { event: { ...entries[3].event, seq: 2.5 } }
+  const settledEntries = [...entries.slice(0, 3), settled, ...entries.slice(3)]
+  const deliveries = []
+  const harness = stagedHarness(code, {
+    initialEntries: [...entries.slice(0, 3), transient, ...entries.slice(3)],
+    hooks: { onSettle: (attempt, entry) => deliveries.push({ attempt, entry }) },
+  })
+  harness.binding.start()
+  harness.emit({ kind: 'settle-assistant', attemptId: 'old', entry: settled }, settledEntries)
+  harness.runAll()
+  assert.deepEqual(deliveries, [{ attempt: 'old', entry: undefined }])
+  assert.deepEqual(reconstructedSeqs(harness.calls), settledEntries.map(entry => entry.event.seq))
+  const published = harness.calls.flatMap(call => call.entries)
+  assert.ok(published.includes(settled))
+  assert.ok(!published.includes(transient))
+})
+
+test('the location prefix reuses the suffix and falls back when a Turn straddles the seam', () => {
+  const file = FILES.conversationLocationIndex
+  const { code } = applyVendorPatches(file, readFileSync(file, 'utf8'))
+  const Index = evaluateSlice(code, { from: 'class MutableLocationDataSource', binding: 'ConversationLocationIndex' })
+  const index = new Index()
+  const entry = (seq, type, data) => ({ event: { seq, type, data } })
+  const turn = (seq, id) => [
+    entry(seq, 'turn/start', { turn: id }),
+    entry(seq + 1, 'step/start', { turn: id, step: 0 }),
+    entry(seq + 2, 'assistant/message', {}),
+    entry(seq + 3, 'step/end', { turn: id, step: 0 }),
+    entry(seq + 4, 'turn/end', { turn: id }),
+  ]
+  const tail = turn(10, 5)
+  const prefix = turn(5, 4)
+  index.rebuild(tail)
+  const retained = index.locationOf(tail[2].event)
+  const changed = index.rebuild(prefix, () => assert.fail('a closed disjoint page must not reprocess the suffix'))
+  assert.deepEqual([...changed], [5, 6, 7, 8, 9])
+  assert.deepEqual(index.snapshot().turnOrder, [4, 5])
+  assert.strictEqual(index.locationOf(tail[2].event), retained)
+  assert.equal(index.locationOf(prefix[2].event).turn.turn, 4)
+
+  const partial = turn(0, 3).slice(0, 3)
+  const next = turn(0, 3).slice(3)
+  index.rebuild([...next, ...prefix, ...tail])
+  let rebuilt = false
+  index.rebuild(partial, () => { rebuilt = true; return [...partial, ...next, ...prefix, ...tail] })
+  assert.equal(rebuilt, true)
+  assert.deepEqual(index.snapshot().turnOrder, [3, 4, 5])
+  assert.equal(index.locationOf(partial[2].event).step.status, 'closed')
 })
 
 /* ------------------------------------------------------------------------- *

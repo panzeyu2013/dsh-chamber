@@ -46,7 +46,7 @@ const ANCHORS = [
   "  private replace(window: SessionEventWindow): void {\n    const visible = this.cut(window)\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(visible.entries, visible.hasMore))\n  }",
   "      this.disposeFeed()\n      this.disposeFeed = () => {}\n      this.folded = false",
   "  dispose(): void {\n    this.following = false",
-  "      case 'settle-assistant':\n        this.publish(this.assembler.settleAssistant(",
+  "      case 'settle-assistant':\n        this.publish(this.assembler.settleAssistant(\n          window.change.attemptId,\n          window.change.entry,\n        ))\n        return",
   "      case 'prepend':\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
 ]
 

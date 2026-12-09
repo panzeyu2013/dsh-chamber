@@ -24,12 +24,31 @@ test('App wiring: the resident guard receives the live view store and both live 
     'the live view store is the release-time active/painted authority')
 })
 
-test('guard wiring: one pure snapshot builder, subscriber-gated DOM counts, refresh and input cleanup', () => {
+test('guard wiring: publish cached counts and schedule DOM reads only for diagnostics', () => {
   assert.match(GUARD, /buildResidentSnapshot\(/, 'the snapshot projection stays a pure unit')
-  assert.match(GUARD, /residentBridge\.subscriberCount\(\) > 0/, 'DOM node counts are collected only for subscribers')
-  assert.match(GUARD, /residentBridge\.onRefresh\(/, 'panel-open refresh must republish with DOM counts')
+  assert.match(GUARD, /domCountsRef\.current\.get\(shell\)/, 'state publication reads the mounted shell’s cached count')
+  assert.match(GUARD, /if \(!runnable \|\| residentBridge\.subscriberCount\(\) === 0\s+\|\| current\.active !== view\.active \|\| current\.painted !== view\.painted/,
+    'each DOM read must still have a subscriber and belong to the settled view')
+  assert.match(GUARD, /afterNextPaint\(sample, \{ requireFrame: true \}\)/)
+  assert.match(GUARD, /residentBridge\.onRefresh\(refresh\)/)
+  assert.match(GUARD, /runnable = next\s+refresh\(\)/,
+    'phase transitions must cancel hidden samples and restart sampling on reveal')
   assert.match(GUARD, /clearInput\(/, 'released/unmounted shells drop their input recency')
   assert.doesNotMatch(GUARD, /JSON\.stringify\(id\)/, 'the DOM selector must not interpolate JSON.stringify')
+})
+
+test('automatic release rechecks recent input and a declined disposal leaves the release fact unchanged', () => {
+  const recheck = GUARD.indexOf("if (reason !== 'manual' && inputProtected(lastInputAt(id), monotonicNow())) return false")
+  const reclaim = GUARD.indexOf("accepted = d.reclaimView(id, reason === 'pressure' ? 'pressure' : 'release')")
+  const accepted = GUARD.indexOf('if (!accepted) return false', reclaim)
+  const queued = GUARD.indexOf('releasingRef.current.set(id, { shell, fact:', accepted)
+  assert.ok(0 <= recheck && recheck < reclaim && reclaim < accepted && accepted < queued)
+  assert.match(GUARD, /if \(!d\.mountedViews\.includes\(id\)\) \{\s+lastReleaseRef\.current = release\.fact/,
+    'the release fact is published only after the view has actually left mountedViews')
+  assert.match(GUARD, /depsRef\.current\.shellStates\[id\] === shell\s+&& shouldRunBackgroundPhase\(document\.visibilityState\)/,
+    'staggered pressure work must still belong to the same mounted shell')
+  assert.match(GUARD, /if \(capturedAt === lastPressureCapture\.current\) return/,
+    'a cached host sample must not count as a second independent pressure observation')
 })
 
 test('panel wiring: opening the panel requests one refreshed snapshot', () => {

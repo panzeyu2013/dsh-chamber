@@ -100,6 +100,31 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
   background: transparent;
 }
 
+.chamber-transcript-find {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: 8px;
+  inset-inline-end: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  gap: 4px;
+  width: min(340px, calc(100% - 24px));
+  padding: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--border));
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-base, var(--bg));
+}
+
+.chamber-transcript-find input {
+  min-width: 0;
+}
+
+.chamber-transcript-find output {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- 实例视图（每实例一个 dsh shell） ---------- */
 
 .instance-view {

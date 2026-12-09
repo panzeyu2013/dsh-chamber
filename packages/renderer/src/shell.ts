@@ -1291,8 +1291,8 @@ export function tailWaitRemainingMs(deadlineAt: number | undefined, now: number)
 
 
 /**
- * Request opening one session: dispatch when the shell already booted, else queue for the
- * boot-settle flush. Resolves once the runtime accepted the open (the sessions face and
+ * Request opening one session: schedule dispatch when the shell already booted, else queue
+ * for the boot-settle flush. Resolves once the runtime accepted the open (the sessions face and
  * the official view owner may still be activating after settle; dispatch polls up to 8s,
  * and a pre-boot request keeps its original 68s total deadline across the flush).
  */
@@ -1594,7 +1594,9 @@ function dispatchOpen(
       }
       scheduleRetry()
     }
-    attempt()
+    // Register dispatch/cancellation immediately, but keep the official view
+    // owner off the sidebar click stack and independent of a paint opportunity.
+    queueMicrotask(attempt)
   })
 }
 

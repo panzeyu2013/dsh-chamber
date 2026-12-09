@@ -59,7 +59,7 @@ export interface ViewSchedulerDeps {
   prewarmInflightRef: { current: string | null }
   prewarmQueueRef: { current: string[] }
   prewarmSuppressedRef: { current: SetLedgerView }
-  reclaimViewRef: { current: (id: string, reason?: ViewReclaimReason) => void }
+  reclaimViewRef: { current: (id: string, reason?: ViewReclaimReason) => boolean }
   sourceLifecyclesRef: { current: SourceOwnershipRegistry | null }
   settingsTargetRef: { current: string | undefined }
   viewBootStartedAtRef: { current: Record<string, number> }
@@ -69,7 +69,7 @@ export interface ViewSchedulerDeps {
 export interface ViewScheduler {
   prewarmEligible: ReadonlySet<string>
   drainPrewarm: () => void
-  reclaimView: (id: string, reason?: ViewReclaimReason) => void
+  reclaimView: (id: string, reason?: ViewReclaimReason) => boolean
   pressurePrewarmPending: boolean
   resumePressurePrewarm: () => void
   reclaimHiddenViews: () => void
@@ -239,20 +239,17 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
    * 修正臂按逐行 host 运行边沿补、通知判定走 facts 通道（design 06 §4.2、design 19 §3.2）。
    */
   const reclaimView = useCallback((id: string, reason: ViewReclaimReason = 'release') => {
-    if (id === LOCAL_INSTANCE_ID || !mountedViews.includes(id)) return
+    if (id === LOCAL_INSTANCE_ID || !mountedViews.includes(id)) return false
     // **屏上的壳永不被回收**——持有窗内 painted 仍是旧视图而 active 已是目标，只查
     // active/pending 会拆掉用户正看的那一屏。守卫放这里覆盖所有调用臂。
-    if (id === viewStore.getSnapshot().active || id === viewStore.getSnapshot().painted || id === pendingViewRef.current) return
-    // 设置面板正在编辑的来源：拆壳 = 面板当前面消失。守卫放在**唯一拆除入口**上而
-    // 不是逐个调用点——135s 放弃臂、收割失败/放弃与遮罩放弃臂都能到达本函数。
-    // 命中即**纯 no-op**（连收割槽释放都不做）：壳仍挂在 mountedViews 里，不会触发新的
-    // 后台 boot；面板关闭后由下一臂照常恢复。
-    if (id === settingsTargetRef.current) return
+    if (id === viewStore.getSnapshot().active || id === viewStore.getSnapshot().painted || id === pendingViewRef.current) return false
+    // 所有拆除臂共用设置占用守卫。命中时保留来源壳及其收割槽，关闭面板后再参与回收。
+    if (id === settingsTargetRef.current) return false
     // 收割回收时后台槽就是它自己：先释放槽位再回收，否则 prewarmInflight 守卫会挡回。
     if (reason === 'harvest' && prewarmInflightRef.current === id) {
       prewarmInflightRef.current = null
     }
-    if (id === prewarmInflightRef.current) return
+    if (id === prewarmInflightRef.current) return false
     harvestIntentRef.current.delete(id)
     recordPressureRelease(id, reason === 'pressure' && autoPrewarmedRef.current.has(id))
     autoPrewarmedRef.current.delete(id)
@@ -276,6 +273,7 @@ export function useViewScheduler(deps: ViewSchedulerDeps): ViewScheduler {
     setMountedViews(prev => withoutRemovedSourceIds(prev, new Set([id])))
     setShellStates(prev => withoutRemovedSourceKeys(prev, new Set([id])))
     setRetryTokens(prev => withoutRemovedSourceKeys(prev, new Set([id])))
+    return true
   }, [mountedViews, forgetDegradedRetry, recordPressureRelease])
 
   // 遮罩「切换来源」的落地臂：切换落地后回收被放弃的视图；reclaimView 自己的

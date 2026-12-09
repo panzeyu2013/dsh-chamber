@@ -31,6 +31,10 @@ export const CHAMBER_SOURCE_ALIASES = Object.freeze(Object.fromEntries([
     join(repo, 'packages/renderer/src/settled-markdown.tsx')],
   ['@dsh-chamber/renderer/frame-coalescer',
     join(repo, 'packages/renderer/src/frame-coalescer.ts')],
+  ['@dsh-chamber/renderer/transcript-window',
+    join(repo, 'packages/renderer/src/transcript-window.ts')],
+  ['@dsh-chamber/renderer/transcript-find',
+    join(repo, 'packages/renderer/src/transcript-find.tsx')],
 ]))
 
 function sourceCandidates(name, subpath, remoteArtifact, source = join(vendor, name, 'src')) {
