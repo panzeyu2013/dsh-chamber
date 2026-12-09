@@ -12,8 +12,34 @@
  * 会让本门从不生效。故叠加壳层事实 shell-visibility.ts（无事件默认可见 → 旧行为
  * 不变）；判定只在本函数做一次，消费方不另开第二判断。
  */
-import { isShellVisible } from './shell-visibility.ts'
+import { isShellVisible, subscribeShellVisibility } from './shell-visibility.ts'
 
 export function shouldRunBackgroundPhase(visibilityState: DocumentVisibilityState): boolean {
   return visibilityState === 'visible' && isShellVisible()
+}
+
+interface PhaseDocument {
+  readonly visibilityState: DocumentVisibilityState
+  addEventListener(type: 'visibilitychange', listener: () => void): void
+  removeEventListener(type: 'visibilitychange', listener: () => void): void
+}
+
+/** Observe changes to the combined phase from either visibility owner. */
+export function subscribeBackgroundPhase(
+  page: PhaseDocument,
+  listener: (runnable: boolean) => void,
+): () => void {
+  let runnable = shouldRunBackgroundPhase(page.visibilityState)
+  const onVisibility = (): void => {
+    const next = shouldRunBackgroundPhase(page.visibilityState)
+    if (runnable === next) return
+    runnable = next
+    listener(next)
+  }
+  const unsubscribe = subscribeShellVisibility(onVisibility)
+  page.addEventListener('visibilitychange', onVisibility)
+  return () => {
+    unsubscribe()
+    page.removeEventListener('visibilitychange', onVisibility)
+  }
 }

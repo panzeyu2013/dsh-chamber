@@ -25,9 +25,8 @@
  * most once per relevant React commit (one dedicated publish effect).
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from '../background-phase.ts'
 import { afterNextPaint } from '../frame-coalescer.ts'
-import { subscribeShellVisibility } from '../shell-visibility.ts'
 import { useInputActivity } from './use-input-activity.ts'
 import {
   residentBridge,
@@ -341,20 +340,15 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
       cancelSample = () => clearTimeout(quiet)
     }
     const unsubscribe = residentBridge.onRefresh(refresh)
-    const onPhase = (): void => {
-      const next = shouldRunBackgroundPhase(document.visibilityState)
-      if (next === runnable) return
+    const unsubscribeVisibility = subscribeBackgroundPhase(document, next => {
       runnable = next
       refresh()
-    }
-    const unsubscribeVisibility = subscribeShellVisibility(onPhase)
-    document.addEventListener('visibilitychange', onPhase)
+    })
     refresh()
     return () => {
       cancelSample?.()
       unsubscribe()
       unsubscribeVisibility()
-      document.removeEventListener('visibilitychange', onPhase)
     }
   }, [deps.mountedViews, deps.shellStates, deps.activeView, deps.paintedView, publish])
 
@@ -415,9 +409,7 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
       } catch { /* unavailable snapshot: stay on the hard-cap path only */ }
       finally { sampling = false }
     }
-    const onPhase = (): void => {
-      const next = shouldRunBackgroundPhase(document.visibilityState)
-      if (next === runnable) return
+    const onPhase = (next: boolean): void => {
       runnable = next
       phase++
       if (timer !== undefined) clearInterval(timer)
@@ -429,14 +421,12 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
       void poll()
       timer = setInterval(() => { void poll() }, PRESSURE_POLL_MS)
     }
-    const unsubscribeVisibility = subscribeShellVisibility(onPhase)
-    document.addEventListener('visibilitychange', onPhase)
-    onPhase()
+    const unsubscribeVisibility = subscribeBackgroundPhase(document, onPhase)
+    onPhase(shouldRunBackgroundPhase(document.visibilityState))
     return () => {
       stopped = true
       if (timer !== undefined) clearInterval(timer)
       unsubscribeVisibility()
-      document.removeEventListener('visibilitychange', onPhase)
     }
   }, [pressureArmed, buildContext, releaseSource])
 

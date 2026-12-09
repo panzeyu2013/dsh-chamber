@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
-import { shouldRunBackgroundPhase } from '../../src/background-phase.ts'
+import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from '../../src/background-phase.ts'
 import {
   currentPageForeground,
   pageForegroundOf,
@@ -99,6 +99,28 @@ function makeFakePageTarget(): FakePageTarget {
 
 const readRepoFile = (relative: string): string =>
   readFileSync(new URL('../../../../' + relative, import.meta.url), 'utf8')
+
+test('combined visibility emits one edge and cleans up subscriptions from both owners', () => {
+  const shell = makeFakeTarget()
+  const page = makeFakePageTarget()
+  const document = { ...page.target, visibilityState: 'visible' as DocumentVisibilityState }
+  const uninstall = installShellVisibilityListener(shell.target)
+  const observed: boolean[] = []
+  const unsubscribe = subscribeBackgroundPhase(document, phase => observed.push(phase))
+  try {
+    shell.emit({ visible: true, occluded: true })
+    document.visibilityState = 'hidden'
+    page.emit('visibilitychange')
+    shell.emit({ visible: true, occluded: false })
+    document.visibilityState = 'visible'
+    page.emit('visibilitychange')
+    assert.deepEqual(observed, [false, true])
+  } finally {
+    unsubscribe()
+    uninstall()
+  }
+  assert.equal(page.listenerCount(), 0)
+})
 
 test('无事件时默认可见：前台相位门保持旧行为', () => {
   assert.deepEqual(currentShellVisibility(), { visible: true, occluded: false })
@@ -363,8 +385,7 @@ test('接线负控：门序/压力采样相位/通知事实与壳边沿回退都
   assert.match(resident,
     /setTimeout\(\(\) => \{\s+if \(!stopped && phase === observedPhase && depsRef\.current\.shellStates\[id\] === shell\s+&& shouldRunBackgroundPhase\(document\.visibilityState\)\) releaseSource\(id, 'pressure'\)/u,
     '错峰释放的 setTimeout 内必须再判一次统一门')
-  assert.match(resident, /const onPhase = \(\): void => \{\s+const next = shouldRunBackgroundPhase\(/u, '页面恢复门')
-  assert.match(resident, /subscribeShellVisibility\(onPhase\)/u, '窗口恢复门')
+  assert.match(resident, /subscribeBackgroundPhase\(document, onPhase\)/u, '页面和窗口共用恢复门')
   const notifications = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-notifications.ts'))
   assert.match(notifications,
     /const requireHidden = viewStore\.getSnapshot\(\)\.painted === entry\.sourceId[\s\S]{0,240}?current === entry\.sessionId[\s\S]{0,160}?currentPageForeground\(\)/u,

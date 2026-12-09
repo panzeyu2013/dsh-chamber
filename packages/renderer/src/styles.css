@@ -110,7 +110,7 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
   gap: 4px;
   width: min(340px, calc(100% - 24px));
   padding: 6px;
-  border: 1px solid var(--dsw-alias-border-l2, var(--border));
+  border: 0.5px solid var(--dsw-alias-border-l2, var(--border));
   border-radius: 6px;
   background: var(--dsw-alias-bg-base, var(--bg));
 }

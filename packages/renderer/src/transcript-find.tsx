@@ -1,33 +1,42 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import type { ChatNode, ChatNodeStore, ToolCallBlock } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
-import { shouldRunBackgroundPhase } from './background-phase.ts'
+import { isRecord } from '@dsh-chamber/dsh-chamber-wire/json-guards'
+import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from './background-phase.ts'
 import { frameText, readDocumentLocale } from './locales.ts'
-import { subscribeShellVisibility } from './shell-visibility.ts'
 
-function* textContent(parts: readonly { readonly type: string }[]): Iterable<string> {
+interface TranscriptNode {
+  readonly kind: string
+  readonly data: unknown
+}
+
+function* textContent(parts: unknown): Iterable<string> {
+  if (!Array.isArray(parts)) return
   for (const part of parts) {
-    if (part.type === 'text' && 'text' in part && typeof part.text === 'string') yield part.text
+    if (isRecord(part) && part.type === 'text' && typeof part.text === 'string') yield part.text
   }
 }
 
-function* toolText(root: ToolCallBlock): Iterable<string> {
+function* toolText(root: unknown): Iterable<string> {
   const pending = [root]
   while (pending.length > 0) {
-    const tool = pending.pop()!
-    yield tool.name
-    if ('kind' in tool) {
-      yield* textContent(tool.content)
+    const tool = pending.pop()
+    if (!isRecord(tool)) continue
+    if (typeof tool.name === 'string') yield tool.name
+    yield* textContent(tool.content)
+    if (Array.isArray(tool.subCalls)) {
       for (let at = tool.subCalls.length - 1; at >= 0; at--) pending.push(tool.subCalls[at]!)
     }
   }
 }
 
-function* transcriptText(node: ChatNode): Iterable<string> {
+function* transcriptText(node: TranscriptNode): Iterable<string> {
+  if (!isRecord(node.data)) return
   switch (node.kind) {
     case 'assistant-step':
+      if (!Array.isArray(node.data.blocks)) break
       for (const block of node.data.blocks) {
-        if (block.kind === 'text' || block.kind === 'reasoning') yield block.text
+        if (isRecord(block) && (block.kind === 'text' || block.kind === 'reasoning')
+          && typeof block.text === 'string') yield block.text
       }
       break
     case 'user':
@@ -43,7 +52,7 @@ function* transcriptText(node: ChatNode): Iterable<string> {
 }
 
 /** Search the text payload itself, without rendering an off-screen row. */
-function transcriptExcerpt(node: ChatNode | undefined, foldedQuery: string): string | undefined {
+function transcriptExcerpt(node: TranscriptNode | undefined, foldedQuery: string): string | undefined {
   if (node === undefined || foldedQuery === '') return undefined
   for (const text of transcriptText(node)) {
     const at = text.toLowerCase().indexOf(foldedQuery)
@@ -69,7 +78,7 @@ interface Match {
 interface TranscriptFindProps {
   readonly columnRef: RefObject<HTMLElement | null>
   readonly order: readonly string[]
-  readonly nodes: ChatNodeStore
+  readonly nodes: { get(key: string): TranscriptNode | undefined }
   readonly locate: (key: string) => () => void
 }
 
@@ -117,13 +126,11 @@ export function TranscriptFind({ columnRef, order, nodes, locate }: TranscriptFi
       input.current?.focus({ preventScroll: true })
     }
     const stopPainted = subscribePaintedSource(onPhase)
-    const stopVisibility = subscribeShellVisibility(onPhase)
-    page.addEventListener('visibilitychange', onPhase)
+    const stopVisibility = subscribeBackgroundPhase(page, onPhase)
     page.addEventListener('keydown', onKey, true)
     return () => {
       stopPainted()
       stopVisibility()
-      page.removeEventListener('visibilitychange', onPhase)
       page.removeEventListener('keydown', onKey, true)
     }
   }, [close, columnRef, enabled])
@@ -146,7 +153,7 @@ export function TranscriptFind({ columnRef, order, nodes, locate }: TranscriptFi
       do {
         const index = (start + scanned * request.direction + keys.length) % keys.length
         const key = keys[index]!
-        const node = store.get(key) as ChatNode | undefined
+        const node = store.get(key)
         const excerpt = transcriptExcerpt(node, folded)
         if (excerpt !== undefined) {
           setMatch({ key, excerpt })

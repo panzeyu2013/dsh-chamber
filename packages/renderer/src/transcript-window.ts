@@ -1,5 +1,4 @@
 import { useCallback, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
-import type { RenderEntry } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 
 const WINDOW_ROWS = 80
@@ -23,8 +22,14 @@ export interface TranscriptWindowPlan {
 
 export type TranscriptGroupMemory = Map<string, { top: number }>
 
+interface TranscriptEntry {
+  readonly kind: 'group' | 'node'
+  readonly key: string
+  readonly groupPart?: string
+}
+
 interface TranscriptWindowInput {
-  readonly entries: readonly RenderEntry[]
+  readonly entries: readonly TranscriptEntry[]
   readonly columnRef: RefObject<HTMLElement | null>
   readonly listRef: RefObject<HTMLElement | null>
   readonly sessionId: string
@@ -34,7 +39,7 @@ interface TranscriptWindowInput {
   readonly motionActive: () => boolean
 }
 
-function flowKey(entry: RenderEntry): string {
+function flowKey(entry: TranscriptEntry): string {
   return entry.kind === 'group' ? `group:${entry.key}`
     : entry.groupPart === undefined || entry.groupPart === 'response' ? entry.key
     : JSON.stringify([entry.key, entry.groupPart])

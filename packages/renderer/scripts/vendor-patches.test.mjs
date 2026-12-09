@@ -28,6 +28,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { API } from 'typescript/unstable/sync'
+import { isRecord } from '@dsh-chamber/dsh-chamber-wire/json-guards'
 import {
   applyVendorPatches, checkRetiredPatches, checkVendorPatchSources, countSourcemapSegments,
   decodeSourcemapMappings, probeVendorPatchRetirement, RETIRED_PATCHES, VENDOR_PATCHES,
@@ -3439,7 +3440,7 @@ test('a staged prepend keeps the visible row and reports the shift to the pendin
 test('transcript Find searches loaded text and nested tool results without rendering rows', () => {
   const source = readFileSync(new URL('../src/transcript-find.tsx', import.meta.url), 'utf8')
   const excerpt = evaluateSlice(source, {
-    from: 'function* textContent(', to: 'interface SearchRequest', binding: 'transcriptExcerpt',
+    from: 'function* textContent(', to: 'interface SearchRequest', binding: 'transcriptExcerpt', params: { isRecord },
   })
   const user = { kind: 'user', data: { content: [
     { type: 'image', text: 'not displayed as text' },
@@ -3450,7 +3451,7 @@ test('transcript Find searches loaded text and nested tool results without rende
   const assistant = { kind: 'assistant-step', data: { blocks: [{ kind: 'reasoning', text: 'Earlier result' }] } }
   assert.equal(excerpt(assistant, 'earlier'), 'Earlier result')
   const tool = { kind: 'tool-call', data: { root: {
-    name: 'root', kind: 'tool-result', content: [], subCalls: [{
+    name: 'root', phase: 'start', subCalls: [{
       name: 'nested', kind: 'tool-result', content: [{ type: 'text', text: 'Child output' }], subCalls: [],
     }],
   } } }
