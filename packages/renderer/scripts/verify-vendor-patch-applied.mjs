@@ -268,13 +268,13 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx',
-    what: 'the group restores its remembered inner scroll position',
-    present: /\.scrollTop\s*=\s*[\w$]+\.top[\s\S]{0,1900}?["']data-step-process-body["']/u,
+    what: 'the group binds member lifetime and inner scroll to the transcript window',
+    present: /\{\s*mountMembers:\s*[\w$]+,\s*onScroll:\s*[\w$]+\s*\}\s*=[\s\S]{0,200}?revealBody:\s*[\w$]+,\s*onProcessScroll:\s*[\w$]+\.onScroll/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
     what: 'the reader confirms a physical move before cancelling a tail landing',
-    present: /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0)\)/u,
+    present: /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0),/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',

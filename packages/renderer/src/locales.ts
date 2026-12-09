@@ -142,6 +142,7 @@ export const zh = {
   'transcriptFind.next': '下一个匹配条目',
   'transcriptFind.close': '关闭查找',
   'transcriptFind.none': '已加载的正文中没有匹配项',
+  'transcriptCopy.partial': '选区跨过了尚未挂载的正文，剪贴板未改动。可分段复制，或在会话标题菜单中复制完整 Markdown。',
   /** Notification title: a session finished its turn. */
   'notification.sessionComplete': '会话已完成',
   /** Notification title: a held completion was flushed by its goal's outcome
@@ -218,6 +219,7 @@ export const en: Record<FrameKey, string> = {
   'transcriptFind.next': 'Next matching entry',
   'transcriptFind.close': 'Close Find',
   'transcriptFind.none': 'No matches in the loaded conversation',
+  'transcriptCopy.partial': 'The selection crosses text outside the rendered window. The clipboard is unchanged. Copy in smaller sections or use Copy Markdown in the session header menu.',
   'notification.sessionComplete': 'Session complete',
   'notification.goalCompleted': 'Goal completed',
   'notification.goalBlocked': 'Goal blocked',
