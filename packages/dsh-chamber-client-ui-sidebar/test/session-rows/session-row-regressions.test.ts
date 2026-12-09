@@ -191,11 +191,14 @@ test('ctxValue covers every interface field and the stable wrapper is created on
   assert.ok(iface !== null && drags !== null, 'the section context and its drag interface both exist')
   const fields = [...`${iface[1]}\n${drags[1]}`.matchAll(/^\s{2}([A-Za-z_$][\w$]*)\??:/gm)].map(match => match[1])
   assert.ok(fields.length >= 50, `interface fields parsed (${fields.length})`)
-  const literal = /const ctxValue: SidebarSectionContextValue = useMemo\(\(\) => \(\{([\s\S]*?)\}\), \[([\s\S]*?)\]\)/.exec(ROOT)
+  const literal = /const ctxValue: SidebarNavigationProps\['ctxValue'\] = useMemo\(\(\) => \(\{([\s\S]*?)\}\), \[([\s\S]*?)\]\)/.exec(ROOT)
+  const navigation = read('../../src/client/SidebarNavigation.tsx')
+  const section = /const sectionContext = useMemo\(\(\) => \(\{ \.\.\.ctxValue, ([\w, ]+) \}\)/.exec(navigation)
   const actions = /const actions = useStableHandlers\(\{([\s\S]*?)\n  \}\)/.exec(ROOT)
-  assert.ok(literal !== null && actions !== null)
+  assert.ok(literal !== null && actions !== null && section !== null)
+  const pageFields = section[1].split(', ')
   for (const field of fields) {
-    assert.ok(literal[1].includes(`    ${field},`) || actions[1].includes(`    ${field},`),
+    assert.ok(pageFields.includes(field) || literal[1].includes(`    ${field},`) || actions[1].includes(`    ${field},`),
       `ctxValue must provide ${field}`)
   }
   const helperAt = ROOT.indexOf('function useStableHandlers')

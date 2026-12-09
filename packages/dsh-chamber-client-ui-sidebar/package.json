@@ -22,6 +22,7 @@
       "types": "./src/client/index.ts",
       "default": "./src/client/index.ts"
     },
+    "./navigation-host": "./src/client/navigation-host.tsx",
     "./package.json": "./package.json"
   },
   "dsh": {

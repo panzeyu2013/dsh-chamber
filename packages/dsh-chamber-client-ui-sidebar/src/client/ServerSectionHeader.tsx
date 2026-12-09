@@ -75,6 +75,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
     usePanelInfo,
     selectPanel,
     renderFactorySlot,
+    owner,
     panelMore,
   } = useSidebarSection()
   /**
@@ -344,7 +345,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                         隐藏，Tab 落到恒在的折叠钮即冒泡置位 `.sourceActionsVisible`，再 Tab 进入本条。 */}
                     {server.id === chamberInstanceId && panels.map(panel => (
                       <PanelHeaderEntry
-                        key={panel.id}
+                        key={`${owner}:${panel.id}`}
                         id={panel.id}
                         label={panel.label}
                         usePanelInfo={usePanelInfo}
@@ -357,8 +358,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                       />
                     ))}
                     {server.id === chamberInstanceId && panelMore !== undefined && (
-                      <PanelMoreMenu controls={panelMore} compact t={t} canOpen={() => {
-
+                      <PanelMoreMenu key={owner} controls={panelMore} compact t={t} canOpen={() => {
                         clearPendingClick()
                         return true
                       }} />

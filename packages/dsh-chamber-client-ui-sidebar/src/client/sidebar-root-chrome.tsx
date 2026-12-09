@@ -30,16 +30,19 @@ export function sourceDotStyle(server: ChamberServerAggregate): CSSProperties | 
 /**
  * Region-scoped error boundary around the chamber list: an unexpected render error
  * (e.g. an interaction state meeting a malformed projection) must never take the
- * whole shell down; the list region shows the error inline. The region remounts on
- * the next sidebar expand/collapse cycle, which clears the boundary.
+ * whole shell down. A layout or source change lets a failed region retry.
  */
-export class ChamberListBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  constructor(props: { children: ReactNode }) {
-    super(props)
-    this.state = { error: null }
+type ListBoundaryProps = { children: ReactNode; owner: string; wide: boolean }
+type ListBoundaryState = Pick<ListBoundaryProps, 'owner' | 'wide'> & { error: Error | null }
+
+export class ChamberListBoundary extends Component<ListBoundaryProps, ListBoundaryState> {
+  state: ListBoundaryState = { error: null, owner: this.props.owner, wide: this.props.wide }
+
+  static getDerivedStateFromProps({ owner, wide }: ListBoundaryProps, state: ListBoundaryState): ListBoundaryState | null {
+    return owner === state.owner && wide === state.wide ? null : { error: null, owner, wide }
   }
 
-  static getDerivedStateFromError(error: Error): { error: Error | null } {
+  static getDerivedStateFromError(error: Error): Pick<ListBoundaryState, 'error'> {
     return { error }
   }
 

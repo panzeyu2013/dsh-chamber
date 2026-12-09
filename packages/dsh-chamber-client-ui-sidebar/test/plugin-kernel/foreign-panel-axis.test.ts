@@ -220,7 +220,7 @@ test('the non-active header renders the two tiers: published entries first, defa
   // Owning tier unchanged: same gate + same entry form + same in-shell selector.
   assert.match(normalize(header), /\{server\.id === chamberInstanceId && panels\.map\(panel => \(/,
     'the owning branch keeps its gate and ledger')
-  assert.match(normalize(header), /<PanelHeaderEntry key=\{panel\.id\} id=\{panel\.id\} label=\{panel\.label\}/)
+  assert.match(normalize(header), /<PanelHeaderEntry key=\{\x60\$\{owner\}:\$\{panel\.id\}\x60\} id=\{panel\.id\} label=\{panel\.label\}/)
   // Foreign tier placement: after the owning map, before the view-options control.
   const owningAt = header.indexOf('panels.map(panel =>')
   const foreignAt = header.indexOf('foreign.map(entry =>')

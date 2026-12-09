@@ -1166,17 +1166,34 @@
   display: none;
 }
 
-/* Icon action button (the workspace new-session control, the three-dot kebab
-   trigger, and the session row's dedicated archive button — upstream
-   ArchiveSessionRowButton): 20px hit box. Glyph sizes differ per icon — the kebab is the official 16px
-   ellipsis, the new-session control draws the official new-chat artwork at
-   its 16px default (`IconNewChatOutlineRegular`, upstream’s own glyph on this
-   seat). The full reset (appearance/
-   outline/line-height/font-size) kills every UA chrome artifact — Safari's
-   button chrome and the click-focus ring must never draw a frame around the
-   button; the grid centering pins the glyph to the exact center regardless
-   of glyph metrics. Hover is color-only (no box) — the row hover already
-   carries the background. */
+/* Same 24px hit target on a 16px footprint as the upstream row trigger. */
+.rowMenuButton {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.rowMenuButton:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .rowMenuButton:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+/* Compact 20px workspace and session actions. The row supplies the hover background. */
 .actionIcon {
   flex: none;
   display: grid;

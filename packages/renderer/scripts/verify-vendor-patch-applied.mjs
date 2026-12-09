@@ -56,6 +56,16 @@ export const VENDOR_PATCH_MARKERS = [
     present: /\.getPropertyPriority\(["']color-scheme["']\)/u,
   },
   {
+    vendorFile: 'dsh-client-ui-renderer/src/client/scoped-slots.tsx',
+    what: 'the Chamber sidebar receives its source scope from the slot renderer',
+    present: /(?:\.chamberNavigationScope|\[["']chamberNavigationScope["']\])\s*=\s*[\w$]+\(/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx',
+    what: 'contextual menu cleanup removes its own IDREF from the current trigger controls',
+    present: /\.getAttribute\(["']aria-controls["']\)[\s\S]{0,320}?\.filter\(([\w$]+)\s*=>\s*\1\s*!==\s*[\w$]+\)[\s\S]{0,120}?\.removeAttribute\(["']aria-controls["']\)/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
     what: 'subscribed document viewports share resize-driven geometry',
     present: /getSnapshot:\s*\(\)\s*=>\s*[\w$]+\.size\s*===\s*0\s*\?[\s\S]{0,600}?new\s+[\w$]+\.ResizeObserver\([\w$]+\)[\s\S]{0,100}?\.observe\([\w$]+\.documentElement\)/u,
@@ -258,13 +268,13 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx',
-    what: 'the group restores its remembered inner scroll position',
-    present: /\.scrollTop\s*=\s*[\w$]+\.top[\s\S]{0,1900}?["']data-step-process-body["']/u,
+    what: 'the group binds member lifetime and inner scroll to the transcript window',
+    present: /\{\s*mountMembers:\s*[\w$]+,\s*onScroll:\s*[\w$]+\s*\}\s*=[\s\S]{0,200}?revealBody:\s*[\w$]+,\s*onProcessScroll:\s*[\w$]+\.onScroll/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
     what: 'the reader confirms a physical move before cancelling a tail landing',
-    present: /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0)\)/u,
+    present: /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0),/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',

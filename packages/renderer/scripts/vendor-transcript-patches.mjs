@@ -235,7 +235,7 @@ declare module '../contract/slots.ts' {
 const CHAT_GROUP_WINDOW_EDITS = [
   {
     expect: "import { useDisclosure } from './use-disclosure.ts'",
-    replace: "import type { TranscriptGroupMemory } from '@dsh-chamber/renderer/transcript-window'",
+    replace: "import { useTranscriptGroupBody, useTranscriptGroupOpen, type TranscriptGroupMemory } from '@dsh-chamber/renderer/transcript-window'",
   },
   {
     expect: '  readonly groupKey: GroupKey\n  readonly useChatGroup: ChatFlowSlotProps[\'useChatGroup\']\n  readonly useGroupHeaderAction:',
@@ -247,34 +247,27 @@ const CHAT_GROUP_WINDOW_EDITS = [
   },
   {
     expect: '  const { expanded: open, setExpanded: setOpen } = useDisclosure()',
-    replace: `  const [open, setOpenState] = useState(() => chamberMemory?.has(groupKey) === true)
-  const setOpen = useCallback((next: boolean) => {
-    if (next) {
-      if (chamberMemory !== undefined && !chamberMemory.has(groupKey)) chamberMemory.set(groupKey, { top: 0 })
-    } else chamberMemory?.delete(groupKey)
-    setOpenState(next)
-  }, [chamberMemory, groupKey])`,
+    replace: '  const { open, setOpen } = useTranscriptGroupOpen(chamberMemory, groupKey)',
   },
   {
-    expect: "import { memo, useCallback, useEffect, useId, useRef, useState,",
-    replace: "import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,",
+    expect: '  const bodyRef = props.useGroupAction(grouped && !open, reveal)',
+    replace: '  const bodyHidden = grouped && !open\n  const bodyRef = props.useGroupAction(bodyHidden, reveal)',
   },
   {
     expect: '  const { edges, events, initialize } = useProcessScroll(bodyRef, contentRef, open, grouped)',
     replace: `  const { edges, events, initialize } = useProcessScroll(bodyRef, contentRef, open, grouped)
-  useLayoutEffect(() => {
-    const saved = chamberMemory?.get(groupKey)
-    if (open && grouped && saved !== undefined && bodyRef.current !== null) bodyRef.current.scrollTop = saved.top
-  }, [bodyRef, chamberMemory, groupKey, grouped, open])`,
+  const { mountMembers, onScroll } = useTranscriptGroupBody({
+    memory: chamberMemory, groupKey, rootRef, bodyRef, completed: closed === true, outerHidden, bodyHidden,
+    scrollable: grouped && open && !outerHidden, revealOuter, revealBody: reveal, onProcessScroll: events.onScroll,
+  })`,
+  },
+  {
+    expect: '          <GroupMembers {...props} members={members} />',
+    replace: '          {mountMembers && <GroupMembers {...props} members={members} />}',
   },
   {
     expect: '        {...events}>',
-    replace: `        {...events}
-        onScroll={(event) => {
-          events.onScroll?.(event)
-          const saved = chamberMemory?.get(groupKey)
-          if (open && grouped && saved !== undefined) saved.top = event.currentTarget.scrollTop
-        }}>`,
+    replace: '        {...events} onScroll={onScroll}>',
   },
 ]
 
@@ -299,7 +292,7 @@ import { useTranscriptWindow } from '@dsh-chamber/renderer/transcript-window'`,
         || (member.groupPart !== undefined && JSON.stringify([member.key, member.groupPart]) === key)))
     return index < 0 ? undefined : index
   }, [entries, groupedView])
-  const { plan: chamberTranscript, reveal, groups: chamberTranscriptGroups } = useTranscriptWindow({
+  const { plan: chamberTranscript, reveal, groups: chamberTranscriptGroups, copyNotice } = useTranscriptWindow({
     entries, columnRef: scroll.columnRef, listRef: scroll.listRef, sessionId, presentation: transcriptView,
     restoreKey: !scroll.initialized ? chatScroll.read()?.anchorKey : undefined, groupIndex,
     motionActive: scroll.transcriptMotionActive,
@@ -318,6 +311,7 @@ import { useTranscriptWindow } from '@dsh-chamber/renderer/transcript-window'`,
     replace: `    <div className={css.frame}>
       <TranscriptFind key={sessionId} columnRef={scroll.columnRef} order={order} nodes={nodeStore}
         locate={scroll.locateTranscriptMatch} />
+      {copyNotice !== undefined && <div className="chamber-transcript-copy-notice" role="status">{copyNotice}</div>}
       {scroll.initialized && (`,
   },
 ]
@@ -333,8 +327,8 @@ export const TRANSCRIPT_PATCHES = Object.freeze([
       'In three same-display Swift WKWebView replays per arm with the real ChatView and fixed 50-row pages, six pages after 2,200 loaded rows left 46,676 transcript elements at the floor before the fix and 1,500 with bounded mounting. Page-to-second-frame was 65–88 ms before and 23–25 ms after, with the same keyed reader anchor. A separate replay exercised a loaded Turn jump, saved-position restore, and selection. Find now searches the loaded model and mounts the match window instead of the full transcript.',
       'Retire the Flow and scroll adapters once the upstream Chat owns bounded mounting with semantic jumps, prepends and read-position restoration.'],
     ['ui-chat', 'chat/ChatGroupSeat.tsx', CHAT_GROUP_WINDOW_EDITS,
-      'Closed-history process groups can leave the mounted window. Keep a reader-opened group and its inner scroll offset as lightweight per-view state.',
-      'Retire with the transcript window when upstream owns the lifetime of open process groups outside the viewport.'],
+      'The outer window cannot bound the children of a hidden process group. In the paired WKWebView replay, 48 collapsed groups went from 35,280 elements to 720, and 96 groups went from 58,801 to 1,201. Release completed group members after the native fold hides the body. Preserve live seats, inner scroll and the existing disclosure actions for semantic navigation.',
+      'Retire when upstream releases hidden completed process members while retaining scroll memory and semantic reveal across the window.'],
   ].map(([pkg, path, edits, reason, noRetireForm]) => Object.freeze({
     idSuffixes: Object.freeze([`dsh-client-${pkg}/src/client/${path}`, `packages/client/${pkg}/src/client/${path}`]),
     vendorFile: `dsh-client-${pkg}/src/client/${path}`,

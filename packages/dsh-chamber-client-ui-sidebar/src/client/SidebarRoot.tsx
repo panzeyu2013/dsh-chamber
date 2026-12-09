@@ -10,7 +10,7 @@
  * (cross-ctx live sync); drag commits go through the wire with an optimistic override that
  * self-heals on the next pull; search is a debounced per-source unary content search (one
  * 30s-aborted job per query); the pinned 待办区 is a pure projection over the SAME merged facts. */
-import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   BrandWordmark, FishLogo, IconNewChatOutlineMedium, IconNewChatOutlineRegular, IconPanelLeftOutlineRegular,
@@ -20,15 +20,9 @@ import type { ShortcutsHook, SidebarRootComponentProps, SidebarWorkspaceGitConte
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { getInstanceClient, searchSessions } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { setSearchFetcher } from '@dsh-chamber/dsh-chamber-client-core/search-state'
-import { SessionTodoArea } from './SessionTodoArea.tsx'
-import { ServerSection } from './ServerSection.tsx'
-import { sourceHeaderActivatable, sourceHeaderTitle } from './server-section-model.ts'
-import {
-  SidebarRowContext, SidebarSectionContext, sourceAccentStyle,
-  useSidebarRowContextValue, type SidebarSectionContextValue,
-} from './sidebar-context.ts'
-import { SidebarPaintedContext } from './sidebar-painted.ts'
-import { ChamberListBoundary, PanelMoreMenu, PanelRow, sourceDotStyle, type PanelsHook } from './sidebar-root-chrome.tsx'
+import { SharedSidebarNavigation, SidebarNavigation, type SidebarNavigationProps } from './SidebarNavigation.tsx'
+import { useSidebarNavigation } from './navigation-host.tsx'
+import { ChamberListBoundary, PanelMoreMenu, PanelRow, type PanelsHook } from './sidebar-root-chrome.tsx'
 import { visiblePanelEntries } from './panel-source.ts'
 import { useSidebarCollapse } from './sidebar-root-collapse.ts'
 import { useSidebarProjection } from './sidebar-root-projection.ts'
@@ -43,7 +37,6 @@ import { SidebarRootDialogs, useSidebarDialogs } from './sidebar-root-dialogs.ts
 import type { ShortcutBridgeReady } from './shortcut-bridge.ts'
 import { useSidebarShortcutRequests } from './use-sidebar-shortcut-requests.ts'
 import css from './SidebarRoot.module.css'
-import cc from './sidebar-chamber.module.css'
 
 // 在模块作用域把共享 search controller 的 wire fetch 接一次（controller 保持纯的、
 // 可用 plain node 测试的状态机；instance-api 的 unary client 仅限浏览器/vite）。
@@ -89,6 +82,7 @@ export function SidebarRoot({
   selectPanel,
   setPinned,
   closeRowMenu,
+  toggleRowMenu,
   usePanels,
   useEntryPins,
   useEntryActions,
@@ -102,6 +96,7 @@ export function SidebarRoot({
   t,
   renderSlot,
   renderFactorySlot,
+  chamberNavigationScope,
 }: SidebarRootComponentProps) {
   const subscribeShortcutReady = useCallback(
     (listener: () => void) => shortcutBridge?.subscribe(listener) ?? (() => {}),
@@ -142,12 +137,15 @@ export function SidebarRoot({
     key: 'sidebar.session.row.leading' | 'sidebar.session.row.trailing' | 'sidebar.session.row.hover',
     owner: { sessionId: string },
   ) => ReactNode
+  const region = useRef<HTMLDivElement>(null)
+  const owner = useId()
+  const sharedNavigation = Boolean(chamberInstanceId) && chamberNavigationScope !== undefined
   // 跨切面状态由各主题 hook 持有；每个 hook 无条件按固定顺序调用，effect 顺序稳定。
   const {
-    servers, viewPrefs, painted, orderedServers, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
+    servers, viewPrefs, painted, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
     sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
   } = useSidebarProjection(chamberInstanceId)
-  const { wide, column, lastWideWidth, pointerInside, setPointerInside, cancelLinger, armLinger } =
+  const { wide, column, lastWideWidth, pointerInside } =
     useSidebarCollapse(collapsed, width, painted, drawer)
   const rowMenuOpener = useRowMenuOpener((opener: string | null) => opener)
   useLayoutEffect(() => {
@@ -158,18 +156,35 @@ export function SidebarRoot({
   // 0.2.2-alpha.3 drawer semantics (vendor ui-sidebar): a narrow frame presents the
   // retained sidebar as a modal layer; Escape / outside press closes it, and focus
   // returns to the opener (or the rail toggle) after a drawer collapse.
-  const sidebarFocus = useRef<Element | null>(null)
+  const sidebarFocus = useRef<WeakRef<Element>>(undefined)
+  useLayoutEffect(() => {
+    const element = column.current
+    if (!painted || element === null) return
+    // The navigation has its own React tree and is a physical child of this column.
+    const focus = (event: FocusEvent): void => {
+      if (event.target instanceof Element) sidebarFocus.current = new WeakRef(event.target)
+    }
+    element.addEventListener('focusin', focus)
+    return () => {
+      element.removeEventListener('focusin', focus)
+      sidebarFocus.current = undefined
+    }
+  }, [column, painted])
   useModalLayer(column, drawer && !collapsed, toggleSidebar)
   useLayoutEffect(() => {
-    if (!collapsed) return
-    const controlled = sidebarFocus.current?.getAttribute('aria-controls')?.split(/\s+/u) ?? []
-    const ownsMenuFocus = controlled.some(id => document.getElementById(id)?.contains(document.activeElement))
-    if (sidebarFocus.current !== document.activeElement && !ownsMenuFocus) return
+    const element = column.current
+    if (!painted || !collapsed || element === null) return
+    const page = element.ownerDocument
+    const active = page.activeElement
+    const previous = sidebarFocus.current?.deref()
+    const controlled = previous?.getAttribute('aria-controls')?.split(/\s+/u) ?? []
+    const ownsMenuFocus = controlled.some(id => page.getElementById(id)?.contains(active))
+    if (previous !== active && !element.contains(active) && !ownsMenuFocus) return
     const opener = drawer
-      ? column.current?.ownerDocument.querySelector<HTMLElement>('[data-sidebar-opener]')
-      : column.current?.querySelector<HTMLElement>('[data-sidebar-toggle]')
+      ? (element.closest('[data-instance]') ?? page).querySelector<HTMLElement>('[data-sidebar-opener]')
+      : element.querySelector<HTMLElement>('[data-sidebar-toggle]')
     if (opener != null && !isBehindModal(opener)) focusWithoutRing(opener, { preventScroll: true })
-  }, [drawer, collapsed])
+  }, [column, drawer, collapsed, painted])
   const { rowErrors, setRowErrors, runAction, runActionWithOutcome } = useSidebarActions(t)
   // 来源级普通警示（归档行不可打开、复制反馈、批量归档四态；upstream RowActionToast 的 N-ctx 实例化）：
   // per-shell 瞬态。servers 参与：断连来源的警示与其计时器一并清除（TTL 内重连不得弹回）。
@@ -213,10 +228,11 @@ export function SidebarRoot({
   }, [clearOpenRowError])
 
   // The sidebar's attention strip shares the row's navigation guards.
-  const requestTodoOpen = (sourceId: string, sessionId: string): void => {
-    if (dialogs.sessionRename?.sourceId === sourceId && dialogs.sessionRename.sessionId === sessionId) return
+  const sessionRename = dialogs.sessionRename
+  const requestTodoOpen = useCallback((sourceId: string, sessionId: string): void => {
+    if (sessionRename?.sourceId === sourceId && sessionRename.sessionId === sessionId) return
     openSession(sourceId, sessionId)
-  }
+  }, [sessionRename, openSession])
 
   // chamber：每个渲染周期一个 context value——各 per-source section 经 provider
   // （sidebar-context.ts）读取跨切面状态/动作，而不是穿三层组件传 ~40 个 prop；
@@ -252,9 +268,9 @@ export function SidebarRoot({
   const panelMore = useMemo(() => painted && hasMore ? {
     panels: panelEntries, unpinned, usePanelInfo, selectPanel, setPinned, renderSlot,
   } : undefined, [painted, hasMore, panelEntries, unpinned, usePanelInfo, selectPanel, setPinned, renderSlot])
-  const ctxValue: SidebarSectionContextValue = useMemo(() => ({
-    wide,
+  const ctxValue: SidebarNavigationProps['ctxValue'] = useMemo(() => ({
     t,
+    owner,
     chamberInstanceId,
     useShortcuts,
     shortcutSearchWired,
@@ -266,7 +282,6 @@ export function SidebarRoot({
     usePanelInfo,
     renderFactorySlot,
     panelMore,
-    viewPrefs,
     ...actions,
     sessionOrderOverride,
     workspaceOrderOverride,
@@ -278,6 +293,7 @@ export function SidebarRoot({
     rowErrors,
     useContextMenu,
     rowMenuOpener,
+    toggleRowMenu,
     workspaceT,
     sortMenuOpen,
     setSortMenuOpen,
@@ -287,15 +303,22 @@ export function SidebarRoot({
     notices,
     showNotice,
   }), [
-    wide, t, chamberInstanceId, useShortcuts, shortcutSearchWired, shortcutAddWired,
+    t, owner, chamberInstanceId, useShortcuts, shortcutSearchWired, shortcutAddWired,
     renderWorkspaceGit, renderSessionSeat, panels, selectPanel,
-    usePanelInfo, renderFactorySlot, panelMore, viewPrefs, actions,
+    usePanelInfo, renderFactorySlot, panelMore, actions,
     sessionOrderOverride, workspaceOrderOverride,
     sessionDrag, workspaceDrag, checkoutDrag, serverDrag, dragPressOnButtonRef,
-    rowErrors, useContextMenu, rowMenuOpener, workspaceT, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
+    rowErrors, useContextMenu, rowMenuOpener, toggleRowMenu, workspaceT, sortMenuOpen, setSortMenuOpen, renaming, setRenaming,
     openSession, notices, showNotice,
   ])
-  const rowContext = useSidebarRowContextValue(ctxValue)
+  const renderNavigation = useMemo(() => {
+    if (chamberNavigationScope === undefined) return undefined
+    return (painted: boolean, wide: boolean) => <SharedSidebarNavigation
+      owner={owner} scope={chamberNavigationScope} painted={painted} wide={wide}
+      ctxValue={ctxValue} requestTodoOpen={requestTodoOpen}
+    />
+  }, [owner, chamberNavigationScope, ctxValue, requestTodoOpen])
+  useSidebarNavigation(chamberInstanceId, region, wide, renderNavigation)
 
   // macOS 隐藏标题栏（红绿灯浮在侧栏顶，Swift 壳 titlebarAppearsTransparent；上游官方
   // 桌面 titleBarStyle:'hiddenInset' 同形）：该带与红绿灯同一行，展开/折叠两态都把面板
@@ -353,7 +376,6 @@ export function SidebarRoot({
   return (
     <div
       ref={column}
-      onFocusCapture={(event) => { sidebarFocus.current = event.target }}
       role={drawer ? 'dialog' : undefined}
       data-shortcut-modal={drawer ? 'sidebar' : undefined}
       aria-modal={drawer && !collapsed ? true : undefined}
@@ -364,11 +386,6 @@ export function SidebarRoot({
         collapsed && wide && css.fading, !pointerInside && css.quietBars,
       )}
       style={wide ? { width: collapsed ? lastWideWidth.current : width } : undefined}
-      onPointerEnter={() => {
-        cancelLinger()
-        setPointerInside(true)
-      }}
-      onPointerLeave={() => { armLinger() }}
     >
       {/* macOS 隐藏标题栏：带内只有面板开关（红绿灯由原生窗画在同一行的左端）。带与
           logo 行都打 data-window-drag：Swift 壳据此把按下的行转成原生窗口拖拽
@@ -451,77 +468,11 @@ export function SidebarRoot({
         </nav>
       )}
 
-      {/* 浏览区在两态都填满控件与 foot 之间的列。chamber patch：多来源会话列表替代官方
-          `sidebar.workspaces`；列表包在 region boundary 内——意外渲染错误不得拖垮壳或应用。 */}
-      <div className={css.regionArea}>
-        <ChamberListBoundary>
-        {/* chamber（会话待办区）：滚动区之上的固定 attention 块，仅宽态、仅在有条目时渲染
-            （纯投影派生）。在 region boundary 内：派生异常不得拖垮整个壳。 */}
-        {wide ? (
-          <>
-          {/* 页面级 painted 闸覆盖壳内**所有**页面级订阅（待办区与菜单 hook 同样在列，
-              design 06 §2.5「同闸覆盖」）：provider 必须包住待办区，不能只包列表。 */}
-          <SidebarPaintedContext.Provider value={painted}>
-          <SessionTodoArea
-            serverOrder={viewPrefs.serverOrder}
-            chamberInstanceId={chamberInstanceId ?? ''}
-            requestOpen={requestTodoOpen}
-            t={t}
-          />
-        {/* chamber（scroll sync）：滚动容器带 data-chamber-sidebar-scroll、每行带
-            data-chamber-row，供 renderer 的 sidebar-scroll-sync 在 N-ctx 切换时锚定/恢复滚动位置。 */}
-          <div className={cc.chamberList} data-chamber-sidebar-scroll="">
-            <SidebarSectionContext.Provider value={ctxValue}>
-            <SidebarRowContext.Provider value={rowContext}>
-            {orderedServers.map((server) => (
-              <ServerSection key={`${server.id}:${server.sourceFingerprint}`} server={server} />
-            ))}
-
-            {servers.every((server) => !server.connected) && (
-              <div className={cc.empty}>{t('list.empty')}</div>
-            )}
-            </SidebarRowContext.Provider>
-            </SidebarSectionContext.Provider>
-          </div>
-          </SidebarPaintedContext.Provider>
-          </>
-        ) : (
-          /* rail 为每个来源渲染一个有名字、可操作的按钮：彩色来源点与当前来源 accent 环画在
-             内层 span；点距 20px（按钮自身 `margin: -4px 0` 把 16px 按钮盒压到 8px 点元素）。
-             可操作性镜像宽态来源头：远程可用来源请求切换 N-ctx 视图，当前来源标 aria-current，
-             受管停止的来源不可激活（原因进 accessible name——来源头自己的拒绝）。 */
-          <div className={cc.railDots}>
-            {orderedServers.map((server) => {
-              const active = server.id === chamberInstanceId
-              const hint = sourceHeaderTitle(server, chamberInstanceId, t)
-              const activatable = sourceHeaderActivatable(server, chamberInstanceId)
-              const label = hint === undefined ? server.label : `${server.label} · ${hint}`
-              return (
-                <Tooltip key={server.id} label={label} side="right" delayMs={500}>
-                  <button
-                    type="button"
-                    className={cc.railDotButton}
-                    aria-label={label}
-                    aria-current={active ? 'true' : undefined}
-                    aria-disabled={!active && !activatable ? true : undefined}
-                    onClick={() => {
-                      if (!activatable) return
-                      chamberBridge.requestActivateSource(server.id)
-                    }}
-                  >
-                    <span
-                      className={clsx(cc.railDot, active && cc.railDotActive)}
-                      style={{ ...sourceDotStyle(server), ...sourceAccentStyle(server) }}
-                      // 装饰性：按钮自己的 aria-label 承载来源身份与激活提示。
-                      aria-hidden="true"
-                    />
-                  </button>
-                </Tooltip>
-              )
-            })}
-          </div>
-        )}
-        </ChamberListBoundary>
+      <div ref={region} className={css.regionArea}>
+        {!sharedNavigation && <ChamberListBoundary owner={owner} wide={wide}>
+          <SidebarNavigation painted={painted} wide={wide} ctxValue={ctxValue} servers={servers}
+            viewPrefs={viewPrefs} requestTodoOpen={requestTodoOpen} />
+        </ChamberListBoundary>}
       </div>
 
       {/* Footer actions stack above Settings in both sidebar widths. */}

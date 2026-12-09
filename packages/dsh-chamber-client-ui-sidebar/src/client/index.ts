@@ -145,6 +145,11 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: sidebar dictionaries')
   const contextMenus = ctx.get('contextMenus') as ContextMenus
   const rowMenuActive = () => contextMenus.active.getSnapshot()?.kind === SIDEBAR_ROW_MENU
+  const toggleRowMenu: SidebarRootInjected['toggleRowMenu'] = (target, point, opener) => {
+    if (!contextMenus.registeredKinds.getSnapshot().includes(SIDEBAR_ROW_MENU)) return
+    if (contextMenus.opener.getSnapshot() === opener) contextMenus.close()
+    else contextMenus.open(target, point, { opener })
+  }
   ctx.effect(() => contextMenus.register({
     target: SIDEBAR_ROW_MENU,
     id: SIDEBAR_ROW_MENU,
@@ -197,6 +202,7 @@ export function apply(ctx: ClientContext): void {
     closeRowMenu: () => {
       if (rowMenuActive()) contextMenus.close()
     },
+    toggleRowMenu,
     hooks: {
       panels: panels.source,
       entryPins: pins.unpinned,

@@ -1,7 +1,7 @@
 /** Sidebar collapse geometry and pointer-followed scrollbars: the wide-content
  *  settle timer, the frozen-width fade refs and the cached column-rect linger machine. */
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 /** Wide-content unmount delay; matches the 150ms wide-content fade-out. */
 const COLLAPSE_SETTLE_MS = 150
@@ -26,24 +26,35 @@ export function useSidebarCollapse(collapsed: boolean, width: number, painted: b
   // wide): the sliding column then clips it instead of reflowing it; rail layout applies at settle.
   const lastWideWidth = useRef(width)
   if (!collapsed) lastWideWidth.current = width
-
-
   // Scrollbars in the column follow the pointer (.quietBars rebinds them away):
   // drawn while it is inside, and for SCROLLBAR_LINGER_MS after it leaves; a pointer returning within that window cancels the pending hide.
   const column = useRef<HTMLDivElement>(null)
   const [pointerInside, setPointerInside] = useState(false)
   const lingerTimer = useRef<number | undefined>(undefined)
-  const armLinger = (): void => {
+  const armLinger = useCallback((): void => {
     if (lingerTimer.current !== undefined) return
     lingerTimer.current = window.setTimeout(() => {
       lingerTimer.current = undefined
       setPointerInside(false)
     }, SCROLLBAR_LINGER_MS)
-  }
-  const cancelLinger = (): void => {
+  }, [])
+  const cancelLinger = useCallback((): void => {
     window.clearTimeout(lingerTimer.current)
     lingerTimer.current = undefined
-  }
+  }, [])
+  useLayoutEffect(() => {
+    const element = column.current
+    if (!painted || element === null) return
+    // Shared navigation lives in a separate React tree inside this DOM column.
+    const enter = (): void => { cancelLinger(); setPointerInside(true) }
+    element.addEventListener('pointerenter', enter)
+    element.addEventListener('pointerleave', armLinger)
+    return () => {
+      element.removeEventListener('pointerenter', enter)
+      element.removeEventListener('pointerleave', armLinger)
+      cancelLinger()
+    }
+  }, [painted, armLinger, cancelLinger])
   // Leaving is decided by the column's BOX, not DOM containment, and only while
   // the bars are drawn: ui-settings renders its full-viewport panel as a fixed
   // DESCENDANT of this column, so moving onto it fires no `pointerleave` here and
@@ -94,6 +105,6 @@ export function useSidebarCollapse(collapsed: boolean, width: number, painted: b
       document.removeEventListener('pointermove', onMove)
       cancelLinger()
     }
-  }, [pointerInside, width, collapsed, painted, drawer])
-  return { wide, column, lastWideWidth, pointerInside, setPointerInside, cancelLinger, armLinger }
+  }, [pointerInside, width, collapsed, painted, drawer, armLinger, cancelLinger])
+  return { wide, column, lastWideWidth, pointerInside }
 }

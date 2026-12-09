@@ -317,12 +317,14 @@ export const READER_SCROLL_EDITS = Object.freeze([
   }),
   Object.freeze({
     expect: "export class ChatReading {\n  private sampleTimer: number | null = null",
-    replace: `export class ChatReading {
+    replace: `type SettleReaderIntent = (moved: boolean, direction?: -1 | 1) => void
+
+export class ChatReading {
   private readerIntent: {
     top: number
     direction: ViewportReaderIntent['direction']
     confirmed: boolean
-    settle: (moved: boolean) => void
+    settle: SettleReaderIntent
   } | null = null
   private tailFollow: { mayClamp: boolean; cancel: () => void } | undefined
   private openingPosition: ChatScrollPosition | null | undefined
@@ -408,7 +410,7 @@ export const READER_SCROLL_EDITS = Object.freeze([
   get readerIntentPending(): boolean { return this.readerIntent !== null }
 
   /** Reserve the outer viewport briefly while native input can still move it. */
-  beginReaderScroll(intent: ViewportReaderIntent, settle: (moved: boolean) => void): void {
+  beginReaderScroll(intent: ViewportReaderIntent, settle: SettleReaderIntent): void {
     if (this.readerIntent !== null) return
     this.interruptFollow()
     const scroll = this.viewport.readScroll()
@@ -437,7 +439,7 @@ export const READER_SCROLL_EDITS = Object.freeze([
     if (!moved) return false
     intent.confirmed = true
     this.tailFollow?.cancel()
-    intent.settle(true)
+    intent.settle(true, delta < 0 ? -1 : 1)
     return true
   }
 
@@ -550,11 +552,18 @@ export const SCROLL_DELIVERY_EDITS = Object.freeze([
       }
       return null
     }
-    const body = row.closest<HTMLElement>('[data-step-process-body]')
-    if (body !== null && body.scrollHeight > body.clientHeight) {
-      body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top
-    }
+    this.revealProcessMember(row, true)
     return this.align(row, 62, null)
+  }
+
+  private revealProcessMember(row: HTMLElement, alignStart = false): void {
+    const body = row.closest<HTMLElement>('[data-step-process-body]')
+    if (body === null || body.scrollHeight <= body.clientHeight) return
+    const top = body.getBoundingClientRect().top
+    const bounds = row.getBoundingClientRect()
+    if (alignStart || bounds.bottom <= top || bounds.top >= top + body.clientHeight) {
+      body.scrollTop += bounds.top - top
+    }
   }`,
   }),
   Object.freeze({
@@ -637,6 +646,7 @@ export const SCROLL_DELIVERY_EDITS = Object.freeze([
       this.setOpeningMarkdown({ anchorKey: position.anchorKey, direction: 'row' })
       return null
     }
+    this.revealProcessMember(row)
     const top = row.getBoundingClientRect().top - elements.scroller.getBoundingClientRect().top
     const target = metrics.top + top - position.anchorTop
     const landing = this.write(target, metrics, null, { key: row.dataset.chatAnchorKey, top })
@@ -757,6 +767,7 @@ export const VIEWPORT_READING_EDITS = Object.freeze([
     replace: `export interface ViewportReaderIntent {
   readonly direction: -1 | 0 | 1
   readonly previousTop?: number
+  readonly historyInput?: 'movement' | 'edge'
 }
 
 interface ViewportEvents {`,
@@ -865,7 +876,15 @@ interface ViewportEvents {`,
         intent = { direction: 0, previousTop: this.observation.top }
         break
     }
-    if (intent !== null) this.events?.intent?.(intent)
+    if (intent !== null) {
+      const historyInput = event.type === 'wheel' || event.type === 'touchmove'
+        || event.type === 'keydown' || event.type === 'pointerdown'
+      // At a clamped head an outer up gesture can ask for history without
+      // producing a scroll event. Inner process scrolling still needs a real outer move.
+      const edge = historyInput && intent.direction < 0 && this.observation.top <= 0.5
+        && target?.closest?.('[data-step-process-body]') == null
+      this.events?.intent?.(historyInput ? { ...intent, historyInput: edge ? 'edge' : 'movement' } : intent)
+    }
     if (this.paging === null) return`,
   }),
   Object.freeze({
@@ -1353,8 +1372,8 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(['dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts', 'packages/client/ui-chat/src/client/chat/use-chat-navigation.ts']),
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
-    reason: 'THIRD ADMITTED CLASS (behavioral defect): restoring a saved row near the top of a temporary staged window triggered an automatic older-page request. Its arrival replaced that window and shifted the reader back to the tail. Block automatic paging until the local window settles. Explicit history requests still take priority. Give the current explicit turn jump priority in the deferred Markdown queue until the jump is superseded or the reader moves.',
-    noRetireForm: 'Retire the paging guard with staged history once the temporary head cannot start automatic paging. Retire the Markdown hints when deferred work follows the navigation owner upstream.',
+    reason: 'A temporary staged head and repeated layout checks can request older pages without a new reader approach. Accept one automatic request per upward approach. If motion or pointer ownership dismissed a prepared page, a fresh approach can consume that page without sending a request. Manual paging and turn jumps retain their own intent. The explicit jump prioritizes its deferred Markdown until superseded or interrupted by the reader.',
+    noRetireForm: 'Retire when upstream gates automatic page requests by actual reader approach and gives deferred work to the current navigation owner.',
     edits: Object.freeze([
       Object.freeze({
         expect: "  readonly isOpen: boolean\n}",
@@ -1363,6 +1382,65 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
       Object.freeze({
         expect: '  readonly seq: SessionSeq\n  phase:',
         replace: '  readonly seq: SessionSeq | null\n  phase:',
+      }),
+      Object.freeze({
+        expect: '  private historyRequested = false',
+        replace: '  private historyRequested = false\n  private historyApproach = false',
+      }),
+      Object.freeze({
+        expect: '    this.input = input\n    this.historyRequested = false',
+        replace: `    this.input = input
+    this.historyRequested = false
+    if (!input.isOpen || input.historyStaged || !input.hasMore || input.loadingOlder
+      || input.historyLoadStatus === 'error') {
+      this.historyApproach = false
+    }`,
+      }),
+      Object.freeze({
+        expect: "  /** Coalesce event-driven checks; waiting never schedules its own next frame. */",
+        replace: `  /** Arm an automatic request or consumption with fresh outer reader input. */
+  readerHistoryDirection(direction: -1 | 1): void {
+    if (direction > 0) { this.historyApproach = false; return }
+    const input = this.input
+    if (!input.isOpen || input.historyStaged || !input.hasMore || input.loadingOlder
+      || input.historyLoadStatus === 'error' || this.historyIntent !== 'none'
+      || this.historyRequested || this.jump !== null) return
+    this.historyApproach = true
+    this.requestHistoryCheck()
+  }
+
+  private claimHistoryApproach(): boolean {
+    const approached = this.historyApproach
+    this.historyApproach = false
+    if (!approached || this.reading.followingTail || !this.viewport.confirmHistoryStart()) return false
+    this.setHistoryIntent('auto')
+    return true
+  }
+
+  /** Coalesce event-driven checks; waiting never schedules its own next frame. */`,
+      }),
+      Object.freeze({
+        expect: `    if (this.historyIntent === 'none' && (this.input.historyLoadStatus !== 'idle'
+      || !this.input.hasMore || this.reading.followingTail)) return`,
+        replace: `    if (this.historyIntent === 'none'
+      && (!this.historyApproach || !this.input.hasMore || this.reading.followingTail)) return`,
+      }),
+      Object.freeze({
+        expect: `    if (input.historyLoadStatus === 'pendingConsumption') {
+      if (this.historyIntent === 'none') return`,
+        replace: `    if (input.historyLoadStatus === 'pendingConsumption') {
+      if (this.historyIntent === 'none' && !this.claimHistoryApproach()) return`,
+      }),
+      Object.freeze({
+        expect: `    if (!input.hasMore || this.historyIntent !== 'manual' && (this.reading.followingTail
+      || !this.viewport.confirmHistoryStart())) return
+    if (this.historyIntent === 'none') this.setHistoryIntent('auto')`,
+        replace: `    if (!input.hasMore) return
+    if (this.historyIntent !== 'manual' && !this.claimHistoryApproach()) return`,
+      }),
+      Object.freeze({
+        expect: "  cancel(): void {\n    this.setHistoryIntent('none')",
+        replace: "  cancel(): void {\n    this.historyApproach = false\n    this.setHistoryIntent('none')",
       }),
       Object.freeze({
         expect: '    const uncovered = this.input.firstSeq === null || this.input.firstSeq > jump.seq',
@@ -1663,8 +1741,10 @@ interface ChatScrollState extends ChatReadingState {
         expect: "      intent: () => { cancelPendingFollow(); reading.interruptFollow() },",
         replace: `      intent: (event) => {
         if (!content.current.input.isOpen && !content.current.opened) return
-        reading.beginReaderScroll(event, moved => {
+        if (event.historyInput === 'edge') navigation.readerHistoryDirection(-1)
+        reading.beginReaderScroll(event, (moved, direction) => {
           if (moved) {
+            if (event.historyInput !== undefined && direction !== undefined) navigation.readerHistoryDirection(direction)
             cancelPendingFollow()
             releaseOpeningRestore()
           } else processContent()

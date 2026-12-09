@@ -10,6 +10,7 @@ const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const SECTION = read('../../src/client/ServerSection.tsx')
 const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const ROOT = read('../../src/client/SidebarRoot.tsx')
+const NAVIGATION = read('../../src/client/SidebarNavigation.tsx')
 const HOOK = read('../../src/client/server-section-session-state.tsx')
 const CARD = read('../../src/client/RowHoverCard.tsx')
 const MODEL = read('../../src/client/server-section-model.ts')
@@ -42,7 +43,7 @@ test('a row reads one runtime cell and derives its resting presentation once', (
   assert.doesNotMatch(ROWS.slice(0, cardContent), /sessionHoverStatuses\(/)
   assert.match(ROWS.slice(cardContent), /sessionHoverStatuses\(facts, session, sourceStale, workspaceT\)/)
   assert.match(ROWS, /useSidebarRow\(\)/)
-  assert.match(ROOT, /<SidebarRowContext\.Provider value=\{rowContext\}>/)
+  assert.match(NAVIGATION, /<SidebarRowContext\.Provider value=\{rowContext\}>/)
   assert.doesNotMatch(ROWS.slice(ROWS.indexOf('const SessionRow ='), cardContent), /server\.runtime/)
 })
 
@@ -51,12 +52,14 @@ test('row menu actions are built when the upstream overlay resolves the captured
   assert.match(ROWS, /sidebarRowMenu\(menuOpener, \{ id: sourceId, sourceFingerprint \}, menuServer => \{[\s\S]*?const actions: MenuAction\[\] = \[\]/)
   assert.match(plugin, /resolve: \(\{ actions \}\) => actions\(\)/)
   assert.match(ROWS, /getTriggerProps\(rowMenu, \{[\s\S]*?\}, menuOpener\)/)
-  assert.match(ROWS, /renderFactorySlot\('contextMenu\.button', \{\s*target: rowMenu,[\s\S]*?opener: menuOpener,/)
+  assert.match(ROWS, /<SidebarRowMenuButton target=\{rowMenu\}[\s\S]*?opener=\{menuOpener\} expanded=\{menuOpenRow\} \/>/)
+  assert.match(SECTION, /<SidebarRowMenuButton target=\{workspaceMenu\}[\s\S]*?opener=\{menuOpener\} expanded=\{menuOpen\} \/>/)
+  assert.match(plugin, /contextMenus\.open\(target, point, \{ opener \}\)/)
+  assert.doesNotMatch(ROWS + SECTION, /renderFactorySlot\('contextMenu\.button'/)
 })
 
 test('the section memoizes its context value: stable actions + state-only deps', () => {
-  assert.match(ROOT, /const ctxValue: SidebarSectionContextValue = useMemo\(\(\) => \(\{/)
-  const block = /const ctxValue: SidebarSectionContextValue = useMemo\(\(\) => \(\{([\s\S]*?)\}\), \[([\s\S]*?)\]\)/.exec(ROOT)
+  const block = /const ctxValue: SidebarNavigationProps\['ctxValue'\] = useMemo\(\(\) => \(\{([\s\S]*?)\}\), \[([\s\S]*?)\]\)/.exec(ROOT)
   assert.ok(block !== null, 'the memoized ctxValue block must exist')
   const keys = [...block[1].matchAll(/^\s{4}([A-Za-z_$][\w$]*),$/gm)].map(match => match[1])
   const deps = block[2].split(',').map(part => part.trim()).filter(part => part !== '')
@@ -108,6 +111,7 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   // 需要立刻渲染。闸 = paintedSnapshot 的 read-through：可见读实时、隐藏保持最后可见值，
   // reveal 同一次 render 读到实时值（无 deferred flush、无额外 render）。
   const PROJ = read('../../src/client/sidebar-root-projection.ts')
+  const HOST = read('../../src/client/navigation-host.tsx')
   const STORE = read('../../../../packages/dsh-chamber-client-core/src/painted-source.ts')
   const APP = read('../../../../packages/renderer/src/App.tsx')
   assert.match(STORE, /export function setPaintedSource\(/)
@@ -120,10 +124,16 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   assert.match(PROJ, /const visible = getPaintedSource\(\)/)
   assert.match(PROJ, /return visible !== undefined && visible !== chamberInstanceId/)
   // 投影与偏好共用 live read-through，隐藏期间的折叠等更新在 reveal 的同一次 render 读到。
-  assert.match(PROJ, /usePaintedExternalStore\(chamberBridge\.subscribe, sidebarProjection\.getBrowseSources, painted\)/,
+  const SIDEBAR_PAINTED = read('../../src/client/sidebar-painted.ts')
+  assert.match(SIDEBAR_PAINTED, /usePaintedExternalStore\(chamberBridge\.subscribe, sidebarProjection\.getBrowseSources, painted\)/,
     'the projection snapshot must be the painted-gated read-through value')
-  assert.match(PROJ, /usePaintedExternalStore\(subscribeViewPrefs, getViewPrefs, painted\)/,
+  assert.match(SIDEBAR_PAINTED, /usePaintedExternalStore\(subscribeViewPrefs, getViewPrefs, painted\)/,
     'preferences must use the same live read-through on reveal')
+  assert.match(NAVIGATION, /const \{ servers, viewPrefs \} = useSidebarBrowseSnapshot\(painted\)/,
+    'the page list reads live facts independently of the source shell')
+  assert.match(ROOT, /useSidebarNavigation\(chamberInstanceId, region, wide, renderNavigation\)/)
+  assert.doesNotMatch(HOST, /from '\.\/(SidebarNavigation|SidebarRoot)\.tsx'/,
+    'the page entry can run before the source UI bundle loads')
   assert.doesNotMatch(PROJ, /deferredRef/, 'no deferred snapshot may exist (single render on reveal)')
   assert.doesNotMatch(PROJ, /serversStore\.set/, 'the projection must not schedule a second render on reveal')
   assert.doesNotMatch(PROJ, /const \[serversStore\]/, 'the frozen store is replaced by the snapshot rule')
@@ -133,10 +143,7 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   assert.match(APP, /useLayoutEffect\(\(\) => \{\s*setPaintedSource\(paintedView\)[\s\S]{0,230}?\}, \[paintedView\]\)/,
     'the painted fact must be published before paint on a reveal commit')
   // git flags 与 viewPrefs 的共享订阅走同一道闸：隐藏壳冻结快照，reveal 时补一次。
-  const SIDEBAR_PAINTED = stripComments(read('../../src/client/sidebar-painted.ts'))
   assert.match(SIDEBAR_PAINTED, /export const HIDDEN_GIT_FLAGS_VERSION = -1/)
-  assert.match(PROJ, /usePaintedGitFlagsVersion\(painted\)/,
-    'the projection reads the version through the shared painted gate')
   assert.match(SIDEBAR_PAINTED, /painted \? getWorkspaceGitFlagsVersion\(\) : HIDDEN_GIT_FLAGS_VERSION/,
     'the single gate freezes the version while hidden')
   assert.doesNotMatch(PROJ, /pendingViewPrefsRef|setViewPrefs/,
@@ -170,8 +177,8 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.doesNotMatch(SECTION, /subscribeReadingSeats|useReadingReady/,
     'the popup observes reading readiness only while open')
   const ROOT = stripComments(read('../../src/client/SidebarRoot.tsx'))
-  assert.match(ROOT, /<SidebarPaintedContext\.Provider value=\{painted\}>/,
-    'SidebarRoot must provide the painted fact')
+  assert.match(NAVIGATION, /<SidebarPaintedContext\.Provider value=\{painted\}>/,
+    'the shared navigation must provide the painted fact')
   // 闸的快照必须**在 getSnapshot 里做实时读**：React 的订阅处理器拿存储的 getSnapshot 与上次值
   // 比对，渲染期捕获的常量闭包会吞掉每一次 publish——连 painted 壳都会冻结（回归）。
   assert.match(PAINTED, /const getSnapshot = \(\): T => paintedSnapshot\(painted, lastVisibleRef, read\)/,
@@ -181,7 +188,7 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.doesNotMatch(PAINTED, /const snapshot = lastVisibleRef\.current\.value/,
     'a captured constant would swallow every publish')
   // provider 必须罩住待办区（它在列表上方、同一壳），否则 todo prefs 闸恒真。
-  assert.ok(ROOT.indexOf('<SidebarPaintedContext.Provider value={painted}>') < ROOT.indexOf('<SessionTodoArea'),
+  assert.ok(NAVIGATION.indexOf('<SidebarPaintedContext.Provider value={painted}>') < NAVIGATION.indexOf('<SessionTodoArea'),
     'the provider must wrap the todo area, not only the list')
   // 壳级 hook 在 provider 之上：painted 必须显式传入（不能靠 context 默认 true）。
   assert.match(ROOT, /useSidebarMenus\(\{ servers, runAction, painted \}\)/,

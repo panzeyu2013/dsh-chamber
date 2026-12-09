@@ -126,6 +126,8 @@ export function workspaceDropEnv(
 export interface SidebarSectionContextValue extends SidebarDrags {
   wide: boolean
   t: SidebarRootComponentProps['t']
+  /** Registration identity for Chamber controls holding source-local factory or popup state. */
+  owner: string
   /** The instance id this ctx's shell belongs to (active-view highlight gate). */
   chamberInstanceId: string | undefined
   /** The page shortcut catalog bound as a selector hook (`hooks.shortcuts`): every
@@ -177,6 +179,7 @@ export interface SidebarSectionContextValue extends SidebarDrags {
   rowErrors: Readonly<Record<string, string>>
   useContextMenu: SidebarRootComponentProps['useContextMenu']
   rowMenuOpener: string | null
+  toggleRowMenu: SidebarRootComponentProps['toggleRowMenu']
   workspaceT: SidebarRootComponentProps['workspaceT']
   onRenameSession: (source: ChamberServerAggregate, sessionId: string, currentTitle: string) => void
   sortMenuOpen: string | null
@@ -226,7 +229,7 @@ const rowContextKeys = [
   't', 'onRenameSession', 'sessionDrag', 'workspaceDrag', 'serverDrag',
   'beginSidebarDrag', 'hoverSidebarDrag', 'dropSidebarDrag', 'openSession',
   'onForkSession', 'onArchiveSession', 'onUnarchiveSession', 'onPinSession', 'showNotice', 'useContextMenu',
-  'rowMenuOpener', 'workspaceT', 'renderFactorySlot', 'renderSessionSeat', 'chamberInstanceId', 'onMarkSessionRead',
+  'rowMenuOpener', 'toggleRowMenu', 'workspaceT', 'renderSessionSeat', 'chamberInstanceId', 'onMarkSessionRead',
 ] as const satisfies readonly (keyof SidebarSectionContextValue)[]
 type SidebarRowContextValue = Pick<SidebarSectionContextValue, typeof rowContextKeys[number]>
 

@@ -8,14 +8,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
-import { shouldSkipSidebarScrollRestore } from '../../../renderer/src/sidebar-scroll-sync.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const SEARCH = read('../../src/client/ServerSectionSearch.tsx')
 const ROWS = read('../../src/client/ServerSectionRows.tsx')
 const REVEAL = read('../../src/client/use-server-section-reveal.ts')
 const CORE = read('../../../dsh-chamber-client-core/src/search-reveal.ts')
-const VIEW_SELECTION = read('../../../renderer/src/app-hooks/use-view-selection.ts')
+const HOST = read('../../src/client/navigation-host.tsx')
 const OPEN = read('../../src/client/sidebar-root-open-outcomes.ts')
 const SECTION = read('../../src/client/ServerSection.tsx')
 
@@ -66,9 +65,7 @@ test('collapse ignores the historical reveal floor and resets it', () => {
   assert.match(SECTION, /aria-expanded=\{allRowsVisible\}/)
 })
 
-test('a pending reveal owns the incoming scroll instead of the outgoing anchor', () => {
-  assert.match(VIEW_SELECTION, /shouldSkipSidebarScrollRestore\(viewId, view\.painted, getSearchReveal\(viewId\) !== undefined\)/)
-  assert.equal(shouldSkipSidebarScrollRestore('a', 'a', false), true)
-  assert.equal(shouldSkipSidebarScrollRestore('b', 'a', true), true)
-  assert.equal(shouldSkipSidebarScrollRestore('b', 'a', false), false)
+test('placement commits before the search reveal reads row geometry', () => {
+  assert.match(HOST, /useLayoutEffect\(\(\) => \{\s*placeNavigation\(target, anchor, scrollTop\.current\)/)
+  assert.match(HOST, /<NavigationPlacement[^>]+\/>[\s\S]*?<Activity[^>]+>[\s\S]*?\{presentation\.content\(/)
 })

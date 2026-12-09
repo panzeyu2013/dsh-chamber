@@ -100,6 +100,8 @@ const FILES = {
   // document-styles page-global entry dedupes for N-ctx.
   iconSprite: VENDOR + 'dsh-client-ui-theme/src/client/icon-sprite.ts',
   documentStyles: VENDOR + 'dsh-client-ui-renderer/src/client/styles/document-styles.ts',
+  scopedSlots: VENDOR + 'dsh-client-ui-renderer/src/client/scoped-slots.tsx',
+  menu: VENDOR + 'dsh-client-ui-primitives/src/client/Menu.tsx',
   documentViewport: VENDOR + 'dsh-client-ui-renderer/src/client/document-viewport.ts',
   themePresenter: VENDOR + 'dsh-client-ui-layout/src/client/theme-presenter.ts',
   chatViewport: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
@@ -1470,17 +1472,18 @@ test('local history backfill blocks automatic paging and still allows a manual r
     return { navigation, input, paint, requests: () => requests }
   }
   const h = setup(code)
+  h.navigation.readerHistoryDirection(-1)
   h.navigation.requestHistoryCheck()
   h.paint()
   assert.equal(h.requests(), 0)
   h.navigation.setInput({ ...h.input, historyStaged: false })
-  h.navigation.requestHistoryCheck()
+  h.navigation.readerHistoryDirection(-1)
   h.navigation.setInput(h.input)
   h.paint()
   assert.equal(h.requests(), 0, 'a queued automatic check also respects the next staged commit')
 
   h.navigation.setInput({ ...h.input, historyStaged: false })
-  h.navigation.requestHistoryCheck()
+  h.navigation.readerHistoryDirection(-1)
   h.paint()
   assert.equal(h.requests(), 1)
 
@@ -1493,6 +1496,121 @@ test('local history backfill blocks automatic paging and still allows a manual r
   control.navigation.requestHistoryCheck()
   control.paint()
   assert.equal(control.requests(), 1, 'upstream mistakes the temporary top for the history edge')
+})
+
+test('an upward approach requests one page even when every passive commit stays near the head', () => {
+  const source = readFileSync(FILES.chatNavigation, 'utf8')
+  const { code } = applyVendorPatches(IDS.chatNavigation, source)
+  const replay = (module) => {
+    const frames = []
+    const requests = []
+    let consumed = 0
+    let consumptionMode = 'prepend'
+    let nearHead = true
+    const input = {
+      firstSeq: 100, isOpen: true, hasMore: true, loadingOlder: false, historyLoadStatus: 'idle',
+      loadOlder: () => { requests.push(input.firstSeq) },
+      consumeOlder: () => { consumed += 1; return true },
+    }
+    const ChatNavigation = evaluateSlice(module, {
+      from: 'export class ChatNavigation', to: '/**\n * Retain one navigation owner', binding: 'ChatNavigation',
+      params: { requestAnimationFrame: callback => frames.push(callback) },
+    })
+    const navigation = new ChatNavigation({
+      confirmHistoryStart: () => nearHead, historyConsumption: () => consumptionMode, beginHistoryPrepend: () => true,
+      stopPreserving: () => {}, cancelHistoryPrepend: () => {}, setNavigationMarkdown: () => {},
+    }, { followingTail: false }, input, () => {})
+    const commit = (state) => { Object.assign(input, state); navigation.setInput(input) }
+    const check = () => {
+      navigation.requestHistoryCheck()
+      for (const callback of frames.splice(0)) callback()
+    }
+    return {
+      navigation, requests, consumed: () => consumed, commit, check,
+      blockPrepend: blocked => { consumptionMode = blocked ? 'motion' : 'prepend' },
+      setNearHead: near => { nearHead = near },
+    }
+  }
+  const h = replay(code)
+  h.check()
+  assert.deepEqual(h.requests, [], 'opening and passive resizes do not arm a request')
+  h.navigation.readerHistoryDirection(1)
+  h.check()
+  assert.deepEqual(h.requests, [], 'scrolling away from the head does not arm a request')
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.deepEqual(h.requests, [100])
+  h.commit({})
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.deepEqual(h.requests, [100], 'a stale committed input cannot start a second request in flight')
+  h.commit({ historyLoadStatus: 'pendingConsumption' })
+  h.blockPrepend(true)
+  h.check()
+  assert.equal(h.consumed(), 0, 'motion can release the first automatic navigation')
+  h.blockPrepend(false)
+  h.check()
+  assert.equal(h.consumed(), 0, 'passive checks leave the prepared page alone')
+  h.setNearHead(false)
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.equal(h.consumed(), 0, 'an approach away from the head cannot consume it')
+  h.setNearHead(true)
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.deepEqual(h.requests, [100], 'the waiting page is reused without another request')
+  assert.equal(h.consumed(), 1)
+  h.commit({ firstSeq: 50, historyLoadStatus: 'idle' })
+  h.check()
+  h.check()
+  assert.deepEqual(h.requests, [100], 'the first page and the resize it causes do not request the next page')
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.deepEqual(h.requests, [100, 50])
+
+  const control = replay(source)
+  control.check()
+  control.commit({ historyLoadStatus: 'pendingConsumption' })
+  control.check()
+  control.commit({ firstSeq: 50, historyLoadStatus: 'idle' })
+  control.check()
+  assert.deepEqual(control.requests, [100, 50], 'the old policy chains pages even without another reader input')
+})
+
+test('outgoing and incoming contextual menus release their own controls on a shared trigger', () => {
+  const source = readFileSync(FILES.menu, 'utf8')
+  const id = '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/Menu.tsx'
+  const { code } = applyVendorPatches(id, source)
+  const run = (module, firstClose) => {
+    let value = 'related-control'
+    const trigger = {
+      getAttribute: () => value,
+      setAttribute: (_, next) => { value = next },
+      removeAttribute: () => { value = null },
+    }
+    const attach = (menuId) => {
+      let cleanup
+      evaluateSlice(module, {
+        from: '  useLayoutEffect(() => {\n    const trigger = returnFocus?.()',
+        to: '  /** Index the arrow walk',
+        binding: 'undefined',
+        params: { menuId, open: true, contextual: true, returnFocus: () => trigger,
+          useLayoutEffect: callback => { cleanup = callback() },
+        },
+      })
+      assert.equal(typeof cleanup, 'function', 'the contextual menu linked its trigger')
+      return cleanup
+    }
+    const close = [attach('local-menu'), attach('remote-menu')]
+    assert.equal(value, 'related-control local-menu remote-menu')
+    close[firstClose]()
+    const shared = value
+    close[1 - firstClose]()
+    return [shared, value]
+  }
+  assert.deepEqual(run(code, 0), ['related-control remote-menu', 'related-control'])
+  assert.deepEqual(run(code, 1), ['related-control local-menu', 'related-control'])
+  assert.deepEqual(run(source, 0), ['related-control', 'related-control local-menu'])
 })
 
 test('explicit turn navigation directs Markdown work until the reader takes over', async () => {
@@ -2627,6 +2745,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-workspace/src/client/index.ts', key: 'workspaceIndex', real: IDS.workspaceIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts', key: 'iconSprite', real: IDS.iconSpriteReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/styles/document-styles.ts', key: 'documentStyles', real: IDS.documentStylesReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-renderer/src/client/scoped-slots.tsx', key: 'scopedSlots', real: FILES.scopedSlots, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx', key: 'menu', real: FILES.menu, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts', key: 'documentViewport', real: IDS.documentViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts', key: 'themePresenter', real: IDS.themePresenter, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-layout/src/client/index.ts', key: 'layoutIndex', real: IDS.layoutIndex, loader: 'ts', route: '' },
@@ -3269,6 +3389,7 @@ test('a temporary floor retains the saved reader until Markdown below makes the 
       dataset: { chatAnchorKey: 'read' },
       getBoundingClientRect: () => ({ top: 180 - geometry.top }),
       querySelector: () => null,
+      closest: () => null,
       compareDocumentPosition: () => 4,
     }
     viewport.anchor = () => row
@@ -3296,6 +3417,36 @@ test('a temporary floor retains the saved reader until Markdown below makes the 
     assert.deepEqual(calls.saved, [expands ? savedPosition : { ...savedPosition, anchorTop: 80, scrollTop: 100 }])
     assert.equal(openings.at(-1), null)
   }
+})
+
+test('restoring a process member repositions both viewports only when the inner row is clipped', () => {
+  const code = applyVendorPatches(IDS.chatViewportReal, readFileSync(FILES.chatViewport, 'utf8')).code
+  const { viewport, geometry, scroller } = createViewportHarness(code)
+  scroller.getBoundingClientRect = () => ({ top: 0 })
+  const body = {
+    scrollTop: 0,
+    scrollHeight: 1_200,
+    clientHeight: 180,
+    getBoundingClientRect: () => ({ top: 400 - geometry.top }),
+  }
+  const row = {
+    dataset: { chatAnchorKey: 'process-member' },
+    querySelector: () => null,
+    closest: selector => selector === '[data-step-process-body]' ? body : null,
+    getBoundingClientRect: () => {
+      const top = 820 - geometry.top - body.scrollTop
+      return { top, bottom: top + 40 }
+    },
+  }
+  viewport.anchor = () => row
+  const saved = { anchorKey: 'process-member', anchorTop: 24, scrollTop: 0 }
+  assert.equal(viewport.restore(saved, false, viewport.readScroll().metrics).position.anchorTop, 24)
+  assert.equal(body.scrollTop, 420, 'the previously clipped member is now at the top of the body')
+  assert.equal(geometry.top, 376)
+  body.scrollTop = 380
+  assert.equal(viewport.restore(saved, false, viewport.readScroll().metrics).position.anchorTop, 24)
+  assert.equal(body.scrollTop, 380, 'an already visible member preserves its remembered inner offset')
+  assert.equal(geometry.top, 416)
 })
 
 test('opening on an unchanged viewport refreshes the size delivery without measuring in the commit', () => {
