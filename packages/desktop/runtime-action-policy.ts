@@ -53,11 +53,21 @@ export function runtimeStartAllowed(input: {
   return { ok: true }
 }
 
-/** Keep request-time exposure independent of filesystem-backed state projection. */
-export function runtimeExposureCache(controller: DshRuntimeController) {
-  let blocked = controller.getState().runtimeBlocked === true
-  const dispose = controller.onChanged(state => { blocked = state.runtimeBlocked === true })
-  return { blocked: () => blocked, dispose }
+/** The host gate publishes its own changes. Publish controller changes when they affect the same exposure decision. */
+export function runtimeExposureCache(
+  controller: DshRuntimeController,
+  hostGate: { readonly startBlocked: boolean },
+  onExposureChange: () => void,
+) {
+  // Keep request-time exposure independent of filesystem-backed state projection.
+  let controllerBlocked = controller.getState().runtimeBlocked === true
+  const canExpose = () => !hostGate.startBlocked && !controllerBlocked
+  const dispose = controller.onChanged(state => {
+    const wasExposed = canExpose()
+    controllerBlocked = state.runtimeBlocked === true
+    if (canExpose() !== wasExposed) onExposureChange()
+  })
+  return { canExpose, dispose }
 }
 
 export function rollbackGateGuard(prior: { blocked: boolean; reason: string },

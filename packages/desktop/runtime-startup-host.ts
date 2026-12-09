@@ -164,7 +164,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       },
     });
     onRuntimeInstance?.(runtimeInstance);
-    const exposure = runtimeExposureCache(runtimeInstance);
+    const exposure = runtimeExposureCache(runtimeInstance, hostState, () => plane.refreshLocalExposure());
     const projectMetadataHealth = (
       phase: Parameters<typeof runtimeInstance.setLifecycle>[0]['phase'],
       canRetryRestore: boolean,
@@ -1266,7 +1266,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       fenceOwner: writerFence.owner,
       ...runtimeInstance.getState(),
     }),
-    canExposeLocal: () => !hostState.startBlocked && !exposure.blocked(),
+    canExposeLocal: exposure.canExpose,
     refreshRuntimeEvidence,
     setRuntimeGate,
     publishBlockedStartup,

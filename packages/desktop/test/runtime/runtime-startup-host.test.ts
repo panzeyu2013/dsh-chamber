@@ -51,6 +51,7 @@ function harness(userData: string, options: {
   fence?: RuntimeOperationFence
   stopLocal?: () => Promise<void>
   runtimeProbeCall?: RuntimeProbeCall
+  refreshLocalExposure?: () => void
 } = {}): Harness {
   const state: RuntimeStartupHostState = {
     startBlocked: false,
@@ -69,7 +70,7 @@ function harness(userData: string, options: {
     seededProbeDomains: () => [],
     startLocal: async () => { startCalls += 1 },
     stopLocal: options.stopLocal ?? (async () => {}),
-    refreshLocalExposure: () => {},
+    refreshLocalExposure: options.refreshLocalExposure ?? (() => {}),
   }
   const host = createRuntimeStartupHost({
     logTag: 'runtime-startup-host-test',
@@ -460,6 +461,36 @@ test('exposure reads the latest notified runtime state without a filesystem proj
     h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
     assert.equal(h.host.canExposeLocal(), true)
     assert.ok(projections > 0, 'controller changes still publish authoritative state')
+  } finally { h.host.dispose(); rmSync(root, { recursive: true, force: true }) }
+})
+
+test('runtime exposure publishes when the last startup block clears', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-exposure-publish-'))
+  const published: boolean[] = []
+  const h = harness(root, {
+    refreshLocalExposure: () => { published.push(h.host.canExposeLocal()) },
+  })
+  try {
+    h.host.setRuntimeGate(true)
+    h.host.setRuntimeGate(false)
+    assert.equal(published.at(-1), false, 'the controller still blocks exposure')
+
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    assert.equal(published.at(-1), true, 'existing health subscribers must see the open gate')
+
+    const readyPublications = published.length
+    h.host.runtimeInstance.setLifecycle({ error: 'runtime diagnostic changed' })
+    assert.equal(published.length, readyPublications, 'unrelated runtime changes leave exposure alone')
+
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: true, runtimeBlockedReason: 'blocked' })
+    assert.equal(published.at(-1), false, 'existing health subscribers must also see the closed gate')
+
+    h.host.setRuntimeGate(true)
+    const before = published.length
+    h.host.runtimeInstance.setLifecycle({ runtimeBlocked: false, runtimeBlockedReason: null })
+    assert.equal(published.length, before, 'the host gate still blocks exposure')
+    h.host.setRuntimeGate(false)
+    assert.equal(published.at(-1), true)
   } finally { h.host.dispose(); rmSync(root, { recursive: true, force: true }) }
 })
 
