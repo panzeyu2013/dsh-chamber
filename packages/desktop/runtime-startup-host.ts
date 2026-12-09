@@ -21,7 +21,7 @@ import { metadataProbeFailureMessage, probeFailureMessage } from './runtime-prob
 import type { ApplyNowGateInput } from './apply-now-gate.ts';
 import { shouldSkipDiskRefresh } from './disk-evidence-gate.ts';
 import { cleanupStaleInstalls, clearActivationJournal, clearCurrentPointer, clearRuntimeFailure, createCoalescedRefresher, deleteOverride, evictVersions, listExplicitlyInstalledVersions, listKnownGoodVersionsState, listValidVersionTrees, readActivationJournalState, readCurrentPointerState, readOverrideState, recordExplicitInstall, recordRuntimeFailure, runtimeDiskSummaryAsync, runtimeFailureSummary, validateVersionTree, writeActivationIntent, writeActivationJournal, writeCurrentPointer, writeOverride } from '@dsh-chamber/dsh-runtime';
-import type { ActivationJournalState } from '@dsh-chamber/dsh-runtime';
+import type { ActivationJournalState, RuntimeProbeCall } from '@dsh-chamber/dsh-runtime';
 import { completeInterruptedRestore, prepareManualRollbackData, pruneRuntimeSnapshots, resolveSnapshotName, restoreMarkerAuthorityStatus, restoreSnapshot, snapshotDshHome, snapshotSummary } from '@dsh-chamber/dsh-runtime';
 import { noteBoot, promoteDueCandidates, recordProbePass, removeKnownGoodCandidate, resetCandidateHealthWindow } from '@dsh-chamber/dsh-runtime';
 import { effectivePending } from '@dsh-chamber/dsh-runtime';
@@ -32,8 +32,10 @@ import { runRuntimeActivationProbes } from '@dsh-chamber/dsh-runtime';
 import { detectRuntimeMetadataHealth, inspectCorruptMetadataRecoveryMarker, projectMetadataHealthFacts, recoverRuntimeMetadata, rescueCorruptMetadataRecoveryMarker, type RuntimeMetadataHealth } from '@dsh-chamber/dsh-runtime';
 import { allowedActions } from '@dsh-chamber/dsh-runtime';
 import { isSafeVersion } from '@dsh-chamber/dsh-runtime';
-import { IPC_CHANNELS } from './ipc-events.ts';
-import { RUNTIME_ABORT_REASON, readDshVersion, resolveActiveRuntime, runRuntimeCheckCycle } from './shell-core.ts';
+import { readDshVersion, resolveActiveRuntime } from './runtime-workspace.ts';
+import { runtimeActionAllowed as allowsRuntimeAction, runtimeStartAllowed, runtimeExposureCache, rollbackGateGuard } from './runtime-action-policy.ts';
+import { createRuntimeTimers } from './runtime-timers.ts';
+export const RUNTIME_ABORT_REASON = 'application is quitting';
 export interface RuntimeStartupHostState {
   startBlocked: boolean
   startBlockedReason: string
@@ -57,8 +59,6 @@ export interface RuntimeStartupHostPlane {
 
 export interface RuntimeStartupHostDeps {
   logTag: string
-  rendererPush(channel: string, payload: unknown): boolean
-  windowAlive(): boolean
   isQuitting(): boolean
   settings: { registryOrigin: string }
   plane: RuntimeStartupHostPlane
@@ -76,6 +76,7 @@ export interface RuntimeStartupHostDeps {
   pnpmEntry: string
   runtimeNodeExecutor: () => { file: string; args: string[]; env: Record<string, string> }
   runStorePruneIfNeeded: () => Promise<void>
+  runtimeProbeCall?: RuntimeProbeCall
   onRuntimeInstance?(instance: DshRuntimeController): void
 }
 
@@ -83,8 +84,6 @@ export interface RuntimeStartupHostDeps {
 export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
   const {
     logTag,
-    rendererPush,
-    windowAlive,
     isQuitting,
     settings,
     plane,
@@ -165,11 +164,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       },
     });
     onRuntimeInstance?.(runtimeInstance);
-    runtimeInstance.onChanged((state) => {
-      if (windowAlive()) {
-        rendererPush(IPC_CHANNELS.RUNTIME_STATE_CHANGED, state);
-      }
-    });
+    const exposure = runtimeExposureCache(runtimeInstance);
     const projectMetadataHealth = (
       phase: Parameters<typeof runtimeInstance.setLifecycle>[0]['phase'],
       canRetryRestore: boolean,
@@ -213,14 +208,11 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         canRecoverMetadata,
       };
     };
-    // 磁盘统计"节流/单飞/终态一次"：单飞合并并发请求，运行期间到达者补跑一遍。
     // "全树统计绝不重复并发" 仅对经本 coalescer 的调用点成立——安装闸口经
     // controller DI 直接 await、绕过本 coalescer。runtimeDiskSummaryAsync 按批
     // 让渡事件循环，主进程全程不被冻结。
     const refreshDiskUsage = createCoalescedRefresher(() => runtimeDiskSummaryAsync(runtimeBaseDir));
-    // 最近一次完成的全树磁盘投影（含错误投影）；进度相位复用其值，终态/content 相位永远现场重走。
     let lastDiskEvidence: { usage: Awaited<ReturnType<typeof runtimeDiskSummaryAsync>> | null; error: string | null } | null = null;
-    // 进度跳过的 skip 集与判定在 ./disk-evidence-gate.ts（经 shouldSkipDiskRefresh 注入）。
     const refreshRuntimeEvidence = async (patch: Parameters<typeof runtimeInstance.setLifecycle>[0] = {}) => {
       const effectivePhase = patch.phase ?? runtimeInstance.getState().phase;
       const effectiveCanRetryRestore = patch.canRetryRestore
@@ -308,7 +300,9 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       });
     };
 
+    let gateRevision = 0;
     const setRuntimeGate = (blocked: boolean, reason: string | null = null) => {
+      gateRevision += 1;
       hostState.startBlocked = blocked;
       hostState.startBlockedReason = blocked
         ? reason ?? 'dsh 运行时尚未通过安全确认'
@@ -340,7 +334,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         return await runRuntimeActivationProbes({
           baseUrl: `http://127.0.0.1:${port}`,
           dshHome: localDshHome,
-          call,
+          call: host.runtimeProbeCall ?? call,
           signal,
           // 期望集按**实际 seed 的宿主域**派生（host 包缺失时
           // 不按「全 3 域」裁决，否则 exact-set 必失败并回滚激活）。
@@ -527,14 +521,14 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       targetVersion: string | null,
       targetIsBuiltin: boolean,
       sourceVersion: string | null,
+      gateGuard?: () => { blocked: boolean; reason: string; newer: boolean } | null,
     ) => {
       let blocked = outcome.runtimeBlocked;
       let error = outcome.error;
       if (targetVersion !== null && !targetIsBuiltin && outcome.status !== 'applied') {
         try { removeKnownGoodCandidate(runtimeBaseDir, targetVersion); } catch { /* diagnostic retention only */ }
       }
-      // Snapshot/validation/pointer failures leave the old pointer authoritative but
-      // the host stopped: re-open the gate only after it passes the full probe set again.
+      // Re-open only after the authoritative runtime passes its probes.
       if (!blocked && (outcome.status === 'snapshot-failed' || !plane.localProcessAlive())) {
         try {
           const resumed = await startAndProbeCurrent(hostState.operationAbort?.signal);
@@ -550,16 +544,16 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         noteBoot(runtimeBaseDir, targetVersion);
         promoteDueCandidates(runtimeBaseDir);
       }
+      const guard = gateGuard?.() ?? null;
+      if (guard?.blocked) { blocked = true; error = guard.reason; }
       const blockedReason = blocked ? error ?? 'dsh 运行时恢复尚未完成' : null;
-      setRuntimeGate(blocked, blockedReason);
+      if (!guard?.newer || (!guard.blocked && blocked)) setRuntimeGate(blocked, blockedReason);
       const override = readOverrideState(runtimeBaseDir);
       const shellFallback = targetIsBuiltin
         && override.kind === 'valid'
         && override.record.invalidatedAt != null;
       await refreshRuntimeEvidence({
-        // A rolled-back outcome stays in the retryable 'rollback' phase; an
-        // 'incomplete' restore is permanent, so it is a terminal 'failed' phase
-        // where the recover-metadata escape stays eligible.
+        // Incomplete restore is terminal; other rolled-back outcomes remain retryable.
         phase: outcome.status === 'rolled-back' && outcome.restoreOutcome !== 'incomplete'
           ? 'rollback'
           : outcome.status === 'rolled-back'
@@ -1044,22 +1038,44 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     const runRestartExhaustedRollback = (): Promise<StartupResult | null> | null => {
       if (isQuitting() || hostState.operation !== null || envOverrideActive || !runtimeManagementSupported) return null;
       let operationLease: OperationLease | null = null;
+      let rollbackBegun = false;
+      const priorBlock = { blocked: hostState.startBlocked, reason: hostState.startBlockedReason };
       const operation = (async (): Promise<StartupResult | null> => {
         hostState.operationAbort = new AbortController();
-        setRuntimeGate(true, 'dsh 运行时连续重启失败，正在自动回退');
+        const rollbackReason = 'dsh 运行时连续重启失败，正在自动回退';
+        setRuntimeGate(true, rollbackReason);
+        const rollbackGateRevision = gateRevision;
         operationLease = await writerFence.acquire('runtime:restart-exhausted', hostState.operationAbort.signal);
-        // Re-read after the shared fence. An install may have been in flight
-        // when restart-exhausted fired and may have durably queued nextIntent.
-        const state = runtimeInstance.getState();
-        const failedVersion = state.source === 'user' ? state.active : null;
-        if (failedVersion === null) return null;
+        // An install may have queued nextIntent while this transaction waited.
+        const active = resolveActiveRuntime(runtimeBaseDir, builtinDshWorkspace);
+        if (!plane.localWritersQuiescent()) {
+          await publishBlockedStartup('managed dsh writer ownership could not be proven quiescent');
+          return null;
+        }
+        if (active.path === null) {
+          await publishBlockedStartup(active.blockedReason ?? 'dsh workspace not found');
+          return null;
+        }
+        const journalState = readActivationJournalState(runtimeBaseDir);
+        if (journalState.kind === 'corrupt') {
+          await publishBlockedStartup('dsh runtime activation journal is corrupt');
+          return null;
+        }
+        const failedVersion = active.source === 'user' ? active.version : null;
+        if (failedVersion === null) {
+          if (gateRevision === rollbackGateRevision) setRuntimeGate(priorBlock.blocked, priorBlock.reason);
+          return null;
+        }
         const plan = planRestartExhaustedRollback({
           restartExhausted: true,
-          activeIsOverride: state.source === 'user',
+          activeIsOverride: active.source === 'user',
           failedVersion,
-          journalState: readActivationJournalState(runtimeBaseDir),
+          journalState,
         });
-        if (plan.status === 'not-triggered') return null;
+        if (plan.status === 'not-triggered') {
+          await publishBlockedStartup(`restart-exhausted 回退无法确认：${plan.reason}`);
+          return null;
+        }
         if (plan.status === 'planned') {
           // Exactly-once latch: rollback-needed reaches disk before candidate
           // mutation, host stop, pointer switch, or DSH_HOME restore.
@@ -1068,6 +1084,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
             nextIntent: plan.deferredIntent,
           });
         }
+        rollbackBegun = true;
         const rollbackTarget = plan.rollbackTarget;
         const sourceVersion = plan.journal.sourceVersion;
         await refreshRuntimeEvidence({
@@ -1091,6 +1108,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
           failedVersion,
           false,
           sourceVersion,
+          () => rollbackGateGuard(priorBlock, hostState, gateRevision !== rollbackGateRevision),
         );
         return result;
       })().catch(async (error) => {
@@ -1104,7 +1122,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         hostState.operationAbort = null;
         hostState.operation = null;
         void runStorePruneIfNeeded();
-        void runSnapshotMaintenance().catch(error => {
+        if (rollbackBegun) void runSnapshotMaintenance().catch(error => {
           console.error(`[${logTag}] dsh runtime snapshot maintenance failed:`, sanitizeErrorText(describeError(error)));
         });
       });
@@ -1187,35 +1205,12 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     // shell-core installIpcHandlers（J/K 组段，确认对话框走 core 的
     // confirmRuntimeMutation → edges.showMessage），实例与闭包族经 ctx 注入，
     // 与启动路径共用同一实现与事务槽 hostState.operation，语义不分叉。
-    const runtimeActionAllowed = (action: Parameters<typeof allowedActions>[0] extends never ? never : ReturnType<typeof allowedActions>[number]) => {
-      const state = runtimeInstance.getState();
-      if (state.managementSupported === false && action !== 'retry-restore') return false;
-      if (action === 'recover-metadata' && state.source === 'env') return false;
-      const applyingReset = action === 'reset-builtin'
-        && state.phase === 'applying'
-        && state.source !== 'env'
-        && state.hasOverride === true;
-      if (writerFence.busy && !applyingReset) return false;
-      if (state.runtimeBlocked === true) {
-        if (action === 'retry-restore') return state.canRetryRestore === true
-          && (state.phase === 'rollback' || state.phase === 'failed');
-        if (action === 'recover-metadata') return (state.canRetryRestore !== true
-            || state.restoreOutcome === 'incomplete')
-          && state.canRecoverMetadata === true
-          && (state.metadataHealth === 'selection-corrupt'
-            || state.metadataHealth === 'recovery-in-progress'
-            || state.metadataHealth === 'recovery-marker-corrupt')
-          && (state.phase === 'idle' || state.phase === 'failed');
-        if (action === 'retry-apply') return state.canRetryApply === true
-          && (state.phase === 'snapshot-failed' || state.phase === 'failed');
-        if (applyingReset) return true;
-        return false;
-      }
-      return allowedActions(state.phase, {
-        canRetryApply: state.canRetryApply,
-        canRetryRestore: state.canRetryRestore,
-        canRecoverMetadata: state.canRecoverMetadata,
-      }).includes(action);
+    const runtimeActionAllowed = (action: ReturnType<typeof allowedActions>[number]) => allowsRuntimeAction(runtimeInstance.getState(), writerFence.busy, action);
+    const runRuntimeCheck = async () => {
+      if (isQuitting() || hostState.operation !== null || !runtimeActionAllowed('check')) return runtimeInstance.getState();
+      const lease = writerFence.tryAcquire('runtime:check');
+      if (lease === null) return runtimeInstance.getState();
+      try { return await runtimeInstance.check(); } finally { lease.release(); }
     };
     // Apply-now: run the activation transaction in the CURRENT session, not at next
     // launch. No outer writer-fence lease (runRuntimeStartup acquires 'runtime:startup';
@@ -1256,24 +1251,22 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         treeValid: target === null || validateVersionTree(runtimeBaseDir, target).ok,
       };
     };
-    // Startup refresh plus a real periodic cycle share the same core gate, so
-    // apply/restore suspends checks and the next cycle resumes them; every tick goes
-    // through core's runRuntimeCheckCycle (no-op on quit / in-flight / not-allowed).
-    const startupRuntimeCheck = setTimeout(() => { runRuntimeCheckCycle(); }, 15_000);
-    startupRuntimeCheck.unref();
-    const periodicRuntimeCheck = setInterval(() => { runRuntimeCheckCycle(); }, 6 * 60 * 60 * 1_000);
-    periodicRuntimeCheck.unref();
-    // Promotion needs a real in-process health interval: the state listener above
-    // closes the window on unhealthy transitions; this timer commits elapsed windows.
-    const knownGoodPromotionTimer = setInterval(() => {
-      if (isQuitting() || hostState.operation !== null || !plane.localProcessAlive()) return;
-      try { promoteDueCandidates(runtimeBaseDir); } catch (error) {
-        console.error(`[${logTag}] known-good 晋升检查失败：`, sanitizeErrorText(describeError(error)));
-      }
-    }, 60 * 60 * 1_000);
-    knownGoodPromotionTimer.unref();
+    const disposeRuntimeTimers = createRuntimeTimers({
+      runRuntimeCheck,
+      canPromote: () => !isQuitting() && hostState.operation === null && plane.localProcessAlive(),
+      promote: () => promoteDueCandidates(runtimeBaseDir),
+      onPromotionError: error => console.error(`[${logTag}] known-good 晋升检查失败：`, sanitizeErrorText(describeError(error))),
+    });
   return {
     runtimeInstance,
+    canStartLocal: () => runtimeStartAllowed({
+      ...hostState,
+      operationBusy: hostState.operation !== null,
+      fenceBusy: writerFence.busy,
+      fenceOwner: writerFence.owner,
+      ...runtimeInstance.getState(),
+    }),
+    canExposeLocal: () => !hostState.startBlocked && !exposure.blocked(),
     refreshRuntimeEvidence,
     setRuntimeGate,
     publishBlockedStartup,
@@ -1282,6 +1275,13 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     authoritativeMetadataRecoveryStatus,
     runUserMetadataRecovery,
     runtimeActionAllowed,
+    runRuntimeCheck,
+    dispose: () => {
+      setRuntimeGate(true, RUNTIME_ABORT_REASON);
+      hostState.operationAbort?.abort(new Error(RUNTIME_ABORT_REASON));
+      exposure.dispose();
+      disposeRuntimeTimers();
+    },
     readApplyNowGateInput,
     selectedJournalIntent,
   };

@@ -16,7 +16,7 @@
     },
     {
       "path": "packages/desktop/shell-core.ts",
-      "lines": 1339,
+      "lines": 1220,
       "target": 1450,
       "note": "shell assembly + IPC ctx (breaks the shell-ipc type cycle): renderer-lifecycle provisioning funnel, beta update capability gate, and dsh-chamber://open intent routing. Target 1450.",
       "kind": "ceiling"
@@ -163,7 +163,7 @@
     },
     {
       "path": "packages/desktop/host-exit.ts",
-      "lines": 79,
+      "lines": 78,
       "target": 75,
       "note": "Exit leg (dispose + quitFacts) split out of host-assembly: every handle is injected, the module owns no lifecycle; dispose clears the active registration idempotently."
     },

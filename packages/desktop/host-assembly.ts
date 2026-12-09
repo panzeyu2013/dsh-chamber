@@ -19,7 +19,9 @@ import path from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { ChamberSettings } from './chamber-settings.ts'
 import { writeSettingsFile, writeSettingsFileAsync } from './chamber-settings.ts'
-import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, notificationSourceProofs, ownsNotificationSource, proxyTransport, readDshVersion, resolveActiveRuntime, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
+import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, notificationSourceProofs, ownsNotificationSource, proxyTransport, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
+import { readDshVersion, resolveActiveRuntime } from './runtime-workspace.ts'
+import { IPC_CHANNELS } from './ipc-events.ts'
 import { initializeNotificationSourceRegistry } from './notification-source-proof-store.ts'
 import {createTransportManager, type TransportManager} from './transport-manager.ts'
 import { createHostExit } from './host-exit.ts'
@@ -664,11 +666,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     return operation
   }
 
-  // —— DshRuntimeController 现实例（ControllerOptions + DI 全参；K 组注册体与启动/证据路径共用）。——
   const runtimeHost = createRuntimeStartupHost({
     logTag,
-    rendererPush: (channel, payload) => deps.edges.rendererPush(channel, payload),
-    windowAlive: () => deps.edges.mainWindowAlive(),
     isQuitting: () => deps.isQuitting(),
     settings: {
       get registryOrigin() { return deps.settings.current().registryOrigin },
@@ -709,9 +708,13 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     authoritativeMetadataRecoveryStatus,
     runUserMetadataRecovery,
     runtimeActionAllowed,
+    runRuntimeCheck,
     readApplyNowGateInput,
     selectedJournalIntent,
   } = runtimeHost
+  const unsubscribeRuntime = runtimeInstance.onChanged(state => {
+    if (deps.edges.mainWindowAlive()) deps.edges.rendererPush(IPC_CHANNELS.RUNTIME_STATE_CHANGED, state)
+  })
 
   const ctx: ShellAssemblyCtx = {
     hostFacts: {
@@ -776,6 +779,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     runtimeOperationBusy: () => runtimeState.operation !== null,
     runtimeWriterFence,
     runtimeActionAllowed,
+    runRuntimeCheck,
     runtimeBaseDir,
     refreshRuntimeEvidence,
     runStorePruneIfNeeded,
@@ -815,8 +819,6 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
 
   // —— 装配面返回：本地 spawn 门 + plane 晚绑定 + 启动尾部 + 优雅回收腿 ——
 
-  // 本地 dsh spawn 门（事务特权 workspace 优先、writers quiescent 门 + startBlocked &&
-  // !internalStart 公共门、canExposeLocal = !startBlocked；实时读 plane() 自身状态）。
   const localSpawnGates: HostLocalSpawnGates = {
     getDshWorkspacePath: () => {
       if (runtimeState.transactionWorkspace !== null) return runtimeState.transactionWorkspace
@@ -828,11 +830,9 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       if (plane()?.localWritersQuiescent === false) {
         return { ok: false, reason: 'managed dsh writer ownership could not be proven quiescent' }
       }
-      return runtimeState.startBlocked && !runtimeState.internalStart
-        ? { ok: false, reason: runtimeState.startBlockedReason }
-        : { ok: true }
+      return runtimeHost.canStartLocal()
     },
-    canExposeLocal: () => !runtimeState.startBlocked,
+    canExposeLocal: () => runtimeHost.canExposeLocal(),
   }
 
   let boundPlane = false
@@ -895,8 +895,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       await refreshRuntimeEvidence().then(() => runRuntimeStartup())
     } catch (error) {
       console.error(`${logTag} dsh 运行时启动事务失败：`, error)
-      runtimeState.startBlocked = true
-      runtimeInstance.setLifecycle({ phase: 'failed', error: describeError(error) })
+      await publishBlockedStartup(`dsh 运行时启动事务失败：${describeError(error)}`)
     }
   }
 
@@ -905,6 +904,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // → session refresh/gateway 会话清理）。
   const exitLeg = createHostExit({
     runtimeState,
+    disposeRuntimeHost: () => { unsubscribeRuntime(); runtimeHost.dispose() },
     transportManager,
     disposeRuntimeInstaller,
     sessionRefresh,

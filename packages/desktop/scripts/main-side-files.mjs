@@ -16,7 +16,7 @@ export const MAIN_SIDE_FILES = [
   'shell-core.ts',
   'electron/electron-edges.ts',
   // shell-core 的 installIpcHandlers 注册体按域分布在 shell-ipc-*.ts；
-  // runtime state push 在 runtime-startup-host.ts；两 flavor 共用的宿主装配本体在
+  // runtime state push 在 host-assembly.ts；两 flavor 共用的宿主装配本体在
   // host-assembly.ts（status 订阅体在 host-transport-subscriptions.ts）。
   'shell-ipc-settings.ts',
   'shell-ipc-connections.ts',
@@ -31,7 +31,6 @@ export const MAIN_SIDE_FILES = [
   'shell-ipc-browser.ts',
   'shell-ipc-update.ts',
   'shell-ipc-runtime.ts',
-  'runtime-startup-host.ts',
   'host-assembly.ts',
   // committed registry push（SSH_INSTANCES_CHANGED）随 B4-2a 抽到独立模块：
   // 名单是唯一来源，注册点迁移只改这里，manifest 方向判定与 IPC 面锁步同拍。
