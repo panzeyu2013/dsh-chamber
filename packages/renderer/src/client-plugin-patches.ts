@@ -29,7 +29,8 @@
  * `new Function` depends on the page CSP's `script-src 'unsafe-eval'` (the control-plane
  * page sends it); a CSP tightening that drops it breaks this mechanism loudly.
  *
- * ANCHOR-MISS POLICY (per entry, design 09 §4). Both anchors must appear exactly once.
+ * ANCHOR-MISS POLICY (per entry, design 09 §4). A matching rewrite needs each
+ * of its registered anchors exactly once.
  *  - `refuse` (optional rows): a bundle whose shape no longer matches is REFUSED (never
  *    silently loaded unpatched). Startup can omit the refused row while retaining the
  *    `bundle-load-failed` diagnostic (reason + anchor count). Failures outside the
@@ -50,8 +51,9 @@
  * degrades to the untouched script path on any pre-execution failure.
  *
  * DELETE CONDITION. Remove a base rewrite when upstream consumes a per-entry base.
- * Remove the HTML rewrite when the upstream renderer supports a supplied preview
- * carrier (design 09 §4).
+ * Remove the HTML rewrite when upstream supports a supplied preview carrier.
+ * Retire the Forge rewrite once upstream scopes the stores per context and
+ * retains uncertain writes across review closure (design 09 §4).
  */
 import { RUNTIME_PLUGIN_PATCH_SOURCES, type RuntimePluginPatchSource } from './runtime-plugin-patch-sources.ts'
 
@@ -261,6 +263,8 @@ export function applyForgeReviewStoragePatch(text: string): string | null {
     'const PREFIX="dsh.forge-viewed.v1";',
   ].join('\n')
   const replacements = [
+    // Anchor the upstream default state used by the helpers and preserve its value.
+    anchors[0]!.replace('=', ' = '),
     storage,
     'chamberForgeReviewQueue(ctx,`dsh.forge-review.page.v1.${JSON.stringify(id)}`)',
     'chamberForgeReviewQueue(ctx,`dsh.forge-review.tab.v1.${JSON.stringify([sessionId,id])}`)',

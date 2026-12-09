@@ -14,6 +14,7 @@
 
 - `index.ts` — `createControlPlane()`：服务器装配、REST 分发、reaper/闩锁接线、安全头与 CSP。
 - `spawn-dsh.ts` — `dsh --profile web` 的 spawn、端口递增重试、pid 记录、`resolveNodeExecutable` 与 P5b-0 的 string-only `resolvePlainNodeExecutable`。
+- [`forge-profile-compat.ts`](./src/forge-profile-compat.ts) — 托管 dsh 的 Forge 与独立 Worktree 组合包合并。上游读取锚点由 C12 核对。[Forge 接入设计](../../docs/design/plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)
 - `local-connection.ts` — 健康/重启状态机（30s 探测、1s→60s 退避、窗口内重启上限）。
 - `proxy-forward.ts` — 与 gateway 共用的转发核心：上限、白名单、长 RPC 豁免、WS 心跳。
 - `page-channel.ts` — 页面级多路复用通道（design 26）：页面唯一的长活 WS，health/sessionFacts 两族逻辑订阅按 `instanceId` 定址、每订阅信用窗口与上游拆除（pluginGraph 族已退役：HMR 改 per-instance Remote 流，design 09 §3.7）。

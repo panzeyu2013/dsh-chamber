@@ -17,8 +17,8 @@
  * TABLE COVERAGE. The gate verifies EVERY entry the table currently registers against the real
  * payload; it cannot notice an entry that was DELETED (a shrunk table still verifies its
  * remaining rows and would pass). That opposite direction is compensated by the renderer unit
- * suite's table lock (packages/renderer/test/lifecycle/client-plugin-patches.test.ts:85 asserts
- * CLIENT_PLUGIN_PATCHES.length plus both registered package ids).
+ * suite's table lock (packages/renderer/test/lifecycle/client-plugin-patches.test.ts
+ * asserts the registered package IDs and failure policies).
  *
  * SKIP SEMANTICS. A source-only checkout has no bundled runtime yet (bundle:dsh not run), so a
  * missing payload is a LOUD skip (exit 0): the upgrade pipeline must stay runnable before the

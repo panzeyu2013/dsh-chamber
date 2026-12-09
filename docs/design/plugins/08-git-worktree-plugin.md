@@ -279,11 +279,12 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - 打包前必须重建 host 产物（`build:artifacts` / `build:host-packages`），再拷贝到 desktop `dist/`。
 
 ### 7.2 P5b：Forge 审阅与 node
-- **启用**。在实例前端的插件管理中开启官方 `@deepseek-ai/dsh-experimental-forge-bundle`，在界面提示需要重启时重启该实例。Forge 与工具共用 `worktree` 服务和 `.agents/worktrees` 池。本机和 Gateway 的托管宿主在读取组合包层时复用 Forge 的 `worktree` 与 `tool-worktree`。这项适配只合并两个官方组合包重复声明的两条无配置行，保留组合包选择和 profile 覆盖。重启和热重载使用同一读取路径。停用 Forge 后，仍启用的独立组合包继续提供两行。自管上游宿主可在启用 Forge 时关闭独立组合包来避免重复。
+- **启用**。在实例前端的插件管理中开启官方 `@deepseek-ai/dsh-experimental-forge-bundle`，在界面提示需要重启时重启该实例。Forge 与工具共用 `worktree` 服务和 `.agents/worktrees` 池。本机和 Gateway 的托管宿主在读取组合包层时复用 Forge 的 `worktree` 与 `tool-worktree`。适配只合并两个官方组合包重复声明的两条无配置行，保留组合包选择和 profile 覆盖。停用 Forge 后，仍启用的独立组合包继续提供两行。自管上游宿主可在启用 Forge 时关闭独立组合包来避免重复。[托管宿主适配](../../../packages/control-plane/src/forge-profile-compat.ts)
+- **升级**。冷启动和热重载经过同一 profile 读取路径。C12 使用宿主钩子的锚点判据检查 app-boot 上游源码及已物化的安装产物。形状漂移时保留上游配置并在宿主日志诊断。上游在两种启用顺序中均自行合并官方工作树行后，删除托管宿主适配及对应锚点。[上游升级清单](../../checklists/upgrade/dsh-upgrade-checklist.md)
 - **审阅**。`forge-github` 使用运行 dsh 的机器上的 `gh` 和仓库权限，GitLab 的 `forge-gitlab` 使用同一宿主上的 `glab`。`forge-panel` 从所属实例的插件图加载，在来源侧栏呈现官方审阅入口与计数，并在会话行尾和悬停座席显示关联的 PR 或 MR。审阅列表、差异、评论与提交动作复用官方客户端和提供方，界面根据各提供方声明的能力显示动作。
 - **提供方设置**。Forge 组合包默认关闭。启用组合包后，GitHub 与 GitLab 采用上游默认行配置。只用 GitHub 的部署可在组合包详情停用 `forge-gitlab`，该选项由实例的 profile 保存，热重载和重启使用同一配置。自行维护的 SSH 或 HTTP 远端实例在所属宿主配置自己的 Forge 插件。
 - **GitLab 认证与主机**。在运行 dsh 的账户下安装并认证 `glab`。默认服务 `gitlab.com`，自托管站点需要加入 GitLab 提供方的 `hosts`，并以该主机名完成 `glab auth login --hostname <host>`。宿主 PATH 找不到 `glab` 时，可配置 `glabCommand` 为绝对路径。认证由 `glab` 的宿主凭证存储处理。
-- **审阅记录**。Chamber 按来源 ID 和来源指纹划分浏览器内的草稿、待确认写入和已读标记。同一个 MR 从两个来源打开时，各自恢复自己的记录。关闭审阅仍保留结果未知的写入，直至核对结果。发现旧版待确认写入时，界面要求当前来源核对结果，旧版草稿和评论正文继续留在原键。参见 [客户端加载契约](../client/09-client-plugin-runtime-loading.md)。
+- **审阅记录**。草稿、待确认写入和已读标记按来源隔离。关闭审阅仍保留结果未知的写入。旧记录的读取和核对规则见 [Forge 审阅存储契约](../client/09-client-plugin-runtime-loading.md#forge-review-storage)。
 - **上游归档清树（当前 pin 的 reclamation，与 design 24 的边界）**：当前 pin 的 `worktree` 服务在 `workspace/session-archived` 时后台清理**它自己 `create()` 且 owned 的** checkout（无未归档会话引用、Git 无 tracked/untracked 改动、无子模块/lock/detached；`git worktree remove` 非 force，分支与提交保留；失败只 warn 并保留分支），开关 `retainOnArchive` 默认 false（Plugins 页可改）。**它只认自己的创建记录**：seed 树、手工树与池外树永不被它清扫，所以 chamber 的池内行、删除确认与保护边界仍由 design 08 拥有；反之，归档任何**由 forge 服务创建**的会话会立刻移除其 checkout（用户可见的「归档」净后果因此变大），design 24 的归档管理器与提示必须按这个事实陈述，不得承诺「归档不动工作树」。
 - **node**：由 control-plane 统一保证。优先复用现有 PATH shim（`pnpm-shim.ts`）让默认 `nodeCommand:'node'` 解析到真实 node；若 shim 不在 host PATH，用 **string-only** 的 `resolvePlainNodeExecutable()`（跳过 Electron 分支；null → `node-unavailable`）。 **绝不写 `process.execPath`**（Electron 二进制不是 node）；两实例同一路径；失败 fail-fast
 + 诊断，不设计回退。node 实际创建必须含**打包态 + Finder 启动**。
@@ -309,9 +310,9 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 
 ## 8. Rejected alternatives（统一模型与 P5b）
 
-- 启用 Forge 时自动修改已选的独立 Worktree 组合包，会改变用户配置并丢失停用 Forge 后的工作树入口。仅在设置中检查组合包冲突，无法处理已写入的旧配置和宿主工具调用。托管宿主在组合配置层合并官方的重复声明。
+- **通过开关排斥重复挂载**。自动改写独立 Worktree 组合包的开关会改变用户配置和停用 Forge 后的工作树入口。设置页检查也覆盖不到已写入的旧配置和宿主工具调用。托管宿主在组合配置层合并官方的重复声明。
 
-- 用托管进程环境控制 GitLab 会把决定固定在启动覆盖层上。插件管理器运行中首次启用 Forge 时会沿用上次启动生成的覆盖层，导致启用结果与重启后不同。Forge 及其提供方由宿主 profile 的官方开关控制。
+- **从启动环境决定 GitLab 开关**。插件管理器运行中首次启用 Forge 会沿用上次启动的覆盖层，导致热启用与重启结果不同。Forge 及其提供方由宿主 profile 的官方开关控制。
 
 - 仅按来源 ID 串联预览、建树、归档和进入会话，用户确认期间重配同名来源会让后续步骤作用于另一个宿主。操作在起点绑定客户端，保留到最后一次宿主调用。正常链路重连保留所属来源的操作记录，来源替换清理该身份的恢复和投影。[Git 操作协调器](../../../packages/dsh-chamber-client-ui-git/src/shared/coordinator.ts)
 

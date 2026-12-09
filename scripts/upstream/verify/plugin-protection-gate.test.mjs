@@ -155,6 +155,12 @@ autoInstallPeers: false
       dsh: { profile: { bundles: [...bundles] } },
   const bundle = bundleManifest.dsh?.bundle
   throw new Error('dsh.bundle.patch must be a file path or a list of file paths')
+export function loadProfileDirectory(dir: string, options: Options) {
+  const layers: ProfileLayer[] = []
+  const patchPath = join(dir, PROFILE_PATCH_FILENAME)
+  const patches = options.userLayer !== false && existsSync(patchPath) ? read(patchPath) : []
+  return { layers, patches }
+}
 `
 // 0.2.2 起官方组合包模板与 DEFAULT_PROFILE_BUNDLES 在 util/official-bundles。
 const BUNDLES_OK = `
@@ -193,6 +199,22 @@ test('C12 负例：模板默认组合改了 / 链接器改了 / 层声明机制�
   const driftedDecl = MANAGER_OK.replace('dsh?.bundle?.patch', 'dsh?.layer?.patch')
   assert.ok(profileContractFindings({ profileSource: PROFILE_OK, bundlesSource: BUNDLES_OK, managerSource: driftedDecl, pluginSource: PLUGIN_OK })
     .violations.some((v) => v.includes('dsh.bundle.patch')))
+})
+
+test('C12 rejects a missing, duplicated or out-of-scope Forge insertion in either host artifact', () => {
+  const input = { profileSource: PROFILE_OK, bundlesSource: BUNDLES_OK, managerSource: MANAGER_OK, pluginSource: PLUGIN_OK }
+  const installed = PROFILE_OK.replace('const layers: ProfileLayer[] = []', 'const layers = [];')
+  assert.deepEqual(profileContractFindings({ ...input, installedProfileSource: installed }).violations, [])
+  const anchor = 'const patches = options.userLayer !== false && existsSync(patchPath)'
+  for (const breakSource of [
+    source => source.replace(anchor, 'const patches = resolveUserLayer(dir)'),
+    source => source + '\n' + anchor,
+    source => source.replace('const layers', 'const selectedLayers'),
+  ]) {
+    assert.match(profileContractFindings({ ...input, profileSource: breakSource(PROFILE_OK) }).violations.join('\n'), /profile\.ts.*Forge/u)
+    assert.match(profileContractFindings({ ...input, installedProfileSource: breakSource(installed) }).violations.join('\n'), /lib\/index\.js.*Forge/u)
+  }
+  assert.match(profileContractFindings({ ...input, installedProfileSource: null }).violations.join('\n'), /lib\/index\.js.*缺失/u)
 })
 
 test('C12 未物化子模块：只 note，不违规（缺失子模块由 C1/C3/C5 响亮失败）', () => {

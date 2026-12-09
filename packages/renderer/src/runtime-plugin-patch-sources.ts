@@ -72,6 +72,7 @@ export const RUNTIME_PLUGIN_PATCH_SOURCES: readonly RuntimePluginPatchSource[] =
     packageId: '@deepseek-ai/dsh-experimental-client-ui-forge',
     source: Object.freeze({
       anchors: Object.freeze([
+        'const EMPTY_REVIEW={comments:[],records:[],body:``,event:`comment`,uncertain:null,error:null};',
         'const PREFIX=`dsh.forge-viewed.v1`;',
         'new ReviewQueue(`dsh.forge-review.page.v1.${JSON.stringify(id)}`)',
         'new ReviewQueue(`dsh.forge-review.tab.v1.${JSON.stringify([sessionId,id])}`)',

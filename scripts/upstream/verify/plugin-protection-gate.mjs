@@ -6,6 +6,7 @@ import {
   familyNamesFromLockfileClosure,
   runtimeFamilyNameFindings,
 } from '../../../packages/control-plane/src/runtime-family.ts'
+import { forgeProfileInsertionOffset } from '../../../packages/control-plane/src/forge-profile-compat.ts'
 
 /**
  * plugin-protection-gate.mjs — C11–C14 的纯判据（docs/checklists/upgrade/upstream-touchpoints.md
@@ -36,7 +37,7 @@ import {
  *   `dsh.bundle.patch` 声明层、web 模板默认组合不变、profile workspace 仍是
  *   hoisted + 不自动装 peer。四个锚点文件（profile 读取/初始化、plugin-manager
  *   的 reconcile、CLI 的 init 入口、official-bundles 的层列表与默认组合常量）都必须可读。
- *   任一漂移 ⇒ 停升级、改派生（B₀ 快照）。
+ *   Forge 宿主钩子以同一判据核对源码和已物化的 app-boot 产物。
  * - C13 播种注册表结构：`HOST_*_PACKAGE_NAME` 常量 ↔ `HOST_*_INSERT` 行 ↔
  *   `CHAMBER_HOST_PACKAGES` 注册表三面一一对应（漏登记即 S 分量失真）。
  * - C14 plugin-row 单源 + manifest 三方镜像：行形状的唯一声明在 wire 的
@@ -217,20 +218,29 @@ function normalizeWhitespace(text) {
  * C12 判据。
  *
  * @param {{ profileSource: string | null, pluginSource: string | null,
- *   managerSource: string | null, bundlesSource?: string | null }} input
+ *   managerSource: string | null, bundlesSource?: string | null,
+ *   installedProfileSource?: string | null }} input
  *   四个上游源码文本（profile / plugin-manager / CLI 入口 / official-bundles）；null = 该文件读不到。
+ *   已安装的 app-boot 产物单独核对；undefined 表示未安装运行时，null 表示安装树缺少产物。
  *   **全部**读不到 = 子模块未物化（调用方给出 note，不当违规——C1/C3/C5 已经会对缺失
  *   子模块响亮失败）；**部分**读不到 = 改名/搬移，是违规（任一文件搬走时，它所属的锚点
  *   会被静默丢掉且连 note 都没有）。
  * @returns {{ violations: string[], notes: string[] }}
  */
-export function profileContractFindings({ profileSource, pluginSource, managerSource, bundlesSource }) {
+export function profileContractFindings({ profileSource, pluginSource, managerSource, bundlesSource, installedProfileSource }) {
   const violations = []
   const notes = []
   const sources = { profile: profileSource, plugin: pluginSource, manager: managerSource, bundles: bundlesSource }
   const owners = new Map()
   for (const anchor of PROFILE_CONTRACT_ANCHORS) {
     owners.set(anchor.file, (owners.get(anchor.file) ?? 0) + 1)
+  }
+  if (typeof profileSource === 'string' && forgeProfileInsertionOffset(profileSource) < 0) {
+    violations.push('上游 app-boot profile.ts 的 Forge 工作树挂载锚点缺失、重复或作用域漂移')
+  }
+  if (installedProfileSource === null
+    || (installedProfileSource !== undefined && forgeProfileInsertionOffset(installedProfileSource) < 0)) {
+    violations.push('运行时 app-boot lib/index.js 缺失或 Forge 工作树挂载锚点漂移')
   }
   const unreadable = [...owners.keys()]
     .filter((file) => sources[file] === null || sources[file] === undefined)

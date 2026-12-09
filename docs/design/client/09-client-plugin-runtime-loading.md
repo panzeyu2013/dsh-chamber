@@ -321,7 +321,12 @@ Worker 启动完成后派发任务。启动和执行各有 5 秒可见相位预�
 
 Chat Import 的上传锚点在有限重取后仍失配时，启动图省略该可选行并保留 `bundle-load-failed` 诊断。文档预览的 Markdown 与 HTML 改写各自匹配，单项失配时保留另一项兼容的改写；两项均失配时降级装载原版 bundle。让未改写的 Chat Import 继续执行会把上传发到错误的页面根。
 
-- **Forge 审阅存储**。同一窗口的实例共享页面 origin，官方审阅页以 MR 或 PR 的 URL 标识队列，会话页再加 session ID。运行期补丁用插件 ctx 的 `chamberInstanceId` 和 `chamberSourceFingerprint` 区分两种审阅队列及已读标记的读写和逐出索引。来源换绑后使用新键。关闭审阅保留本来源尚待确认的写入。旧版键缺少来源归属，原始内容留在原键。如果旧记录可能含有结果未知的写入，当前来源先沿用上游的核对提示，确认后仅为当前来源保存已核对状态。锚点失配时省略可选 Forge 前端行并保留 `bundle-load-failed`，同来源的其余插件继续启动。上游支持两类存储的 ctx 隔离后退休该补丁。参见 [Forge 接入设计](../plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)。
+<a id="forge-review-storage"></a>
+
+- **Forge 审阅存储**。同一窗口的实例共享页面 origin，官方审阅页以 MR 或 PR 的 URL 标识队列，会话页再加 session ID。运行期补丁用插件 ctx 的 `chamberInstanceId` 和 `chamberSourceFingerprint` 区分两种审阅队列及已读标记的读写和逐出索引。来源换绑后使用新键。关闭审阅保留本来源尚待确认的写入。旧版草稿、评论正文、已读标记及其索引缺少来源归属，原始内容留在旧键，各来源从空草稿、空本地已读标记开始。来源尚无自己的记录且旧记录可能含有结果未知的写入时，显示上游核对提示，确认仅作用于该来源。Forge 补丁在页面脚本环境处理单包 `client.js`。锚点、入口 URL 或脚本环境失配时，省略可选 Forge 前端行并保留 `bundle-load-failed`。上游提供两类存储的 ctx 隔离并保留审阅关闭前结果未知的写入后，退休该补丁。[Forge 接入设计](../plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)
+
+**被否方案（Forge 旧数据）**。按当前来源自动导入旧键会把无法确认归属的草稿与已读状态套到同 URL 的其他宿主。当前来源只继承需要人工核对的状态，旧记录保存在原键。
+
 <a id="html-document-preview"></a>
 
 - **Swift 的 HTML 文档预览**：上游按会话读取 HTML 与受支持的相对 JS/CSS，继续处理大小上限、资源订阅、重载和静态模式。Chamber 在装载期为兼容的 `HtmlFrame` 提供载体，由控制面在现有环回端口发布固定预览文档并向主窗口声明精确的 `frame-src` 路径。主窗口验明 iframe 的 `contentWindow`、opaque origin 和就绪消息，通过单次 MessagePort 传递该标签已打包的文档。预览响应和 iframe 各声明 `sandbox allow-scripts`，内容使用预览文档的 CSP。主窗口的反嵌入和内联脚本策略继续由主响应负责。预览使用包内 Blob 资源和 HTTPS 资源，应用 HTTP API 与文件权限由各自原有边界保护。载入未收到确认时显示失败并使用上游静态预览。WebKit 推迟隐藏页面的定时器时，页面恢复可见即核对原载入截止时间。每 pin 的产物门同时验证 HTML 和 Markdown 锚点；上游提供可注入的文件预览载体后移除 HTML 改写。`frame-src` 预览源按页面请求 origin 派生（见 [04 §5](../control-plane/04-control-plane-api-data.md)），iframe 恒根相对。 [预览响应](../../../packages/control-plane/src/html-preview.ts) · [渲染载体](../../../packages/renderer/src/html-document-preview.ts)

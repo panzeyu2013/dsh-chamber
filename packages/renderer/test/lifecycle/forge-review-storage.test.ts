@@ -19,6 +19,11 @@ type ReviewSurface = [
 const reviewId = 'review:https://gitlab.example.com/team/repo/-/merge_requests/1'
 const session = 'same-session'
 
+test('the Forge patch refuses an upstream rename of the empty review state', () => {
+  const renamed = FORGE_REVIEW_STORAGE_FIXTURE.replaceAll('EMPTY_REVIEW', 'DEFAULT_REVIEW')
+  assert.equal(applyForgeReviewStoragePatch(renamed), null)
+})
+
 function source(id: string, fingerprint: string): Context {
   const values = new Map([['chamberInstanceId', id], ['chamberSourceFingerprint', fingerprint]])
   return { get: key => values.get(key) }
@@ -46,13 +51,18 @@ test('Forge queues and viewed-file eviction stay within the owning source', () =
   const b = source('b', 'endpoint-b')
   const replacedA = source('a', 'replacement')
   const draft = (body: string) => JSON.stringify({ body, uncertain: null })
-  const legacyKey = 'dsh.forge-review.page.v1.' + JSON.stringify(reviewId)
-  storage.setItem(legacyKey, draft('draft with unknown owner'))
+  const legacyDraft = draft('draft with unknown owner')
+  const legacyDraftKeys = [
+    'dsh.forge-review.page.v1.' + JSON.stringify(reviewId),
+    'dsh.forge-review.tab.v1.' + JSON.stringify([session, reviewId]),
+  ]
+  for (const key of legacyDraftKeys) storage.setItem(key, legacyDraft)
 
   for (const open of [page, tab]) {
     const [aQueue] = open(a)
     const [bQueue] = open(b)
     assert.equal(aQueue.getSnapshot().body, '')
+    assert.equal(aQueue.getSnapshot().uncertain, null)
     assert.notEqual(aQueue.key, bQueue.key)
     storage.setItem(aQueue.key, draft('draft a'))
     storage.setItem(bQueue.key, draft('draft b'))
@@ -64,12 +74,20 @@ test('Forge queues and viewed-file eviction stay within the owning source', () =
     assert.equal(open(a)[0].getSnapshot().body, '')
     assert.equal(open(b)[0].getSnapshot().body, 'draft b')
   }
-  assert.equal(storage.getItem(legacyKey), draft('draft with unknown owner'))
+  for (const key of legacyDraftKeys) assert.equal(storage.getItem(key), legacyDraft)
 
+  const legacyViewedKeys = ['forge-review-page', session].map(id => 'dsh.forge-viewed.v1.' + JSON.stringify(id))
+  const legacyViewedIndex = 'dsh.forge-viewed.v1.sessions'
+  const legacyIndex = JSON.stringify(['forge-review-page', session])
+  for (const key of legacyViewedKeys) storage.setItem(key, 'marks with unknown owner')
+  storage.setItem(legacyViewedIndex, legacyIndex)
   const [, aMarks] = page(a)
   const [, bMarks] = page(b)
   assert.notEqual(aMarks.key, bMarks.key)
   assert.notEqual(aMarks.key, page(replacedA)[1].key)
+  assert.equal(storage.getItem(aMarks.key), null)
+  assert.equal(storage.getItem(bMarks.key), null)
+  assert.equal(storage.getItem(tab(a)[1].key), null)
   storage.setItem(aMarks.key, 'a marks')
   storage.setItem(bMarks.key, 'b marks')
   aMarks.remember()
@@ -77,6 +95,8 @@ test('Forge queues and viewed-file eviction stay within the owning source', () =
   tab(a, 'new-session')[1].remember()
   assert.equal(storage.getItem(aMarks.key), null)
   assert.equal(storage.getItem(bMarks.key), 'b marks')
+  for (const key of legacyViewedKeys) assert.equal(storage.getItem(key), 'marks with unknown owner')
+  assert.equal(storage.getItem(legacyViewedIndex), legacyIndex)
   assert.throws(() => page({ get: () => undefined }), /source storage scope unavailable/)
 })
 

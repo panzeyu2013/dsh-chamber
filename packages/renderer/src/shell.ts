@@ -49,7 +49,7 @@ import {
 import { readSafeModeFlag, SAFE_MODE_GLOBAL } from './safe-mode.ts'
 import {
   applyDocumentPreviewHtmlFramePatch, applyDocumentPreviewPathImagesBasePatch,
-  bundlePackageIdOf, classifyClientPluginBundle, DOCUMENT_PREVIEW_HTML_FRAME_BINDING, DOCUMENT_PREVIEW_PACKAGE_ID,
+  bundlePackageIdOf, classifyClientPluginBundle, CLIENT_PLUGIN_PATCHES, DOCUMENT_PREVIEW_HTML_FRAME_BINDING, DOCUMENT_PREVIEW_PACKAGE_ID,
 } from './client-plugin-patches.ts'
 import { hasHtmlDocumentPreview, HtmlDocumentPreview } from './html-document-preview.ts'
 import { resolveChamberPackageAsset } from './package-assets.ts'
@@ -231,10 +231,8 @@ function loadScriptElementBundle(url: string): Promise<void> {
  * Page loader dispatch, in order: official registered single-id combos load as PATCHED
  * TEXT; a registered official package in a non-single-id combo is refused outright
  * (fail-closed — the message carries the patch reason and anchor count). Optional
- * profile adapters (third-party rows that predate the per-entry base-path contract,
- * design 09 §4) are matched next on the same single-id rule; they NEVER refuse — a
- * non-single-id combo keeps the untouched script path, and every unmatched URL keeps the
- * script-element path byte for byte.
+ * profile adapters (design 09 §4) are matched next. Those with required host routing
+ * can refuse execution. Unmatched URLs keep the script-element path.
  */
 interface BundleCarrier {
   loadScript(url: string): Promise<void>
@@ -341,11 +339,11 @@ async function loadIsolatedBundle(modules: object, row: ExtraBootRow): Promise<v
 }
 
 async function loadExtraRowBundle(row: ExtraBootRow, modules: object | null = null): Promise<void> {
-  const requiresRoute = PROFILE_PLUGIN_ADAPTERS.some(adapter =>
-    adapter.requireHostRoute === true && adapter.packageId === row.id)
-  if (requiresRoute && (row.isolation.script || bundlePackageIdOf(row.url) !== row.id)) {
+  const requiresPagePatch = CLIENT_PLUGIN_PATCHES.some(patch => patch.anchorMiss === 'refuse' && patch.packageId === row.id)
+    || PROFILE_PLUGIN_ADAPTERS.some(adapter => adapter.requireHostRoute === true && adapter.packageId === row.id)
+  if (requiresPagePatch && (row.isolation.script || bundlePackageIdOf(row.url) !== row.id)) {
     throw new BundlePatchRefusal(row.id,
-      `dsh-chamber: host route adaptation for ${row.id} requires its own single-id client.js bundle in the page`, true)
+      `dsh-chamber: client compatibility for ${row.id} requires its own single-id client.js bundle executed in the page`, true)
   }
   if (!usesModuleIsolation(row)) return loadModuleBundle(row.url)
   if (modules === null) throw new Error('dsh-chamber: no page module system')

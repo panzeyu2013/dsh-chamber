@@ -1197,6 +1197,17 @@ test('a required legacy route refusal omits only its optional client row', async
   assert.match(diagnostics.at(-1)?.message ?? '', /host route anchor changed/)
 })
 
+test('an optional patch refusal in a shared combo still fails boot for a different row', async t => {
+  const optional = '@scope/shared-optional'
+  const sibling = '@scope/shared-sibling'
+  const url = `/plugins/??${optional},${sibling}&rev=abc123`
+  stubFetch(t, 200, envelope([row(optional, { url }), row(sibling, { url })]))
+  const refusal = new BundlePatchRefusal(optional, 'shared combo needs a separate optional bundle', true)
+  await assert.rejects(collectExtraRows('local', '/api/i/local', {
+    loadModuleBundle: async () => { throw refusal },
+  }), error => error instanceof BootLoadError && error.failedIds.includes(sibling) && error.cause === refusal)
+})
+
 test('collectExtraRows: a bundle rewritten between fetch and load recovers — stale-rev failures reload at the fresh graph rev', async (t) => {
   // A bundle rev derives from the file's filesystem metadata
   // (dsh-client-modules `artifactRevision` = sha1(mtimeMs, ctimeMs, size)): an

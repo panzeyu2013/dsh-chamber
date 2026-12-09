@@ -2,7 +2,7 @@
 export const FORGE_REVIEW_STORAGE_FIXTURE = [
   'const PREFIX=`dsh.forge-viewed.v1`;',
   'const MAX_SESSIONS=1;',
-  'const EMPTY_REVIEW={comments:[],records:[],body:"",event:"comment",uncertain:null,error:null};',
+  'const EMPTY_REVIEW={comments:[],records:[],body:``,event:`comment`,uncertain:null,error:null};',
   'class ReviewQueue{state=EMPTY_REVIEW;listeners=new Set;',
   'constructor(key){this.key=key;try{const raw=localStorage.getItem(key);if(raw!==null)this.state=JSON.parse(raw)}catch{this.state={...EMPTY_REVIEW,error:"load"}}}',
   'close(){this.state=EMPTY_REVIEW;this.listeners.clear();try{localStorage.removeItem(this.key)}catch{return false}return true}',

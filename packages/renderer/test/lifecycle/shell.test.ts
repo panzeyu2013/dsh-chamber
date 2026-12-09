@@ -20,6 +20,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { CLIENT_PLUGIN_PATCHES } from '../../src/client-plugin-patches.ts'
 import { SAFE_MODE_GLOBAL } from '../../src/safe-mode.ts'
 // The test-shell loader maps this specifier to the committed fixture; these two mirror the
 // producer's chunk-owner contract, and the shell arm body is out of reach in plain-node
@@ -65,6 +66,41 @@ test('bootInstanceShell: a conflicting factory reuses the owning source and boot
   assert.equal(__testConfiguredContexts().length, 1, 'the boot materializes its context under the owner factory')
   assert.equal(clientPluginRowOwner(pluginId), 'conflict-owner')
   assert.equal(diagnosticState, 'instance-version-conflict')
+})
+
+test('bootInstanceShell refuses mandatory client patches on an unpatchable carrier', async t => {
+  const patch = CLIENT_PLUGIN_PATCHES.find(item => item.packageId === '@deepseek-ai/dsh-experimental-client-ui-forge')
+  assert.ok(patch)
+  for (const config of [
+    { name: 'script-isolated', isolation: 'script', url: `/plugins/??${patch.packageId}/client.js&rev=forge` },
+    { name: 'alternate-url', isolation: 'style', url: '/plugins/forge-raw.js' },
+  ]) {
+    await t.test(config.name, async t => {
+      const sourceId = 'ssh-forge-' + config.name
+      const sibling = '@scope/healthy-' + config.name
+      shellTestScope(t, { graph: 'none', timers: false }, sourceId)
+      const originalFetch = globalThis.fetch
+      t.after(() => { globalThis.fetch = originalFetch })
+      globalThis.fetch = (async () => new Response(JSON.stringify({
+        rpcId: 'forge-carrier',
+        result: { ok: true, value: { entries: [
+          { id: patch.packageId, isolation: config.isolation, rev: 'forge', url: config.url },
+          { id: sibling, isolation: 'style', rev: 'sibling', url: `/plugins/??${sibling}/client.js&rev=sibling` },
+        ] } },
+      }), { status: 200 })) as typeof fetch
+      const diagnostics: string[] = []
+      t.after(chamberBridge.onPluginDiagnostic((id, diagnosis) => {
+        if (id === sourceId && diagnosis?.state === 'bundle-load-failed' && diagnosis.pluginId === patch.packageId) {
+          diagnostics.push(diagnosis.message ?? '')
+        }
+      }))
+      const state = await bootInstanceShell(sourceId, '/api/i/' + sourceId, {} as HTMLElement, () => {})
+      assert.equal(state.booted, true)
+      assert.ok(__testEventLog().includes(`prefetch:${sibling}`))
+      assert.ok(!__testEventLog().includes(`prefetch:${patch.packageId}`))
+      assert.match(diagnostics.at(-1) ?? '', /single-id client\.js bundle executed in the page/u)
+    })
+  }
 })
 
 test('bootInstanceShell: a resolved-but-failed run (bootError set) settles as a failure and disposes the entry', async (t) => {

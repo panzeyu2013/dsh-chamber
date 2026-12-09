@@ -49,7 +49,8 @@
  *       以 `dsh.bundle.patch` 声明层、web 模板默认组合不变、profile workspace 仍是
  *       hoisted + 不自动装 peer；任一漂移 ⇒ 停升级、改派生（B₀ 快照）。四个锚点文件
  *       （app-boot profile.ts / plugin-manager operations.ts / CLI plugin.ts / official-bundles bundles.ts）都必须可读：
- *       树部分物化时缺文件 = 改名/搬移（违规），只有整体未物化才降级为 note
+ *       树部分物化时缺文件 = 改名/搬移（违规），只有整体未物化才降级为 note。
+ *       Forge 工作树挂载锚点在源码及已物化运行时产物中均须符合托管钩子的判据。
  *   C13 播种注册表结构（硬失败）：`HOST_*_PACKAGE_NAME` 常量 ↔ `HOST_*_INSERT` 行 ↔
  *       `CHAMBER_HOST_PACKAGES` 注册表三面一一对应（S 分量与播种机制脱节即红）
  *   C14 plugin-row 单源 + manifest 三方镜像（硬失败）：行形状的唯一声明在 wire 的
@@ -1013,13 +1014,17 @@ for (const fork of FORKS) {
   const bundlesSourcePath = join(SUBMODULE, 'packages', 'util', 'official-bundles', 'src', 'bundles.ts')
   const managerSourcePath = join(SUBMODULE, 'packages', 'boot', 'plugin-manager', 'src', 'operations.ts')
   const pluginSourcePath = join(SUBMODULE, 'apps', 'cli', 'src', 'plugin.ts')
+  const installedAppBootPath = join(runtimeTreePath, 'dsh-app-boot', 'lib', 'index.js')
+  const runtimeInstalled = existsSync(join(runtimeTreePath, 'dsh', 'package.json'))
+  const readSource = file => existsSync(file) ? readFileSync(file, 'utf8') : null
   const c12 = profileContractFindings({
-    profileSource: existsSync(profileSourcePath) ? readFileSync(profileSourcePath, 'utf8') : null,
-    bundlesSource: existsSync(bundlesSourcePath) ? readFileSync(bundlesSourcePath, 'utf8') : null,
-    managerSource: existsSync(managerSourcePath) ? readFileSync(managerSourcePath, 'utf8') : null,
-    pluginSource: existsSync(pluginSourcePath) ? readFileSync(pluginSourcePath, 'utf8') : null,
+    profileSource: readSource(profileSourcePath),
+    bundlesSource: readSource(bundlesSourcePath),
+    managerSource: readSource(managerSourcePath),
+    pluginSource: readSource(pluginSourcePath),
+    installedProfileSource: runtimeInstalled ? readSource(installedAppBootPath) : undefined,
   })
-  reportFindings('C12', 'profile 契约锚（bundles 层列表 / dsh.bundle.patch 声明 / web 模板默认 / hoisted + 不自动装 peer）', c12)
+  reportFindings('C12', 'profile 契约锚（bundle 层 / web 模板 / workspace 设置 / Forge 工作树挂载）', c12)
 
   // C13 —— 播种注册表结构（S 分量与播种机制一一对应）
   const seedSourcePath = join(ROOT, 'packages', 'control-plane', 'src', 'host-graph-seed.ts')
