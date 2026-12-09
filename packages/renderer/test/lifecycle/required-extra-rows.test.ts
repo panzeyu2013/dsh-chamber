@@ -535,7 +535,7 @@ test('chamber-entry wires the deferred roster, the per-row isolation and the nam
   // still no boot gate (the registration is fire-and-forget).
   assert.match(entry, /deferredRegistrationFailureMessage\(/, 'the failed id set must be reported by name')
   // A chunk that never settles must be a per-row failure, not a silent whole-cluster hang.
-  assert.match(entry, /withDeferredRowDeadline\(id, load\(\), DEFERRED_ROW_DEADLINE_MS\)/,
+  assert.match(entry, /withDeferredRowDeadline\(id, load\(\), DEFERRED_ROW_DEADLINE_MS, signal\)/,
     'each deferred row must be bounded by the shared deadline')
   // The deferred cluster reports its OWN kind with the
   // failed ids attached. Sharing the probe's kind would make the two facts
@@ -546,7 +546,7 @@ test('chamber-entry wires the deferred roster, the per-row isolation and the nam
     /degradedSeam\(\{\s*kind: 'deferred-registration-failed',\s*message,\s*failedIds: \[\.\.\.failed\],\s*\}\)/,
     'the report must reach the shell degrade seam as a structured fact of its own kind',
   )
-  assert.match(entry, /void registerDeferred\(ctx, degradedSeam, registered, probeRearm\)\.catch/,
+  assert.match(entry, /void registerDeferred\(ctx, degradedSeam, registered, probeRearm, lifetime\.signal, canMount\)\.catch/,
     'a deferred failure must still never block the boot')
   // The deferred rows extend the LIVE probe
   // roster with their own exported inject face, and one probe pass is re-armed

@@ -23,6 +23,7 @@ import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery
 import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { parseAuthoritativeSourceFingerprint } from './deep-link-activation.ts'
 import { BOOT_TIMEOUT_MS } from './boot-budget.ts'
+import { createDeferredRowsScheduler } from './deferred-rows.ts'
 import { withDeadline } from '@dsh-chamber/dsh-stream-state'
 
 import { WAIT_SCHEDULER } from './wait-scheduler.ts'
@@ -999,10 +1000,12 @@ export function bootInstanceShell(
       const syncedConfigSupply = {
         handle: undefined as ReturnType<typeof installSyncedConfigSupply> | undefined,
       }
+      const deferredRows = createDeferredRowsScheduler(el, mayPublish)
       const configureContextWithSyncedConfig = (
         targetContext: Parameters<typeof configureContext>[0],
       ): void => {
         configureContext(targetContext)
+        targetContext.provide('chamberScheduleDeferredRows', deferredRows.schedule)
         const waitForSessionOpen = options.waitForSessionOpen
         const viewStore = options.pageViewStore
         if (viewStore) targetContext.provide('chamberScheduleHistoryFill', (run: () => void) => scheduleTranscriptHistory(viewStore, instanceId, run))
@@ -1182,6 +1185,7 @@ export function bootInstanceShell(
       }
       // perf 埋点：该实例 shell 成功 settle（真实 UI 可用的最近似点）。
       perfMark(PERF_MARKS.shellSettled, instanceId)
+      deferredRows.settle()
       return settled
     } catch (reason) {
       const message = describeThrown(reason)

@@ -30,6 +30,7 @@ import { registerExtraChunkOwners, removeExtraChunkOwners } from '@deepseek-ai/d
 // loader hook never sees the specifier). Typing the test's ctx cast from the
 // producer's own interface keeps a payload field from drifting out of the test.
 import { bootGapSignature, type ShellDegradedFact, type ShellDegradedReport } from '../../src/boot-gap.ts'
+import type { ScheduleDeferredRows } from '../../src/deferred-rows.ts'
 import {
   FIBER_STATE,
   __testConfiguredContexts, __testDisposedCount, __testEventLog,
@@ -189,8 +190,10 @@ test('bootInstanceShell: a clean run settles booted with no error and keeps the 
     const [facts] = __testConfiguredContexts() as [Record<string, unknown>]
     const {
       chamberReportBootDegraded, chamberMachineCatalog, chamberPluginRefresh, chamberSyncedConfig,
+      chamberScheduleDeferredRows,
       ...immutableFacts
     } = facts
+    assert.equal(typeof chamberScheduleDeferredRows, 'function')
     assert.deepEqual(immutableFacts, {
       chamberInstanceId: 'ssh-test-clean-2',
       chamberBasePath: '/api/i/ssh-test-clean-2',
@@ -223,6 +226,42 @@ test('bootInstanceShell: a clean run settles booted with no error and keeps the 
     assert.equal(typeof pluginRefresh.actionStarted, 'function', 'a later action can close an open restart window')
   } finally {
     __testResetConfiguredContexts()
+  }
+})
+
+test('bootInstanceShell: optional rows start after a slow successful boot and retire when a replacement begins', async (t) => {
+  const sourceId = 'ssh-test-deferred-rows'
+  shellTestScope(t, {}, sourceId)
+  const firstRun = __testQueueRunGate('slow-deferred-boot')
+  const basePath = '/api/i/' + sourceId
+  let layoutMounted = false
+  const container = { querySelector: () => layoutMounted ? {} : null } as unknown as HTMLElement
+  const boot = bootInstanceShell(sourceId, basePath, container, () => {})
+  await firstRun.started
+  try {
+    const { chamberScheduleDeferredRows } = __testConfiguredContexts().at(-1) as {
+      chamberScheduleDeferredRows: ScheduleDeferredRows
+    }
+    const checks: Array<() => boolean> = []
+    const cancel = chamberScheduleDeferredRows(check => { checks.push(check) })
+    t.after(cancel)
+    t.mock.timers.tick(1000)
+    assert.equal(checks.length, 0)
+
+    layoutMounted = true
+    firstRun.release()
+    assert.equal((await boot).booted, true)
+    assert.equal(checks.length, 0)
+    t.mock.timers.tick(64)
+    assert.equal(checks.length, 1)
+    assert.equal(checks[0]?.(), true)
+
+    const replacement = bootInstanceShell(sourceId, basePath, container, () => {})
+    assert.equal(checks[0]?.(), false)
+    assert.equal((await replacement).booted, true)
+  } finally {
+    firstRun.release()
+    await boot
   }
 })
 

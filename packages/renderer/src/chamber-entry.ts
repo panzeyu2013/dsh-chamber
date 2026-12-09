@@ -22,7 +22,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { CHAMBER_COVERED_FACTORY_IDS, CHAMBER_COVERED_IDS } from './chamber-covered.ts'
 import { bootGapSignature, type ShellDegradedFact, type ShellDegradedReport } from './boot-gap.ts'
 import { PLATFORM_PROVIDES } from './react-provides.ts'
-import { DEFERRED_ROW_DEADLINE_MS, withDeferredRowDeadline } from './deferred-rows.ts'
+import { DEFERRED_ROW_DEADLINE_MS, withDeferredRowDeadline, type ScheduleDeferredRows } from './deferred-rows.ts'
 import {
   deferredRegistrationFailureMessage,
   DEFERRED_EXTRA_ROW_IDS,
@@ -260,8 +260,8 @@ const MOUNT_DECORATORS: Readonly<Record<string, (plugin: object) => object>> = {
 const decorateMount = (id: string, plugin: object): object => MOUNT_DECORATORS[id]?.(plugin) ?? plugin
 
 /**
- * Register the non-first-screen ui-* families once their chunks arrive. Fire-and-forget
- * from apply (never awaited), so the entry and the boot settle without waiting.
+ * Register the non-first-screen ui-* families once their chunks arrive. The
+ * shell schedules the fetch after a layout frame and never awaits it.
  *
  * The cluster loads PER ROW: one Promise.all over every chunk would let a single
  * rejection cancel the whole continuation and lose the failing id. Each row keeps its
@@ -276,17 +276,20 @@ async function registerDeferred(
   degradedSeam: (fact: ShellDegradedFact) => void,
   registered: RegisteredPluginInject[],
   probeRearm: ProbeRearmSlot,
+  signal: AbortSignal,
+  canMount: () => boolean,
 ): Promise<void> {
   // Chunks fetch in parallel (one round of requests), but each row keeps its own verdict.
   // Every row is BOUNDED: a chunk that never settles is reported as a failed id at the
   // shared deadline instead of hanging the cluster with zero diagnostics.
   const settled = await Promise.all(DEFERRED_ROWS.map(async ([id, load]) => {
     try {
-      return { id, ok: true as const, plugin: await withDeferredRowDeadline(id, load(), DEFERRED_ROW_DEADLINE_MS), error: undefined }
+      return { id, ok: true as const, plugin: await withDeferredRowDeadline(id, load(), DEFERRED_ROW_DEADLINE_MS, signal), error: undefined }
     } catch (error) {
       return { id, ok: false as const, plugin: undefined, error }
     }
   }))
+  if (!canMount()) return
   const failed: string[] = []
   let mounted = 0
   for (const outcome of settled) {
@@ -332,16 +335,16 @@ async function registerDeferred(
     message,
     settled.filter(outcome => !outcome.ok).map(outcome => outcome.error),
   )
-  // The shell accepts a degrade fact only once the boot SETTLED; a deferred failure is
-  // detected after apply returned, so the report rides a macrotask (the settle has won by
-  // then), and a report a torn-down instance never sees is a no-op rather than a leak.
-  // Own kind: this shares the seam with the required-service probe but not its meaning —
-  // that one names unprovided services, this one names row ids whose chunk never registered.
-  setTimeout(() => degradedSeam({
-    kind: 'deferred-registration-failed',
-    message,
-    failedIds: [...failed],
-  }), 0)
+  // Guard the queued report too: a source can retire between registration and delivery.
+  // This fact identifies the rows whose chunks never registered.
+  setTimeout(() => {
+    if (!canMount()) return
+    degradedSeam({
+      kind: 'deferred-registration-failed',
+      message,
+      failedIds: [...failed],
+    })
+  }, 0)
 }
 
 /** The boot-graph row id this bundle registers under (must match dist/manifest.json). */
@@ -594,13 +597,25 @@ export function apply(ctx: Context): void {
   // deferred chunk mounts. Missing namespace (gateway/plain web) provides nothing
   // and the Browser row stays absent (fail-closed).
   installChamberBrowser(ctx)
-  // Deferred families: fetched in the background and registered once loaded, never
-  // awaited. The seam is shared with the required-service probe below, so both
-  // post-settle verdicts land on the one channel the App self-heals from.
+  // The per-entry shell schedules these imports after the layout has a frame.
+  // This effect keeps the scheduled work and eventual mounts within this ctx's lifetime.
   const degradedSeam = createDegradedSeam(ctx)
-  void registerDeferred(ctx, degradedSeam, registered, probeRearm).catch((error) => {
-    console.error('[chamber-entry] deferred plugin registration failed:', error)
-  })
+  const schedule = ctx.get('chamberScheduleDeferredRows') as ScheduleDeferredRows | undefined
+  ctx.effect(() => {
+    const lifetime = new AbortController()
+    const load = (isCurrent?: () => boolean): void => {
+      const canMount = (): boolean => !lifetime.signal.aborted && (isCurrent?.() ?? true)
+      void registerDeferred(ctx, degradedSeam, registered, probeRearm, lifetime.signal, canMount).catch((error) => {
+        console.error('[chamber-entry] deferred plugin registration failed:', error)
+      })
+    }
+    const cancel = schedule?.(load)
+    if (schedule === undefined) load()
+    return () => {
+      lifetime.abort()
+      cancel?.()
+    }
+  }, 'chamber: deferred plugins')
 
   assertRequiredExtraRowServices(ctx, degradedSeam, registered, probeRearm)
   reportDirectoryPickerRouting(ctx, degradedSeam)
