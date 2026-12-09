@@ -1,3 +1,4 @@
+import { projectInstanceSecrets } from './registry-projection.ts';
 /**
  * dsh-chamber desktop shell core: electron-free business logic shared by the
  * Electron main process and the Swift-native flavor.
@@ -28,16 +29,15 @@ import { registerLocalPluginHandlers } from './shell-ipc-plugins-local.ts';
 import { registerSshPluginHandlers } from './shell-ipc-plugins-ssh.ts';
 import { registerRuntimeHandlersA, registerRuntimeHandlersB, registerRuntimeHandlersC } from './shell-ipc-runtime.ts';
 import { registerSettingsHandlers } from './shell-ipc-settings.ts';
+import { registerDeliveryHandlers } from './shell-ipc-delivery.ts';
+import { createRendererDelivery } from './renderer-delivery.ts';
+import { retryRegistryPublication } from './registry-publisher.ts';
 import { registerUpdateHandlers } from './shell-ipc-update.ts';
-import type { NotificationOpenIntent, NotificationSourceToken, ShownReceiptsSeam } from './notifications.ts';
+import type { NotificationSourceToken, ShownReceiptsSeam } from './notifications.ts';
 import { type TransportInstanceSpec } from './transport-provider.ts';
-import { getSshPassword } from './ssh-provider.ts';
-import { gatewaySecretStorageCrossFlavorUnreadable, gatewaySecretStorageMode, getGatewayPassword, getGatewayToken } from './gateway-provider.ts';
 import { adjudicateBadgeCount, badgePlatformGate } from './badge.ts';
 import {
-  BoundedAckDeliveryQueue,
   BoundedVscodeIntentQueue,
-  canDeliverRendererDeepLink,
   describeUnknownError,
   detectVscodeAvailability,
   parseOpenVscodeIntent,
@@ -56,8 +56,8 @@ import { createVscodeInsidersCarrier, type OpenInLaunchContext } from './open-in
  *  使用——renderer 不能传 URL，避免把 OPEN_RELEASE 的 URL 白名单扩成任意打开面。 */
 export const MACOS_NOTIFICATION_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.Notifications-Settings.extension';
-import { BoundedRateLimiter, MAX_PENDING_NOTIFICATION_OPENS, NotificationSourceIncarnations, NotificationSourceProofs, advanceNotificationClaimGeneration } from './notifications.ts';
-import { readCurrentPointerState, readOverrideState, shouldInvalidate, validateVersionTree } from '@dsh-chamber/dsh-runtime';
+import { notificationSourceIncarnations, resolveNotificationSources } from './notification-sources.ts';
+import { BoundedRateLimiter, advanceNotificationClaimGeneration } from './notifications.ts';
 // F 组编排纯模块（plugin-sync）直接 import；plugin-sync 的现实例与目标闭包束经
 // ctx 注入——自动 seed 路径与 F 组 seed 注册体必须共享同一实例（单飞语义不分叉）。
 import { portableChamberHostPackageSeeds, shouldPreferPinnedRuntimeLockfile } from './plugin-sync.ts';
@@ -69,7 +69,6 @@ import {
 } from './control-plane-module.ts';
 
 // —— Extracted seam types (R4 P7 type-cycle break; leaf headers carry the contract).
-import type { HostEdges } from './host-edges.ts';
 export type { HostEdges, HostMessageOptions, HostSetBadgeResult, NativeNotificationSpec } from './host-edges.ts';
 export type { NotificationOpenIntent, NotificationSourceToken } from './notifications.ts';
 export type { IpcRegistrar, ShellAssemblyCtx, SshPluginTarget } from './shell-assembly-ctx.ts';
@@ -109,115 +108,16 @@ export function proxyTransport(transport: TransportInstanceSpec['transport']): '
   throw new TypeError(`unsupported proxy transport: ${transport}`);
 }
 
-export type ActiveRuntimeSource = 'env' | 'user' | 'bundled';
-export interface ActiveRuntimeResolution {
-  path: string | null
-  version: string | null
-  source: ActiveRuntimeSource
-  blockedReason: string | null
-}
-
-// Shell (dsh-chamber desktop package) version: read from this module's
-// sibling package.json — the same file in dev and packaged layouts (the
-// resolver compares the override's recorded shellVersion against this
-// version fact).
+export { readDshVersion, resolveActiveRuntime } from './runtime-workspace.ts';
+export type { ActiveRuntimeSource, ActiveRuntimeResolution } from './runtime-workspace.ts';
+import { resolveActiveRuntime } from './runtime-workspace.ts';
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
-
-/**
- * 同步 spawn 期解析：env > 有效 override/current > builtin。选择元数据损坏与
- * pointer/override 不一致 fail closed，绝不把「用户运行时缺失」与之混同。
- */
-export function resolveActiveRuntime(baseDir: string, builtinWorkspace: string | null): ActiveRuntimeResolution {
-  const envPath = process.env.DSH_CHAMBER_DSH_PATH;
-  if (envPath) return { path: envPath, version: readDshVersion(envPath), source: 'env', blockedReason: null };
-
-  const overrideState = readOverrideState(baseDir);
-  const pointerState = readCurrentPointerState(baseDir);
-  // 不可读（EACCES/EIO/ESTALE）与损坏同样不可解析：既不证明缺失也不证明损坏，
-  // 同样 fail closed。
-  if (overrideState.kind === 'corrupt' || overrideState.kind === 'unknown') {
-    return {
-      path: null,
-      version: null,
-      source: 'bundled',
-      blockedReason: overrideState.kind === 'corrupt'
-        ? 'dsh runtime override metadata is corrupt'
-        : `dsh runtime override metadata is unreadable: ${overrideState.detail}`,
-    };
-  }
-  if (pointerState.kind === 'corrupt' || pointerState.kind === 'unknown') {
-    return {
-      path: null,
-      version: null,
-      source: 'bundled',
-      blockedReason: pointerState.kind === 'corrupt'
-        ? 'dsh runtime current pointer is corrupt'
-        : `dsh runtime current pointer is unreadable: ${pointerState.detail}`,
-    };
-  }
-  const override = overrideState.kind === 'valid' ? overrideState.record : null;
-  const pointer = pointerState.kind === 'valid' ? pointerState.version : null;
-  // override 有效性由共享 dsh-runtime 谓词 shouldInvalidate 判定（运行时启动与
-  // gateway 形态消费同一门）。
-  if (
-    override !== null
-    && !shouldInvalidate(override, version)
-  ) {
-    if (pointer !== null) {
-      const tree = validateVersionTree(baseDir, pointer);
-      if (tree.ok) return { path: tree.path, version: pointer, source: 'user', blockedReason: null };
-      return {
-        path: null,
-        version: pointer,
-        source: 'user',
-        blockedReason: `dsh runtime pointer tree is invalid: ${tree.error}`,
-      };
-    }
-    const builtinIsAuthoritative = override.pending !== null
-      || override.chosenVersion === null
-      || override.resolvedVersion === null
-      || override.lastOutcome === 'rolled-back'
-      || override.lastOutcome === 'failed';
-    if (!builtinIsAuthoritative) {
-      return {
-        path: null,
-        version: override.resolvedVersion,
-        source: 'user',
-        blockedReason: 'active user override is missing its authoritative current pointer',
-      };
-    }
-  }
-  if (pointer !== null) {
-    return {
-      path: null,
-      version: pointer,
-      source: 'user',
-      blockedReason: 'dsh runtime pointer has no matching active override',
-    };
-  }
-  return {
-    path: builtinWorkspace,
-    version: readDshVersion(builtinWorkspace),
-    source: 'bundled',
-    blockedReason: builtinWorkspace === null ? 'bundled dsh workspace not found' : null,
-  };
-}
-
-export function readDshVersion(workspace: string | null): string | null {
-  if (workspace === null) return null;
-  try {
-    const manifest = JSON.parse(readFileSync(path.join(workspace, 'package.json'), 'utf8'));
-    return manifest.dependencies?.['@deepseek-ai/dsh'] ?? null;
-  } catch {
-    return null;
-  }
-}
 
 // 双 flavor 锁步面：常量与判定共享同一拼写，任一侧漂移即产生语义分叉。
 
 /** 唯一的运行时事务 abort 原因：两侧 flavor 的同一位置都必须引用此常量，不得
  *  各自拼写。 */
-export const RUNTIME_ABORT_REASON = 'application is quitting';
+export { RUNTIME_ABORT_REASON } from './runtime-startup-host.ts';
 
 /** 唯一的 rendererPush 投递门：两侧 flavor 都要把返回值折进来
  *  （mainWindowAlive && webViewContentAlive）。向崩溃渲染器 send 永不到达页面，
@@ -401,42 +301,13 @@ export function localDshHomeDir(userData: string): string {
 }
 
 
-type DeliveryEdgeSet = Pick<
-  HostEdges,
-  'rendererPush' | 'mainWindowAlive' | 'webViewLoading' | 'webViewContentAlive'
->;
-
-let deliveryEdges: DeliveryEdgeSet | null = null;
-/** quit 在途门（装配侧 ctx.isQuitting——入队/通知投递循环的 ignore 语义）。 */
 let quittingLeaf: () => boolean = () => false;
 
-// 来源生命周期权威：移除或传输身份编辑推进代际，原生 click 闭包与 held opens 无法跨同 id 替换。
-const notificationSourceIncarnations = new NotificationSourceIncarnations();
-// 来源证明 sidecar（非秘密投影；编辑/重启存活，传输身份编辑/删除轮换；名册落盘点在 notification-source-proof-store.ts）。
-export const notificationSourceProofs = new NotificationSourceProofs();
+export { notificationSourceProofs } from './notification-sources.ts';
 
-// 通知打开队列照搬 pendingIntents 的队列+drain 模式：点击时窗口可能正在重建/加载，事件不能丢。
-const pendingNotificationOpens = new BoundedAckDeliveryQueue<NotificationOpenIntent>(MAX_PENDING_NOTIFICATION_OPENS);
-let notificationOpenDrainReady = false;
-let drainingNotificationOpens = false;
-
-// VS Code 启动与 renderer 来源激活是两条独立链：前者不等待 UI，后者必须等
-// deep-link-ready 握手。加载/崩溃会复位 ready；成功 intent 在有界队列 hold/replay，
-// 绝不发给 about:blank 或尚未订阅的 renderer。
-type RendererVscodeIntent = VscodeLaunchRequest & {
-  sourceId: string
-  sourceFingerprint: string
-  sourceGeneration: number
-}
-const pendingRendererIntents = new BoundedAckDeliveryQueue<RendererVscodeIntent>(
-  64,
-  intent => BoundedVscodeIntentQueue.key(intent),
-);
-let deepLinkRendererReady = false;
-let drainingRendererDeepLinkIntents = false;
-
-// 最近一次 OS 唤醒时间戳：无窗口常驻期间 held，窗口 show 时一次性补发（push 成功后清空）。
-let lastResume: number | null = null;
+const rendererDelivery = createRendererDelivery(token => ownsNotificationSource(token), () => quittingLeaf());
+export const retireSources = (ids: readonly string[]): void => rendererDelivery.retireSources(ids);
+export const retryRendererDelivery = (): void => { rendererDelivery.retry(); retryRegistryPublication(); };
 
 // 未读徽标：core 持「最近一次意图」并按当前设置裁决（badgeEnabled 关闭 → 强制 0 清除；重开 →
 // reconcileBadgeCount 恢复）；quit 在途兜底清除，平台不支持与持续抛错的 loud 日志各压成一次。
@@ -447,203 +318,18 @@ let badgeApplyErrorLogged = false;
  *  丢弃的值不必等下一次计数变化才恢复。 */
 let replayBadgeIntent: (() => void) | null = null;
 
-/** shell-ipc-settings.ts 经 ctx.state 读写这三个模块级 let（单一权威；解构拷贝会使就绪位失联）。 */
 const shellMutableState = {
-  get notificationOpenDrainReady(): boolean { return notificationOpenDrainReady },
-  set notificationOpenDrainReady(value: boolean) { notificationOpenDrainReady = value },
-  get deepLinkRendererReady(): boolean { return deepLinkRendererReady },
-  set deepLinkRendererReady(value: boolean) { deepLinkRendererReady = value },
   get badgeTarget(): number | null { return badgeTarget },
   set badgeTarget(value: number | null) { badgeTarget = value },
 };
 
-
 /** 全局原生通知发送限速（含 kind:'test'，与 claim 同款有界滑动窗口）。 */
 const nativeNotificationRateLimiter = new BoundedRateLimiter();
 
-/** SYSTEM_RESUME 推送叶：rendererPush 返回 false = 无存活主窗，折算为 push 失败
- *  并 loud；无窗口常驻期间由 show 补发兜底。 */
-function pushHeldSystemResume(timestamp: number): boolean {
-  const edges = deliveryEdges;
-  if (edges === null) return false;
-  const pushed = attemptCommittedRegistryPush(() => {
-    if (!edges.rendererPush(IPC_CHANNELS.SYSTEM_RESUME, { timestamp })) {
-      throw new Error('system-resume renderer push failed');
-    }
-  });
-  if (!pushed.sent) {
-    try { console.warn(`[dsh-chamber] system-resume push 失败，保留待重试：${pushed.error}`); } catch { /* best effort */ }
-  }
-  return pushed.sent;
-}
-
-/** OS 唤醒：held 最近一次时间戳；窗口存活已即时收到则立即推送并清空 held（避免 hide→show 补发过期事件）。 */
-function handleSystemResume(timestamp: number): void {
-  lastResume = timestamp;
-  const heldResume = lastResume;
-  const edges = deliveryEdges;
-  if (heldResume !== null && edges !== null && edges.mainWindowAlive() && pushHeldSystemResume(heldResume)) {
-    if (lastResume === heldResume) lastResume = null;
-  }
-}
-
-/** 主窗口 'show' 补发点：无窗口常驻期间的唤醒事件在窗口恢复可见时一次性补发。 */
-function handleMainWindowShown(): void {
-  const heldResume = lastResume;
-  if (heldResume !== null && pushHeldSystemResume(heldResume)) {
-    if (lastResume === heldResume) lastResume = null;
-  }
-  // W4：窗口恢复 / renderer finish 是徽标意图的重放边沿（幂等：无意图时 no-op）。
-  replayBadgeIntent?.();
-}
-
-/** 通知点击入队：quit 在途 ignore；来源代际校验（旧代际 click 不回灌新 shell）；
- *  入队后立即 drain；有界队列超限丢弃最旧，绝不无限增长。 */
-function enqueueNotificationOpen(sourceToken: NotificationSourceToken, sessionId: string): void {
-  if (quittingLeaf()) return;
-  if (!notificationSourceIncarnations.owns(sourceToken)) return;
-  const { sourceId, fingerprint: sourceFingerprint, generation: sourceGeneration } = sourceToken;
-  const queued = pendingNotificationOpens.enqueue({ sourceId, sourceFingerprint, sessionId, sourceGeneration });
-  if (!queued.accepted) {
-    console.warn(`[dsh-chamber] 通知打开队列容量全部被未确认事件占用，拒绝新事件：${sourceId}/${sessionId}`);
-    return;
-  }
-  if (queued.dropped !== null) {
-    console.warn(`[dsh-chamber] 通知打开队列已满，丢弃最旧待发事件：${queued.dropped.sourceId}/${queued.dropped.sessionId}`);
-  }
-  drainPendingNotificationOpens();
-}
-
-/** 通知打开事件 drain（retain-until-ACK）：窗口存在、加载完成且 ready 位已置 → 推送；
- *  否则重新 hold 等 did-finish-load/ready。send 只转 in-flight，renderer 精确 ACK
- *  deliveryId+attempt 后才消费；reload/crash 重发所有未 ACK 项。 */
-function drainPendingNotificationOpens(): boolean {
-  const edges = deliveryEdges;
-  if (edges === null) return true;
-  if (drainingNotificationOpens) return true;
-  if (
-    !notificationOpenDrainReady
-    || !edges.mainWindowAlive()
-    || edges.webViewLoading()
-    || !edges.webViewContentAlive()
-  ) return true;
-  drainingNotificationOpens = true;
-  try {
-    for (;;) {
-      if (quittingLeaf()) return true;
-      const delivery = pendingNotificationOpens.shift();
-      if (delivery === null) return true;
-      try {
-        // 逐项复检：Electron 可在 send 跨原生边界时同步拆除/替换窗口。
-        if (
-          !edges.mainWindowAlive()
-          || edges.webViewLoading()
-          || !edges.webViewContentAlive()
-        ) throw new Error('notification renderer changed while draining');
-        if (!edges.rendererPush(IPC_CHANNELS.NOTIFICATION_OPEN, {
-          sourceId: delivery.payload.sourceId,
-          sourceFingerprint: delivery.payload.sourceFingerprint,
-          sessionId: delivery.payload.sessionId,
-          deliveryId: delivery.deliveryId,
-          attempt: delivery.attempt,
-        })) {
-          throw new Error('notification renderer push failed');
-        }
-        // Deliberately retain in-flight ownership until renderer ACK.
-      } catch (error) {
-        const restored = pendingNotificationOpens.rollback(delivery);
-        if (!restored) {
-          console.error(`[dsh-chamber] 通知打开事件回滚失败：delivery=${delivery.deliveryId}`);
-        }
-        // 只有 send 失败的窗口失去握手——单窗接缝下即当前主窗，无条件复位安全。
-        notificationOpenDrainReady = false;
-        console.error('[dsh-chamber] 通知打开推送失败，等待 renderer 重试：', describeUnknownError(error));
-        return false;
-      }
-    }
-  } finally {
-    drainingNotificationOpens = false;
-  }
-}
-
-/** 深链 renderer 队列 drain：窗口存活、加载完成、未崩溃且 ready 位已置 → 顺序
- *  推送；否则 hold。mid-drain 变更/失败 → rollback 保留 + ready 复位（renderer
- *  有界重试重建握手）。 */
-function drainPendingRendererDeepLinkIntents(): boolean {
-  const edges = deliveryEdges;
-  if (edges === null) return true;
-  if (drainingRendererDeepLinkIntents) return true;
-  // 窗口身份折算：触发点全部锚定当前主窗（currentWindow 恒 true），destroyed/loading/crashed 折算为 edges 三门的取反。
-  if (
-    !canDeliverRendererDeepLink({
-      ready: deepLinkRendererReady,
-      currentWindow: true,
-      destroyed: !edges.mainWindowAlive(),
-      loading: edges.webViewLoading(),
-      crashed: !edges.webViewContentAlive(),
-    })
-  ) return true;
-
-  drainingRendererDeepLinkIntents = true;
-  try {
-    for (;;) {
-      const delivery = pendingRendererIntents.shift();
-      if (delivery === null) return true;
-      const intent = delivery.payload;
-      try {
-        // 逐项复检：Electron 可在 send 跨界时同步拆除/替换窗口。
-        if (
-          !edges.mainWindowAlive()
-          || edges.webViewLoading()
-          || !edges.webViewContentAlive()
-        ) {
-          throw new Error('deep-link renderer changed while draining');
-        }
-        if (!edges.rendererPush(IPC_CHANNELS.DEEP_LINK_INTENT, {
-          instanceId: intent.instanceId,
-          path: intent.path,
-          sourceFingerprint: intent.sourceFingerprint,
-          deliveryId: delivery.deliveryId,
-          attempt: delivery.attempt,
-        })) {
-          throw new Error('deep-link renderer push failed');
-        }
-      } catch (error) {
-        // Preserve the failed item for the next renderer handshake instead of
-        // converting a transient send race into a lost/reordered activation.
-        if (!pendingRendererIntents.rollback(delivery)) {
-          console.error(`[dsh-chamber] renderer 深链 intent 回滚失败：${intent.instanceId}`);
-        }
-        deepLinkRendererReady = false;
-        console.error('[dsh-chamber] 深链 intent 推送失败，等待 renderer 重试：', describeUnknownError(error));
-        return false;
-      }
-    }
-  } finally {
-    drainingRendererDeepLinkIntents = false;
-  }
-}
-
-/** 深链 renderer 入队（hold/replay；main.ts 的 open-in IPC 与深链消费循环调用）。 */
-export function enqueueRendererDeepLinkIntent(intent: VscodeLaunchRequest, sourceToken: NotificationSourceToken): void {
-  if (!notificationSourceIncarnations.owns(sourceToken)) return;
-  const queued = pendingRendererIntents.enqueue({
-    ...intent,
-    sourceId: sourceToken.sourceId,
-    sourceFingerprint: sourceToken.fingerprint,
-    sourceGeneration: sourceToken.generation,
-  });
-  if (!queued.accepted) {
-    if (queued.reason === 'saturated') {
-      console.warn(`[dsh-chamber] renderer 深链队列容量全部被在途 intent 占用，拒绝新 intent：${intent.instanceId}`);
-    }
-    return;
-  }
-  if (queued.dropped !== null) {
-    console.warn(`[dsh-chamber] renderer 深链队列已满，丢弃最旧 intent：${queued.dropped.instanceId}`);
-  }
-  drainPendingRendererDeepLinkIntents();
-}
+function handleSystemResume(timestamp: number): void { rendererDelivery.resume(timestamp); }
+function handleMainWindowShown(): void { retryRendererDelivery(); replayBadgeIntent?.(); }
+function enqueueNotificationOpen(source: NotificationSourceToken, sessionId: string): void { rendererDelivery.enqueueNotification(source, sessionId); }
+export function enqueueRendererDeepLinkIntent(intent: VscodeLaunchRequest, source: NotificationSourceToken): void { rendererDelivery.enqueueIntent(intent, source); }
 
 /** 渲染器生命周期事件：各处 glue 先做 mainWindow===win 身份守卫，仅当前主窗的
  *  事件到达本入口；'show' 走 edges.onMainWindowShown。 */
@@ -652,35 +338,10 @@ export type RendererLifecycleEvent = 'did-start-loading' | 'did-finish-load' | '
 /** ready 位挂钩收敛入口。复位点选 did-start-loading 而非 did-finish-load：慢子资源
  *  可让 finish 拖到 ready IPC 之后，finish 时重置会把已置位标志 clobber 成永久 false。 */
 export function onRendererLifecycle(event: RendererLifecycleEvent): void {
-  // v2 forward revoke funnel: a new/crashed/closed document kills every iframe.
   revokeForwardRenderer(event);
-  if (event === 'did-start-loading') {
-    notificationOpenDrainReady = false;
-    deepLinkRendererReady = false;
-    pendingNotificationOpens.requeueInFlight();
-    pendingRendererIntents.requeueInFlight();
-    // 导航 generation 围栏：上一份文档铸造的通知 claim 永远无法诚实结算，
-    // 直接丢弃，避免它在 TTL 内吞掉新文档的同一事件（重载后完成被静默吞掉）。
-    advanceNotificationClaimGeneration();
-    drainPendingNotificationOpens();
-    return;
-  }
-  if (event === 'did-finish-load') {
-    // ready() 可在慢子资源仍让 isLoading() 为 true 时运行；finish 是确定性重放边沿。
-    // 补发 held resume：Swift 形态没有窗口 'show' 事件（mainWindowShown 只在
-    // didBecomeActive 发），不补发会让即时重连退化成等 15–45s 看门狗；无滞留时为
-    // no-op（幂等，Electron 同样受益）。
-    handleMainWindowShown();
-    drainPendingRendererDeepLinkIntents();
-    drainPendingNotificationOpens();
-    return;
-  }
-  // crashed / closed：就绪标志立即失效（崩溃到 reload 间无导航事件），in-flight 全部
-  // 重排回待发（reload 后按 FIFO 重发，attempt 自增使旧 document 的迟到 ACK 失效）。
-  notificationOpenDrainReady = false;
-  deepLinkRendererReady = false;
-  pendingNotificationOpens.requeueInFlight();
-  pendingRendererIntents.requeueInFlight();
+  if (event === 'did-finish-load') { handleMainWindowShown(); return; }
+  rendererDelivery.reset();
+  if (event === 'did-start-loading') advanceNotificationClaimGeneration();
 }
 
 /** 来源代际捕获代理（main.ts 的 captureVscodeSource / 插件播种所有权沿用）。 */
@@ -703,42 +364,14 @@ export type ProjectedTransportInstanceSpec = TransportInstanceSpec & { sourceFin
 
 /** 来源证明投影：证明在 presentation/service/home 编辑后存活，退役（删除/传输身份编辑）时轮换。 */
 export function projectNotificationSourceInstances(instances: readonly TransportInstanceSpec[], options?: { retainMissing?: boolean }): ProjectedTransportInstanceSpec[] {
-  return notificationSourceProofs.replaceRemoteInstances(instances, options);
+  return resolveNotificationSources(instances, options);
 }
 
-/** 单行凭据存在性投影：标记只在行当前使用的凭据维度上为 true（sshPasswordSet 仅 SSH 行）。 */
-export function projectInstanceSecrets(instance: TransportInstanceSpec): ProjectedRegistryInstance {
-  return {
-    ...instance,
-    sshPasswordSet: instance.transport === 'ssh' && getSshPassword(instance.id) !== null,
-    tokenSet: instance.kind === 'gateway' && getGatewayToken(instance.id) !== null,
-    passwordSet: instance.kind === 'gateway' && getGatewayPassword(instance.id) !== null,
-    secretStorage: gatewaySecretStorageMode(),
-    ...(gatewaySecretStorageCrossFlavorUnreadable() ? { secretStorageUnreadable: true as const } : {}),
-  };
-}
+export { projectInstanceSecrets } from './registry-projection.ts';
 
 /** 注册表整表读时投影（instances_get / save / delete 返回路径）。 */
 export function projectInstances(instances: readonly TransportInstanceSpec[], options?: { retainMissing?: boolean }): ProjectedRegistryInstance[] {
   return projectNotificationSourceInstances(instances, options).map(projectInstanceSecrets);
-}
-
-/** 来源 registry 同步：replaceRemoteSources 后把退役 sourceId 的在途/待发事件从两条
- *  队列全部丢弃（同 id 替换绝不继承旧代际的 held 工作），返回退役 id 集合。 */
-export function syncNotificationSourceRegistry(projected: readonly ProjectedTransportInstanceSpec[], options?: { retainMissing?: boolean }): string[] {
-  const retired = notificationSourceIncarnations.replaceRemoteSources(
-    projected.map(instance => ({
-      sourceId: `${instance.kind}-${instance.id}`,
-      fingerprint: instance.sourceFingerprint,
-    })),
-    options,
-  );
-  if (retired.length > 0) {
-    const retiredIds = new Set(retired);
-    pendingNotificationOpens.discardWhere(intent => retiredIds.has(intent.sourceId));
-    pendingRendererIntents.discardWhere(intent => retiredIds.has(intent.sourceId));
-  }
-  return retired;
 }
 
 /** will-quit 兜底清除：退出在途不留 Dock 残留；曾有意图才触碰（避免无谓日志）。 */
@@ -873,12 +506,7 @@ export function runRuntimeCheckCycle(): void {
 
 export function installIpcHandlers(deps: ShellIpcDeps): void {
   // 单装配不变式：快照投递 edges 子集与 quit 门（本函数先于任何窗口/渲染器事件执行）。
-  deliveryEdges = {
-    rendererPush: deps.edges.rendererPush,
-    mainWindowAlive: deps.edges.mainWindowAlive,
-    webViewLoading: deps.edges.webViewLoading,
-    webViewContentAlive: deps.edges.webViewContentAlive,
-  };
+  rendererDelivery.configure(deps.edges);
   quittingLeaf = deps.ctx.isQuitting;
   // 外链打开宿主叶快照（规范化/预算/冷却留 core，edge 只执行 open）。
   externalOpenLeaf = deps.edges.openExternal;
@@ -896,10 +524,6 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
     // 与各字段注释；K 组共享闭包与事务槽的替换规则见 K 组段注释。
     transportManager: sm,
     chamberHostPackageSeeds,
-    runtimeController: runtimeInstance,
-    runtimeOperationBusy,
-    runtimeWriterFence,
-    runtimeActionAllowed,
     runtimeBaseDir,
     bundledRuntimeVersion: bundledVersion,
     // 插件受保护集合判定的 F 事实源叶与更新退出腿回撤叶（见 ShellAssemblyCtx 字段注释）。
@@ -1091,7 +715,7 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
     : undefined;
   const shellIpcCtx = {
     deps,
-    deliveryEdges,
+    rendererDelivery,
     quittingLeaf,
     externalOpenLeaf,
     chamberSettingsStatus,
@@ -1102,29 +726,24 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
     get MACOS_NOTIFICATION_SETTINGS_URL() { return MACOS_NOTIFICATION_SETTINGS_URL },
     get captureVscodeSource() { return captureVscodeSource },
     get confirmRuntimeMutation() { return confirmRuntimeMutation },
-    get deepLinkRendererReady() { return deepLinkRendererReady },
-    get drainPendingNotificationOpens() { return drainPendingNotificationOpens },
-    get drainPendingRendererDeepLinkIntents() { return drainPendingRendererDeepLinkIntents },
     get enqueueNotificationOpen() { return enqueueNotificationOpen },
     get enqueueRendererDeepLinkIntent() { return enqueueRendererDeepLinkIntent },
     get localProtectionFacts() { return localProtectionFacts },
     get matchesNotificationSource() { return matchesNotificationSource },
     get nativeNotificationRateLimiter() { return nativeNotificationRateLimiter },
     notificationReceiptsSeam: notificationReceiptsSeamForAssembly,
-    get notificationOpenDrainReady() { return notificationOpenDrainReady },
     get notificationSourceIncarnations() { return notificationSourceIncarnations },
     get openInCtx() { return openInCtx },
     get ownsNotificationSource() { return ownsNotificationSource },
     get badgeTarget() { return badgeTarget },
-    get pendingNotificationOpens() { return pendingNotificationOpens },
-    get pendingRendererIntents() { return pendingRendererIntents },
     get projectInstances() { return projectInstances },
-    get runRuntimeCheck() { return runRuntimeCheck },
+    get runRuntimeCheck() { return deps.ctx.runRuntimeCheck },
     get portableHostSeeds() { return portableHostSeeds },
     version,
     state: shellMutableState,
   } as ShellIpcCtx;
   registerSettingsHandlers(shellIpcCtx);
+  registerDeliveryHandlers(shellIpcCtx);
 
   // ② A 组 3 个注册体 + B 组 6 个注册体（trustedIpc 围栏由装配侧在 ipc 注入点包装，
   //    本文件零 electron）。INFO 载荷：控制面 URL + 平台为宿主事实，shell 版本为模块
@@ -1316,23 +935,8 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
     return response === 1;
   };
   registerRuntimeHandlersA(shellIpcCtx);
-  const runRuntimeCheck = async () => {
-    if (quittingLeaf() || runtimeOperationBusy() || !runtimeActionAllowed('check')) {
-      return runtimeInstance.getState();
-    }
-    const lease = runtimeWriterFence.tryAcquire('runtime:check');
-    if (lease === null) return runtimeInstance.getState();
-    try {
-      return await runtimeInstance.check();
-    } finally {
-      lease.release();
-    }
-  };
   registerRuntimeHandlersB(shellIpcCtx);
-  // 周期检查装配槽（main 侧 15s 首检 + 6h 周期与 RUNTIME_CHECK 注册体共用同一实现与门）。
-  runtimeCheckRunner = () => {
-    void runRuntimeCheck();
-  };
+  runtimeCheckRunner = () => { void deps.ctx.runRuntimeCheck(); };
 
   registerRuntimeHandlersC(shellIpcCtx);
 

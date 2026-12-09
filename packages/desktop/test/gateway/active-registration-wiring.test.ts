@@ -224,10 +224,7 @@ function wiringHarness(spec: TransportInstanceSpec = gatewaySpec(), realSessions
   createTransportSubscriptions({
     sm: manager.sm as unknown as TransportManager,
     registrations: registry,
-    edges: {
-      mainWindowAlive: () => true,
-      rendererPush: (channel: string, payload: unknown) => { pushes.push({ channel, payload }); return true },
-    },
+    publishStatus: (id, status) => { pushes.push({ channel: IPC_CHANNELS.SSH_STATUS_CHANGED, payload: { id, status } }) },
     sessionRefresh,
     readySeedEdges: { observe: () => false },
     startAutomaticHostSeed: () => {},

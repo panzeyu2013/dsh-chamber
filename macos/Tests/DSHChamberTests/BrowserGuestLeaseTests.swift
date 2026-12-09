@@ -63,6 +63,16 @@ final class BrowserGuestLeaseTests: XCTestCase {
         XCTAssertTrue(book.retire(sourceId: "dsh-a").isEmpty)
     }
 
+    func testDelayedRetirementPreservesNewIncarnation() {
+        var book = BrowserGuestLeaseBook()
+        _ = book.mint(lease: "old", tabId: "old-tab", sessionId: "s", sourceId: "dsh-a",
+                      sourceFingerprint: "old", partitionKey: "old|w", documentId: "doc", mayForward: true)
+        _ = book.mint(lease: "new", tabId: "new-tab", sessionId: "s", sourceId: "dsh-a",
+                      sourceFingerprint: "new", partitionKey: "new|w", documentId: "doc", mayForward: true)
+        XCTAssertEqual(book.retire(sourceId: "dsh-a", fingerprint: "old").map(\.lease), ["old"])
+        XCTAssertNotNil(book.entries["new"])
+    }
+
     // MARK: - 通道常量（与 E1 生成物逐字锁步）
 
     func testBrowserIPCChannelNames() {

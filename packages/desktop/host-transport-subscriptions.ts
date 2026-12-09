@@ -21,9 +21,8 @@ import type { ActiveRegistrationRegistry } from './active-registration.ts'
 import type { AuthRecoveryController } from './auth-recovery.ts'
 import { getGatewayPassword, getGatewayToken } from './gateway-provider.ts'
 import type { GatewaySessionRefresh } from './gateway-session-refresh.ts'
-import { IPC_CHANNELS } from './ipc-events.ts'
 import type { ReadyPhaseEdges } from './plugin-sync.ts'
-import { attemptCommittedRegistryPush, type TransportManager } from './transport-manager.ts'
+import type { TransportManager } from './transport-manager.ts'
 
 /** The shared closure states the pair reads/writes. Owned by the composition root
  *  (the exit leg and the auth-recovery wiring also read them); injected so the
@@ -40,10 +39,7 @@ export interface TransportSubscriptionsDeps extends TransportSubscriptionState {
   sm: TransportManager
   /** The ONE commit entry (register/health/revoke); records are its only truth. */
   registrations: ActiveRegistrationRegistry
-  edges: {
-    mainWindowAlive(): boolean
-    rendererPush(channel: string, payload: unknown): boolean
-  }
+  publishStatus: (id: string, status: NonNullable<ReturnType<TransportManager['status']>>) => void
   sessionRefresh: Pick<GatewaySessionRefresh, 'arm' | 'disarm'>
   readySeedEdges: Pick<ReadyPhaseEdges, 'observe'>
   startAutomaticHostSeed: (id: string) => void
@@ -63,7 +59,7 @@ export interface TransportSubscriptionsDeps extends TransportSubscriptionState {
  */
 export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): void {
   const {
-    sm, registrations, edges, sessionRefresh, readySeedEdges, startAutomaticHostSeed,
+    sm, registrations, publishStatus, sessionRefresh, readySeedEdges, startAutomaticHostSeed,
     syncGatewayChamberPluginsFor, audit, logTag, lastAuditedPhase, auditRegistered,
     authRecovery, authRecoveryContext,
   } = deps
@@ -166,20 +162,7 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
     if (status.kind === 'dsh' && status.transport === 'ssh' && readySeedEdges.observe(id, status.phase)) {
       startAutomaticHostSeed(id)
     }
-    // Committed status push（窗口门 = edges.mainWindowAlive；push 前竞态复查同一叶；false → loud 等待下次查询兜底）。
-    if (edges.mainWindowAlive()) {
-      const pushed = attemptCommittedRegistryPush(() => {
-        if (!edges.mainWindowAlive()) {
-          throw new Error('status renderer changed before push')
-        }
-        if (!edges.rendererPush(IPC_CHANNELS.SSH_STATUS_CHANGED, { id, status })) {
-          throw new Error('status renderer push failed')
-        }
-      })
-      if (!pushed.sent) {
-        try { console.warn(`${logTag} transport 状态已更新但 renderer push 失败：${pushed.error}`) } catch { /* callback boundary */ }
-      }
-    }
+    publishStatus(id, status)
   })
   // Ready-state re-verification → the SAME commit entry：verifyUp 可轮换密码会话而代理仍骑旧
   // cookie——同 targetKey 退化为 health-only；新会话即真实重注册（撤销在途流量）。认证失败

@@ -578,6 +578,40 @@ final class BrowserGuestSourceRetirementTests: XCTestCase {
             BrowserGuestSourceRetirement.instancesChangedChannel))
     }
 
+    func testRetirementCarriesTheOldFingerprint() {
+        let payload: AnyCodable = .object(["retiredSources": .array([
+            .object(["sourceId": .string("dsh-abc"), "fingerprint": .string("old")])
+        ])])
+        let sources = BrowserGuestSourceRetirement.sources(from: payload)
+        XCTAssertEqual(sources?.first?.sourceId, "dsh-abc")
+        XCTAssertEqual(sources?.first?.fingerprint, "old")
+        XCTAssertNil(BrowserGuestSourceRetirement.sources(from: .object([:])))
+    }
+
+    func testReconciliationRejectsIncompleteOrMalformedSnapshots() {
+        let row: AnyCodable = .object(["kind": .string("dsh"), "id": .string("a"),
+                                        "sourceFingerprint": .string(String(repeating: "a", count: 64))])
+        func snapshot(_ degraded: Bool, _ incomplete: Bool, _ rows: [AnyCodable]) -> AnyCodable {
+            .object(["degraded": .bool(degraded), "rosterIncomplete": .bool(incomplete),
+                     "snapshot": .object(["version": .number(1), "instances": .array(rows)])])
+        }
+        XCTAssertEqual(BrowserGuestSourceRetirement.authoritativeSources(snapshot(false, false, [row]))?["dsh-a"], String(repeating: "a", count: 64))
+        XCTAssertNil(BrowserGuestSourceRetirement.authoritativeSources(snapshot(true, false, [row])))
+        XCTAssertNil(BrowserGuestSourceRetirement.authoritativeSources(snapshot(false, true, [row])))
+        XCTAssertNil(BrowserGuestSourceRetirement.authoritativeSources(snapshot(false, false, [row, row])))
+        XCTAssertNil(BrowserGuestSourceRetirement.authoritativeSources(snapshot(false, false, [.object([:])])))
+    }
+
+    func testReconciliationRetiresOnlyCapturedObsoleteIdentities() {
+        let held = [(sourceId: "dsh-a", fingerprint: "old"),
+                    (sourceId: "dsh-b", fingerprint: "new"),
+                    (sourceId: "local", fingerprint: "local")]
+        let retired = BrowserGuestSourceRetirement.retiredIdentities(
+            held: held, current: ["dsh-a": "new", "dsh-b": "new"])
+        XCTAssertEqual(retired.map(\.sourceId), ["dsh-a"])
+        XCTAssertEqual(retired.map(\.fingerprint), ["old"])
+    }
+
     func testInvalidRetirementPayloadsAreDropped() {
         XCTAssertEqual(BrowserGuestSourceRetirement.sourceIds(from: nil), [])
         XCTAssertEqual(BrowserGuestSourceRetirement.sourceIds(from: .object([:])), [])

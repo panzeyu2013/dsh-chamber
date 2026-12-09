@@ -219,7 +219,7 @@ async function harness(options: { subscribe: boolean; hold?: 'none' | 'get' | 'p
     createTransportSubscriptions({
       sm: manager as never,
       registrations: registry,
-      edges: { mainWindowAlive: () => true, rendererPush: () => true },
+      publishStatus: () => {},
       sessionRefresh: { arm: () => {}, disarm: () => {} },
       readySeedEdges: { observe: () => false },
       startAutomaticHostSeed: () => {},

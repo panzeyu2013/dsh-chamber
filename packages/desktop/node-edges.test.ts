@@ -540,7 +540,7 @@ test('G14: the delivered gate is one shared predicate in both flavor implementat
   assert.equal(rendererPushDelivered(false, false), false)
 
   const node = readFileSync(new URL('./node-edges.ts', import.meta.url), 'utf8')
-  assert.match(node, /const delivered = rendererPushDelivered\(facts\.mainWindowAlive, facts\.webViewContentAlive\)/)
+  assert.match(node, /rendererPushDelivered\(facts\.mainWindowAlive, facts\.webViewContentAlive\)/)
   const electron = readFileSync(new URL('./electron/electron-edges.ts', import.meta.url), 'utf8')
   assert.match(electron, /rendererPushDelivered\(windowAlive, webContentsAlive\(win\)\)/)
   assert.match(electron, /!win\.webContents\.isCrashed\(\)/)
@@ -723,4 +723,20 @@ test('⑳ W4 源码锁：宿主读回必须被转达', () => {
   // 读回转达：吞掉宿主读回再乐观回 true = 回到「谎报已应用」。
   assert.match(node, /badgeReadbackReceipt\(answer\) \?\? \{ applied: true \}/)
   assert.match(node, /swift-setBadge-readback-mismatch/)
+})
+
+test('renderer push exposes transport rejection while preserving boolean callers', () => {
+  let result: 'queued' | 'retryable' | 'permanent' = 'retryable'
+  const edges = createNodeEdges({
+    sendEdge: async () => null,
+    sendNotify: () => result,
+    hostFacts: { mainWindowAlive: true, webViewContentAlive: true },
+  })
+  assert.equal(edges.rendererPushResult?.('example', {}), 'retryable')
+  assert.equal(edges.rendererPush('example', {}), false)
+  result = 'permanent'
+  assert.equal(edges.rendererPushResult?.('example', {}), 'permanent')
+  assert.equal(edges.rendererPush('example', {}), false)
+  result = 'queued'
+  assert.equal(edges.rendererPush('example', {}), true)
 })

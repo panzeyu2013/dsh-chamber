@@ -109,9 +109,10 @@ dsh web profile 实例（Node）×N ── 远程宿主（ssh/gateway）
 
 ### 4.1 main.ts 拆分：core / host-edge 契约
 
-现状：`main.ts` 已拆为纯编排；业务装配与 Electron 边沿调用分别在 `shell-core.ts` / `host-edges.ts` / `host-assembly.ts`（行数预算见 `scripts/gates/registry/file-budgets.json`）。拆分原则：**只做搬运与参数化，不改语义、不重排状态机**。目标形态：
+现状：`main.ts` 已拆为纯编排；业务装配与 Electron 边沿调用分别在 `shell-core.ts` / `host-edges.ts` / `host-assembly.ts`（行数预算见 `scripts/gates/registry/file-budgets.json`）。当前职责归属：
 
-- `shell-core.ts`（Electron-free）：原样搬入全部业务装配、invoke 处理器体（含 info）+ 事件源（语义校验原地保留）、退出状态机、深链 intent 队列、通知 click 有界 ACK 队列/去重/限速（notifications.ts 纯逻辑 + main.ts 队列语义）、资源路径参数化收口。
+- `shell-core.ts`（Electron-free）负责共享壳装配、生命周期转发和兼容入口。`renderer-delivery.ts` 独占通知点击与深链的有界 ACK 队列、页面握手和唤醒补发；`shell-ipc-delivery.ts` 注册通知与投递通道。来源身份由 `notification-sources.ts` 管理，提交后同步退役旧项。运行时宿主管理恢复和操作准入，`host-assembly.ts` 订阅并推送运行时快照。
+- Swift 的 `rendererPushResult` 区分已入队、可重试拒收和永久拒收；stdout 背压不撤销已入队帧，恢复可写后重试被拒收的投递。冻结调用方继续使用布尔 `rendererPush`。
 - `HostEdges` 依赖注入面（下述）。判定标准：core 对 `electron` 零 import（CI lint 门禁，electron-free-gate.test.ts）；Electron 版全部桌面测试继续绿。
 - `electron-edges.ts`（Electron flavor，归档）：HostEdges → Electron API。**本仓冻结 Electron 的应用菜单 = 未自定义（默认菜单含 Edit role，Cmd+C/V 靠它）**——保持不动；**上游当前 pin 的菜单基准**（`Menu.setApplicationMenu` + 原生 context-menu popup）见 registry `mirror.dsh-desktop-native-chrome-seats` 的 evidence，勿把本行当上游基准。
 - `node-edges.ts`（Swift flavor）：HostEdges → B 桥（Swift 执行边沿）。
@@ -120,10 +121,15 @@ HostEdges 落定契约（字段语义与实现一一对应）：
 
 HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification`（返回 `{dispose, shown}`）、`notificationSupported`、`setBadge`（`HostSetBadgeResult` 判别形态）、`badgeCountApiAvailable`、`trayAvailable`、`setKeepAwake`、`onSystemResume`、`onMainWindowShown`、`isFocused`、`focusMainWindow`、`webViewLoading`、`webViewContentAlive`、`mainWindowAlive`、`retireNotificationsForSources`、`openExternal`、`openPath`、`showItemInFolder`、`launchApp`、`showError`、`showMessage`（buttonId → number）、`setLoginItem`、`isPackaged`）。
 
-字段语义单源 = `packages/desktop/host-edges.ts` 逐成员 doc 注释；`isFocused` 的语义 = 通知裁决的窗口注意力事实（窗口可见且未遮挡、key window、应用在前台；Swift 派生 = `isKeyWindow && foregroundAllowed && NSApp.isActive`（隐藏/最小化/遮挡/应用失活都为 false），应用失活另有 `didResignActive` 观察者显式推 `focused=false` 兜底，§5 E21；Electron 冻结实现 = `win.isVisible() && win.isFocused()`（不含遮挡/应用激活收窄、不回填本语义），见 [19 §3.3](../client/19-notifications.md)）；`showNativeNotification` 带 `clickRoute`，`desktop_pick_directory` 在 `IPC_CHANNELS`/preload 中不存在；宿主对象登记/淘汰留 `electron-edges`，core 只持有界 ACK 队列/去重/限速。
+字段语义单源 = `packages/desktop/host-edges.ts` 逐成员 doc 注释；`isFocused` 的语义 = 通知裁决的窗口注意力事实（窗口可见且未遮挡、key window、应用在前台；Swift 派生 = `isKeyWindow && foregroundAllowed && NSApp.isActive`（隐藏/最小化/遮挡/应用失活都为 false），应用失活另有 `didResignActive` 观察者显式推 `focused=false` 兜底，§5 E21；Electron 冻结实现 = `win.isVisible() && win.isFocused()`（不含遮挡/应用激活收窄、不回填本语义），见 [19 §3.3](../client/19-notifications.md)）；`showNativeNotification` 带 `clickRoute`，`desktop_pick_directory` 在 `IPC_CHANNELS`/preload 中不存在；宿主对象登记/淘汰留 `electron-edges`，投递模块持有界 ACK 队列，通知注册器持去重/限速。
 
-> 注：`showNativeNotification` 带 `clickRoute` 并返回 `{dispose, shown}`；`setBadge` 判别形态、`showMessage` 归 number；`desktop_pick_directory` 在 `IPC_CHANNELS`（通道计数以 `bridge-manifest.json` 的 `counts` 为准）与 preload 中均不存在。宿主对象登记/淘汰（BoundedActiveNotifications 持 Electron Notification、淘汰=evicted.close()）留 electron-edges，core 只持有界 ACK 队列/去重/限速。
+> 注：`showNativeNotification` 带 `clickRoute` 并返回 `{dispose, shown}`；`setBadge` 判别形态、`showMessage` 归 number；`desktop_pick_directory` 在 `IPC_CHANNELS`（通道计数以 `bridge-manifest.json` 的 `counts` 为准）与 preload 中均不存在。宿主对象登记/淘汰（BoundedActiveNotifications 持 Electron Notification、淘汰=evicted.close()）留 electron-edges，投递模块持有界 ACK 队列，通知注册器持去重/限速。
 > **`notifyClicked` 与 `resolveResource` 已作为零消费者死契约删除**（`host-edges.ts` 头注：Swift 对经 `notify` 到达的 clicked 判 unexpected 并 loud 忽略；resources 推送无人消费，未知事实键按前向兼容忽略）。零 core 消费者的保留面（`isPackaged`、`trayAvailable`、`launchApp`、同步 `setKeepAwake`/`setLoginItem`——settings 路径走装配 ctx 的 async 叶）为有意保留；`focusMainWindow` 已离开该保留面：core 的 `enqueueDeepLink` 经它消费 `dsh-chamber://open`（design 16 §3.1）。
+
+#### Rejected alternatives
+
+- 让设置 IPC 和窗口生命周期各自持有投递队列与就绪位：多个写入者容易在重载或背压时将未送出的事件当成已送出。
+- 把 stdout.write 的 `false` 当成拒收：Node 已经接收该帧，重发会造成重复；只有写入前配额拒绝才等待可写后重试。
 
 ### 4.2 复用清单
 

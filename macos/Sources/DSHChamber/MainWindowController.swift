@@ -1876,19 +1876,18 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 // 设置变了 → 关窗决策缓存作废（缓存必须随设置失效）。
                 onSettingsChanged?()
             }
-            // 来源删除/retarget：既有 desktop_ssh_instances_changed push 是宿主侧
-            // 唯一的来源退役事实（host-registry-transition.ts 的 {removedIds, retiredIds}）。
-            // 复用它释放 guest/分区，不新增 A 桥通道；解析是纯函数，消费在主线程。
             let retiredSourceIds = channel == BrowserGuestSourceRetirement.instancesChangedChannel
                 ? BrowserGuestSourceRetirement.sourceIds(from: payload) : []
+            let retiredSources = channel == BrowserGuestSourceRetirement.instancesChangedChannel ? BrowserGuestSourceRetirement.sources(from: payload) : nil
+            let reconcile = channel == BrowserGuestSourceRetirement.instancesChangedChannel && BrowserGuestSourceRetirement.needsReconciliation(payload)
             Task { @MainActor in
-                if !retiredSourceIds.isEmpty {
+                if reconcile { self.browserGuests?.reconcileSources(bridge: self.bridge) }
+                if let retiredSources {
+                    for source in retiredSources { _ = self.browserGuests?.retireSource(sourceId: source.sourceId, fingerprint: source.fingerprint) }
+                } else if !retiredSourceIds.isEmpty {
                     var retired = 0
-                    for sourceId in retiredSourceIds {
-                        retired += self.browserGuests?.retireSource(sourceId: sourceId) ?? 0
-                    }
-                    shellLog("[shell] browser-guest 来源退役：\(retiredSourceIds.count) 个 sourceId、"
-                             + "\(retired) 个 guest")
+                    for sourceId in retiredSourceIds { retired += self.browserGuests?.retireSource(sourceId: sourceId) ?? 0 }
+                    shellLog("[shell] browser-guest 来源退役：\(retiredSourceIds.count) 个 sourceId、\(retired) 个 guest")
                 }
                 if !hiddenPageStatePushes.shouldDefer(event: channel, payload: payload,
                                                       windowVisible: currentShellVisibilityFacts().visible) {

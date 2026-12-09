@@ -1,3 +1,5 @@
+import { getSshPassword } from './ssh-provider.ts'
+import { gatewaySecretStorageCrossFlavorUnreadable, gatewaySecretStorageMode, getGatewayPassword, getGatewayToken } from './gateway-provider.ts'
 /**
  * Registry read-time projection type (design 17 §2.3/§9.1), extracted from
  * shell-core.ts (R4 P7 type-cycle break): both shell-core.ts (the projection
@@ -6,7 +8,6 @@
  * cycle. Leaf module: never import shell-core.ts or a shell-ipc-* registrar.
  */
 import type { TransportInstanceSpec, TransportStatusProjection } from './transport-provider.ts';
-import type { gatewaySecretStorageMode } from './gateway-provider.ts';
 
 export type ProjectedRegistryInstance = TransportInstanceSpec & {
   statusOwner?: string
@@ -53,4 +54,16 @@ export function readRosterSnapshot(
   const status = Object.fromEntries(rows.map(row => [row.id, manager.status(row.id)] as const))
   const instances = withStatusOwners(rows, { status: id => status[id] ?? null })
   return { ...health, snapshot: { version: 1 as const, instances, status } }
+}
+
+/** Public credential-presence projection; credential values never leave the host. */
+export function projectInstanceSecrets(instance: TransportInstanceSpec): ProjectedRegistryInstance {
+  return {
+    ...instance,
+    sshPasswordSet: instance.transport === 'ssh' && getSshPassword(instance.id) !== null,
+    tokenSet: instance.kind === 'gateway' && getGatewayToken(instance.id) !== null,
+    passwordSet: instance.kind === 'gateway' && getGatewayPassword(instance.id) !== null,
+    secretStorage: gatewaySecretStorageMode(),
+    ...(gatewaySecretStorageCrossFlavorUnreadable() ? { secretStorageUnreadable: true as const } : {}),
+  }
 }

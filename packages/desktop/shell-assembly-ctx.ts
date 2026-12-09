@@ -280,6 +280,7 @@ export interface ShellAssemblyCtx {
    *  注册体同用；单一实现经 ctx 注入 core，行为不分叉）。action 参数 = 共享核
    *  RuntimeAction 联合（allowedActions 的可见动作集）。 */
   runtimeActionAllowed(action: RuntimeAction): boolean
+  runRuntimeCheck(): Promise<ReturnType<DshRuntimeController['getState']>>
   /** 权威 runtime base dir（装配期解析 <userData> 路径注入——core 不碰 Electron
    *  paths；@dsh-chamber/dsh-runtime 纯 store 函数（listExplicitlyInstalledVersions /
    *  cleanupExplicitRuntimeVersion / listRuntimeFailures / clearRuntimeFailure）

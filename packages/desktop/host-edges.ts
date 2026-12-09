@@ -82,6 +82,8 @@ export interface HostEdges {
    *  通道名（Electron 侧恒为 IPC_CHANNELS 常量值），payload 为纯非秘密投影；
    *  返回 false = 当前无存活主窗（单窗身份），调用侧自行折算失败语义。 */
   rendererPush(channel: string, payload: unknown): boolean
+  /** Swift transport acceptance; optional for the frozen boolean edge. */
+  rendererPushResult?(channel: string, payload: unknown): 'queued' | 'retryable' | 'permanent'
   // —— 原生显示/系统集成 ——
   /** 构造并显示原生通知（B4：宿主对象登记/淘汰/evict 全留实现侧私有）。clickRoute
    *  携带 click 回灌路由——null = 'test'

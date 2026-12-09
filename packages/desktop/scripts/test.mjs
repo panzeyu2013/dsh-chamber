@@ -221,6 +221,8 @@ export const GROUPS = {
     // P19：dsh-chamber://open 的 core 分支（quit 门 / focusMainWindow 叶快照 / 非法变体
     // loud），fake edges+ctx 驱动真实 installIpcHandlers（零通道改动由 bridge manifest 测试锁）。
     'test/desktop-shell/deep-link-open-intent.test.ts',
+    'test/desktop-shell/renderer-delivery.test.ts',
+    'test/desktop-shell/sidecar-protocol-writer.test.ts',
     'test/desktop-shell/open-in.test.ts',
     'test/desktop-shell/updater.test.ts',
     { file: 'test/desktop-shell/updater-restart-install.test.ts', startEarly: true },

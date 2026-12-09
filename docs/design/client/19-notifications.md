@@ -300,6 +300,8 @@
 
 **已知边界（proof 名册）**：首启（文件缺失）或名册损坏/格式不可识别 → 空名册启动、全部远端 proof 轮换一次，旧 durable 键（ledger/outbox/receipts）随之失效；这是升级的一次性代价，写入 release note。名册条目数 = 当前 active roster（不按固定条数截断）；损坏/格式不可识别 warn 一次。**摘要字段集迁移是条目级、不升文件版本**（`packages/desktop/notifications.ts#NotificationSourceProofs`）：文件版本保持 1，条目新增可选 `identityScheme`（缺失 = 1 = 旧五字段元组摘要；写入恒为 2 = 逻辑来源身份）；载入只保留条目的 scheme，首次投影时按该 scheme 计算匹配——旧条目若仍命中旧五字段元组即视为「未 retarget」，**升级为新摘要 + scheme=2、proof 原样保留**（dirty，下一个提交点落盘），命中不了才按原语义轮换。于是**升级首启不轮换历史**：gateway 换 SSH 账号/机制的行同样保留 proof 与 durable 通知历史，只有逻辑来源真的变了才轮换（回归 `packages/desktop/test/desktop-shell/notifications.test.ts` 的 scheme 迁移用例）。
 
+来源证明与当前代际由 `notification-sources.ts` 统一持有，证明文件只负责读写；已提交名册先同步来源并清理旧代待发事件，再尝试写入证明、退役原生通知并发布变化。Swift 页面收到退役消息时以消息携带的旧来源指纹校验当前来源，避免迟到的删除消息清理同 ID 新代。发布暂时拒收时按旧身份有界合并并在可写或窗口恢复时重试；若身份历史超限或缺少旧证明，页面与原生 guest 通过完整健康名册按指纹对账，损坏或不完整的快照不裁决退役。**Rejected alternatives（退役身份）**：仅按连接 ID 处理迟到消息无法区分删除后的新代；仅依靠再次查询名册会漏掉两次查询都观察到重建后的边沿。
+
 **Rejected alternatives（来源 proof 持久化）**：① 连接记录持久 durable id——要动 spec/两 provider 白名单/renderer 镜像/迁移，而 proof 已是全部 durable 键（outbox `eventKey`、chamber run 身份、宿主 receipts）的共同身份分量，收益重复；② 用传输身份元组哈希做 durable 键——要改全部 key/identity 调用点 + outbox v3/receipts v2，且不区分“删后同 id 同目标重加”；③ proof 每进程轮换、只把请求/订阅改代际——重启仍会退役并清空 durable 账本（本设计要修的正是这条）；④ 把 proof 写进 registry 文件——违反 registry 的凭据/证明分离与 `transport-manager.test.ts` 的“proofs 不进 registry 数据”断言；⑤ **整文件升 v2 + 一次性轮换**（摘要字段集变了就重算全部 proof）——一次升级会清空所有 gateway 来源的 durable 通知历史（outbox/receipts/ledger 键全部失效），与「保留历史」目标直接冲突；条目级 `identityScheme` 懒迁移把「字段集变了」与「来源真的变了」分开，代价只是每条目一个可选字段；⑥ **一次性迁移脚本 / 按文件 mtime 或备份名探测**——增加运维面且无法区分「已升级但尚未写回」，懒迁移（读到旧方案就按旧方案匹配、命中即就地升级）不需要第二遍不可回滚的批处理。
 
 ### 3.7 未读徽标：Dock/任务栏应用图标红气泡

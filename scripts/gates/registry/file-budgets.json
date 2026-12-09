@@ -16,7 +16,7 @@
     },
     {
       "path": "packages/desktop/shell-core.ts",
-      "lines": 1339,
+      "lines": 943,
       "target": 1450,
       "note": "shell assembly + IPC ctx (breaks the shell-ipc type cycle): renderer-lifecycle provisioning funnel, beta update capability gate, and dsh-chamber://open intent routing. Target 1450.",
       "kind": "ceiling"
@@ -97,13 +97,13 @@
     },
     {
       "path": "packages/desktop/host-assembly.ts",
-      "lines": 952,
+      "lines": 949,
       "target": 991,
       "note": "Composition root: exit leg, committed registry transition and the status/verified factory (host-transport-subscriptions.ts) are separate; the six shared closure states stay owned here. Target 991; no further extraction planned."
     },
     {
       "path": "packages/desktop/host-transport-subscriptions.ts",
-      "lines": 209,
+      "lines": 192,
       "target": 336,
       "note": "Transport status/verify subscriptions split out of host-assembly: one factory registers onStatusChanged/onVerified synchronously at the composition root; six shared closure states and every effect arrive as dependencies. Frozen at its extracted size."
     },
@@ -163,13 +163,13 @@
     },
     {
       "path": "packages/desktop/host-exit.ts",
-      "lines": 79,
+      "lines": 78,
       "target": 75,
       "note": "Exit leg (dispose + quitFacts) split out of host-assembly: every handle is injected, the module owns no lifecycle; dispose clears the active registration idempotently."
     },
     {
       "path": "packages/desktop/host-registry-transition.ts",
-      "lines": 99,
+      "lines": 90,
       "target": 99,
       "note": "Committed registry transition split out of host-assembly (B4-2a). Guards the proof rotation/seed revoke/push seam.；removedIds 改 revoke（清理已提交注册）"
     },
@@ -373,7 +373,7 @@
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3458,
+      "lines": 3457,
       "target": 3272,
       "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first."
     },
