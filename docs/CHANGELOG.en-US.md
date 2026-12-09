@@ -10,6 +10,25 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.16] - 2026-12-09
+
+### Added
+
+- **Find in the loaded conversation.** Cmd+F opens a Find bar inside a session: typing scans the loaded transcript forward from the current match (assistant text and reasoning, user and context messages, tool names and output) and shows an excerpt; Enter / Shift+Enter or ↑ / ↓ move to the next / previous match, and Esc closes the bar and restores focus. Find never loads unread history: a match's window is mounted before it is located, and the bar closes when the page is not visible or the painted source changes.
+
+### Changed
+
+- **Long sessions mount only the reading window and the latest content.** Past 80 entries, the transcript keeps the 80 rows around the reading position plus the latest 12 rows, and the rest of the history becomes a scrollable placeholder; the window follows scrolling and the saved reading position, while selections, focus and open process groups stay mounted. Opening and scrolling long sessions no longer grow linearly with loaded history (the same patch's Swift WKWebView replay dropped a 2,200-row session from about 46,700 mounted elements to 1,500 and its second-frame time from 65–88 ms to 23–25 ms).
+- **A session click dispatches its open immediately.** The open request leaves on the same turn as the sidebar click instead of waiting for a paint; the reveal gate still swaps the body once the target session is ready, and only the latest click is processed.
+
+### Fixed
+
+- **The managed Forge combination works with both GitHub and GitLab.** The managed host merges the `worktree` / `tool-worktree` rows that the Forge and standalone Worktree bundles declare twice, keeping both bundle selections and profile overrides; with Forge enabled, GitLab MR review returns through `glab`, and the review surface shows the actions each provider supports. When the host hook anchor or an official bundle shape drifts, the upstream configuration is kept and the host logs a diagnostic instead of loading a carrier that bypasses mandatory client patches.
+- **Forge review drafts and read marks stay with their source.** Drafts, unresolved writes and read marks from different sources in one window no longer mix; legacy records stay under their old keys, each source starts from its own empty records, and only an unknown-result write keeps the upstream verification prompt, whose confirmation applies to that source alone.
+- **Notification clicks and deep links no longer get lost to page readiness or write backpressure.** Notification clicks, deep links and resumes share one delivery queue and one page-readiness state; a temporarily refused stdout write is retried with bounds under the same `deliveryId`, a late acknowledgement from a reloaded page cannot consume a newer attempt, and resumes collapse to the latest one.
+- **A retired source's late events no longer clear its replacement.** Committed roster retirements carry the old source fingerprint, and the page and Swift browser only act on messages matching the current source; when the identity history is over limit or an old proof is missing they reconcile against the complete healthy roster, and a corrupt or incomplete snapshot never decides a retirement.
+- **A manual start is no longer blocked forever after the bundled runtime is exhausted.** Runtime recovery re-reads the writer and the persisted selection under the shared write lock and admits a manual start only after the writer is gone and nothing else blocks it; a rollback releases only its own block and preserves other blocks and pending intent.
+
 ## [0.4.6-beta.15] - 2026-12-08
 
 ### Fixed
