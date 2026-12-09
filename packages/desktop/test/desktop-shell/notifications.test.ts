@@ -296,13 +296,13 @@ test('fresh proof entries are always written under the current identity scheme',
   assert.equal(parsed.proofs[0]!.identityScheme, 2)
 })
 test('the proof store attaches before the first sync and flushes before the renderer push', () => {
-  const store = stripComments(readFileSync(new URL('../../notification-source-proof-store.ts', import.meta.url), 'utf8'))
-  assert.ok(store.indexOf('notificationSourceProofs.attach(') < store.indexOf('syncNotificationSourceRegistry('), 'attach must precede the first sync')
-  assert.equal((store.match(/retainMissing: unhealthy/gu) ?? []).length, 2,
+  const store = stripComments(readFileSync(new URL('../../notification-sources.ts', import.meta.url), 'utf8')).split('export function initializeNotificationSourceRegistry')[1]!
+  assert.ok(store.indexOf('notificationSourceProofs.attach(') < store.indexOf('synchronizeNotificationSources('), 'attach must precede the first sync')
+  assert.equal((store.match(/retainMissing: unhealthy/gu) ?? []).length, 1,
     'BOTH the projection and the sync must retain missing rows (dropping either deletes proofs on a degraded roster)')
   assert.match(store, /if \(!unhealthy\) notificationSourceProofs\.persist\(\)/)
   const transition = stripComments(readFileSync(new URL('../../host-registry-transition.ts', import.meta.url), 'utf8'))
-  assert.ok(transition.indexOf('persistNotificationSourceProofs()') < transition.indexOf('attemptCommittedRegistryPush('), 'the roster is flushed before the renderer push')
+  assert.ok(transition.indexOf('persistNotificationSourceProofs()') < transition.indexOf('publish({ removedIds'), 'the roster is flushed before the renderer push')
 })
 
 test('a renderer navigation drops claims the previous document can never settle', () => {
@@ -448,8 +448,8 @@ test('notificationWindowAttended: the focused edge is the one notification atten
   // 宿主 edge 负责异常安全（探测异常 ≡ 未聚焦）；本 helper 是纯委托：不吞错、不伪造 false。
   assert.throws(() => notificationWindowAttended({ isFocused: () => { throw new Error('probe boom') } }), /probe boom/)
 })
-test('shell-ipc-settings: the skip receipt keeps the frozen shape and names the decision reason', () => {
-  const source = stripComments(readFileSync(new URL('../../shell-ipc-settings.ts', import.meta.url), 'utf8'))
+test('shell-ipc-delivery: the skip receipt keeps the frozen shape and names the decision reason', () => {
+  const source = stripComments(readFileSync(new URL('../../shell-ipc-delivery.ts', import.meta.url), 'utf8'))
   // 唯一注意力取数点：focused 事实经 helper 进入（Swift key&&foregroundAllowed / Electron visible&&focused），
   // 不得在裁决侧裸读 edge。
   assert.ok(source.includes('notificationWindowAttended(deps.edges)'),

@@ -554,3 +554,20 @@ test('the App delegates the roster refresh to the one hook (no second commit pat
     'a retired/unknown source is never remounted (retirement wins)')
   assert.ok(app.includes('remountShell: remountSourceShell'), 'the hook receives the narrow sink')
 })
+
+test('overflow reconciliation waits for a healthy roster then retires the mounted old incarnation', () => {
+  const h = createHarness()
+  h.refresh(HEALTHY, [h.alpha])
+  h.boot(h.sourceId, 'ssh')
+  const oldOwner = h.owners.capture(h.sourceId)
+  h.refresh(DEGRADED, [])
+  h.refresh(PARTIAL, [])
+  assert.equal(h.owners.capture(h.sourceId), oldOwner)
+  assert.deepEqual(h.retired, [])
+  h.order.length = 0
+  const replacement = fixture('alpha', 'b'.repeat(64))
+  const { plan } = h.refresh(HEALTHY, [replacement])
+  assert.ok(plan.retire.has(h.sourceId))
+  assert.equal(h.owners.capture(h.sourceId)?.fingerprint, 'b'.repeat(64))
+  assert.ok(h.order.indexOf('retire:' + h.sourceId) < h.order.indexOf('install'))
+})

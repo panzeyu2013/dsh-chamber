@@ -95,7 +95,7 @@ export interface NodeEdgesDeps {
   /** 发 edge 请求并等 Swift 应答（edgeId 关联由调用方保证唯一）。 */
   sendEdge(method: string, payload: unknown): Promise<unknown>
   /** 发单向 notify（不期待应答）。 */
-  sendNotify(event: string, payload: unknown): void
+  sendNotify(event: string, payload: unknown): unknown
   /** 深链入站汇；缺省未注入 → 入站 loud 拒绝（绝不静默丢弃）。 */
   onDeepLink?: (url: string) => void
   /** 渲染器生命周期入站汇 → core onRendererLifecycle；缺省未注入 → loud 拒绝。 */
@@ -331,15 +331,12 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
   // 字面量按附加成员面标注，Object.assign 后即满足 NodeEdges 返回类型（setBadgeAndWait 可选成员在此实装）。
   const edges: HostEdges & Pick<NodeEdges, 'setBadgeAndWait'> = {
     rendererPush(channel, payload) {
-      // 交付信号必须诚实：无窗时必须返回 false，core 据此 hold/rollback/复位
-      // ready 位；恒 true 会让通知打开/深链/唤醒事件静默丢失。
-      // 交付门 = 共享 roundtrip 判定（rendererPushDelivered，两侧唯一实现）；
-      // 未投递就**不发**，否则隐藏/已死窗会收到重复投递。
-      const delivered = rendererPushDelivered(facts.mainWindowAlive, facts.webViewContentAlive)
-      if (delivered) {
-        deps.sendNotify('rendererPush', { channel, payload: jsonSafe(payload) })
-      }
-      return delivered
+      return edges.rendererPushResult!(channel, payload) === 'queued'
+    },
+    rendererPushResult(channel, payload) {
+      if (!rendererPushDelivered(facts.mainWindowAlive, facts.webViewContentAlive)) return 'retryable'
+      const result = deps.sendNotify('rendererPush', { channel, payload })
+      return result === 'retryable' || result === 'permanent' ? result : 'queued'
     },
 
     showNativeNotification(spec: NativeNotificationSpec, clickRoute) {

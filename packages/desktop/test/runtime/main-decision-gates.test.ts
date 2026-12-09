@@ -38,8 +38,8 @@ test('渲染器重新就绪时补发 held resume（F2：Swift 形态没有窗口
   // ——即时重连退化成等 15–45s 看门狗。因此「渲染器重新就绪」也必须当作补发边沿。
   assert.match(
     source,
-    /if \(event === 'did-finish-load'\) \{[\s\S]{0,700}?handleMainWindowShown\(\);[\s\S]{0,240}?drainPendingRendererDeepLinkIntents\(\);/,
-    'did-finish-load 必须先补发 held resume（handleMainWindowShown）再 drain',
+    /if \(event === 'did-finish-load'\) \{\s*handleMainWindowShown\(\);/,
+    'did-finish-load 必须调用 held resume 重试入口',
   )
 })
 

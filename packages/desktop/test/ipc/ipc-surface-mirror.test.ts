@@ -404,6 +404,7 @@ const desktopMain = MAIN_SIDE_FILES
 /** C（v2 §P3-C）：网关 ready/复验/续签注册的认证准入与 scope 派生已收口到
  *  active-registration.ts（唯一提交入口）；源文本锚随实现迁移，不扩大
  *  MAIN_SIDE_FILES 的全局扫描面。 */
+const registryProjection = readFileSync(join(ROOT, 'packages/desktop/registry-projection.ts'), 'utf8')
 const activeRegistration = readFileSync(join(ROOT, 'packages/desktop/active-registration.ts'), 'utf8')
 const statusSubscriptions = readFileSync(join(ROOT, 'packages/desktop/host-transport-subscriptions.ts'), 'utf8')
 
@@ -429,7 +430,7 @@ test('renderer connection target/input/spec mirrors desktop v2 fields including 
     [...projectionFields].sort(),
     'preload connection projection markers drifted from the renderer contract',
   )
-  assert.match(desktopMain, /sshPasswordSet:\s*instance\.transport === 'ssh'\s*&&\s*getSshPassword\(instance\.id\) !== null/,
+  assert.match(registryProjection, /sshPasswordSet:\s*instance\.transport === 'ssh'\s*&&\s*getSshPassword\(instance\.id\) !== null/,
     'main must project SSH password existence without its value')
 })
 
@@ -580,7 +581,7 @@ test('gateway ready registration and session invalidation use exact connection s
   // The auth-fail branch must route through the recovery DRIVER (bounded, deferred
   // not dropped) and keep both operator messages.
   assert.match(statusSubscriptions, /const handleAuthFailed[\s\S]*authRecovery\.notifyFailure\(id\)/)
-  assert.match(desktopMain, /handleAuthFailed\(id, outcome\)/)
+  assert.match(statusSubscriptions, /handleAuthFailed\(id, outcome\)/)
   assert.match(desktopMain, /gateway session changed before proxy registration; re-authenticating/)
   assert.match(desktopMain, /gateway session changed again before recovery settled; one deferred re-authentication is armed/)
   assert.match(desktopMain, /invalidateScope\(gatewaySessionScopeForConnection\(spec\)\)/)

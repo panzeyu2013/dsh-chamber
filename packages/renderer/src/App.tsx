@@ -114,7 +114,7 @@ import { bindMarkdownViewStore } from './settled-markdown.tsx'
 import {
   AggregateRefreshQueue,
   invalidateRemovedAggregateSources,
-  remoteRetiredSourceIds,
+  remoteRetiredSourceIds, matchingRetiredSources,
   retireSelectedSource,
   withoutRemovedSourceIds,
   withoutRemovedSourceKeys,
@@ -904,10 +904,10 @@ export default function App() {
     // Listener-before-snapshot closes the bridge-hydration lost-update window: a registry mutation
     // cannot land between a successful initial instances_get and the onInstancesChanged subscription.
     const unsubscribeInstances = subscribeRosterBeforeRefresh(
-      listener => ssh.onInstancesChanged(({ retiredIds }) => {
+      listener => ssh.onInstancesChanged(({ retiredIds, retiredSources }) => {
         // The trusted desktop delta is the only observation that survives two overlapping pulls both
         // seeing the final same-id re-add; retirement must precede invalidating/refreshing the roster.
-        retireSources(remoteRetiredSourceIds(retiredIds))
+        retireSources(retiredSources === undefined ? remoteRetiredSourceIds(retiredIds) : matchingRetiredSources(retiredSources, sourceId => sourceLifecyclesRef.current!.capture(sourceId)?.fingerprint))
         listener()
       }),
       refreshAuthoritativeRoster,

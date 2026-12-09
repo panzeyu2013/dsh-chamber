@@ -508,3 +508,11 @@ export function remoteRetiredSourceIds(retiredRawIds: readonly string[]): Set<st
   }
   return retired
 }
+
+/** Only the incarnation named by a committed retirement can be removed. */
+export function matchingRetiredSources(
+  retired: readonly { sourceId: string; fingerprint: string }[],
+  currentFingerprint: (sourceId: string) => string | undefined,
+): Set<string> {
+  return new Set(retired.filter(source => currentFingerprint(source.sourceId) === source.fingerprint).map(source => source.sourceId))
+}

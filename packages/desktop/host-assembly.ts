@@ -19,13 +19,14 @@ import path from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { ChamberSettings } from './chamber-settings.ts'
 import { writeSettingsFile, writeSettingsFileAsync } from './chamber-settings.ts'
-import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, notificationSourceProofs, ownsNotificationSource, proxyTransport, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
+import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, notificationSourceProofs, ownsNotificationSource, proxyTransport, retireSources, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
 import { readDshVersion, resolveActiveRuntime } from './runtime-workspace.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
-import { initializeNotificationSourceRegistry } from './notification-source-proof-store.ts'
+import { initializeNotificationSourceRegistry } from './notification-sources.ts'
 import {createTransportManager, type TransportManager} from './transport-manager.ts'
 import { createHostExit } from './host-exit.ts'
 import { createRegistryTransition } from './host-registry-transition.ts'
+import { configureRegistryPublisher } from './registry-publisher.ts'
 import { operationalFingerprint } from './roster-change.ts'
 import { createTransportSubscriptions } from './host-transport-subscriptions.ts'
 import { reconnectStaleTransports, runHostAttempts, type HostAttemptDeps, type HostAttemptOptions } from './transport-reconnect.ts'
@@ -616,35 +617,31 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     },
   })
 
-  // —— 传输状态/复验订阅：同一工厂注册两条订阅（audit transition + 唯一提交入口/gateway sync/
-  // session refresh arm/自动 seed ready 边缘/committed status push ⇄ onVerified 同一提交入口）。
-  // 工厂在组合根原位调用一次、仍同步订阅（先于 publishRegistryTransition 与任何 plane 启动腿）。
+  const registryPublisher = configureRegistryPublisher(deps.edges, logTag)
+  // 同步注册传输状态与复验订阅，先于 plane 启动。
   createTransportSubscriptions({
     sm,
     registrations: activeRegistration,
-    edges: deps.edges,
+    publishStatus: (id, status) => registryPublisher.publishStatus(() => deps.edges.rendererPush(IPC_CHANNELS.SSH_STATUS_CHANGED, { id, status })),
     sessionRefresh,
     readySeedEdges,
     startAutomaticHostSeed,
     syncGatewayChamberPluginsFor,
     audit,
     logTag,
-    // 4 个共享闭包状态留在组合根（退出腿也读写它们），工厂只捕获不拥有。
     lastAuditedPhase,
     auditRegistered,
     authRecovery,
     authRecoveryContext,
   })
 
-  // 注册表提交转移（证明投影/代际同步/seed owner 撤销/committed push）是命名模块；App 只注入句柄。
   const { publishRegistryTransition } = createRegistryTransition({
-    sm, edges: deps.edges, logTag, readySeedEdges, hostPackageSeeding,
+    sm, edges: deps.edges, retireSources, publish: registryPublisher.publish, readySeedEdges, hostPackageSeeding,
     startAutomaticHostSeed, registrations: activeRegistration,
   })
 
   // —— dsh runtime 管理宿主 ——
-  // pnpm 入口由 flavor 经 pnpm-launcher 单源解析后注入；node 执行器两 flavor 同表达式：
-  // 有 electron 时给 EVERY pnpm child 注入 ELECTRON_RUN_AS_NODE 分支（install 与 store-prune）。
+  // 两 flavor 共用 Node 执行器，Electron 子进程需 ELECTRON_RUN_AS_NODE。
   let storePruneOperation: Promise<void> | null = null
   const runtimeNodeExecutor = (): { file: string; args: string[]; env: Record<string, string> } =>
     process.versions.electron !== undefined

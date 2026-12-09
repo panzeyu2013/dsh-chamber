@@ -404,10 +404,13 @@
         callback({ removedIds: [], retiredIds: [] })
         return
       }
-      callback({
-        removedIds: Array.from(new Set(removedIds)),
-        retiredIds: Array.from(new Set(retiredIds))
-      })
+      var result = { removedIds: Array.from(new Set(removedIds)), retiredIds: Array.from(new Set(retiredIds)) }
+      if (Array.isArray(payload.retiredSources)) {
+        result.retiredSources = payload.retiredSources.filter(function (source) {
+          return source && typeof source.sourceId === 'string' && typeof source.fingerprint === 'string'
+        }).map(function (source) { return { sourceId: source.sourceId, fingerprint: source.fingerprint } })
+      }
+      callback(result)
     }
   }
 
