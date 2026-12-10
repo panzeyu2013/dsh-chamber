@@ -83,3 +83,31 @@ test('a legacy move restores the saved scroll offset and a parked target detache
   placeNavigation(target, destination, 260)
   assert.equal(list.scrollTop, 260)
 })
+
+test('a legacy move recovers navigation focus without scrolling or overriding a focus handoff', () => {
+  const body = element({})
+  const composer = element({})
+  const document = { activeElement: body, body }
+  const row = element({ focus: (options: FocusOptions) => {
+    assert.deepEqual(options, { preventScroll: true })
+    document.activeElement = row
+  } })
+  const target = element({
+    isConnected: true,
+    ownerDocument: document,
+    contains: (node: HTMLElement) => node === row,
+  })
+  const moveTo = (nextFocus: HTMLElement) => element({ appendChild: () => {
+    document.activeElement = nextFocus
+  } })
+
+  document.activeElement = row
+  placeNavigation(target, moveTo(body), 0)
+  assert.equal(document.activeElement, row)
+
+  placeNavigation(target, moveTo(composer), 0)
+  assert.equal(document.activeElement, composer)
+
+  placeNavigation(target, moveTo(body), 0)
+  assert.equal(document.activeElement, body)
+})

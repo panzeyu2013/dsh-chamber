@@ -63,8 +63,15 @@ export function placeNavigation(
     anchor.moveBefore(target, null)
     return
   }
+  const ownerDocument = target.ownerDocument
+  const previousFocus = target.isConnected ? ownerDocument.activeElement : null
   anchor.appendChild(target)
   // Older WebKit can reset scroll on reparenting. Restore without measuring the outgoing shell.
   const scrollport = scrollTop > 0 ? target.querySelector<HTMLElement>('[data-chamber-sidebar-scroll]') : null
   if (scrollport !== null) scrollport.scrollTop = scrollTop
+  // appendChild can also drop focus. A focus handoff to another control takes precedence.
+  if (previousFocus !== null && ownerDocument.activeElement === ownerDocument.body
+    && target.contains(previousFocus) && 'focus' in previousFocus && typeof previousFocus.focus === 'function') {
+    previousFocus.focus({ preventScroll: true })
+  }
 }
