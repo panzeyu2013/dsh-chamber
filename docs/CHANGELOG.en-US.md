@@ -10,6 +10,19 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.17] - 2026-12-10
+
+### Changed
+
+- **Sources share one session navigation list.** The sidebar reuses the list as you switch sources, and menus and panels follow the current source. Moving the sidebar preserves its scroll position and keyboard focus.
+- **Background conversations release their transcript views as needed.** Each source keeps its plugins, composer, and session state available. When a standard chat goes offscreen, it releases its transcript view and restores the session and reading position when you return.
+- **Startup prioritizes the main session view.** Optional plugins load after the main view mounts, reducing the work that competes with opening a source.
+
+### Fixed
+
+- **Collapsed process groups show only their summaries while scrolling through long sessions.** Expanding a group shows its items, and collapsing it releases them. Selecting across unrendered text keeps the transcript window bounded, and copying an incomplete selection prompts you to adjust it.
+- **The local source reports ready once its runtime activates.** Session entry points wait for the runtime during startup and recovery.
+
 ## [0.4.6-beta.16] - 2026-12-09
 
 ### Added
