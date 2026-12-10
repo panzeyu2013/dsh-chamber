@@ -16,6 +16,8 @@
  *   - 但单一子串无法同时覆盖两种空格形态（压缩后 `=` 无空格、未压缩有空格），所以第三个事实用
  *     **模式**判定：属性名出现，且右侧确实是一次调用（把右侧换成 `null` 即失配 ⇒ 负控仍成立）。
  */
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 /** Marker ①/②: plain string literals that survive minification. */
 const SCOPER_LITERAL_MARKERS = [
@@ -29,12 +31,6 @@ const SCOPER_CALL_MARKER_NAME = '__chamberSvgScopeInstalled'
 /** Marker ③'s human label (what callers print when it is missing). */
 const CALL_MARKER_LABEL = SCOPER_CALL_MARKER_NAME + '=<call>'
 
-/** The three marker labels, in report order (①/② literal, ③ pattern). */
-export const SCOPER_MARKERS = [
-  ...SCOPER_LITERAL_MARKERS,
-  CALL_MARKER_LABEL,
-]
-
 /**
  * Marker ③: the anchored property is assigned a **call** (whitespace-agnostic, so
  * both the minified page chunk and the pretty-printed source match).
@@ -43,18 +39,39 @@ const CALL_ASSIGNMENT_PATTERN = new RegExp(
   SCOPER_CALL_MARKER_NAME + '\\s*=\\s*[A-Za-z_$][\\w$]*(?:\\.[\\w$]+)*\\s*[(<]',
 )
 
-/** True when `source` shows the entry assigning the anchored install call. */
-function hasScoperCallMarker(source) {
-  return CALL_ASSIGNMENT_PATTERN.test(source)
+/** Vite emits quoted attributes for scripts and module preloads in index.html. */
+function attribute(tag, name) {
+  return new RegExp(`(?:^|\\s)${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(tag)?.[2]
 }
 
-/**
- * Markers absent from `source` (empty = fresh).
- * @param {string} source - artifact text.
- * @returns {string[]} missing marker labels, in {@link SCOPER_MARKERS} order.
- */
-export function missingScoperMarkers(source) {
-  const missing = SCOPER_LITERAL_MARKERS.filter(marker => !source.includes(marker))
-  if (!hasScoperCallMarker(source)) missing.push(CALL_MARKER_LABEL)
-  return missing
+function assetName(url) {
+  return /^(?:\.\/|\/)?assets\/((?:[\w-]+\/)*[\w.-]+\.js)$/.exec(url ?? '')?.[1]
+}
+
+/** Check the executable page entry and the resources Vite preloads with it. */
+export function inspectScoperArtifact(assetsDir) {
+  const html = readFileSync(join(dirname(assetsDir), 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '')
+  const entries = new Set()
+  const preloads = new Set()
+  for (const [, tag, attributes] of html.matchAll(/<(script|link)\b([^>]*)>/gi)) {
+    if (tag.toLowerCase() === 'script' && attribute(attributes, 'type') === 'module') {
+      const name = assetName(attribute(attributes, 'src'))
+      if (name !== undefined) entries.add(name)
+    }
+    if (tag.toLowerCase() === 'link' && attribute(attributes, 'rel') === 'modulepreload') {
+      const name = assetName(attribute(attributes, 'href'))
+      if (name !== undefined) preloads.add(name)
+    }
+  }
+  const sources = new Map([...new Set([...entries, ...preloads])].map(name => [
+    name,
+    readFileSync(join(assetsDir, name), 'utf8'),
+  ]))
+  const installer = [...entries].find(name => CALL_ASSIGNMENT_PATTERN.test(sources.get(name)))
+  const pageSources = [...sources.values()]
+  const missing = SCOPER_LITERAL_MARKERS.filter(marker =>
+    !pageSources.some(source => source.includes(marker)),
+  )
+  if (installer === undefined) missing.push(CALL_MARKER_LABEL)
+  return { entries: entries.size, inspected: sources.size, installer, missing }
 }

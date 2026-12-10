@@ -601,7 +601,7 @@
         "patched": {
           "README.md": "[own-divergent] chamber fork 说明（动机/形状/深引 frame 面），非上游镜像",
           "package.json": "[patch-mod] chamber 自有包名/版本/测试脚本/deps·peerDeps 面（上游发布面与类型入口不复制；版本行不随上游）",
-          "src/client/index.ts": "[patch-mod] 不再逐字副本：`export *` vendor 组合入口 + 相对 ABI seam（vendor-abi.ts）；chamber 差异（共享/持久 store、活动视图文档主题、根 props chamberFileApiBase/chamberStageWarmHistory）由 vendor-patches.mjs 的 dsh-client-ui-layout/src/client/index.ts entry 以 5 处锚 patch 重放；本包只保留 GlobalStandardProps 两个 chamber 扩展，注册/槽/服务/teardown 全部复用 vendor；alpha.4 本代变化 17 个被 patch 文件/18 个 entry，本 entry 的 5 处锚随上游 index.ts 重放未漂移（assembly/context-menus/ConversationContent 的 3 文件 5 anchor 重锚不涉及本 entry）",
+          "src/client/index.ts": "[patch-mod] 通过 vendor 组合入口与相对 ABI seam（vendor-abi.ts）复用上游注册、槽、服务与清理。vendor-layout-patch.mjs 对共享布局 store、活动视图文档主题、两个扩展根属性及普通 Chat 正文的离屏挂载重放差异。",
           "src/client/stores.ts": "[patch-mod] vendor 每 boot 未持久 store → 本包共享/持久 store：view-prefs 播种与写回（150ms 尾随去抖）+ 跨 boot 订阅采纳（关闭态不回开/同值不循环）；右栏与窄屏覆盖保持 transient（design 06）",
           "tsconfig.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + rootDir ../.. + 排除 vendor；上游 project references 不镜像"
         },
@@ -609,10 +609,11 @@
           "scripts/test.mjs": "chamber 自有测试清单（按域分组的显式 manifest；verify:test-wiring 校验可达性）",
           "src/client/document-theme-install.ts": "页面级 ThemePresenter 单例 + active-view 门控 effect（从旧 fork index 的第二 effect 原样搬出；design 06 §4.6）",
           "src/client/document-theme.ts": "chamber 活动视图门控的文档级主题投影（design 06 §4.6；teardown 不回撤、未知活动源 fail-open）",
+          "src/client/source-layout.tsx": "chamber 控制普通 Chat 正文的离屏挂载，沿用原 AppFrame 和来源座席（design 05）",
           "src/client/store-core.ts": "chamber 布局 store 纯核心工厂（注入式 env；八动作，node 可直测）",
           "src/client/theme-cache.ts": "chamber 页面级按源主题快照缓存 + 冷切换 prime 决策（design 06 §4.6）",
           "src/client/vendor-abi.ts": "/client 的 plugin-loader ABI（apply/inject）经相对 re-export 暴露给 seam 诚实门；绑定是 vendor 模块自身（非 wrapper）",
-          "src/client/vendor-wiring.ts": "vendor patch 唯一 splice 面：store 工厂+实例注册、活动视图文档主题安装器（构建期 wiring，无公共 subpath）",
+          "src/client/vendor-wiring.ts": "vendor 构建期接线，提供共享布局 store、活动视图文档主题及普通 Chat 正文的挂载适配",
           "src/vendor-modules.d.ts": "repo 级共享 ambient vendor 面的 /// <reference> 存根；全部 dsh specifier 面已合并到 types/vendor-modules.d.ts（vendor 源树无构建类型输出）"
         },
         "ownPrefix": [

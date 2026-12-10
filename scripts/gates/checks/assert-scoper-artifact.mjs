@@ -9,37 +9,26 @@
  * check that the BUILD did not drop or tree-shake the scoper out of the page.
  *
  * Usage: node scripts/gates/checks/assert-scoper-artifact.mjs [assetsDir]
- * Exits 0 when some built page chunk carries the scoper markers, 1 otherwise.
+ * Exits 0 when the entry calls the installer and the page assets carry its implementation markers.
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SCOPER_MARKERS, missingScoperMarkers } from '../../lib/scoper-markers.mjs'
+import { inspectScoperArtifact } from '../../lib/scoper-markers.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const assetsDir = resolve(process.argv[2] ?? join(repoRoot, 'packages', 'desktop', 'dist', 'web', 'assets'))
 
-if (!existsSync(assetsDir)) {
-  console.error(`[scoper-artifact] FAIL: ${assetsDir} does not exist — run \`pnpm run build:renderer\` first (this guard is meant to run AFTER the renderer build).`)
+let report
+try {
+  report = inspectScoperArtifact(assetsDir)
+} catch (error) {
+  console.error(`[scoper-artifact] FAIL: ${error.message}. Run \`pnpm run build:renderer\` to prepare the page artifacts.`)
   process.exit(1)
 }
 
-const chunks = readdirSync(assetsDir).filter(name => name.endsWith('.js'))
-if (chunks.length === 0) {
-  console.error(`[scoper-artifact] FAIL: no .js chunks under ${assetsDir} — the renderer build produced nothing to inspect.`)
+if (report.missing.length > 0) {
+  console.error(`[scoper-artifact] FAIL: ${assetsDir} is missing ${report.missing.join(', ')} across the page entry and preloads (${report.inspected} chunks inspected).`)
   process.exit(1)
 }
 
-const carriers = []
-for (const name of chunks) {
-  const source = readFileSync(join(assetsDir, name), 'utf8')
-  if (missingScoperMarkers(source).length === 0) carriers.push(name)
-}
-
-if (carriers.length === 0) {
-  const missing = SCOPER_MARKERS.map(marker => JSON.stringify(marker)).join(', ')
-  console.error(`[scoper-artifact] FAIL: no built page chunk under ${assetsDir} carries ${missing} — the scoper was dropped by the build; rebuild with \`pnpm run build:renderer\` and investigate the entry wiring.`)
-  process.exit(1)
-}
-
-console.log(`[scoper-artifact] ok: ${carriers.join(', ')} carries the SVG resource scoper install (${chunks.length} chunk(s) inspected).`)
+console.log(`[scoper-artifact] ok: ${report.installer} installs the SVG resource scoper (${report.inspected} page chunks inspected).`)
