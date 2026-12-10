@@ -39,7 +39,7 @@ test('a ready presentation skips the intent round-trip, a cold or different sess
 test('sidebar feedback and dispatch start from the same click, and presentation completes separately', () => {
   assert.match(OPEN, /const signal = beginSessionNavigation\(\s*showPendingSelection \? \{ sourceId, sourceFingerprint: owner\.fingerprint, sessionId \}/)
   const begin = OPEN.indexOf('const signal = beginSessionNavigation')
-  const select = OPEN.indexOf('selectView(sourceId, undefined, paintReady, revealSession, signal)', begin)
+  const select = OPEN.indexOf('selectView(sourceId, { signal, paintReady, sessionReveal })', begin)
   const dispatch = OPEN.indexOf('await openInstanceSession(sourceId, sessionId, signal)', select)
   const presented = OPEN.indexOf('await waitForPresentation(signal, deadline)', dispatch)
   assert.ok(0 <= begin && begin < select && select < dispatch && dispatch < presented)
@@ -48,6 +48,6 @@ test('sidebar feedback and dispatch start from the same click, and presentation 
 
 test('an open rejection can end only its own withheld reveal', () => {
   assert.match(OPEN, /const owns = \(\) => !signal\.aborted && lifecycles\.owns\(owner\)/)
-  assert.match(OPEN, /if \(view\.revealSignal === signal \|\| \(view\.revealSignal\?\.aborted && getSessionSelection\(\) === undefined\)\) \{\s+viewStore\.select\(view\.painted\)/)
+  assert.match(OPEN, /const revealSignal = view\.sessionReveal\?\.signal\s+if \(revealSignal === signal \|\| \(revealSignal\?\.aborted && getSessionSelection\(\) === undefined\)\) \{\s+viewStore\.select\(view\.painted\)/)
   assert.match(OPEN, /catch \(error\) \{\s+if \(!owns\(\)\) return\s+restorePainted\(\)\s+cancelSessionNavigation\(signal\)/)
 })

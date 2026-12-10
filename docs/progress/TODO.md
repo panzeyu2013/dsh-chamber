@@ -263,86 +263,13 @@
 
 ### 4. 多实例常驻的后续研究（未排期）
 
-**优先顺序。** 使用诊断面板识别重来源，优先验证后台正文旧页缓存能否改善该来源的热回访。DOM 总量用于筛选样本，切换收益以各方向的实测为准。整壳自动释放需通过状态保护、会话接力和切换全程验收。对照时记录屏上正文窗口及后台来源各自的重量。 [导航与常驻契约](../design/control-plane/05-connection-manager.md#4-n-ctx-多实例与视图切换) · [正文窗口](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入)
-
-**触发证据。** 2026-12-09 的 Swift 实例在五个来源下有 67,756 个壳内 DOM 元素，其中一条远端正文占 1,113 个正文条目，其来源壳有 32,681 个元素。目标正文已挂载时，真实跨源点击到正文为 465–796 ms。随后用同一对会话在页面内交错复测，请求到逻辑揭示标记为 0–1 ms，标记后首次在帧回调看到正文还需约 330–440 ms。从重来源返回本地时，点击到发出切换请求为约 249–303 ms。原生线程样本指向样式解析与图层合成。强制跳过隐藏壳的保留布局例外，切换耗时基本相同。用户手动释放两个来源后，同一 WebContent 进程内的壳内元素降至 33,542，物理占用由约 2.4 GB 降至 1.6 GB，用户报告切换变顺。清理前后会话与负载有所变化，节点数与内存是现场对照，延迟收益仍需隔离复测。
-
 #### 4.1 近期方案
 
-1. **隔离复测重来源。** 使用诊断计数挑选样本。首组观测线可用 32,000 个后台元素，现场清理前约 60,900 个，清理后约 20,200 个。分别量点击到请求、目标正文提交、原生首帧和首键。 [计数与诊断发布](../../packages/renderer/src/app-hooks/use-resident-guard.ts) · [会话导航](../../packages/renderer/src/app-hooks/use-session-navigation.ts)
-2. **验证旧页缓存的全壳收益。** 对照上游 `bufferOlder()` 的可回收范围，并在真实本地和 SSH 会话验证保活、附件与阅读锚点。现有上游机制在最后一个计算引用离开、事件连接仍保留时收页。普通合成历史从 1,113 条缩到 51 条，工具结果集中在末轮时从 1,300 条缩到 1,051 条。带缺口的历史仍可能请求宿主，journal 换代会作废旧页缓存。 [历史调度](../../packages/renderer/src/transcript-history-schedule.ts) · [会话保活契约](../design/control-plane/05-connection-manager.md#42-多实例挂载boot-串行与切换既有契约)
-
-**后台减重对照。** 隔离 WKWebView 使用发布包的 `ChatFlow` 和同批合成数据挂载五个正文根。B 为包含 1,113 条的来源，A、C 为另外两个来源。各方案每方向 20 次，计时终点为目标尾部锚点出现在视口后下一次帧回调。下表延迟为中位数 / p95。此对照覆盖正文渲染与回访成本，真实 SSH、插件、草稿和首键交付由全壳验收覆盖。
-
-| B 在后台时的处理 | B 正文元素数 | A → C | C → A | 回访 B |
-|---|---:|---:|---:|---:|
-| 保留整段正文 | 19,218 | 42 / 44 ms | 35 / 37 ms | 78 / 85 ms |
-| 收起旧页，保留 51 条 | 886 | 40 / 45 ms | 35 / 37 ms | 15 / 22 ms |
-| 卸下正文，回访重建 | 0 | 39 / 41 ms | 34 / 36 ms | 242.5 / 274 ms |
-
-五个正文根的元素从 36,148 减至 17,816 后，A 与 C 互切中位数只缩短 0–2 ms。收起旧页本身的最长帧间隔为 39 ms，回访后把一页合成历史加回正文的中位数为 16 ms。同样保留整段正文时，B → A 的中位数为 60 ms，C → A 为 35 ms。先按切换涉及的正文重量分组验收，独立记录后台内存占用与回访速度。
-
-**收页的所有权。** Chamber 跨来源切换保留旧壳的 `mainView`，CSS 隐藏无法触发收页。上游清空主视图也会清除当前选择，释放最后的连接引用会断开该会话的事件流。附件草稿的独立引用使用 `connection: false`，只保留会话对象与输入状态。上游 `DefaultConversationViews` 绑定草稿持久化，正文计算引用归零还会清空当前正文模型。由上游会话与正文所有者提供后台收页接口，分别管理当前选择、事件连接、输入和插件座席的寿命。Chamber 负责验证来源身份和代际，只在已离屏、闲置、尾随且无翻页在途的会话试验。旧页阅读锚点先保留原窗口。 [Chamber 隐藏壳](../../packages/renderer/src/styles.css) · [来源揭示](../../packages/renderer/src/app-hooks/use-view-reveal.ts)
-
-**自动释放试验的前置条件。** `reclaimView()` 会调用 `disposeInstanceShell()`，进而销毁 `AppWebEntry` 的根 fiber。它同时拆掉视图、插件、会话引用与连接循环，页面级模块表只省去模块重载。硬上限与压力阀的 10 分钟输入保护是时间信号，设计 05 已记录现行内存压力释放可能丢失未提交草稿及未保存表单。将 DOM 超限用作新触发条件前需通过以下检查。 [释放所有者](../../packages/renderer/src/app-hooks/use-view-scheduler.ts) · [实例销毁与屏障](../../packages/renderer/src/shell.ts) · [入口销毁](../../packages/dsh-client-web/src/boot.ts) · [现行输入保护](../../packages/renderer/src/resident-policy.ts)
-
-| 代码对照 | 进入试验前须证明 |
-|---|---|
-| **语义草稿、附件和插件编辑。** 已安装 Swift 包的上游 `ui-conversation` 在 `DefaultConversationViews` 绑定草稿写入，`stores.ts` 按 session ID 从浏览器存储读回文本、引用等语义内容。`input/hub.ts` 为带附件的草稿持有会话引用。整 ctx 销毁仍会走输入壳 `dispose()`，中止客户端在途提交并释放还持有的附件。 | 由目标来源的状态所有者提供同代的可释放判定，覆盖所有仍保留的会话、空白会话、插件表单、临时附件、选取/上传、在途提交和 IME 组合。仍需保留页内状态的浏览器 guest 也参与判定。对允许释放的持久化草稿验证最后一次编辑已写入且能按来源、指纹与会话恢复，纳入两来源同会话 ID 和空白会话。只收集状态，草稿内容留在原所有者。选区、撤销和临时视图状态按产品语义验证恢复。缺席、过期或不能确认恢复能力时保留壳。 |
-| **前端保活与事实接力。** 释放路径保留宿主进程、隧道和任务。原来的会话引用、会话事件流及来源 runtime facts 随 ctx 退役。独立的页面事实订阅只覆盖具备对应能力的来源，且有自己的 authority 和 freshness 边界。 | 继续保护运行中、待审批/待答复和状态未知的来源。逐能力验证挂载事实退出时，同来源身份和代际有足够新鲜的事实承接未读与完成通知。重开可追上历史及交互状态。核对完成恰好发生在拆除窗口时的漏报和重复，以及断线、迟到事件和换绑。依据是事实权威和用户操作的可恢复性。 [事实订阅生命周期](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts) · [通知事实边界](../design/client/19-notifications.md#35-覆盖边界与诚实性) |
-| **释放提交与冷开。** 现有策略在执行前重读输入保护，最近释放以实际卸载为准。释放会抑制自动预热。用户回访要走同源 teardown 屏障、排队 boot、就绪等待与会话打开。 | 仅选已就绪且闲置的后台远端，提交前复检身份、代际和可释放状态。等挂载表确认才扣减预算。每轮至多释放一个，用冷热对照确定近期回访的保温窗口和释放间隔。验收计算卸载和下一次回访的全部成本。 [派发与诊断](../../packages/renderer/src/app-hooks/use-resident-guard.ts) · [释放与预热抑制](../../packages/renderer/src/app-hooks/use-view-scheduler.ts) · [冷开排队与屏障](../../packages/renderer/src/shell.ts) |
-
-旧页缓存仍无法达到测定的资源预算、且整壳对照证明收益足以覆盖冷开成本时，再满足表中前置条件并在 `resident-policy.ts` 试纯决策。连续超预算且前台安静时优先选能减去最多节点的安全候选，同量级优先投机壳，再按最近使用时间选择。安全候选耗尽或收益不足时停在观测阶段。预算试验单独记原因，系统压力释放沿用其现有契约。 [现行策略](../../packages/renderer/src/resident-policy.ts)
+长会话滑动或切换再次变慢时，用相同会话和点击序列区分旧页读取、工具组节点、正文挂载和绘制长帧。待定位的开销落在具体座席或阶段后，再确定取舍。 [正文窗口](../design/client/09-client-plugin-runtime-loading.md#会话滚动与输入) · [常驻契约](../design/control-plane/05-connection-manager.md#41-n-ctx-壳常驻resident-shells)
 
 #### 4.2 验收与撤回条件
 
-| 对照 | 证据与退出条件 |
-|---|---|
-| 后台 DOM 预算 | 同机隔离 Swift，固定窗口、链路、会话和 vendor pin，交错运行对照和候选。覆盖至少五个来源、重后台壳、重活动会话，以及驻留足够久后仍周期性回访重来源的序列。用同一点击序列汇报所有点击到可读正文与首键，另报温热开、释放后冷开及失败/超时，分解卸载、同源屏障、boot 队列、连接、取历史与正文首帧。记录回收次数、计数和卸载长帧。各臂各方向给样本数、中位数、最大值，至少 20 次才报 p95。整条序列须改善且重复回访的尾延迟须满足预先约定的预算，才能进入日常使用。 |
-| 导航交接 | 原生点击同一对会话，记录临时选中、请求、逻辑揭示、DOM 提交和首个可读帧，实际键入验证焦点归属。揭示后的长帧按进出重来源、同主题与不同主题分组，在同一条原生采样里标记壳显隐、页面主题发布、侧栏绘制和正文首帧。覆盖目标正文已就绪、同源打开、冷壳、快速 A→B→A、来源断线和换绑。 [揭示时的页面状态发布](../../packages/renderer/src/App.tsx) |
-| 后台正文减重 | 区分停在尾部和正在阅读旧页，测可回收的 DOM、收页本身的最长帧、同一 WebContent 的物理占用和回访首键。分别测普通旧页、最近一轮聚集大量工具结果、离屏期间有事件更新、缓存命中和断线修复。核对阅读位置、当前会话、草稿写入、附件和插件座席。 |
-| 生命周期与状态 | 覆盖无候选、多个释放原因同窗、下层拒绝释放、采样后输入/激活/换绑、释放后立即重开、应用遮挡及复显。逐项验收草稿最后一字、其他会话的附件、待审批/待答复和完成边沿。检查回收确认只记一次，同代挂载及订阅各自只有一个所有者。任一状态出现丢失、错源或交付回退时，DOM 预算回到只观测。 |
-| 单外壳插件能力 | 以 A 为屏上来源打开 B 的设置和面板，验证 B 自有座席、语言、远端请求和 portal。覆盖独有插件、同名座席、同包不同 rev、热装卸、来源换绑、浏览器标签和焦点回交。对照现行完整壳的能力及冲突诊断，任一代表性插件的来源权限、生命周期或渲染缺少等价路径时，该类视图继续用完整壳。 |
-
-隔离复测使用现有前台验收与交互探针。原始读数标记窗口相位、冷热和实际输入，另做关闭 Inspector 的原生复核。方案成立后将新回收条件写入设计 05，涉及正文生命周期及 vendor 补丁的部分写入设计 09。 [渲染与功耗验收](../checklists/acceptance/render-perf-acceptance.md) · [原生采样方法](../../.agents/skills/chamber-perf-debug/references/interaction.md)
-
-#### 4.3 Codex 桌面 SSH 对照
-
-这里以桌面端打开 SSH 项目为比较对象。公开文档确认，桌面端经 SSH 启动远端 Codex App Server，由客户端通过双向 JSON-RPC 使用远端能力。App Server 单独提供 thread 元数据和按游标分页的历史，内容可按摘要或完整项目读取，订阅也能独立解除。UI 因此可以使用同一套本地组件，把历史加载和订阅成本按当前 thread 管理。 [桌面 SSH 连接](https://learn.chatgpt.com/docs/remote-connections#connect-to-an-ssh-host) · [App Server 架构](https://openai.com/index/unlocking-the-codex-harness/) · [线程接口](https://learn.chatgpt.com/docs/app-server#api-overview)
-
-公开资料能核对的是协议和分层。Codex 桌面多主机的实际组件挂载数量、正文行是否虚拟化、切换长帧上限仍缺少同工况数据。官方也记录过长对话滚动和导航的优化。若需要把体感差异归因到客户端，使用同一台 Mac、固定刷新率和相近的历史层级，在两个 SSH 来源间分别量热切、冷读、可见正文和 WebContent 或 renderer 占用。两套产品的插件座席与工具卡片复杂度单列，协议支持分页这一事实只用于解释可行的架构。 [Codex 更新记录](https://learn.chatgpt.com/docs/changelog)
-
-#### 4.4 远期架构
-
-**首选一个 Chamber 外壳，保留各来源自己的插件 ctx 和真实座席。** `AppWebEntry.mountApp()` 目前直接挂载整个 `uiRenderer`。拆分的前置验证是同一来源能否分别拥有运行时、主栏和设置等座席的寿命。来源列表、工作区、未读与连接状态可以经现有投影留在页面。插件图、`slots`、`SyncedConfig`、请求前缀和权限由各来源自己提供。页面已共享的模块表沿用同包不同 rev 的冲突判定。 [无壳事实订阅](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts) · [入口生命周期](../../packages/dsh-client-web/src/boot.ts) · [多来源插件与去重](../design/client/09-client-plugin-runtime-loading.md#33-n-ctx-与去重)
-
-```mermaid
-flowchart LR
-  Hosts[各 dsh 来源] --> Facts[按来源的连接与事实投影]
-  Hosts --> Context[按需存活的来源 ctx]
-  Facts --> Shell[一套页面外壳与侧栏]
-  Shell --> Main[屏上会话主栏]
-  Context --> Main
-  Context --> Seats[来源插件座席]
-  Seats --> Shell
-```
-
-共享导航的呈现和插件归属见 [侧栏设计](../design/client/06-sidebar-enhancements.md#25-页面共享导航与来源插槽)。原生长列表切源的帧时间、真实来源插件贡献与焦点按 [导航交接](#42-验收与撤回条件) 核对。
-
-1. **为来源设置保留可独立挂载的真实座席。** A 的正文在屏时可以编辑 B 的设置。B 的插件 ledger 和 locale 由 ctx 发布，renderer 绑定的标准座席由实际渲染过的 `SettingsShell` 发布，二者都就绪才能展示 B 的分节。试验须先证明能够为 B 单独承载真实 provider、portal 和命令权限，并随设置目标及来源代退役。若上游仍只能整树挂载，B 的设置继续使用现有完整壳。 [设置 runtime 发布](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/index.ts) · [实际座席及目标 hold](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx) · [设置就绪判据](../../packages/dsh-chamber-client-ui-settings-bridge/src/client/settings-source-face.ts)
-2. **再拆主栏的渲染寿命。** 保留各来源 ctx，验证单独挂卸主栏能否保住会话引用、阅读锚点和输入所有者，并在解除草稿 writer 前确认最新修订可恢复。主栏按来源 ID、指纹、挂载代际和会话 ID 交接，旧主栏最多留到新正文可呈现。卸载只撤自己的呈现引用、portal、快捷键、焦点和尺寸观察。右栏浏览器 guest 现由来源 ctx 处置，来源切换时须验证标签、几何、焦点及租约遵循既有契约。插件热装卸、网络迟到结果和来源换代按各自拥有者收敛。 [呈现所有权](../design/control-plane/05-connection-manager.md#42-多实例挂载boot-串行与切换既有契约) · [浏览器 guest 生命周期](../design/client/28-remote-browser.md)
-3. **最后缩减后台 ctx。** 能用独立事实投影完成未读和连接展示的来源可按需启动 ctx。仍持有草稿、需要用户动作、设置座席或持续插件服务的来源保留必要的运行时。以插件能力、会话接力和全程切换延迟作为退出判据，理想稳态是新增空闲来源只增加导航行，主栏 DOM 随活动正文窗口增长。控制面负责连接和反代，后台执行及其权限仍归目标宿主。 [现行职责边界](../design/01-overview.md) · [无壳事实订阅](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts)
-
-| 复用对象或替代路线 | 评审取舍 |
-|---|---|
-| 各来源的正文、表单与第三方座席 | 共用组件定义和可安全缓存的解析结果，各自的 React 子树在所属 provider 下挂载。复用 DOM 的边界到页面导航结构为止，来源切换通过卸载和重绑交接 ref、监听、焦点与上下文。 |
-| 图标和样式 | 页面已复用模块表、主题写入者和图标 sprite。先测每图标 SVG 定义副本与成本，再评估简单静态图元的共享。`clip`、`mask` 与外部引用继续符合 WebKit 资源隔离和绘制验收。 [SVG 资源归属](../design/control-plane/05-connection-manager.md#44-文档级-svg-资源-id-归属n-ctx-失绘不变量) |
-| 全局 ctx | 同名注入、座席、配置和权限都会改所有者，当前以页面外壳共享、来源运行时隔离作为试验边界。 |
-| 每来源独立 WKWebView | 行窗口和单外壳试验后，若某来源的长任务仍能阻塞整页，再比较多进程的内存总额、原生焦点和首次打开成本。共享 WebContent 时，以壳 DOM 定位候选，按壳字节归因另取堆证据。 [隔离的重评条件](../design/control-plane/05-connection-manager.md#9-范围边界推迟与不做) · [进程计数](../../.agents/skills/chamber-perf-debug/references/standby.md) |
-
-#### 4.5 其余常驻研究
-
-双路径订阅出现可量的载体或 CPU 成本时，再评估默认关闭的 `__DSH_CHAMBER_A3_SKIP_MOUNTED_FACTS__`。A/B 要覆盖挂卸引起的 authority 交接、gateway facts 的 S2 换代与假完成、隐藏壳长时间静默后恢复。DOM 预算试验以默认的独立 facts 订阅为对照。 [订阅规划](../../packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts) · [通知事实边界](../design/client/19-notifications.md#35-覆盖边界与诚实性)
+在同一台 Mac 的隔离窗口记录请求、可读正文、首帧和首键。固定历史页数，覆盖尾随、旧页、密集工具组、后台更新和快速折返。正文对照同时记录 DOM 数及旧页请求，复核草稿、附件、阅读锚点和会话持续。 [渲染验收](../checklists/acceptance/render-perf-acceptance.md)
 
 ### 5. 右栏浏览器 v3 落地债（未排期）
 
@@ -379,7 +306,7 @@ flowchart LR
 
 长拼音样本的延迟在 `input` 之前。用同一真实预编辑、转换和提交记录 `compositionupdate`、`beforeinput`、`input` 与首次可见变化，分别量 WebKit 编辑处理和 Lexical 提交。能复现应用端热点时再改具体所有者。 [原生前台取证](../design/client/09-client-plugin-runtime-loading.md#原生前台取证)
 
-- **草稿写入。** 复现并定位到 Conversation store 同步写的长尾时，再试由其单写入者合并 `draft`、`view`、`viewRequest`。按绑定代和修订校验读写，发送成功、主动清稿及视图请求结算使旧快照失效。先验证 `dsh.conversation.<sessionId>` 的来源隔离和旧记录归属，及复建、卸载、关闭和异常终止下的补写与损失窗口。该试验若进入 D§4 回收对照，要证明回收判定能看见尚未落盘的编辑。 [当前输入补丁](../../packages/renderer/scripts/vendor-patches.mjs) · [草稿保护](#41-近期方案)
+- **草稿写入。** 复现并定位到 Conversation store 同步写的长尾时，再试由其单写入者合并 `draft`、`view`、`viewRequest`。按绑定代和修订校验读写，发送成功、主动清稿及视图请求结算使旧快照失效。先验证 `dsh.conversation.<sessionId>` 的来源隔离和旧记录归属，及复建、卸载、关闭和异常终止下的补写与损失窗口。把离屏回访列入输入状态对照。 [当前输入补丁](../../packages/renderer/scripts/vendor-patches.mjs) · [草稿保护](#41-近期方案)
 
 - **命令。** 继续使用上游按会话合并的 `CommandDirectory.ensureReady`，保留会话出现时的目录预热与提交判定。冷目录 RPC、热候选 CPU 和回车判定分别取数。若菜单长帧落在目录返回后的过期查询处理，先补取消后的早退。只有搜索热点稳定出现时复用不可变目录部分的搜索索引，可用性、语言、输入位置和插件目录版本参与失效或当次筛选。 [输入交互取证](../../.agents/skills/chamber-perf-debug/references/interaction.md)
 - **远端热复连。** 整窗替换仍在同一次发布中交付。若真实复连时仍有装配尖峰，试验分批准备替换窗口，原子切换视图订阅、导航和助手投影。切换失败沿用已发布窗口和现有恢复路径。网络首包延迟占主导时，按宿主协议评估字节预算与超长记录分片。 [远程历史边界](../design/client/09-client-plugin-runtime-loading.md#36-vendor-源码补丁集构建期改写) · [日志复连实现](../../packages/dsh-api-gateway/src/client/journal-stream.ts)

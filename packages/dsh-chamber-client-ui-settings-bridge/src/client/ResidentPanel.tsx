@@ -28,7 +28,7 @@ import type { ChamberSettingsStatus } from '../ambient/settings-bridge.d.ts'
 import type { SettingsBridgeKey } from '../locales.ts'
 import { getSettingsStatus } from './settings-store.ts'
 import {
-  NO_RELEASE_ARM, decodeResidentSnapshot, lastReleaseView, pageHeapView, releaseArmRemainingMs,
+  NO_RELEASE_ARM, decodeResidentSnapshot, lastReleasedSourceLabel, pageHeapView, releaseArmRemainingMs,
   releaseClick, residentRowViews, systemMemoryView,
   type ReleaseArmState, type ResidentSnapshotView,
 } from './resident-panel-model.ts'
@@ -150,7 +150,7 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
 
   const systemView = systemMemoryView(systemRaw)
   const heapView = pageHeapView(pageHeap)
-  const lastRelease = lastReleaseView(snapshot)
+  const lastReleased = lastReleasedSourceLabel(snapshot)
   return (
     <div className={css.generalGroup}>
       <h3 className={css.generalGroupTitle}>{t('generalGroupPerformanceMemory')}</h3>
@@ -199,9 +199,9 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
         </div>
       )}
       <p className={css.generalHint}>{t('generalResidentReleaseHint')}</p>
-      {lastRelease !== undefined && (
+      {lastReleased !== undefined && (
         <p className={css.generalHint} role="status">
-          {t('generalResidentLastRelease', { label: lastRelease.label, reason: t(lastRelease.reasonKey) })}
+          {t('generalResidentLastRelease', { label: lastReleased })}
         </p>
       )}
       {releaseRequested && (

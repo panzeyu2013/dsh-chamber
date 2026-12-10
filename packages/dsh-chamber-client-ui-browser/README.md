@@ -36,7 +36,7 @@ Remote Browser（[design 28 v3](../../docs/design/client/28-remote-browser.md)�
 - 代理页的工具栏 external 用 alias；解析中/失败时 `null` → 出口禁用（不把本机不可达的远端逻辑地址交给系统浏览器）；direct 页用逻辑 URL。
 - attach-first：新记录 bound 后才释放旧 consumer；失败走上游失败条并保留旧页。
 - guest 内主 frame 导航到 loopback（不经地址栏）：main 在主 frame 决策里挂起、向 renderer 协商 record，成功以 alias 重载并取消原导航；子帧导航的引擎可拦截性待探针（资源级 content rule 兜底，design 28 §8-3）；`::1` 不作 forward 目标（协商后以失败条结束）。
-- 离开转发目标 / 关 tab / 页 dispose → 释放 consumer；切 tab / 切 Session / 收起右栏不销毁 guest（keepMounted）；宿主显式释放（来源退役、硬上限、内存压力、手动释放）才销毁。
+- 离开转发目标 / 关 tab / 页 dispose → 释放 consumer；切 tab / 切 Session / 收起右栏不销毁 guest（keepMounted）；宿主显式释放（来源退役、手动释放）才销毁。
 - 无 `chamberBrowser` 桥（非 Swift 壳页面）→ 浏览器行不注册（fail-closed；无 iframe 兜底）。
 
 ## 入口（source gate 是 chamber 契约）

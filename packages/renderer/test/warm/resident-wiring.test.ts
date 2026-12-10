@@ -1,5 +1,5 @@
 /**
- * 常驻阀接线锁（N-ctx 壳常驻 v1.1）：App 注入活态 viewStore 与两个活 ref、常驻阀走纯快照构建器、
+ * 手动释放与诊断接线：App 注入活态 viewStore 与两个活 ref，并发布诊断快照。
  * 面板打开时请求一次带 DOM 计数的快照。行为面由 resident-snapshot / resident-panel-model 直测；
  * 本套件只锁「接线不被静默摘掉」（与 input-activity-wiring 同规）。
  */
@@ -14,6 +14,8 @@ function read(relative: string): string {
 
 const APP = read('../../src/App.tsx')
 const GUARD = read('../../src/app-hooks/use-resident-guard.ts')
+const SCHEDULER = read('../../src/app-hooks/use-view-scheduler.ts')
+const SUBSCRIPTIONS = read('../../src/app-hooks/use-bridge-subscriptions.ts')
 const PANEL = read('../../../dsh-chamber-client-ui-settings-bridge/src/client/ResidentPanel.tsx')
 
 test('App wiring: the resident guard receives the live view store and both live refs', () => {
@@ -33,22 +35,24 @@ test('guard wiring: publish cached counts and schedule DOM reads only for diagno
   assert.match(GUARD, /residentBridge\.onRefresh\(refresh\)/)
   assert.match(GUARD, /runnable = next\s+refresh\(\)/,
     'phase transitions must cancel hidden samples and restart sampling on reveal')
-  assert.match(GUARD, /clearInput\(/, 'released/unmounted shells drop their input recency')
   assert.doesNotMatch(GUARD, /JSON\.stringify\(id\)/, 'the DOM selector must not interpolate JSON.stringify')
 })
 
-test('automatic release rechecks recent input and a declined disposal leaves the release fact unchanged', () => {
-  const recheck = GUARD.indexOf("if (reason !== 'manual' && inputProtected(lastInputAt(id), monotonicNow())) return false")
-  const reclaim = GUARD.indexOf("accepted = d.reclaimView(id, reason === 'pressure' ? 'pressure' : 'release')")
+test('explicit release checks the current view and publishes the result only after unmount', () => {
+  const recheck = GUARD.indexOf('presentationInteractionHeld(surface)')
+  const reclaim = GUARD.indexOf("accepted = d.reclaimView(id, 'release')")
   const accepted = GUARD.indexOf('if (!accepted) return false', reclaim)
   const queued = GUARD.indexOf('releasingRef.current.set(id, { shell, fact:', accepted)
   assert.ok(0 <= recheck && recheck < reclaim && reclaim < accepted && accepted < queued)
-  assert.match(GUARD, /if \(!d\.mountedViews\.includes\(id\)\) \{\s+lastReleaseRef\.current = release\.fact/,
-    'the release fact is published only after the view has actually left mountedViews')
-  assert.match(GUARD, /depsRef\.current\.shellStates\[id\] === shell\s+&& shouldRunBackgroundPhase\(document\.visibilityState\)/,
-    'staggered pressure work must still belong to the same mounted shell')
-  assert.match(GUARD, /if \(capturedAt === lastPressureCapture\.current\) return/,
-    'a cached host sample must not count as a second independent pressure observation')
+  assert.match(PANEL, /residentBridge\.requestRelease\(id\)/)
+  assert.match(GUARD, /residentBridge\.onReleaseRequest\(releaseSource\)/)
+  assert.match(GUARD, /if \(!d\.mountedViews\.includes\(id\)\) \{\s+lastReleaseRef\.current = release\.fact/)
+})
+
+test('leaving the startup veil preserves an already registered context', () => {
+  assert.match(SCHEDULER, /if \(reason === 'abandon' && hasRegisteredInstanceShell\(id\)\) return false/)
+  assert.match(SCHEDULER, /active === target && painted !== target\) continue\s+abandonedViewsRef\.current\.delete\(id\)\s+if \(active === target && painted === target\) reclaimView\(id, 'abandon'\)/)
+  assert.match(SUBSCRIPTIONS, /onSettingsTarget\(\(sourceId\)[\s\S]+?harvestIntentRef\.current\.delete\(sourceId\)[\s\S]+?harvestSatisfied/)
 })
 
 test('panel wiring: opening the panel requests one refreshed snapshot', () => {

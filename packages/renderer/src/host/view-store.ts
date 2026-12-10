@@ -12,13 +12,25 @@
 
 import { createListenerSet } from '@dsh-chamber/dsh-chamber-client-core'
 import { afterNextPaint } from '../frame-coalescer.ts'
+import { monotonicNow } from '../monotonic-now.ts'
+
+export interface SessionReveal {
+  readonly sessionId: string
+  readonly signal: AbortSignal
+  /** Allow a newly selected history to mount after its composer. */
+  readonly stageHistory: boolean
+}
 
 export interface ViewSnapshot {
   active: string
   painted: string
   /** A cross-source navigation waiting for this session's main body. */
-  revealSession?: string
-  revealSignal?: AbortSignal
+  sessionReveal?: SessionReveal
+}
+
+export interface HiddenView {
+  readonly sourceId: string
+  readonly hiddenAt: number
 }
 
 export interface WarmHistoryOpening {
@@ -35,9 +47,12 @@ export function scopeWarmHistoryOpening(
   schedule: typeof afterNextPaint = afterNextPaint,
 ): (sessionId: string) => WarmHistoryOpening | undefined {
   return (sessionId) => {
-    const eligible = (view: ViewSnapshot): boolean => ownsShell() && view.active === sourceId
-      && view.painted !== sourceId && view.revealSession === sessionId && view.revealSignal?.aborted !== true
-    if (!eligible(store.getSnapshot())) return undefined
+    const requestFor = (view: ViewSnapshot): SessionReveal | undefined => {
+      const request = view.sessionReveal
+      return view.active === sourceId && view.painted !== sourceId
+        && request?.sessionId === sessionId && !request.signal.aborted ? request : undefined
+    }
+    if (!ownsShell() || requestFor(store.getSnapshot())?.stageHistory !== true) return undefined
 
     let released = false
     const listeners = createListenerSet()
@@ -69,11 +84,13 @@ export function scopeWarmHistoryOpening(
           owner = view
           if (!ownsShell()) { close(); return }
           if (view.painted === sourceId) { publish(); return }
-          if (eligible(view)) {
+          const request = requestFor(view)
+          if (request?.stageHistory === false) { publish(); return }
+          if (request !== undefined) {
             cancel = schedule(() => {
               if (disposed) return
               if (!ownsShell()) { close(); return }
-              if (store.getSnapshot() === view && eligible(view)) publish()
+              if (store.getSnapshot() === view && !request.signal.aborted) publish()
             })
           }
           // A replaced request leaves this body parked. A new request or direct
@@ -92,9 +109,9 @@ export interface ViewStore {
   /** Synchronous latest pair for callbacks, microtasks and guards. */
   getSnapshot(): ViewSnapshot
   /** The most recently hidden shell, with a distinct object per switch. */
-  getLastHidden(): { sourceId: string } | undefined
+  getLastHidden(): HiddenView | undefined
   /** Commit a selection. A ready presentation can land in the same snapshot. */
-  select(viewId: string, paintReady?: boolean, revealSession?: string, revealSignal?: AbortSignal): void
+  select(viewId: string, paintReady?: boolean, sessionReveal?: SessionReveal): void
   /** Land a view on screen. */
   paint(viewId: string): void
   /** Authoritative retirement updates selection and visibility in the same beat. */
@@ -103,12 +120,12 @@ export interface ViewStore {
 
 export function createViewStore(initial: string): ViewStore {
   let snapshot: ViewSnapshot = { active: initial, painted: initial }
-  let lastHidden: { sourceId: string } | undefined
+  let lastHidden: HiddenView | undefined
   const listeners = createListenerSet()
   const emit = (next: ViewSnapshot): void => {
     if (next.active === snapshot.active && next.painted === snapshot.painted
-      && next.revealSession === snapshot.revealSession && next.revealSignal === snapshot.revealSignal) return
-    if (next.painted !== snapshot.painted) lastHidden = { sourceId: snapshot.painted }
+      && next.sessionReveal === snapshot.sessionReveal) return
+    if (next.painted !== snapshot.painted) lastHidden = { sourceId: snapshot.painted, hiddenAt: monotonicNow() }
     snapshot = next
     listeners.notify()
   }
@@ -116,21 +133,18 @@ export function createViewStore(initial: string): ViewStore {
     subscribe: listeners.subscribe,
     getSnapshot: () => snapshot,
     getLastHidden: () => lastHidden,
-    select(viewId, paintReady, revealSession, revealSignal) {
+    select(viewId, paintReady, sessionReveal) {
       const painted = paintReady ? viewId : snapshot.painted
-      const reveal = painted === viewId || revealSession === undefined
-        ? {} : { revealSession, ...(revealSignal === undefined ? {} : { revealSignal }) }
+      const reveal = painted === viewId || sessionReveal === undefined ? {} : { sessionReveal }
       emit({ active: viewId, painted, ...reveal })
     },
     paint(viewId) { emit({ active: snapshot.active, painted: viewId }) },
     retire(retired, fallback) {
       const painted = retired.has(snapshot.painted) ? fallback : snapshot.painted
       const active = !retired.has(snapshot.active) ? snapshot.active
-        : snapshot.revealSignal === undefined ? fallback : painted
-      const revealSession = active === snapshot.active && active !== painted ? snapshot.revealSession : undefined
-      const revealSignal = revealSession === undefined ? undefined : snapshot.revealSignal
-      emit({ active, painted, ...(revealSession === undefined ? {} : { revealSession }),
-        ...(revealSignal === undefined ? {} : { revealSignal }) })
+        : snapshot.sessionReveal === undefined ? fallback : painted
+      const sessionReveal = active === snapshot.active && active !== painted ? snapshot.sessionReveal : undefined
+      emit({ active, painted, ...(sessionReveal === undefined ? {} : { sessionReveal }) })
     },
   }
 }

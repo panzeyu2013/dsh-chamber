@@ -11,7 +11,7 @@ import type { ViewStore } from '../host/view-store.ts'
 import { frameText, readDocumentLocale } from '../locales.ts'
 import { monotonicNow } from '../monotonic-now.ts'
 import { isSessionLoadingSurface, isSessionPresentationReady } from '../session-surface.ts'
-import { isSettledShellState, openInstanceSession, type ShellState } from '../shell.ts'
+import { isSettledShellState, openInstanceSession, sourceRetainsOpenSession, type ShellState } from '../shell.ts'
 import { errorMessage } from '../status.ts'
 import { findInstanceView } from './use-view-reveal.ts'
 import type { useViewSelection } from './use-view-selection.ts'
@@ -72,7 +72,8 @@ export function useSessionNavigation({
     const deadline = monotonicNow() + PRESENTATION_THRESHOLDS.surfaceMaxHoldMs
     const restorePainted = () => {
       const view = viewStore.getSnapshot()
-      if (view.revealSignal === signal || (view.revealSignal?.aborted && getSessionSelection() === undefined)) {
+      const revealSignal = view.sessionReveal?.signal
+      if (revealSignal === signal || (revealSignal?.aborted && getSessionSelection() === undefined)) {
         viewStore.select(view.painted)
       }
     }
@@ -90,10 +91,13 @@ export function useSessionNavigation({
       const readySurface = revealSession !== undefined && targetShell?.booted === true && isCurrent()
         && getOpenIntentsSnapshot()[sourceId] === undefined ? findInstanceView(sourceId) : null
       const paintReady = readySurface !== null && isSessionPresentationReady(readySurface, sessionId)
+      const sessionReveal = revealSession === undefined || paintReady ? undefined : {
+        sessionId, signal, stageHistory: !sourceRetainsOpenSession(sourceId, owner.fingerprint, sessionId),
+      }
       if (swiftSidebar && targetShell?.error != null) retryView(sourceId)
       const intentOwner = hotOpen || paintReady ? undefined : armOpenIntent(sourceId, sessionId, signal)
       try {
-        if (!selectView(sourceId, undefined, paintReady, revealSession, signal)) {
+        if (!selectView(sourceId, { signal, paintReady, sessionReveal })) {
           throw new Error(frameText(readDocumentLocale(), 'open.failed.sourceGone', { source: sourceId }))
         }
         if (!owns()) return

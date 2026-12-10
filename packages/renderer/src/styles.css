@@ -582,6 +582,11 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
    与底部跟随；行本身（被测量几何的列表项）永远不能挂估算规则。上游引入行
    虚拟化才是根治方向。 */
 
+/* Hide the measuring rows while leaving loading, error and retry controls visible. */
+.instance-view [data-chamber-reading-pending] [data-slot="conversation.chat.flow"] {
+  visibility: hidden;
+}
+
 /* ---------- 会话活性停滞提示（运行位守卫） ----------
    与上面的降级提示（.boot-gap-layer）同族：顶部非阻断横幅，层
    pointer-events:none、只有卡片自己接收命中测试，侧栏/会话头/composer/

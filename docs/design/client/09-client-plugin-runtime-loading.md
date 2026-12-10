@@ -227,6 +227,8 @@ Swift 长会话的编辑组保存在 [vendor 交互补丁](../../../packages/ren
 
 #### 会话滚动与输入
 
+普通 Chat 正文可随来源离屏停止呈现。主栏框架、输入、插件座席和会话引用继续由原 ctx 持有。回访用已有会话历史和阅读位置重新挂载正文。来源选择与会话打开同拍发出，揭示由正文是否就绪决定。 [布局接缝](../../../packages/dsh-chamber-client-ui-layout/src/client/source-layout.tsx) · [会话打开](../../../packages/renderer/src/app-hooks/use-session-navigation.ts)
+
 **阅读所有权。** `ChatViewport` 合帧交付外层滚动。滚轮、触控位移、滚动键、滚动条和可能把焦点移出当前视口的事件可暂时保留外层位置。普通控件按下沿用分页交互。阅读状态机比较裁剪后的起点与当前位置，真实外层位移才接管滚动及仍在等待的打开锚点。内层滚动的 `scrollend` 和前一次落位的空 `scrollend` 都不能结算当前手势。50 ms 内未确认位移时恢复原所有者。临时尾部裁剪由尺寸观察或绘后落位处理。跳转回合、手动翻页、返回底部和本会话提交各有入口。 [滚动编辑组](../../../packages/renderer/scripts/vendor-interaction-patches.mjs)
 
 **长会话正文挂载。** 超过 80 个正文根条目时，Chamber 挂载阅读位置附近最多 80 个条目及尾部最多 12 个条目，重叠区合并。可变高度保留已测值，尚未测量的区间用估算高度，窗口跨区时复用尾部占位。折叠的已结束过程组保留组头及空的组体锚点，展开时挂载成员，关闭动画结束后释放成员及座席。展开组内的成员局部状态随挂载重新创建，组级展开状态和组内滚动偏移随会话窗口保留。运行中或展开的过程组继续承载其完整座席。完整的已加载事件和回合轨道提供导航及翻页，回合跳转和阅读恢复按模型找到目标所属组，先挂载、展开目标，再由 `ChatViewport` 做语义落位。正文座席由自己的实例上下文分派。 [挂载范围](../../../packages/renderer/src/transcript-window.ts) · [上游接点](../../../packages/renderer/scripts/vendor-transcript-patches.mjs)

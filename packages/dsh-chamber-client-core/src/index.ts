@@ -25,6 +25,7 @@ export { BundleLoadTimeoutError, clientPluginRowOwner, dedupeCoveredRows, loadCl
 export type * from './plugin-graph-recheck.ts'
 export { isChannelClassDiagnostic, recheckPluginGraphDiagnostic } from './plugin-graph-recheck.ts'
 export type * from './settings-shell.ts'
+export type { SourcePresentation } from './source-presentation.ts'
 export { SETTINGS_SHELL_ENTRY_ID, SETTINGS_SHELL_SHADOW_PRIORITY, classifySettingsSeatOccupant, settingsSeatTakeoverMessage } from './settings-shell.ts'
 export type * from './derive.ts'
 export { SEARCH_QUERY_MAX_CODE_UNITS, basenameOf, canonicalPathKey, deriveArchivedSessions, deriveLocalSearchMatches, deriveServerWorkspaces, gapSignature, groupArchivedRows, instanceSnapshotSignature, mergeRuntimeFacts, mergeSearchResults, nextServerOrder, nextUpdatedOrder, orderServersForDisplay, orderUngroupedSessions, projectInstanceSnapshot, projectRuntimeFacts, reconciledSessionOrder, relativeTimeBucket, runningRingVisible, runtimeReportSignature, sanitizeSearchQuery, serversProjectionSignature, sessionDisplayTitle, sourceAccentColor, workspaceAccentStyle } from './derive.ts'

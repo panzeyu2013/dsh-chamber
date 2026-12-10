@@ -292,9 +292,11 @@ import { useTranscriptWindow } from '@dsh-chamber/renderer/transcript-window'`,
         || (member.groupPart !== undefined && JSON.stringify([member.key, member.groupPart]) === key)))
     return index < 0 ? undefined : index
   }, [entries, groupedView])
+  const restoreKey = scroll.initialized ? undefined : chatScroll.read()?.anchorKey
+  const readingPending = restoreKey !== undefined && openState !== 'error'
   const { plan: chamberTranscript, reveal, groups: chamberTranscriptGroups, copyNotice } = useTranscriptWindow({
     entries, columnRef: scroll.columnRef, listRef: scroll.listRef, sessionId, presentation: transcriptView,
-    restoreKey: !scroll.initialized ? chatScroll.read()?.anchorKey : undefined, groupIndex,
+    restoreKey, groupIndex,
     motionActive: scroll.transcriptMotionActive,
   })
   useLayoutEffect(() => scroll.bindTranscriptMaterializer(reveal), [scroll.bindTranscriptMaterializer, reveal])
@@ -304,6 +306,11 @@ import { useTranscriptWindow } from '@dsh-chamber/renderer/transcript-window'`,
     previousWindow.current = chamberTranscript
   }, [chamberTranscript, scroll.transcriptWindowCommitted])
   const interactionSurfaceRef = useRef<HTMLDivElement>(null)`,
+  },
+  {
+    expect: `        data-conversation-overscroll="none" data-conversation-scroll-anchor={scroll.followingTail ? 'none' : undefined}>`,
+    replace: `        data-chamber-reading-pending={readingPending ? '' : undefined}
+        data-conversation-overscroll="none" data-conversation-scroll-anchor={scroll.followingTail || readingPending ? 'none' : undefined}>`,
   },
   {
     expect: `    <div className={css.frame}>

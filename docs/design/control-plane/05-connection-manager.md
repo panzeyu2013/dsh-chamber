@@ -232,55 +232,23 @@ chamberBridge = {
 
 ### 4.1 N-ctx 壳常驻（resident shells）
 
-- **策略 = keep-all（用户意图壳常驻）**：任何被用户打开过的来源壳（`mountedViews` 中的非 local视图）在页面生命周期内常驻，**没有常规空闲退役**；local 恒留。系统投机壳（空闲预热 /首屏基线收割）仍受 **≤1 个后台槽**约束，不与用户意图壳混算。
-- **状态模型（每壳一个，页面级投影）**：`active`（选择集合中的活动视图）/ `resident`（已 settle的后台常驻壳）/ `booting`（挂载中、未 settle）/ `failed`（boot 失败，失败覆盖层持有，壳已释放）/ `released`（壳已释放、视图已卸载，来源仍在注册表）。状态由渲染端从既有事实投影（`viewStore` 的active/painted、`shellStates` 的 settled/error、挂载集合），**单一快照经页面级`packages/dsh-chamber-client-core/src/resident-store.ts#residentBridge` 发布**（发布者 = 常驻阀`packages/renderer/src/app-hooks/use-resident-guard.ts#useResidentGuard`，投影由零依赖纯模块`packages/renderer/src/resident-snapshot.ts#buildResidentSnapshot` 构建；内存 store、无 wire、不落盘；panel 契约见 design 15 §D5）。快照 `sources` = 挂载壳（挂载序，local 在列）+ 已释放但仍注册的来源（`state === 'released'` 追加在末尾）——手动/自动释放后该行**转为「已释放」而不是消失**。
-- **唯一自动退役 = 硬上限 + 平台化内存压力阀**：硬上限`packages/renderer/src/resident-policy.ts#RESIDENT_HARD_CAP`（=12），只在挂载数超过上限时由纯函数`packages/renderer/src/resident-policy.ts#pickHardCapRelease` 选一个可释放壳（local 计入挂载数、但不在可释放池；先自动预热壳，再按最近活动时间 LRU）；压力阀在**前台相位可运行**（`packages/renderer/src/background-phase.ts#shouldRunBackgroundPhase`：页面可见且宿主壳窗口可见/未遮挡，[design 14](../runtime/14-sleep-background.md) §D1）且挂载壳 >1（local 计入）时按 30s 采样整机内存（`packages/desktop/system-memory.ts#readSystemMemory` →`settings.get()` 的只读 `system` 快照），按可用比分类（`packages/renderer/src/resident-policy.ts#classifyPressure`：**按档位**连续 2 次 <15% 才 `constrained`、**按档位**连续 2 次 <8% 才 `critical`；档位交替（一次 12% 后一次 7%）重置计数，单次瞬时低水位不释放全部壳；探针失败 = unsupported，不猜测），释放由`packages/renderer/src/resident-policy.ts#pickPressureReleases` 选择——`constrained` 保留至多 1 个最近使用的常驻壳，`critical` 释放全部可释放壳；**一次只释放一个（250ms 错峰）**，绝不与 View Transition / 切换同拍。
-- **释放路径全表**（release 一律走 App 唯一拆除入口，与注册表删除同原语）：
+- **常驻范围。** 已打开的来源继续持有自己的 ctx、插件座席、编辑器、会话和历史。本地运行时恒留。页面导航共用一份。普通 Chat 正文在离屏后独立卸载，应用可在主栏元素数不超过 4,096 时短留最近离屏的一份正文，最长 3 秒。正文回访沿用同一 ctx 的阅读位置。预热与基线采集仍共用一个后台槽。 [共享导航](../client/06-sidebar-enhancements.md#25-页面共享导航与来源插槽) · [布局接缝](../../../packages/dsh-chamber-client-ui-layout/src/client/source-layout.tsx) · [回访预算](../../../packages/renderer/src/host/warm-conversation.ts)
+- **诊断。** 面板订阅页面级 `residentBridge`，显示来源状态、隐藏时长和已采样的 DOM 数。DOM 只在面板订阅期间分帧读取。系统内存由面板按需读取，系统读数和 DOM 计数用于诊断。各壳共享 renderer 和 JS 堆。 [诊断模型](../../../packages/renderer/src/resident-snapshot.ts) · [面板契约](../client/15-chamber-settings-page.md)
+- **生命周期入口。** 调度器只在启动未完成或后台采集仍待处理时启用 watchdog。调试面板的手动释放走同一拆除入口，本地、屏上、选中、待开、设置占用及未启动完成的来源受保护。面板等壳从挂载集合退出才显示释放完成。手动释放后抑制后台预热，用户重新选中或打开设置时解除抑制。宿主进程、连接和后台任务各自延续。 [调度器](../../../packages/renderer/src/app-hooks/use-view-scheduler.ts) · [手动释放](../../../packages/renderer/src/app-hooks/use-resident-guard.ts)
 
   | 路径 | 触发 | 语义 |
   |---|---|---|
   | 来源退役 | 注册表删除 / **逻辑来源身份**变更（gateway = `kind·host·remotePort`，dsh = `kind·host·user·sshPort·remotePort`；权威 `retiredIds`，单源 `packages/desktop/credential-identity.ts#logicalSourceIdentity`） | 视图生命周期 = 注册代生命周期（`packages/renderer/src/shell.ts#disposeInstanceShell`） |
   | 壳换代（窄重挂：传输机制 ssh↔http） | 权威**完整**快照提交期 `bootTransportOf(sourceId)` ≠ 该行 `transport`（`packages/renderer/src/shell.ts#bootTransportOf`） | 只换壳：`disposeInstanceShell` + `retryToken`+1 换容器冷 boot；**不触** `retireSources`（durable 通知账本/outbox/facts/owner 原样保留），退役优先于换代，partial/degraded 不产出换代；浏览器 guest 随旧 ctx teardown 释放（design 28 §4.2） |
   | boot 失败 | shell settle 为失败 | entry dispose（shell 侧拆除），失败覆盖层接管视图（视图不卸载） |
-  | 135s 挂死 | 未 settle 挂载超过 `HARVEST_ABANDON_MS` | 活动/待开 → 标记失败；隐藏 → 释放 |
-  | 遮罩放弃 | 遮罩「切换来源」落地后 | 释放被放弃视图（`reclaimView` 拒绝活动/待开） |
+  | 135s 挂死 | 未 settle 挂载超过 `HARVEST_ABANDON_MS` | 活动或待开来源显示失败。仍未注册且已离屏的启动可放弃 |
+  | 遮罩放弃 | 遮罩「切换来源」落地后 | 只放弃尚未注册运行时的启动 |
   | 收割让位 | 最后收割的温壳遇到新收割候选 | 让出后台槽（`packages/renderer/src/baseline-harvest.ts#shouldReclaimHarvestedShell`） |
   | 手动释放 | 设置 → 通用「性能与内存」表内「释放 UI」（仅调试模式开启时可见） | 用户控制面（诊断专用面），写抑制；见 design 15 §D5 |
-  | 硬上限 / 压力阀 | 自动 | 纯函数选择（见上条）；不可释放者由保护规则跳过 |
-  释放 = dispose shell + 卸载 UI 壳，实例进程/隧道/后台任务不受影响；重开走冷 boot + entry 重放。
-  被释放源的侧栏聚合落到 30s unary 兜底（§2.3）；完成蓝点/通知边沿不依赖挂载——无壳（facts-only
-  provenance）来源由判定侧读回退走 facts 通道（design 06 §4.1/§4.2、design 19 §3.2）。
-- **抑制语义**：release 写 `prewarmSuppressed`（与旧回收同义）——后台预热不得立刻重 boot；用户选中
-  该来源、来源从注册表删除、或设置面板把它设为目标时清除。手动释放不写失败态、不写会话数据。
-- **条件 watchdog（稳态无 20s tick）**：135s 放弃臂与收割截止/放弃只在一个条件成立时武装——存在未
-  settle 的挂载壳，或存在待处理的收割意图（调度 hook 的 `watchdogNeeded`）；否则不创建 20s interval
-  （前台相位门仍由 `packages/renderer/src/background-phase.ts#shouldRunBackgroundPhase` 承担）。
-  压力阀的 30s 采样是**唯一**可能常驻的周期任务，只在「前台相位可运行且有多个挂载壳或待检测压力恢复（local 计入）」时武装；
-  **不新增 IPC 通道**（读 30s TTL 的 `settings.get` 缓存快照）。
-- **压力恢复**：自动预热壳因压力回收时记来源所有权，两次正常内存读数后把仍属同一来源的候选交回既有预热队列。手动、硬上限和遮罩放弃仍设置释放抑制。队列资格仍受单一投机槽、来源就绪和前台相位约束。
-- **平台矩阵（压力阀）**：Linux `/proc/meminfo` 的 `MemAvailable/MemTotal`；Windows
-  `os.freemem()/os.totalmem()`；macOS `vm_stat` 派生
-  `(free+inactive+speculative+purgeable)×pageSize` 对 `os.totalmem()`；其余平台或任一探针失败 =
-  **unsupported**（无阀门，只走硬上限），绝不把 0 或 100% 当事实。快照两 flavor 同源（Electron 归档 main
-  与 Swift sidecar 共用同一 Node 模块），30s TTL + 单飞；`capturedAt` 是采样时刻，采样不是实时读数。
-- **可见性契约（内存）**：**每壳字节不可得**——N 个壳共享同一个 renderer JS 堆与渲染进程，
-  Chromium/WKWebView 都不提供按壳归属的堆读数（单 renderer 架构的已知取舍，不是待修缺陷）。可得的是
-  页面级事实（`residentBridge` 快照：状态/隐藏时长/DOM 节点数/后台槽归属/设置面目标）与整机系统内存
-  （`settings.get` 的可选 `system`），由设置→通用「性能与内存」只读组呈现（design 15 §D5）——该面**仅在调试模式开启时挂载**：关闭调试模式即无面板读数（页面级快照仍在内存 store，零渲染成本），宿主回读 `inspectable` 不是它的可见性条件。
-- **性能预算**。条件 watchdog 只在未 settle 或仍待收割时启动。压力阀是多个壳常驻时唯一的周期采样，`settings.get` 使用 30s TTL。应用只在诊断面板有订阅时测 DOM。面板打开、壳挂载状态变化或窗口恢复可见会请求采样，视图稳定后按每帧一壳计数，结果跟随该次挂载。遮挡和隐藏会取消采样。普通状态提交直接读取已有计数，扫描完成时另发布一次。快照留在页面内存，面板挂载期间的 1s 时钟只更新隐藏时长的显示。 [采样与快照](../../../packages/renderer/src/app-hooks/use-resident-guard.ts) · [面板数据](../client/15-chamber-settings-page.md)
-- **释放不变量**。本地、屏上、选中、待开、设置占用及尚在启动的壳受保护。硬上限和压力阀在执行时重读 10 分钟内的输入活动，250 ms 错峰的候选还需要匹配原来的挂载。唯一拆除入口接受释放后，诊断等壳从挂载表退出才更新最近一次释放。来源注册、宿主任务和场外事实订阅继续按各自生命周期运行。 [释放策略](../../../packages/renderer/src/resident-policy.ts) · [执行与确认](../../../packages/renderer/src/app-hooks/use-resident-guard.ts)
-- **已知取舍**：① 设置面板后台挂载的源在面板关闭后成为普通常驻壳（面板 hold 只保证打开期间不被释放，
-  之后不再自动释放）；② `critical` 压力下释放可能丢掉该壳内未提交的草稿/未保存表单（活动/屏上壳永不
-  在候选内，但后台壳的编辑态无法在释放前保存）；③ 系统内存是 30s 采样，critical 释放可能滞后一个
-  窗口——宁滞后不误杀；④「性能与内存」面板与其中的手动释放（「释放 UI」）只在调试模式开启时存在——诊断/手动控制面
-  不是常设设置面；关闭调试模式后无可视手动入口（自动退役仍按上表生效），需要手动释放时先开调试模式。
-- **Rejected alternatives**：① 保留旧「1 槽 + 60s 超限回收」——用户已可感知的温壳被拆，与 keep-all
-  目标直接冲突；② 完整策略引擎/模式档（per-source pin / aggressive-conservative 档）——多一个需要实测
-  校准的旋钮，而硬上限 + 压力阀已覆盖内存风险；③ 长空闲丢弃（如 30min 未活动即拆）——与「用户意图壳
-  常驻」冲突，且无法与输入保护区分；④ 现在做侧边栏单实例化/每来源原生视图——见 §9 进程隔离；⑤ 每壳
-  字节内存读数——架构不提供（见可见性契约）；⑥ 进程/视图隔离（`WebContentsView` / 独立 WKWebView）——
-  见 §9；⑦ 把可配置档位（N/宽限/阈值）暴露为设置项——只读组 + 固定策略，避免把未实测定标的数字变成
-  用户契约；实测需要时再开（TODO D§4）。
+
+被释放的来源以现有 30 秒聚合查询兜底。独立事实通道继续提供支持场景内的完成蓝点与通知。 · [事实边界](../client/19-notifications.md)
+
+**被否方案。** 以空闲时长、挂载数或内存水位拆掉已打开的 ctx 会中断插件和输入所有者，并把冷启动成本推到回访。直接清除 `mainView` 会解除会话引用。当前预算作用于可独立挂卸的 Chat 正文。
 
 ### 4.2 多实例挂载、boot 串行与切换（既有契约）
 
@@ -320,7 +288,7 @@ chamberBridge = {
 
 - **遮罩可操作化（W1）**：遮罩在反馈窗（`VEIL_ACTIONS_AFTER_MS` = 10s）后从"纯转圈"变为可操作态——已等待时长 +「重试」+「切换到其他服务器」行（同失败覆盖层 `.fatal-servers`，chamber 级、不依赖 shell 挂载)+ ⌘R/Ctrl+R 提示。它**不是失败声明**，失败呈现归覆盖层专有（互斥：`error !== null` 才画覆盖层，未 settle 才给遮罩动作)，慢 boot 不谎报成失败。动作出现时 `aria-busy` 翻假，动作行 `role="status"` 播报一次；队列事实（见下条）不受反馈窗门约束，一成立即现。
 - **返回/切换的顺序（W4）**：「切换来源」只登记"用户放弃"意图并切视图，**等切换落地**再由 App 释放（`reclaimView` 拒绝活动/待开视图；`selectView`的 apply 经 View Transition 单槽队列可能延迟)。已知取舍：从未注册成功、永不settle 的 boot 其 ctx/容器仍等它自己 settle 才拆，当前不改；被拆的是**视图**与挂载位。
-- **相位感知的就绪门（W2）**：`waitForServing` 仍以 `BOOT_TIMEOUT_MS` 为绝对上界，但**终态相位持续 `SERVING_TERMINAL_GRACE_MS`（1.5s） 后立即判"不可服务"**，不再烧满 60s。终态词汇 = `error` + `stopped`/`restart-exhausted`（快速重试耗尽或托管 dsh 停机；门读**合并后**的 `phase`，本地托管停机同词，SSH 无此两相)；gateway 自动回滚期 `restart-exhausted` 可能已在自愈，代价一次无图挂载 + ready 世代自愈。**`degraded`（重连在途）与 `connecting` 一样等满预算**。**原始 transport 投影只决定在场与否；相位取合并后的派生 `phase`**：`undefined`（投影未到）不是断开事实，预算内继续等；只有真正的 `idle` 立即判不可服务——`deriveServers` 的 `?? 'idle'` 折叠值会把投影延迟/状态拉取失败秒判成"未连接"（投影未到 ≠ 断开，这条折叠值不能当断开证据）。**`idle` 只是观察相位，不是「用户手动断开」的判定**：暂停语义由宿主的**意图事实**决定——`ssh-instances.json` 行内 `dshChamber.manualDisconnectSessionId` 等于本应用会话时，宿主内部尝试门（`canAttempt`）才拒绝该行（§7.8），行因此保持 idle；**相位本身不是抑制事实**——无意图的 idle 行在宿主对账入口（startup/added）照常尝试连接，渲染端不得把 phase 读成持久的用户决定。boot 推迟仍看 idle 相位（`bootDeferralReasonForSource` 对 idle 返回 manual-disconnect；否则白烧一次注定 503 的 boot），遮罩给「未连接」+「连接」——`连接` 是**显式**动作（`desktop_ssh_connect`：先清意图再 connect，与设置页 Connect 同一入口）；「点来源切换」只处理 error/degraded（`当前来源恢复对账`），**绝不**顺手连接 idle。**被推迟的视图不启动 boot，也不进入任何自动释放路径**：推迟集合来自 idle 相位（或 ready + 链路 down 的链路子态，design 27 §3.1）的渲染期事实（`bootDeferralReasonForSource`，App 值化裁决后把来路随行传给遮罩），后台挂载（设置面板选来源）不经 active 变化臂——没有常规空闲回收，故它只由「设置面板 hold + 显式手动释放/硬上限/压力阀」处置（§4.1 释放路径表；`reclaimView` 的 active/painted/pending保护对它同样成立）。**设置面板正在编辑的来源绝不被释放**（§5 面板 hold，缺守卫会钉死面板）；活动/待开视图同样不被释放。手动断开前已起过的在途 boot 仍由放弃臂看管（在途事实只跳过、绝不删除)。
+- **相位感知的就绪门（W2）**：`waitForServing` 仍以 `BOOT_TIMEOUT_MS` 为绝对上界，但**终态相位持续 `SERVING_TERMINAL_GRACE_MS`（1.5s） 后立即判"不可服务"**，不再烧满 60s。终态词汇 = `error` + `stopped`/`restart-exhausted`（快速重试耗尽或托管 dsh 停机；门读**合并后**的 `phase`，本地托管停机同词，SSH 无此两相)；gateway 自动回滚期 `restart-exhausted` 可能已在自愈，代价一次无图挂载 + ready 世代自愈。**`degraded`（重连在途）与 `connecting` 一样等满预算**。**原始 transport 投影只决定在场与否；相位取合并后的派生 `phase`**：`undefined`（投影未到）不是断开事实，预算内继续等；只有真正的 `idle` 立即判不可服务——`deriveServers` 的 `?? 'idle'` 折叠值会把投影延迟/状态拉取失败秒判成"未连接"（投影未到 ≠ 断开，这条折叠值不能当断开证据）。**`idle` 只是观察相位，不是「用户手动断开」的判定**：暂停语义由宿主的**意图事实**决定——`ssh-instances.json` 行内 `dshChamber.manualDisconnectSessionId` 等于本应用会话时，宿主内部尝试门（`canAttempt`）才拒绝该行（§7.8），行因此保持 idle；**相位本身不是抑制事实**——无意图的 idle 行在宿主对账入口（startup/added）照常尝试连接，渲染端不得把 phase 读成持久的用户决定。boot 推迟仍看 idle 相位（`bootDeferralReasonForSource` 对 idle 返回 manual-disconnect；否则白烧一次注定 503 的 boot），遮罩给「未连接」+「连接」——`连接` 是**显式**动作（`desktop_ssh_connect`：先清意图再 connect，与设置页 Connect 同一入口）；「点来源切换」只处理 error/degraded（`当前来源恢复对账`），**绝不**顺手连接 idle。**被推迟的视图不启动 boot，也不进入任何自动释放路径**：推迟集合来自 idle 相位（或 ready + 链路 down 的链路子态，design 27 §3.1）的渲染期事实（`bootDeferralReasonForSource`，App 值化裁决后把来路随行传给遮罩），后台挂载（设置面板选来源）不经 active 变化臂——没有常规空闲回收，故它只由「设置面板 hold + 显式手动释放」处置（§4.1 释放路径表；`reclaimView` 的 active/painted/pending保护对它同样成立）。**设置面板正在编辑的来源绝不被释放**（§5 面板 hold，缺守卫会钉死面板）；活动/待开视图同样不被释放。手动断开前已起过的在途 boot 仍由放弃臂看管（在途事实只跳过、绝不删除)。
 - **重试的诚实（W4）**：同 id 新 boot 先等同 id boot 尾（绝对上限两个 boot 预算，`INSTANCE_TAIL_WAIT_CAP_MS`)。遮罩只在**前一次尝试尚未 settle**（才真排队)时播报"排队 + 上限"——失败 settle 后同 id 尾已释放，按"第几次尝试"播报会在"失败后重试"里撒谎。
 - **通道失败进入降级事实（W3）**：图通道失败（非 `not-injected`：502/504、网络错误、图形非法等)也上浮 `ShellState.degraded`（kind `graph-unavailable`），由 App 非阻断 `.boot-gap` 横幅解释，沿用该 kind 的「每个 ready 世代自动重挂一次」。旧契约只在连接页 `pluginDiagnostic` 一行；W3 增益是**boot 表面的可见性 + 自愈**，不是"从零到一"。豁免 = `not-injected`（HTTP 404 或通道答 method 缺失）：gateway 移动入口形态合法无图端点，不是降级。
 
@@ -369,7 +337,7 @@ chamberBridge = {
     - **其余已知限制**：slot 级 `inject`/`hookContext` 面不镜像（`SettingsSlotSpec` 只带 kind/scope/inline）：当前 pin 的声明者是 `remote-connection` 的两个子座（`settings.remoteConnection.content` / `.extensions`），该包不在 chamber 组合内（`chamber-entry.ts` 无此行），且在桌面宿主（`'dshDesktop' in globalThis`）自己跳过，故不可达；引入或启用声明者须同批扩 face 与 kit；chain/hoc 子座使用时 fail-loud（stock 可达的 root 子座只有 single，已派发；首启 onboarding 的 sign-in single 子座因此可用）；壳侧标准座 deny-list 只覆盖当前框架能力名（inject 4 名 + owner `wide` + 能力 7 名，与壳 inject/owner 有源码锁），上游若给 entry kit 新增框架能力名不会触发该锁——pin 升级时按 [upstream-touchpoints](../../checklists/upgrade/upstream-touchpoints.md) 复核并把新名加入 `SHELL_OWN_PROP_NAMES`。子座能力面同上游按声明供给：子声明含 chain / 非 root scope 时分别提供 `renderSlotChain` / `SessionProvider`，桥不能派发 → **使用时 fail-loud**（`BridgeOwnershipError`，按上游 `SlotOwnershipError` 的分级收成该条目的 crash face，不夺面板），不再以 undefined TypeError 现形。新增派发种类须同批扩锚点与 `test/bridge/anchor-contract.test.ts` / `test/bridge/render-kit.test.ts`。
     - **Rejected alternatives**：① 在桥里过滤「空分组」（要读子槽计数并特判 `settings.general.group`，偏离「跟随渲染」，且会吞掉插件之后才填充的分组）；② 重建 `GeneralSection`/自带 outlet（桥已按上游 outlet 的派发与锚点契约渲染，补锚点即对齐，第二个渲染实现只会新增漂移面）；③ 复用上游 `SlotOutlet`／请上游开公共 outlet API（`scoped-slots` 只导出 `createSlotRenderer`，`SlotOutlet`/`renderOutletContent` 未导出；`SlotRegistry.renderSlot` 只允许 root；vendor `useHost()` 取渲染方 ctx 的 host——桥渲染的是另一个 ctx 的台账，这正是桥自建结构读脸的原因）；④ 只给出口补属性、不动行结构（不满足 GeneralSection 的 `> [data-slot-item] > [data-slot]` 两级直系，空组与分隔线都不恢复）；⑤ 行 wrapper 用 block/span 代替 `display:contents`（进入父级 grid/flex 布局，官方行度量与分隔线依赖直系子关系）；⑥ 捕获 Factory 台账（拦截 `ctx.slots.registerFactory`，或读 registry 私有 `_host`）——否：服务方法拦截顺序敏感、私有字段绑定 vendor 内部形状并随 pin 漂移，跨 ctx 读取仍会取错 host；⑦ 请上游公开 Factory 读面/公共 Factory outlet——只有上游 API 能收口 generic Factory（当前 pin 无此面），本仓按 missing-definition 语义回落并登记限制；⑧ 手工名单发布标准座（否：正是「插件管理」分节首渲染 TypeError 的根因——泛化转发 + 身份稳定的浅比较才是完整面）。
   - **归因不上面**：`StoredEntry.registrant`（cordis fiber-name 戳）**不渲染**——上游官方壳也只渲染 `navIcon(row.id)` + 分节标签，该戳在上游是纯诊断字段。本仓因此不渲染「插件」来源标记（用户拍板）：插件提供的分节与官方分节在 nav 上完全同形。
-  - **来源必须在挂载中**：面板打开期间 App 层保证该来源的壳**已挂载**——`chamberBridge.setSettingsTarget(sourceId)`（面板→App 单通道）未挂载则后台挂载（**不切 active view**），已挂载则**排除出一切释放路径**：唯一拆除入口 `reclaimView`、硬上限、压力阀与 135s 放弃臂都拒收该来源（否则任一臂拆壳都会让正在编辑的设置面消失）；面板关闭即撤除 hold（该壳随后是普通常驻壳，不再自动释放它）。来源退役的卸载走注册表删除臂（不经 `reclaimView`），该 hold 不拦退役。未挂载时面板显示「正在启动该实例的前端」，离线来源显示既有不可达占位并给连接管理入口（不触发挂载）。
+  - **来源必须在挂载中**：面板打开期间 App 层保证该来源的壳**已挂载**——`chamberBridge.setSettingsTarget(sourceId)`（面板→App 单通道）未挂载则后台挂载（**不切 active view**），已挂载则**排除出一切释放路径**：拆除入口 `reclaimView` 拒绝释放该来源（否则任一臂拆壳都会让正在编辑的设置面消失）；面板关闭即撤除 hold（该壳随后是普通常驻壳，不再自动释放它）。来源退役的卸载走注册表删除臂（不经 `reclaimView`），该 hold 不拦退役。未挂载时面板显示「正在启动该实例的前端」，离线来源显示既有不可达占位并给连接管理入口（不触发挂载）。
   - **来源化身守卫**：face 携带交付给该 ctx 的 `chamberSourceFingerprint`；面板只在它与权威 roster 的同一字段相等时渲染（同 id 替换/传输字段变更后的旧 face 绝不渲染一帧）。
   - **座位矩阵**：壳渲染 `settings.section` + `settings.action`（action 保持既有「仅本地来源」限定），子座位（`settings.general.item` / `plugins.tab` / keyed 卡片）随所属分节渲染；`trigger/header/close` 属**壳 chrome**，`settings.onboarding` 由壳**自己协调**。壳 chrome 同批对齐上游：面板圆角 **32px**（上游 `SettingsRoot.module.css` 的 `.panel` 规则本体，r24 是过时注释里的旧值）、触发器行 **42px**（上游 `.triggerRow`/`.trigger`；chamber 渲染触发按钮 + 更新指示器——官方 `DesktopUpdateIndicator` 的 chamber 自有实现，同一 update-store 快照、不新开订阅，见 [design 15](../client/15-chamber-settings-page.md) D1 与 [design 25](../desktop/25-macos-swift-native-shell.md) §7）、关闭后焦点还给触发器（上游 `wasOpen` effect）、头部**不再重复分节标题**（每个内容分支自己渲染 `<h2>`，壳只留「选中服务器」副行——chamber 的 N 来源补充）。chamber 全局入口从「通用」改名 **「客户端 / Desktop」**（`clientNav`）：官方分节 `general.nav` 就叫「通用设置 / General」，同名会让两个不同的面在 nav 上不可分辨；nav 单元与页面自己的 `<h2>` 共用这一个键。
   - **`settings.onboarding` 协调器（chamber 的 N 来源适配）**：上游 `SettingsRoot` 在**当前会话为 blank 或缺席**时挂载台账里**有序的第一个未完成步骤**，以步骤自己的 owner props（`stepId` / `complete` / `openSection`）渲染——步骤组件住在同一个 boot ctx 里，自带 ctx 读取、就绪门与对话框 chrome（`#root` inert 归它），壳不画任何自己的东西。chamber 壳**就是**该实例 ctx 的 `sidebar.settings` occupant，故只协调**自己 ctx** 的台账 + 自己 ctx 的 `useSessions` 座，并额外串一道 App 发布的**活动视图事实**（`chamberBridge.getActiveSource`，与 ui-layout 文档级主题投影同一道门）：一页挂多个实例壳而首启对话框是文档级的（portal 到 body + 持有 `#root` inert），不串门会把另一实例的首启弹到当前视图；未发布（undefined）读作关闭。**刻意不按"选中来源"协调**：跨 ctx 步骤只能靠跨 ctx hook 驱动，两个同选一源的壳还会重复挂载同一步骤。
@@ -533,6 +501,6 @@ chamberBridge = {
 - fork 会话**在范围内**：官方 conversation 回合尾 `forkAt` 常驻可用；侧边栏会话行 kebab 菜单亦提供行内 fork（wire `sessions.fork`，对齐官方 ui-workspace），两者并存（§2.2）。
 - **残余（本版不消除）**：租客 **body portal** 浮层（官方 ui-chat 4 处 `createPortal` + chamber 2 处，z-index ≤1100）渲染到文档 body，位于**任何 stacking 边界之外**——遮罩期内这类浮层仍可能可见；顶层幕布可压过它，但会覆盖全部视图与 chamber chrome（§4 已否）。登记而非修复。
 - **推迟**：每实例**进程 / 视图隔离**（Electron `WebContentsView` / 独立 WKWebView）——只有它能同时消除"一个壳的长任务卡住整页"；当前 N-ctx 规模下代价不成比例（实测整页渲染进程 ≈9.2MB vs 单视图进程基线数十 MB）。**重评触发 = 来源 >8，或「一个壳的长任务卡住整页」在真机复现**（先取帧时/长任务取证，再评估）；在此之前每壳字节内存也无法按壳归因（见 §4.1 可见性契约）。
-- **已关闭（被 §4.1 取代）**：多壳常驻策略放宽（保留位 1 → 3 / 粘性常驻 + 压力淘汰）——直接采用 keep-all（用户意图壳常驻、投机壳 ≤1 后台槽、硬上限 + 平台化压力阀），不再以保留槽位数为旋钮；原推迟理由（缺帧时/权重预算度量面）由硬上限与压力阀覆盖，实测定标列入 TODO（渲染性能测量项）。
+- **常驻取舍。** 已打开的来源保留运行时，后台投机槽独立计数。DOM 预算集中在普通 Chat 正文。 [常驻契约](#41-n-ctx-壳常驻resident-shells)
 - **残余（本版不消除）**：相位观察器的成本面——持有窗内用 `MutationObserver({subtree, childList, attributes, attributeFilter:[data-phase]})` + 一帧 rAF 节流；`characterData` 未开（流式 token 不产生记录），但虚拟列表插入/替换行仍会按帧产生 childList 记录，而窗口上界 70s。判定 API 与观察器解耦（leaf 是纯函数），若实机长持有出现掉帧，第一刀是把采样降为 250ms 轮询（相位是粗状态，多 250ms 延迟无感）。失效判据：改成轮询后删除本条。
-- **残余（本版不消除）**："首访某个来源"的冷 boot 白屏——**仅在该来源首次访问、被手动释放、或安全阀（硬上限/压力阀）释放后成立**（用户意图壳一经打开即常驻，design 05 §4.1）：不做启动时全量预挂载（启动风暴），只能由遮罩门把遮罩压到"会话面绘制后一帧"、以及既有预热槽缓解。
+- **残余（本版不消除）**："首访某个来源"的冷 boot 白屏——**仅在该来源首次访问或手动释放后成立**（用户意图壳一经打开即常驻，design 05 §4.1）：不做启动时全量预挂载（启动风暴），只能由遮罩门把遮罩压到"会话面绘制后一帧"、以及既有预热槽缓解。

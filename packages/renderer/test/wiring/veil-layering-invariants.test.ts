@@ -225,7 +225,7 @@ test('P4/W3：可见性由 paintedView 驱动，选择与绘制分离', () => {
   )
   const reveal = read('../../src/app-hooks/use-view-reveal.ts')
   assert.match(app, /useViewReveal\(viewStore, view, shellStates, mountedViews,\s+liveServerIdsRef, deferredBootIds\.has\(activeView\)\)/u,
-    'the App passes the selection snapshot and the target recovery fact to the reveal hook')
+    'the App passes selection and target recovery to the reveal hook')
   assert.match(reveal, /const ownsReveal = .*viewStore\.getSnapshot\(\) === view/u,
     'a replaced session on the same source invalidates the older reveal')
   assert.ok(reveal.split('if (!ownsReveal()) return').length - 1 >= 2,
@@ -250,8 +250,8 @@ test('P4/W3：回收 / 侧栏高亮 / 退役都跟随 paintedView', () => {
   // 断言强度不变。隐藏窗计时/保留候选已随闲置回收策略退役（N-ctx 常驻重构 D1），
   // 不再有"按 painted 起表/清表"的接线可钉。
   const app = read('../../src/App.tsx') + '\n' + read('../../src/app-hooks/use-view-scheduler.ts') + '\n' + read('../../src/host/servers.ts')
-  assert.ok(
-    app.includes('id === viewStore.getSnapshot().active || id === viewStore.getSnapshot().painted || id === pendingViewRef.current'),
+  assert.match(
+    app, /const \{ active, painted \} = viewStore\.getSnapshot\(\)\s+if \(id === active \|\| id === painted \|\| id === pendingViewRef\.current /u,
     'reclaimView 守卫必须含 painted：屏上的壳永不被回收（唯一拆除入口）',
   )
   assert.ok(

@@ -246,7 +246,7 @@ export interface BridgeSubscriptionsDeps {
   guardStep: FactsStepGuard
   refreshAggregate: (instanceId: string, mutationTag?: number) => Promise<unknown>
   reportDeepLinkAckFailure: (delivery: RendererDeliveryCoordinates, error: unknown) => void
-  selectView: (viewId: string, onApply?: (applied: boolean) => void) => boolean
+  selectView: (viewId: string) => boolean
   updatePlacement: (next: WorkspacePlacementLedger) => void
   updateRemoval: (next: WorkspaceRemovalLedger) => void
   updateSessionArchive: (next: SessionArchiveLedger) => void
@@ -279,7 +279,7 @@ export interface BridgeSubscriptionsDeps {
   prewarmQueueRef: { current: string[] }
   prewarmSuppressedRef: { current: SetLedgerView }
   readyAggregateSourcesRef: { current: Set<string> }
-  reclaimViewRef: { current: (id: string, reason?: 'release' | 'harvest') => void }
+  reclaimViewRef: { current: (id: string, reason: 'harvest') => void }
   remotesStore: RemotesStore
   isRosterSettled: () => boolean
   echoStore: EchoStore
@@ -364,18 +364,18 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     })
   }, [selectView])
 
-  /**
-   * 设置面板目标来源：只做"挂载 + 保留"、绝不切换 active view（面板渲染选中来源
-   * 自己的 boot ctx 台账）；未在权威 roster 里的 id 不挂载。
-   */
+  /** Mount the settings target without changing the visible source. */
   useEffect(() => {
     return chamberBridge.onSettingsTarget((sourceId) => {
       settingsTargetRef.current = sourceId
       if (sourceId === undefined) return
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
-      // 因显式/策略释放而被抑制预热的来源，被面板显式选中 = 再次有使用意图。
+      // 设置面板显式使用该来源，接管可能在途的基线预热。
       prewarmSuppressedRef.current.delete(sourceId)
       autoPrewarmedRef.current.delete(sourceId)
+      if (harvestIntentRef.current.delete(sourceId)) {
+        harvestStateRef.current[sourceId] = harvestSatisfied(harvestStateRef.current[sourceId])
+      }
       setMountedViews(prev => (prev.includes(sourceId) ? prev : [...prev, sourceId]))
     })
   }, [])

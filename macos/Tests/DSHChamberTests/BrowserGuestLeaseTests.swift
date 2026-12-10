@@ -26,7 +26,7 @@ final class BrowserGuestLeaseTests: XCTestCase {
         _ = mint(&book, lease: "L1", tabId: "tab-1")
         // 同一 tab occurrence 只允许一个 guest（重复/伪造 lease 一律拒绝）。
         XCTAssertEqual(mint(&book, lease: "L2", tabId: "tab-1").failureValue, .duplicateTab)
-        // D9：不设 per-tab / per-source 上限（总量由 N-ctx 12 与 WebKit 内存压力约束），
+        // D9：租约账本允许每个来源持有多于旧配额的标签。
         // 超过旧常量（perSource 8 / global 32）后仍必须能 mint。
         for index in 0..<40 {
             let lease = "bulk-\(index)"

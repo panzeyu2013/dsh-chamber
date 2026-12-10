@@ -20,7 +20,6 @@ function inputs(overrides: Partial<ResidentSnapshotInputs> = {}): ResidentSnapsh
     },
     labels: { local: '本地', active: 'A', warm: 'W', old: 'O' },
     releasedIds: new Set<string>(),
-    autoPrewarmed: { has: () => false },
     lastActiveAt: { local: 1_000, active: 2_000, warm: 500 },
     now: 10_000,
     ...overrides,
@@ -94,13 +93,6 @@ test('domNodes: injected callback value is passed through; undefined and 0 are o
   assert.equal(byId.get('active')?.domNodes, undefined)
 })
 
-test('autoPrewarmed fact: only mounted speculative shells are marked', () => {
-  const snapshot = buildResidentSnapshot(inputs({ autoPrewarmed: { has: (id: string) => id === 'warm' } }))
-  const byId = new Map(snapshot.sources.map(s => [s.id, s]))
-  assert.equal(byId.get('warm')?.autoPrewarmed, true)
-  assert.equal(byId.get('active')?.autoPrewarmed, undefined)
-})
-
 test('settingsTarget fact: only the panel target mounted shell is marked', () => {
   const snapshot = buildResidentSnapshot(inputs({ settingsTargetId: 'warm' }))
   const byId = new Map(snapshot.sources.map(s => [s.id, s]))
@@ -110,7 +102,7 @@ test('settingsTarget fact: only the panel target mounted shell is marked', () =>
 })
 
 test('lastRelease: passed through by reference; absent stays absent (not an empty object)', () => {
-  const lastRelease = { sourceId: 'warm', reason: 'pressure' as const, at: 42 }
+  const lastRelease = { sourceId: 'warm', at: 42 }
   assert.deepEqual(buildResidentSnapshot(inputs({ lastRelease })).lastRelease, lastRelease)
   assert.equal('lastRelease' in buildResidentSnapshot(inputs()), false)
 })

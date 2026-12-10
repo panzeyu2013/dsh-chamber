@@ -17,6 +17,7 @@ import { clearHostPathScope, publishHostPathScope } from '../host-path-scope.ts'
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { createListenerSet, dismissVisibleRowCard } from '@dsh-chamber/dsh-chamber-client-core'
+import { useSourcePresentation } from '../app-hooks/use-source-presentation.ts'
 import {
   bootInstanceShell, INSTANCE_TAIL_WAIT_CAP_MS, shellStateIdle,
   readInstanceSessionStreamHealth, rebuildInstanceSessionStream,
@@ -155,6 +156,7 @@ interface InstanceViewProps {
   currentSessionId?: string
   /** Known blank sessions legitimately have no history window to recover. */
   currentSessionKnownBlank?: boolean
+  showConversation: boolean
 }
 
 export default function InstanceView({
@@ -163,9 +165,12 @@ export default function InstanceView({
   sourcePhase, bootDeferReason, failureOverlayVisible, switchTargets, onSwitchSource, onConnectSource, onRequestRetry,
   currentSessionId, currentSessionKnownBlank,
   holdOutgoingConversation,
-  sessionSwitchAction,
+  sessionSwitchAction, showConversation,
 }: InstanceViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const sourcePresentation = useSourcePresentation({
+    shown: showConversation, sourceId: instanceId, sourceFingerprint, retryToken, viewStore: pageViewStore, container: containerRef,
+  })
   /** App 算好的推迟事实（undefined = 不推迟）：本组件只消费它，不再从 sourcePhase 反推。 */
   const bootDeferred = bootDeferReason !== undefined
   const startedRef = useRef(false)
@@ -445,6 +450,7 @@ export default function InstanceView({
       waitForServing,
       waitForSessionOpen,
       pageViewStore,
+      sourcePresentation,
       // 结算后补发的事实（5s 探针判词、延迟簇失败）必须到达 **App**：shell 的
       // onState 是本视图的 React setter，只发它 App 的 shellStates 镜像收不到，
       // 而横幅/侧栏投射/自愈都读它。只由过栅栏的结算后路径调用。
@@ -461,7 +467,7 @@ export default function InstanceView({
       // 失败呈现由 App 统一负责（覆盖层）：每次 settle 上报最终状态。
       onStateChange?.(instanceId, next)
     })
-  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, waitForSessionOpen, pageViewStore, bootDeferred])
+  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, waitForSessionOpen, pageViewStore, bootDeferred, sourcePresentation])
 
   // 重试令牌：递增 → 复位 boot 状态 → boot effect 观察 shell 变化重新启动。
   const lastRetryTokenRef = useRef(retryToken)

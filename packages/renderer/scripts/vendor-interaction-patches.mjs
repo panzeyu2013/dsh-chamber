@@ -1266,13 +1266,22 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
   Object.freeze({
     idSuffixes: Object.freeze(['dsh-client-ui-chat/src/client/apply.ts', 'packages/client/ui-chat/src/client/apply.ts']),
     vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
-    reason: 'The chat plugin owns saved reading positions. Expose only their presence to the session controller in the same source context so an evicted remote session can use a small opening page when returning to the tail.',
-    noRetireForm: 'Retire with the remote opening-page patch in session.ts.',
+    reason: 'Keep the official Chat seat in its source layout so a background view can park its body. Its source context still owns the saved reading positions used by the session opener.',
+    noRetireForm: 'Retire the seat wrapper when upstream supports background presentation. Retire the reading-presence seam with the opening-page patch in session.ts.',
     edits: Object.freeze([
       Object.freeze({
         expect: '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()',
         replace: '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()\n'
           + "  ctx.provide('chamberHasSavedReadingPosition', (sessionId: SessionId): boolean => chatScrollPositions.has(sessionId))",
+      }),
+      Object.freeze({
+        expect: "import { ChatView } from './chat/ChatView.tsx'",
+        replace: "import { ChatView } from './chat/ChatView.tsx'\n"
+          + "import { presentSourceChat } from '@dsh-chamber/dsh-chamber-client-ui-layout/vendor-wiring'",
+      }),
+      Object.freeze({
+        expect: '    }, ChatView)\n    return disposeView',
+        replace: '    }, presentSourceChat(ChatView))\n    return disposeView',
       }),
     ]),
   }),

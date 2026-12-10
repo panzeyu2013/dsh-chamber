@@ -5,9 +5,9 @@
  * without page-global contamination. Same-id boots stay serialized through the
  * predecessor's settle and async teardown (capped by INSTANCE_TAIL_WAIT_CAP_MS); the
  * generation gate plus the boot-generation fence on producer registration keep a late
- * predecessor superseded (no double-root container survives). Booted shells stay mounted（hide/show 是纯 CSS）；
- * 释放只走显式路径（手动/硬上限/压力阀/遮罩放弃/收割让位），复用与注册表删除相同的
- * disposeInstanceShell 原语（generation cancel + 异步 teardown barrier），实例进程/连接不受影响。
+ * predecessor superseded (no double-root container survives). Opened sources stay
+ * mounted during navigation. Explicit UI release and transient boot cleanup share
+ * the teardown barrier with source retirement.
  * 模块表与 bundle 注册表是页面级单例；bundle 通过 module-script 元素加载。
  */
 
@@ -18,6 +18,7 @@ import {
   preloadIsolatedModule, registerExtraChunkOwners, removeExtraChunkOwners, type ExtraBootRow,
 } from '@deepseek-ai/dsh-client-web'
 import type { Context } from '@deepseek-ai/cordis'
+import type { SourcePresentation } from '@dsh-chamber/dsh-chamber-client-core'
 
 import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
 import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
@@ -464,6 +465,7 @@ export function createChamberContextSetup(
   reportBootDegraded?: (report: ShellDegradedReport) => void,
   stageWarmHistory?: ReturnType<typeof scopeWarmHistoryOpening>,
   clientSync = createClientPluginSyncStore().state,
+  sourcePresentation?: SourcePresentation,
 ): (ctx: Pick<Context, 'provide'> & Partial<Pick<Context, 'effect'>>) => void {
   if (instanceId.trim() === '') throw new Error('shell: empty instance id')
   if (!isChamberSourceId(instanceId)
@@ -494,6 +496,7 @@ export function createChamberContextSetup(
       ctx.effect?.(() => () => { recovery.dispose() }, 'shell: source recovery')
     }
     if (stageWarmHistory !== undefined) ctx.provide('chamberStageWarmHistory', stageWarmHistory)
+    if (sourcePresentation !== undefined) ctx.provide('chamberSourcePresentation', sourcePresentation)
     // The machine catalog is a PAGE fact, not per-source: every entry reads the same
     // instance the shell built for the LOCAL instance — a remote source cannot serve it.
     ctx.provide('chamberMachineCatalog', machineCatalogForPage())
@@ -757,6 +760,7 @@ export function bootInstanceShell(
     waitForServing?: (instanceId: string) => Promise<boolean>
     waitForSessionOpen?: WaitForSessionOpen
     pageViewStore?: ViewStore
+    sourcePresentation?: SourcePresentation
     /** App-owned sink for post-settle republishes; the caller passes the SAME handler
      *  as `onStateChange` (the view's `onState` cannot reach the App's mirror). */
     onRepublish?: (instanceId: string, state: ShellState) => void
@@ -815,7 +819,7 @@ export function bootInstanceShell(
   const configureContext = createChamberContextSetup(
     instanceId, basePath, sourceFingerprint, transport, gen, reportBootDegraded,
     options.pageViewStore === undefined ? undefined : scopeWarmHistoryOpening(options.pageViewStore, instanceId, mayPublish),
-    clientSync.state)
+    clientSync.state, options.sourcePresentation)
   const previousInstanceTail = instanceBootTails.get(instanceId)
   // 前代 boot 的起始时刻（绝对等待上限用）：必须在覆盖本代记录之前读取。
   const previousInstanceBootStartedAt = instanceBootStartedAt.get(instanceId)
@@ -1320,6 +1324,19 @@ export function currentSessionFace(instanceId: string): SessionsLoose | undefine
   catch { return undefined }
 }
 
+/** Session data kept by the current shell can present with its composer. */
+export function sourceRetainsOpenSession(instanceId: string, fingerprint: string, sessionId: string): boolean {
+  const holder = entries.get(instanceId)
+  if (holder?.lastState?.booted !== true || holder.activeDispatchCancels.size !== 0) return false
+  try {
+    const ctx = holder.entry.runtimeCtx
+    return ctx?.get('chamberSourceFingerprint', false) === fingerprint
+      && sessionOpenState(ctx.sessions as unknown as SessionsLoose, sessionId) === 'open'
+  } catch {
+    return false
+  }
+}
+
 /** The stable object published by the mounted connection changes on every handshake,
  * including when a shell is rebuilt for the same source id. */
 export function readInstanceConnectionGeneration(instanceId: string, fingerprint: string): object | undefined {
@@ -1645,6 +1662,11 @@ function readLiveLoaderFace(ctx: unknown): LiveLoaderFace | undefined {
   } catch {
     return undefined
   }
+}
+
+/** A registered context retains state when the startup veil is dismissed. */
+export function hasRegisteredInstanceShell(instanceId: string): boolean {
+  return entries.has(instanceId)
 }
 
 /** Invalidate all holder-owned dispatches before disposing its runtime ctx. */

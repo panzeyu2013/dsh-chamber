@@ -1,13 +1,13 @@
 /**
  * 常驻壳页面级单例 residentBridge（N-ctx 壳常驻重构 v1.1，design 05 常驻策略面）。
  *
- * 一个页面一份状态：常驻阀（renderer 的 use-resident-guard）把当前挂载壳快照
+ * 一个页面一份状态：诊断发布端（renderer 的 use-resident-guard）把当前挂载壳快照
  * **publish** 到这里；设置面的「性能与内存」面板 **get/subscribe** 它来渲染常驻表，
  * 并通过 **requestRelease** 发出「释放某个壳」的页面级命令（单向命令通道：面板不执行业务，
- * 释放/回收由 App 的 reclaimView 单一入口完成，成功后阀用下一次 publish 带 lastRelease 回来）。
+ * 手动释放由 App 的 reclaimView 执行，完成后发布 lastRelease）。
  *
  * 契约约束：
- * - publish 同引用即静默（阀每次 effect 都会发布，引用未变不得惊动订阅者）；
+ * - publish 同引用即静默（诊断发布端可随状态提交发布，引用未变不得惊动订阅者）；
  * - 订阅/释放/刷新监听各自隔离：一个 listener 抛错不得影响其余 listener，也不得冒泡给 publisher；
  * - subscriberCount 是发布端的预算信号：DOM 节点数等昂贵事实只在有面板订阅时采集；
  * - requestRefresh 让发布端安排 DOM 按壳采样（subscribe 本身不要求采样）；
@@ -21,7 +21,7 @@ assertSingletonModule('resident-store')
 /** 一个来源壳的页面级状态（设置面板的展示词表；'released' 由面板按历史标注）。 */
 export type ResidentShellState = 'active' | 'resident' | 'booting' | 'failed' | 'released'
 
-/** 一个来源壳的事实（阀每次发布全量快照；字段缺席 = 该事实不可得）。 */
+/** 一个来源壳的事实（每次发布全量快照；字段缺席 = 该事实不可得）。 */
 export interface ResidentSourceFact {
   id: string
   /** 展示标签（roster 标签；面板不得从 id 反推来源身份）。 */
@@ -31,18 +31,15 @@ export interface ResidentSourceFact {
   hiddenSinceMs?: number
   /** 该壳在当前文档中的 DOM 节点数（估读；不可得时缺席）。 */
   domNodes?: number
-  /** 系统自动预热（投机）挂载的壳：常驻阀同窗优先释放。 */
-  autoPrewarmed?: boolean
   /** 设置面板当前的目标来源：面板打开期间该壳排除出一切释放路径（面板渲染其 boot ctx 台账）。 */
   settingsTarget?: boolean
-  /** 最近一次活跃时刻（单调钟毫秒；面板据此显示隐藏时长与 LRU 调试）。 */
+  /** 最近一次活跃时刻（单调钟毫秒；面板据此显示隐藏时长）。 */
   lastActiveAt?: number
 }
 
 /** 最后一次释放（面板据此提示「已释放」；一次快照只带最近一条）。 */
 export interface ResidentReleaseFact {
   sourceId: string
-  reason: 'manual' | 'cap' | 'pressure'
   at: number
 }
 
@@ -55,7 +52,7 @@ export interface ResidentSnapshot {
   lastRelease?: ResidentReleaseFact
 }
 
-/** 空快照：阀首次发布前的稳定初值（冻结，防止读者把它当成可写单例）。 */
+/** 空快照：首次发布前的稳定初值（冻结，防止读者把它当成可写单例）。 */
 const EMPTY_SNAPSHOT: ResidentSnapshot = Object.freeze({
   sources: Object.freeze([]) as readonly ResidentSourceFact[],
   counts: Object.freeze({ mounted: 0, resident: 0, active: 0, released: 0 }),
@@ -112,7 +109,7 @@ export const residentBridge = {
       }
     }
   },
-  /** 监听刷新请求（阀注册一次；返回幂等退订）。 */
+  /** 监听刷新请求（执行端注册一次；返回幂等退订）。 */
   onRefresh(listener: () => void): () => void {
     refreshListeners.add(listener)
     return () => {
@@ -129,7 +126,7 @@ export const residentBridge = {
       }
     }
   },
-  /** 监听释放请求（阀注册一次；返回幂等退订）。 */
+  /** 监听释放请求（执行端注册一次；返回幂等退订）。 */
   onReleaseRequest(listener: (sourceId: string) => void): () => void {
     releaseListeners.add(listener)
     return () => {

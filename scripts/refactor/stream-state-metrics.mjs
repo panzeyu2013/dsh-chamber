@@ -58,7 +58,6 @@ export const THRESHOLD_SCOPE = [
   'packages/renderer/src/session-surface.ts',
   'packages/renderer/src/source-readiness.ts',
   'packages/renderer/src/reveal-gate.ts',
-  'packages/renderer/src/resident-policy.ts',
   'packages/dsh-chamber-client-ui-open-in/src/client',
   'packages/dsh-chamber-client-core/src/session-fact-reconcile.ts',
 ]

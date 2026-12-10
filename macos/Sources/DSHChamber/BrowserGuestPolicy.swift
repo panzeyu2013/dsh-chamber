@@ -739,8 +739,7 @@ struct BrowserGuestLease: Equatable {
 }
 
 /// 租约账本（纯逻辑，无 WebKit）：mint/remove/按 document 与 source 清理。
-/// D9：**不设 per-tab/总量配额**（design 28:52/§8-8——总量交给 N-ctx 12 与 WebKit
-/// 内存压力；Swift 侧只保留「同 tab 单租约」这一结构性约束）。
+/// D9：同一 tab 仅可持有一个租约，guest 随标签和来源的生命周期释放（design 28 §8.8）。
 struct BrowserGuestLeaseBook {
     private(set) var entries: [String: BrowserGuestLease] = [:]
 

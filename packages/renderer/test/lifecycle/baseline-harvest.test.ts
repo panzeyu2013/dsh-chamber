@@ -180,8 +180,8 @@ test('the App arms an absolute cap for the in-flight background mount', () => {
     'the boot generation must reach the plugin ctx for the producer fence')
   assert.match(schedulerSource, /harvestStateRef\.current\[id\] = harvestParkedRecord\(\)/,
     'the harvest path must park the abandoned source')
-  assert.match(schedulerSource, /reclaimView\(id, wasHarvest \? 'harvest' : 'release'\)/,
-    'the warm/user path must release with suppression')
+  assert.match(schedulerSource, /reclaimView\(id, wasHarvest \? 'harvest' : 'abandon'\)/,
+    'the warm/user timeout only abandons an unfinished mount')
   assert.match(schedulerSource, /markAbandonedShellFailed\(id\)/,
     'an unreclaimable (active/pending) abandoned shell must surface the failure overlay')
   assert.match(schedulerSource, /viewBootStartedAtRef\.current\[id\] = Date\.now\(\)/,

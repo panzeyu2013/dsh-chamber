@@ -275,10 +275,8 @@ export const GROUPS = {
     // shell.ts（use-bridge-subscriptions），故与上一条同用 web-only 夹具负载器。
     { file: 'test/wiring/source-roster-commit.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },
   ],
-  // warm: 常驻壳策略（N-ctx 壳常驻 v1.1）——硬上限/输入保护/压力分档的纯判定、快照纯构建器
-  // （含已释放行与隐藏事实门控），以及输入席位/常驻阀接线的源码锁（无 DOM 可跑的部分）。
+  // warm: 来源诊断快照、显式释放和输入保护。
   warm: [
-    'test/warm/resident-policy.test.ts',
     'test/warm/resident-snapshot.test.ts',
     'test/warm/input-activity-wiring.test.ts',
     'test/warm/resident-wiring.test.ts',
@@ -301,6 +299,7 @@ export const GROUPS = {
     'test/view-runtime/deadline.test.ts',
     // 视图对单一 store（select/paint 单字段 + 退役回落同拍 + 两条 ref 镜像不得复活）。
     'test/view-runtime/view-store.test.ts',
+    'test/view-runtime/warm-conversation.test.ts',
   ],
   // svg-resource: 文档级 SVG 资源 id 归属（N-ctx 失绘不变量，design 05 §4.4）
   'svg-resource': [

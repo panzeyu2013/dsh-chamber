@@ -1,17 +1,11 @@
 /**
- * Mounted-view boot clocks: start the boot-start clock for every non-deferred mount (the
- * absolute-abandon window's basis) and prune the keys with the mount set. The hidden-since
- * bookkeeping and the deferred reclaim clock retired with the idle-reclaim policy (N-ctx
- * resident refactor D1): hidden shells are no longer reclaimed for idleness.
+ * Track boot start for non-deferred mounts and prune the keys with the mount set.
  *
- * The periodic sweep is CONDITIONAL: a 20s tick exists only while the scheduler reports
- * watchdogNeeded (an unsettled mount or a pending harvest intent); `false` never creates a
- * timer. The tick keeps two arms alive that would otherwise depend on an unrelated re-render:
- * the 135s hang-abandon sweep and the backoff-expired prewarm drain.
+ * The 20s tick runs for unsettled mounts and pending baseline harvests. It also drains
+ * eligible prewarms whose backoff expired.
  */
 import { useEffect } from 'react'
 
-/** Conditional watchdog cadence (the retired idle-reclaim tick's 20s; only runs while needed). */
 const WATCHDOG_TICK_MS = 20_000
 
 export interface MountedViewClocksInputs {

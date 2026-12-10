@@ -343,12 +343,11 @@ test('恢复补偿：宿主可见边沿也补偿一轮，且不新增第二前�
     '旧「只看壳 detail」的边沿必须废弃（active-only 变化不得驱动补偿）')
 })
 
-test('接线锁：background-phase 单一叠加壳可见性，十个相位消费方不另开第二判断', () => {
+test('接线锁：background-phase 单一叠加壳可见性，消费方使用同一判断', () => {
   const backgroundPhase = readRepoFile('packages/renderer/src/background-phase.ts')
   assert.match(backgroundPhase, /isShellVisible\(\)/, '前台相位门必须叠加壳可见性事实')
   assert.match(backgroundPhase, /visibilityState === 'visible'/, '文档可见性判定必须仍在门内')
   const consumers = [
-    'packages/renderer/src/App.tsx',
     'packages/renderer/src/host/use-managed-runtime.ts',
     'packages/renderer/src/app-hooks/use-aggregate-refresh.ts',
     'packages/renderer/src/app-hooks/use-view-scheduler.ts',
@@ -370,22 +369,12 @@ test('接线锁：background-phase 单一叠加壳可见性，十个相位消费
   }
 })
 
-test('接线负控：门序/压力采样相位/通知事实与壳边沿回退都会变红', () => {
+test('接线负控：门序、通知事实与壳边沿回退都会变红', () => {
   const compensation = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-visibility-compensation.ts'))
   const gateAt = compensation.indexOf('if (!shouldRunBackgroundPhase(document.visibilityState)) return')
   const dedupeAt = compensation.indexOf('lastCompensationAt = now')
   assert.ok(gateAt !== -1 && dedupeAt !== -1 && gateAt < dedupeAt,
     '补偿必须先过统一相位门再记录 250ms 去重时间戳')
-  const residentGuard = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-resident-guard.ts'))
-  const pressureStart = residentGuard.indexOf('const pressureArmed =')
-  assert.ok(pressureStart >= 0)
-  const resident = residentGuard.slice(pressureStart)
-  assert.match(resident, /if \(stopped \|\| sampling \|\| !runnable\) return/u, '入口门')
-  assert.match(resident, /if \(stopped \|\| phase !== observedPhase \|\| !shouldRunBackgroundPhase\(document\.visibilityState\)\) return/u, '快照后门')
-  assert.match(resident,
-    /setTimeout\(\(\) => \{\s+if \(!stopped && phase === observedPhase && depsRef\.current\.shellStates\[id\] === shell\s+&& shouldRunBackgroundPhase\(document\.visibilityState\)\) releaseSource\(id, 'pressure'\)/u,
-    '错峰释放的 setTimeout 内必须再判一次统一门')
-  assert.match(resident, /subscribeBackgroundPhase\(document, onPhase\)/u, '页面和窗口共用恢复门')
   const notifications = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-notifications.ts'))
   assert.match(notifications,
     /const requireHidden = viewStore\.getSnapshot\(\)\.painted === entry\.sourceId[\s\S]{0,240}?current === entry\.sessionId[\s\S]{0,160}?currentPageForeground\(\)/u,

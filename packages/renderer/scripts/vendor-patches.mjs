@@ -145,6 +145,7 @@ import { deliveryHostPatches, deliveryViewPatches } from './vendor-deliverables-
 import { settingsDividerPatches } from './vendor-settings-patches.mjs'
 import { SHORTCUT_DOM_EDITS } from './vendor-shortcut-patches.mjs'
 import { navigationPatches } from './vendor-navigation-patches.mjs'
+import { layoutPatch } from './vendor-layout-patch.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -955,64 +956,7 @@ export const VENDOR_PATCHES = Object.freeze([
     edits: SHORTCUT_DOM_EDITS,
   }),
 
-  Object.freeze({
-    idSuffixes: Object.freeze([
-      'dsh-client-ui-layout/src/client/index.ts',
-      'packages/client/ui-layout/src/client/index.ts',
-    ]),
-    noRetireForm: 'no stable upstream text shape: retiring needs the pinned ui-layout composition to expose an extension seam (a store factory override, a theme-presenter strategy, or a root-prop hook surface). C9 drift failure + maintainer ruling, not an automated retire check.',
-    vendorFile: 'dsh-client-ui-layout/src/client/index.ts',
-    reason: 'the chamber layout fork REUSES the pinned composition entry verbatim (design 06): the fork replaces only its two module-private halves, which no chamber package can reach from outside. (1) The root store is minted inside the vendor index; the fork seeds/writes the page-wide view-prefs store and registers every live root instance so a drag in one N-ctx shell is adopted by the others. (2) The theme effect owns a per-instance document writer; under the N-ctx shell it must become ONE page-wide, active-view-gated writer (design 06 §4.6). The same edits publish the chamber file-API base and history-reveal root props the ui-chat resolver reads (design 09). Everything else - the root registration, the slot declarations, the injected face, the ctx.layout service wiring and the teardown order - stays the pinned source.',
-    edits: Object.freeze([
-      Object.freeze({
-        expect: "import { createLayoutStore } from './stores.ts'",
-        replace: "import { createLayoutStore, installChamberDocumentTheme, trackLayoutInstance } from '@dsh-chamber/dsh-chamber-client-ui-layout/vendor-wiring'",
-      }),
-      Object.freeze({
-        expect: "import { en, ja, es, fr, de, ru, pt, zh } from './shortcut-locales.ts'\nimport { ThemePresenter } from './theme-presenter.ts'",
-        replace: "import { en, ja, es, fr, de, ru, pt, zh } from './shortcut-locales.ts'",
-      }),
-      Object.freeze({
-        expect: "    const handle = createLayoutStore()\n    const instance = handle.create()\n    const store: typeof handle = { ...handle, create: () => instance }",
-        replace: "    const handle = createLayoutStore()\n    const instance = handle.create()\n    // chamber: join the page-wide view-prefs subscription so a drag in any N-ctx\n    // shell adopts the shared width (design 06).\n    trackLayoutInstance(instance)\n    const store: typeof handle = { ...handle, create: () => instance }",
-      }),
-      Object.freeze({
-        expect: "    const disposePanelInfo = ctx.slots.provideRoot({ hooks: { panelInfo: layout.panelInfo } })",
-        replace: "    // chamber patch (design 06/09): the root standard compartment also publishes\n"
-          + "    // this entry's effective API base path (the ui-chat file resolver reads it) and\n"
-          + "    // the page-owned history reveal gate.\n"
-          + "    type StageWarmHistory = (sessionId: string) => (HostObservable<boolean> & { start(): () => void }) | undefined\n"
-          + "    const chamberFileApiBase = (ctx.get('chamberSourceBoundBasePath', false)\n"
-          + "      ?? ctx.get('chamberBasePath', false)) as string | undefined\n"
-          + "    const chamberStageWarmHistory = ctx.get('chamberStageWarmHistory') as StageWarmHistory | undefined\n"
-          + "    const disposePanelInfo = ctx.slots.provideRoot({\n"
-          + "      hooks: { panelInfo: layout.panelInfo },\n"
-          + "      props: {\n"
-          + "        ...(chamberFileApiBase === undefined ? {} : { chamberFileApiBase }),\n"
-          + "        ...(chamberStageWarmHistory === undefined ? {} : { chamberStageWarmHistory }),\n"
-          + "      },\n"
-          + "    })",
-      }),
-      Object.freeze({
-        expect: "  // Theme presentation: pure DOM writes from resolved snapshots — initial\n"
-          + "  // state through the getter once, then event-driven only; no React path.\n"
-          + "  ctx.effect(() => {\n"
-          + "    const presenter = new ThemePresenter()\n"
-          + "    presenter.start()\n"
-          + "    presenter.apply(ctx.theme.getTheme())\n"
-          + "    const off = ctx.on('theme/change', (snapshot) => { presenter.apply(snapshot) })\n"
-          + "    return () => {\n"
-          + "      off()\n"
-          + "      presenter.dispose()\n"
-          + "    }\n"
-          + "  }, 'ui-layout: theme presenter')",
-        replace: "  // Theme presentation (chamber): ONE page-wide, active-view-gated writer for the\n"
-          + "  // shared document — a per-instance presenter would repaint or strip the visible\n"
-          + "  // view's palette in the N-ctx shell (document-theme-install.ts, design 06 §4.6).\n"
-          + "  installChamberDocumentTheme(ctx)",
-      }),
-    ]),
-  }),
+  layoutPatch,
 
   ...SESSION_INTERACTION_PATCHES,
   ...settingsDividerPatches,

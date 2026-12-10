@@ -9,9 +9,8 @@ handles, column solve), the `LayoutController` service / `ctx.layout` face, the
 root registration, the slot declarations and the injected face are the pinned
 vendor source, reached through the vendor patch registered for
 `dsh-client-ui-layout/src/client/index.ts` in
-`packages/renderer/scripts/vendor-patches.mjs`; the patch replaces exactly the
-two module-private halves this package owns and leaves every other line of the
-composition upstream's.
+`packages/renderer/scripts/vendor-patches.mjs`; the patch wires the store, theme and Chat presentation. A background source can
+park the ordinary Chat body while its original frame, services and other seats stay mounted.
 
 ## Why the fork exists
 
