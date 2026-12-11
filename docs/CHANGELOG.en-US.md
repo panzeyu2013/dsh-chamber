@@ -10,6 +10,21 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.18] - 2026-12-11
+
+### Added
+
+- **A macOS recovery dialog and diagnostic reports.** If the app fails to start or hits a serious error, the dialog can offer a restart, a restart in Safe Mode, or an option to back up the local Web profile's plugin settings and disable third-party plugins. Installed plugin packages are kept. Reports for app and local dsh failures are saved on the Mac. Use the Help menu to find the latest report in Finder.
+
+### Changed
+
+- **Quitting checks local work first.** The quit confirmation is on by default and identifies any running tasks, queued messages, or scheduled reminders that would be interrupted. When Chamber can't check, you can keep waiting or choose to force quit.
+- **Installing an update protects local work.** The app still checks for updates automatically, and you choose when to download them. It checks local tasks before installing and lets you defer when work is in progress. If it finds a type of work you haven't confirmed, or if it can't verify a clean local shutdown, the app cancels installation and lets you retry.
+
+### Fixed
+
+- **Creating a workspace from the sidebar opens the directory browser again.** Directory selection, session search, and Git worktree removal stay with the source where you started the action. If that source disconnects or is replaced, stale requests can't reach the new source or interrupt your current session navigation.
+
 ## [0.4.6-beta.17] - 2026-12-10
 
 ### Changed
