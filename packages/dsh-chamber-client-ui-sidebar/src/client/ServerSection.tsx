@@ -413,6 +413,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                   searchInput={searchInput}
                   focusSearchOnMount={focusSearchOnMount}
                 />
+                {addWorkspaceError !== undefined && (
+                  <div className={cc.rowError} role="alert">{addWorkspaceError}</div>
+                )}
                 {/* The source-level fold hides only the BROWSING region below
                     (capsule, source-scope git alert, workspace list); the panel
                     axis lives in the header itself (design 06 §4.7), and the
@@ -1040,7 +1043,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           </Fragment>
                           )
                           })
-                          if (addWorkspaceError !== undefined) rowKeys.push('error:workspace-add')
                           return groups
                         })()}
                         {(flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0) && (
@@ -1064,9 +1066,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                               )
                               : t('list.noWorkspaces')}
                           </div>
-                        )}
-                        {addWorkspaceError !== undefined && (
-                          <div className={cc.rowError} role="alert" data-row-key="error:workspace-add">{addWorkspaceError}</div>
                         )}
                       </>
                     </AnimatedRowsMotion>

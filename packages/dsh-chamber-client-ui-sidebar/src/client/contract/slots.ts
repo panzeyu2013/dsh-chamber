@@ -22,6 +22,7 @@ import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/c
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
 import type { ContextMenuTarget, MenuPoint, UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type { DirectoryListingRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import type { ShortcutBridgeReady } from '../shortcut-bridge.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -35,6 +36,18 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       scope: 'root'
       props: SidebarPanelTrailingOwnerProps & { readonly id: string }
       children: { 'sidebar.panellist.trailing': { kind: 'list'; scope: 'root'; inline: true } }
+    }
+    /** Owner input of the upstream browse provider's DirectoryBrowserDialogProps. */
+    'directory.browser.dialog': {
+      scope: 'root'
+      props: {
+        readonly open: boolean
+        readonly busy: boolean
+        readonly listDirectory: (path?: string, signal?: AbortSignal) => Promise<DirectoryListingRow>
+        readonly createDirectory?: (path: string, name: string) => Promise<string>
+        readonly onOpen: (path: string) => void
+        readonly onClose: () => void
+      }
     }
   }
   interface SlotMap {
@@ -241,9 +254,6 @@ export type SidebarRootInjected = {
   /** chamber: the immutable per-entry instance id this ctx's shell belongs to
    *  (installed by AppWebEntry.configureContext); the list highlights it. */
   chamberInstanceId?: string
-  /** chamber: the directory-browser dialog's copy (`directory-browser` namespace,
-   *  mounted by every boot); the wire calls come from each source's own ctx. */
-  directoryBrowserT: Translate
   workspaceT: Translate
   /** Page shortcut bridge readiness (P1-4): false hides the matching keycap/aria
    *  while the button itself stays usable. */

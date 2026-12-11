@@ -38,10 +38,17 @@ test('the pushed key order equals the rendered attribute order, one attribute pe
   assert.deepEqual(rowFamilies, ['session:', 'error:session-drag:', 'error:session-action:'])
   const sectionFamilies = keyedFamilies(SECTION)
   assert.deepEqual(sectionFamilies,
-    ['workspace:', 'error:workspace:', 'error:workspace-drag:', 'error:open:', 'more:', 'empty', 'error:workspace-add'])
-  const domOrder = [...sectionFamilies.slice(0, 4), ...rowFamilies, 'more:', 'error:workspace-add']
+    ['workspace:', 'error:workspace:', 'error:workspace-drag:', 'error:open:', 'more:', 'empty'])
+  const domOrder = [...sectionFamilies.slice(0, 4), ...rowFamilies, 'more:']
   assert.deepEqual(pushedFamilies(SECTION), domOrder, 'empty is seeded before the walk')
   assert.match(SECTION, /errors=\{sessionErrors\}/u, 'the renderer consumes the same error membership as the keys')
+})
+
+test('add-workspace errors stay under the Server header when its browse region is folded', () => {
+  const header = SECTION.indexOf('<ServerSectionHeader')
+  const error = SECTION.indexOf('role="alert">{addWorkspaceError}')
+  const fold = SECTION.indexOf('{!sourceFolded && (', header)
+  assert.ok(header >= 0 && error > header && fold > error)
 })
 
 test('only the browse branch is wrapped; search and aggregate keep a plain list', () => {

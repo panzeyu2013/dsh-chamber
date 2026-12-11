@@ -326,23 +326,6 @@ declare module '@deepseek-ai/dsh-client-ui-layout/src/client/theme-presenter.ts'
   export class ThemePresenter { apply(snapshot: any): void; dispose(): void }
 }
 
-// directory-picker deep faces.
-
-declare module '@deepseek-ai/dsh-client-ui-directory-picker-browse/client/DirectoryBrowser.tsx' {
-  import type { DirectoryListingRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
-  /**
-   * The in-app workspace-directory browser (design 05 §4); props mirror the
-   * vendor component's contract (list/create ride the per-source unary client).
-   */
-  export interface DirectoryBrowserProps {
-    open: boolean; busy: boolean; onOpen: (path: string) => void; onClose: () => void
-    listDirectory: (path?: string, signal?: AbortSignal) => Promise<DirectoryListingRow>
-    createDirectory: (path: string, name: string) => Promise<string>
-    t: import('@deepseek-ai/dsh-client-locale/client').Translate
-  }
-  export const DirectoryBrowser: (props: DirectoryBrowserProps) => import('react').ReactNode
-}
-
 // ui-primitives: union of every atom/icon the chamber packages consume.
 declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   import type {

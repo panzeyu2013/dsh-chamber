@@ -442,7 +442,7 @@ export function ServerSectionHeader({ server, sourceFolded, search, query, serve
                             event.stopPropagation()
 
                             clearPendingClick()
-                            openWorkspaceBrowser(server.id)
+                            openWorkspaceBrowser(server)
                           }}
                         >
                           {/* 加的是 WORKSPACE 不是会话：用官方 project-add 字形，

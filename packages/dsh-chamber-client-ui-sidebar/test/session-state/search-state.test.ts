@@ -20,8 +20,11 @@ import {
   subscribeSourceSearch,
 } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { InstanceRpcError } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import {
+  bindInstanceClient, getInstanceClient, InstanceRpcError, releaseInstanceClient,
+} from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { clearSearchReveal, getSearchReveal, requestSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
+import { resetEvidenceLogForTests } from '../../../dsh-chamber-client-core/src/evidence-log.ts'
 
 function server(id: string, connected: boolean): ChamberServerAggregate {
   return { id, sourceFingerprint: 'a'.repeat(64), kind: 'dsh', transport: 'ssh', label: id, connected,
@@ -162,11 +165,47 @@ test('search-state: a disconnected source drops its state on projection publish'
 
 function searchClock(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
+  t.after(resetEvidenceLogForTests)
   return async (ms = 250) => {
     t.mock.timers.tick(ms)
     await new Promise<void>(resolve => setImmediate(resolve))
   }
 }
+
+test('search-state: a replacement before debounce settles as an error without querying the new host', async t => {
+  const advance = searchClock(t)
+  const id = 'dsh-search-fixture'
+  const original = server(id, true)
+  const replacement = { ...original, sourceFingerprint: 'b'.repeat(64) }
+  const queries: string[] = []
+  t.after(() => {
+    collapseSearch(id)
+    releaseInstanceClient(id)
+    chamberBridge.publish([])
+  })
+  setSearchFetcher((sourceId, query, _signal, sourceFingerprint) => {
+    const client = getInstanceClient(sourceId, sourceFingerprint)
+    assert.equal(client.fingerprint, replacement.sourceFingerprint)
+    queries.push(query)
+    return Promise.resolve({ items: [], hasMore: false })
+  })
+
+  bindInstanceClient(id, original.sourceFingerprint)
+  chamberBridge.publish([original])
+  expandSearch(id)
+  setSearchQuery(id, 'old source query')
+  bindInstanceClient(id, replacement.sourceFingerprint)
+  await advance()
+  assert.equal(getSourceSearch(id)?.status, 'error')
+  assert.deepEqual(queries, [])
+
+  chamberBridge.publish([replacement])
+  expandSearch(id)
+  setSearchQuery(id, 'new source query')
+  await advance()
+  assert.equal(getSourceSearch(id)?.status, 'ready')
+  assert.deepEqual(queries, ['new source query'])
+})
 
 test('search-state: one debounced job per expanded connected source, results land via the injected fetcher', async t => {
   const advance = searchClock(t)

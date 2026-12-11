@@ -219,8 +219,6 @@ export function apply(ctx: ClientContext): void {
     },
     // renderer 壳在任何插件物化前装好的不可变 per-entry 事实。
     chamberInstanceId: (ctx as any).chamberInstanceId as string | undefined,
-    // 应用内目录浏览器对话框文案：由 directory-picker 包（每次 boot 都挂载）拥有该命名空间。
-    directoryBrowserT: ctx.locale.bind('directory-browser'),
     workspaceT: ctx.locale.bind('workspace'),
     // P1-4: bridge readiness gates each keycap; the bridge itself republishes any
     // instance's official command-store edge onto the page request bus.

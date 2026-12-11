@@ -195,7 +195,7 @@ export interface SidebarSectionContextValue extends SidebarDrags {
    *  the shell's GUARDED opener, not the raw setter — it refuses while another
    *  chamber dialog layer is up, so the section cannot stack a second Modal by
    *  calling it; closing stays the shell's own business (`browseClose`). */
-  openWorkspaceBrowser: (sourceId: string) => void
+  openWorkspaceBrowser: (server: ChamberServerAggregate) => void
 
   openSession: (serverId: string, sessionId: string) => void
   onNewSession: (sourceId: string, workspaceId: string) => Promise<void> | undefined

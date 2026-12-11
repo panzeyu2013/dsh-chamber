@@ -4,11 +4,11 @@
  * rename. One hook owns the state, openers and single-dialog-layer predicate.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { DirectoryBrowser } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client/DirectoryBrowser.tsx'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { createHostDirectory, getInstanceClient, listHostDirectory, renameSession } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { withoutOpenError } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { SessionRenameDialog, type SessionRenameTarget } from '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/RenameSession.tsx'
 import { archiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
@@ -45,15 +45,16 @@ interface SessionRenameRequest extends SessionRenameTarget {
 // it. Keep other Chamber dialogs gated in the newly visible shell as well.
 let activeSessionRename: SessionRenameRequest | null = null
 
-export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation }: {
+export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation, t }: {
   servers: readonly ChamberServerAggregate[]
   painted: boolean
   chamberInstanceId: string | undefined
   runActionWithOutcome: RunActionWithOutcome
   setRowErrors: Dispatch<SetStateAction<Record<string, string>>>
   beginSessionNavigation: () => AbortSignal
+  t: SidebarRootComponentProps['t']
 }) {
-  const [addingWorkspace, setAddingWorkspace] = useState<string | null>(null)
+  const [browseClient, setBrowseClient] = useState<ReturnType<typeof getInstanceClient> | null>(null)
   const [addingWorkspaceBusy, setAddingWorkspaceBusy] = useState(false)
   // chamber (design 24): per-source ARCHIVE MANAGER dialog。查看该来源的归档会话（元数据来自
   // ChamberServerAggregate.archivedSessions，对话框自身不发会话读），行/批量恢复（官方
@@ -133,12 +134,20 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     }
   }, [sessionRename, chamberInstanceId, closeSessionRename])
 
-  /** 添加工作区入口（来源头的 `+`）走本 opener 而不暴露原始 setter——单层规则必须在打开处
-   *  执行，而不是每个调用点。 */
-  const openWorkspaceBrowser = (sourceId: string): void => {
-    if (otherChamberDialogOpen('browser')) return
+  /** Capture the clicked source's client for the dialog's entire lifetime. */
+  const openWorkspaceBrowser = ({ id: sourceId, sourceFingerprint }: ChamberServerAggregate): void => {
+    if (otherChamberDialogOpen('browser') || openLayersRef.current.browser) return
+    const key = `${sourceId}/add-workspace`
+    let client: ReturnType<typeof getInstanceClient>
+    try {
+      client = getInstanceClient(sourceId, sourceFingerprint)
+    } catch {
+      setRowErrors(prev => ({ ...prev, [key]: t('action.instanceUnavailable') }))
+      return
+    }
+    setRowErrors(prev => withoutOpenError(prev, key))
     openLayersRef.current.browser = true
-    setAddingWorkspace(sourceId)
+    setBrowseClient(client)
   }
 
   const onOpenArchiveManager = (server: ChamberServerAggregate): void => {
@@ -239,7 +248,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     const open = openLayersRef.current
     open.delete = deleteTarget !== null
     open.archive = archiveManagerServerId !== null
-    open.browser = addingWorkspace !== null
+    open.browser = browseClient !== null
     open.sessionArchive = archiveConfirm !== null
   })
 
@@ -385,10 +394,6 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
   // 调用用 useCallback 稳定：vendor 对话框在 `navigate` 闭包每次变化时重置全部导航，而本壳
   // 会因桥发布重渲染，内联箭头会在刷新时抹掉用户的浏览。确认路径对该来源提交
   // workspace.create；失败关闭对话框并内联呈现，绝不静默。
-  const browseClient = useMemo(
-    () => (addingWorkspace === null ? null : getInstanceClient(addingWorkspace)),
-    [addingWorkspace],
-  )
   const browseListDirectory = useCallback(
     (path: string | undefined, signal?: AbortSignal) => {
       if (browseClient === null) return Promise.reject(new Error('no instance'))
@@ -403,46 +408,36 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     },
     [browseClient],
   )
+  const browseClose = useCallback(() => {
+    openLayersRef.current.browser = false
+    setBrowseClient(null)
+    setAddingWorkspaceBusy(false)
+  }, [])
   const browsePick = useCallback(
     (path: string, onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void) => {
-      const sourceId = addingWorkspace
-      if (sourceId === null || browseClient === null) return
+      if (browseClient === null || addingWorkspaceBusy) return
+      const { sourceId } = browseClient
       const navigation = beginSessionNavigation()
       setAddingWorkspaceBusy(true)
       const key = `${sourceId}/add-workspace`
-      setRowErrors((prev) => {
-        const next = { ...prev }
-        delete next[key]
-        return next
-      })
       // chamber (design 05 §2.2): 宿主工作区身份由单一漏斗与 wire 调用一起发布——没有挂载壳
       // 时唯一可信的「该宿主存在此工作区」事实；否则该行要等用户点击服务器才出现（unary 兜底
       // 从 session cwd 派生分组，新工作区还没有；已推送来源的工作区集是冻结的）。App 立即回显，
       // 挂载后的 follow 基线稍后收敛。
       createWorkspaceForSource(sourceId, path, { expectedFingerprint: browseClient.fingerprint })
         .then(({ workspaceId }) => {
-          setAddingWorkspace(null)
           chamberBridge.requestRefresh(sourceId)
           if (!navigation.aborted) onNewSession(sourceId, workspaceId, navigation)
         })
         .catch((reason: unknown) => {
-          const message = reason instanceof Error ? reason.message : String(reason)
-          setRowErrors((prev) => ({ ...prev, [key]: message }))
-          setAddingWorkspace(null)
+          setRowErrors(prev => ({ ...prev, [key]: actionErrorText(reason, t) }))
         })
-        .finally(() => {
-          setAddingWorkspaceBusy(false)
-        })
+        .finally(browseClose)
     },
-    [addingWorkspace, browseClient, beginSessionNavigation],
+    [browseClient, addingWorkspaceBusy, beginSessionNavigation, setRowErrors, t, browseClose],
   )
-  const browseClose = useCallback(() => {
-    openLayersRef.current.browser = false
-    setAddingWorkspace(null)
-    setAddingWorkspaceBusy(false)
-  }, [])
   return {
-    addingWorkspace, addingWorkspaceBusy, archiveManagerServerId,
+    browseClient, addingWorkspaceBusy, archiveManagerServerId,
     deleteTarget, deletePending, deleteError, deleteBodyRef,
     archiveConfirm, archiveConfirmPending, archiveConfirmError, archiveConfirmBodyRef,
     sessionRename, onRenameSession, closeSessionRename,
@@ -454,16 +449,16 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
 }
 
 /** The sidebar dialogs, rendered at the shell root. */
-export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, workspaceT, onNewSession }: {
+export function SidebarRootDialogs({ dialogs, servers, t, renderFactorySlot, workspaceT, onNewSession }: {
   dialogs: ReturnType<typeof useSidebarDialogs>
   servers: readonly ChamberServerAggregate[]
   t: SidebarRootComponentProps['t']
-  directoryBrowserT: SidebarRootComponentProps['directoryBrowserT']
+  renderFactorySlot: SidebarRootComponentProps['renderFactorySlot']
   workspaceT: SidebarRootComponentProps['workspaceT']
   onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void
 }) {
   const {
-    addingWorkspace, addingWorkspaceBusy, archiveManagerServerId,
+    browseClient, addingWorkspaceBusy, archiveManagerServerId,
     deleteTarget, deletePending, deleteError, deleteBodyRef,
     archiveConfirm, archiveConfirmPending, archiveConfirmError, archiveConfirmBodyRef,
     sessionRename, closeSessionRename,
@@ -492,18 +487,15 @@ export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, wor
           t={workspaceT}
         />
       )}
-      {/* 添加工作区目录浏览器（单实例；仅在选定来源时挂载——重新挂载即重置对话框）。 */}
-      {addingWorkspace !== null && (
-        <DirectoryBrowser
-          open
-          listDirectory={browseListDirectory}
-          createDirectory={browseCreateDirectory}
-          busy={addingWorkspaceBusy}
-          t={directoryBrowserT}
-          onOpen={path => { browsePick(path, onNewSession) }}
-          onClose={browseClose}
-        />
-      )}
+      {/* 目录浏览器由上游 Factory 注入文案，目录操作由选定来源驱动。 */}
+      {browseClient !== null && renderFactorySlot('directory.browser.dialog', {
+        open: true,
+        busy: addingWorkspaceBusy,
+        listDirectory: browseListDirectory,
+        createDirectory: browseCreateDirectory,
+        onOpen: path => { browsePick(path, onNewSession) },
+        onClose: browseClose,
+      })}
       {/* chamber (design 24): per-source 归档管理器——查看归档（按工作区分组），支持逐行/
           批量恢复与删除；整集删除只能经显式 select-all。仅在选定来源时挂载。 */}
       {archiveManagerServerId !== null && (

@@ -80,6 +80,14 @@ test('the checkout row offers exactly its three actions behind the host reveal h
     'the occupant container carries the cross-package rest-footprint hook')
 })
 
+test('a retired checkout source reports a row error before arming removal', () => {
+  assert.match(LINE, /sourceFingerprint: removalSource\?\.sourceFingerprint/u)
+  assert.match(flat(REMOVAL),
+    /try \{ targetClient\.current = getInstanceClient\(sourceId, sourceFingerprint\) \} catch \{ reportCheckoutRemovalUnavailable\(sourceId, sourceFingerprint\) return \} setRowRemove\(target\)/u)
+  assert.match(flat(COORDINATOR),
+    /if \(source === undefined \|\| source\.sourceFingerprint !== sourceFingerprint\) return patchSource\(sourceId, \{ actionError:[^}]+actionErrorCode: 'fresh-facts-unavailable'/u)
+})
+
 test('the removed status capsule stays gone (the 2026-11-28 closed boundary)', () => {
   // The merge review found the closed boundary was review-only: the post-removal locks
   // guard the three-action form, but nothing failed if the capsule came back. The row's

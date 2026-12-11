@@ -40,7 +40,8 @@ import css from './SidebarRoot.module.css'
 
 // 在模块作用域把共享 search controller 的 wire fetch 接一次（controller 保持纯的、
 // 可用 plain node 测试的状态机；instance-api 的 unary client 仅限浏览器/vite）。
-setSearchFetcher((sourceId, query, signal) => searchSessions(getInstanceClient(sourceId), query, signal))
+setSearchFetcher((sourceId, query, signal, sourceFingerprint) =>
+  searchSessions(getInstanceClient(sourceId, sourceFingerprint), query, signal))
 
 /**
  * Stable handler identities for the ONE context value. The shell recreates every
@@ -91,7 +92,6 @@ export function SidebarRoot({
   useShortcuts,
   shortcutBridge,
   chamberInstanceId,
-  directoryBrowserT,
   workspaceT,
   t,
   renderSlot,
@@ -204,7 +204,7 @@ export function SidebarRoot({
   } = useSidebarMenus({ servers, runAction, painted })
   // 对话框状态先于会话动作：归档的两段式确认层归 dialogs 所有（单层规则在
   // 那里执行一次），行级归档入口只在宿主拒绝后代 dialogs.openArchiveConfirm 武装它。
-  const dialogs = useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation })
+  const dialogs = useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation, t })
   const { onOpenArchiveManager, openWorkspaceBrowser, onDeleteWorkspace, openArchiveConfirm, onRenameSession } = dialogs
   const { onForkSession, onNewSession, onArchiveSession, onArchiveAllSessions, onUnarchiveSession, onPinSession, onMarkSessionRead } =
     useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation, showNotice })
@@ -492,7 +492,7 @@ export function SidebarRoot({
         dialogs={dialogs}
         servers={servers}
         t={t}
-        directoryBrowserT={directoryBrowserT}
+        renderFactorySlot={renderFactorySlot}
         workspaceT={workspaceT}
         onNewSession={onNewSession}
       />

@@ -8,7 +8,7 @@
  * matching bridge signal is not ready; there is no queue and no replay.
  */
 import { useEffect, useRef } from 'react'
-import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { expandSearch, getSourceSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { subscribeShortcutRequests, type ShortcutRequestStamp } from '@dsh-chamber/dsh-chamber-client-core/shortcut-requests'
@@ -21,7 +21,7 @@ export interface SidebarShortcutRequestOptions {
   readonly addWired: boolean
   readonly collapsed: boolean
   readonly toggleSidebar: () => void
-  readonly openWorkspaceBrowser: (sourceId: string) => void
+  readonly openWorkspaceBrowser: (server: ChamberServerAggregate) => void
 }
 
 interface ConsumerStamp extends ShortcutRequestStamp {
@@ -60,14 +60,15 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
         last.current = { sourceId: id, kind: '', at: 0 }
       }
       const server = chamberBridge.getServers().find(candidate => candidate.id === id)
+      if (server === undefined) return
       const action = decidePageShortcut({
         kind: request.kind,
         paintedSource: getPaintedSource(),
         instanceId: id,
         searchWired: current.searchWired,
         addWired: current.addWired,
-        connected: server?.connected === true,
-        aggregateError: server?.aggregateError !== undefined,
+        connected: server.connected,
+        aggregateError: server.aggregateError !== undefined,
         searchExpanded: getSourceSearch(id)?.expanded === true,
         stamp: last.current,
         now,
@@ -82,7 +83,7 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
         expandSearch(id, { focus: true })
         return
       }
-      current.openWorkspaceBrowser(id)
+      current.openWorkspaceBrowser(server)
     })
   }, [
     options.chamberInstanceId, options.searchWired, options.addWired,

@@ -184,6 +184,22 @@ test('the pinned vendor routing contract still matches the chamber wiring', () =
   const browse = stripComments(readRoot('vendor/harness-checkout/packages/client/ui-directory-picker-browse/src/client/index.ts'))
   assert.doesNotMatch(browse, /ctx\.slots\.inject\(/u, 'the browse provider must not occupy the holes itself')
   assert.match(browse, /name: 'directory\.browser\.web'/u, 'the browse provider still registers the forward target')
+  assert.match(browse, /name: 'directory\.browser\.dialog'/u, 'the browse provider still registers the sidebar dialog')
+})
+
+test('Server Add workspace renders the browse Factory with the selected source operations', () => {
+  const sidebar = stripComments(readRoot('packages/dsh-chamber-client-ui-sidebar/src/client/SidebarRoot.tsx'))
+  const dialogs = stripComments(readRoot('packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-root-dialogs.tsx'))
+  const header = stripComments(readRoot('packages/dsh-chamber-client-ui-sidebar/src/client/ServerSectionHeader.tsx'))
+  assert.match(header, /openWorkspaceBrowser\(server\)/u)
+  assert.match(dialogs, /try \{\s*client = getInstanceClient\(sourceId, sourceFingerprint\)\s*\} catch \{\s*setRowErrors\([^\n]+\)\s*return\s*\}/u)
+  assert.match(sidebar, /<SidebarRootDialogs[^>]*renderFactorySlot=\{renderFactorySlot\}/u)
+  const props = /browseClient !== null && renderFactorySlot\('directory\.browser\.dialog', \{([\s\S]*?)\}\)\}/u.exec(dialogs)?.[1]
+  assert.ok(props, 'opening the dialog uses the public Factory instead of mounting the private component')
+  assert.match(props, /listDirectory: browseListDirectory/u)
+  assert.match(props, /createDirectory: browseCreateDirectory/u)
+  assert.match(props, /onOpen: path => \{ browsePick\(path, onNewSession\) \}/u)
+  assert.match(props, /onClose: browseClose/u)
 })
 
 test('coverage decisions: auto skipped, browse factory kept, native skipped', () => {
