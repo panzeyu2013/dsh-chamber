@@ -66,6 +66,16 @@ export const VENDOR_PATCH_MARKERS = [
     present: /\.getAttribute\(["']aria-controls["']\)[\s\S]{0,320}?\.filter\(([\w$]+)\s*=>\s*\1\s*!==\s*[\w$]+\)[\s\S]{0,120}?\.removeAttribute\(["']aria-controls["']\)/u,
   },
   {
+    vendorFile: 'dsh-client-ui-primitives/src/client/Tooltip.tsx',
+    what: 'tooltip placement requires an anchor with a layout box',
+    present: /(?:const|let)\s+([\w$]+)\s*=\s*[\w$]+\.getBoundingClientRect\(\);?\s*return\s+\1\.width\s*>\s*0\s*&&\s*\1\.height\s*>\s*0\s*\?\s*\1\s*:\s*null/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-primitives/src/client/HoverCard.tsx',
+    what: 'a preview dwell reads the current hover before opening',
+    present: /\.current\s*===\s*([\w$]+)\s*&&\s*\1\.matches\(["']:hover["']\)[\s)&]*[\w$]+\(["']open["']\)/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
     what: 'subscribed document viewports share resize-driven geometry',
     present: /getSnapshot:\s*\(\)\s*=>\s*[\w$]+\.size\s*===\s*0\s*\?[\s\S]{0,600}?new\s+[\w$]+\.ResizeObserver\([\w$]+\)[\s\S]{0,100}?\.observe\([\w$]+\.documentElement\)/u,

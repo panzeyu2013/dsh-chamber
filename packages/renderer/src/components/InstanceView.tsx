@@ -617,17 +617,14 @@ export default function InstanceView({
       ? 'instance-view instance-hidden'
       : 'instance-view instance-pending'
 
-  // 视图离开活动态后套 .instance-pending/.instance-hidden，而行悬浮卡被 portal 到
-  // document.body——它不在本视图 DOM 内，visibility/pointer-events 都管不到它，指针
-  // 停在卡上时切视图会让卡画在新视图之上。因此在同一 commit（useLayoutEffect）显式关掉
-  // 页级唯一那张卡；只认 active 的 true→false 跳变（后台挂载本就是非活动态，按"非活动
-  // 即关"会误关用户正悬停的卡）。dismissVisibleRowCard() 无卡时是 no-op。
-  const wasActiveRef = useRef(active)
+  // The shared navigation can move to the next shell while retaining its
+  // DOM. Retire its hover intent when this shell loses interaction.
+  const interactive = active && !shellHeld
+  const wasInteractive = useRef(interactive)
   useLayoutEffect(() => {
-    if (wasActiveRef.current === active) return
-    wasActiveRef.current = active
-    if (!active) dismissVisibleRowCard()
-  }, [active])
+    if (wasInteractive.current && !interactive) dismissVisibleRowCard()
+    wasInteractive.current = interactive
+  }, [interactive])
 
   // 桌面宿主路径面的范围门控（design 25 §5.7）：屏上视图（active = App 的 paintedView）
   // 把自己发布成文档根标记，原生载体（preload / Swift shim）在 pathFor 时同步读它——只有
@@ -655,7 +652,7 @@ export default function InstanceView({
       data-keep-hidden-layout={!active && shell.booted && keepHiddenLayout === true ? '' : undefined}>
       {/* 每次重试换一个容器元素：挂死尝试的 AppWebEntry 仍持有旧容器，复用会让新 boot
           页追加进已有 root（"一容器一 root"不变量）；旧容器随 key 变更被摘除。 */}
-      <div key={retryToken ?? 0} ref={containerRef} className="instance-shell" />
+      <div key={retryToken ?? 0} ref={containerRef} className="instance-shell" inert={!interactive} />
       {(waitingForSelection || switchAction !== undefined) && (
         <div className="instance-session-open-recovery" data-chamber-session-reveal-waiting="">
           <span role="status">{frameText(locale, 'sessionOpen.switching')}</span>

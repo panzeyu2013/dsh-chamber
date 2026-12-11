@@ -29,6 +29,8 @@ export const CHAMBER_SOURCE_ALIASES = Object.freeze(Object.fromEntries([
     join(repo, 'packages/renderer/src/composer-control-layout.ts')],
   ['@dsh-chamber/renderer/settled-markdown',
     join(repo, 'packages/renderer/src/settled-markdown.tsx')],
+  ['@dsh-chamber/renderer/overlay-dwell',
+    join(repo, 'packages/renderer/src/overlay-dwell.ts')],
   ['@dsh-chamber/renderer/frame-coalescer',
     join(repo, 'packages/renderer/src/frame-coalescer.ts')],
   ['@dsh-chamber/renderer/transcript-window',

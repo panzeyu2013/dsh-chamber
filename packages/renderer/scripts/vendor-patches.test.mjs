@@ -102,6 +102,8 @@ const FILES = {
   documentStyles: VENDOR + 'dsh-client-ui-renderer/src/client/styles/document-styles.ts',
   scopedSlots: VENDOR + 'dsh-client-ui-renderer/src/client/scoped-slots.tsx',
   menu: VENDOR + 'dsh-client-ui-primitives/src/client/Menu.tsx',
+  tooltip: VENDOR + 'dsh-client-ui-primitives/src/client/Tooltip.tsx',
+  hoverCard: VENDOR + 'dsh-client-ui-primitives/src/client/HoverCard.tsx',
   documentViewport: VENDOR + 'dsh-client-ui-renderer/src/client/document-viewport.ts',
   themePresenter: VENDOR + 'dsh-client-ui-layout/src/client/theme-presenter.ts',
   chatViewport: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
@@ -1613,6 +1615,188 @@ test('outgoing and incoming contextual menus release their own controls on a sha
   assert.deepEqual(run(source, 0), ['related-control', 'related-control local-menu'])
 })
 
+test('delayed tooltips discard a hidden anchor before showing or fitting', () => {
+  const source = readFileSync(FILES.tooltip, 'utf8')
+  const id = '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/Tooltip.tsx'
+  const { code } = applyVendorPatches(id, source)
+  const measureTooltipAnchor = evaluateSlice(code, {
+    from: 'function measureTooltipAnchor(', to: 'function clipped(', binding: 'measureTooltipAnchor',
+  })
+  const hidden = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
+  const visible = { left: 258, right: 278, top: 135, bottom: 155, width: 20, height: 20 }
+  const moved = { ...visible, top: 165, bottom: 185 }
+
+  const replay = (module, atShow, atFit, { inertAtShow = false, inertAfterFit = false, hoverLeft = false, focusHeld = false } = {}) => {
+    let currentRect = atShow
+    let inert = inertAtShow
+    let pos = null
+    let pinned = !hoverLeft && !focusHeld
+    let fitted = null
+    let resize
+    let mutate
+    const owner = { parentElement: null }
+    const el = {
+      isConnected: true, parentElement: owner, getBoundingClientRect: () => currentRect,
+      closest: () => inert ? owner : null, matches: () => !hoverLeft,
+      ownerDocument: { activeElement: focusHeld ? {} : null },
+      contains: candidate => candidate !== null && candidate === el.ownerDocument.activeElement,
+    }
+    const anchor = { current: el }
+    const bubble = { current: { style: { visibility: 'hidden' }, dataset: {} } }
+    const setPos = value => { pos = value }
+    const withdraw = () => { pinned = false; pos = null }
+    const show = evaluateSlice(module, {
+      from: '  const show = () => {', to: '  const showAfterDelay', binding: 'show',
+      params: { disabled: false, anchor, onlyWhenClipped: false, measureTooltipAnchor, setPos, withdraw, announce() {} },
+    })
+    show()
+    if (pos !== null) {
+      currentRect = atFit
+      evaluateSlice(module, {
+        from: '  // ResizeObserver supplies the laid-out border box', to: '  useEffect(() => {\n    announce(visible)',
+        binding: 'undefined',
+        params: {
+          pos, visible: true, suppressed: false, pinned, portal: true, bubble, anchor, measureTooltipAnchor,
+          triggers: { current: { hover: true, focus: focusHeld } },
+          side: 'bottom', align: 'end', gap: 8, setPos, setPinned: value => { pinned = value },
+          useEffect: setup => setup(),
+          window: { innerWidth: 840, innerHeight: 950, addEventListener() {}, removeEventListener() {} },
+          ResizeObserver: class {
+            constructor(callback) { resize = callback }
+            observe() {}
+          },
+          MutationObserver: class {
+            constructor(callback) { mutate = callback }
+            observe() {}
+          },
+          placeTooltip({ anchor: rect }) {
+            fitted = rect
+            return { left: 12, top: 12, side: 'bottom', width: 104, height: 26 }
+          },
+        },
+      })
+      resize([{ target: bubble.current, borderBoxSize: [{ inlineSize: 104, blockSize: 26 }] }])
+      if (inertAfterFit) {
+        assert.equal(bubble.current.style.visibility, 'visible', 'the bubble was already open')
+        inert = true
+        mutate?.()
+      }
+    }
+    return { pos, pinned, fitted, visibility: bubble.current.style.visibility }
+  }
+
+  assert.deepEqual(replay(source, hidden, visible), { pos: hidden, pinned: true, fitted: hidden, visibility: 'visible' })
+  assert.deepEqual(replay(code, hidden, visible), { pos: null, pinned: false, fitted: null, visibility: 'hidden' })
+  assert.deepEqual(replay(source, visible, hidden), { pos: visible, pinned: true, fitted: visible, visibility: 'visible' })
+  assert.deepEqual(replay(code, visible, hidden), { pos: null, pinned: false, fitted: null, visibility: 'hidden' })
+  assert.deepEqual(replay(code, visible, moved), { pos: visible, pinned: true, fitted: moved, visibility: 'visible' })
+  assert.deepEqual(replay(code, visible, visible, { inertAtShow: true }),
+    { pos: null, pinned: false, fitted: null, visibility: 'hidden' })
+  assert.deepEqual(replay(source, visible, visible, { inertAfterFit: true }),
+    { pos: visible, pinned: true, fitted: visible, visibility: 'visible' })
+  assert.deepEqual(replay(code, visible, visible, { inertAfterFit: true }),
+    { pos: null, pinned: false, fitted: visible, visibility: 'hidden' })
+  assert.deepEqual(replay(code, visible, visible, { hoverLeft: true }),
+    { pos: null, pinned: false, fitted: null, visibility: 'hidden' })
+  assert.deepEqual(replay(code, visible, visible, { hoverLeft: true, focusHeld: true }),
+    { pos: visible, pinned: false, fitted: visible, visibility: 'visible' })
+})
+
+test('a tooltip dwell ends on native leave or a hidden owner and rechecks hover at expiry', () => {
+  const source = readFileSync(FILES.tooltip, 'utf8')
+  const { code } = applyVendorPatches(FILES.tooltip, source)
+  const run = (module, { exit, hidden, hovered, hoverTrigger = true }) => {
+    const rect = { width: 20, height: 20 }
+    let pos = null
+    let callback
+    let ownerChanged
+    const owner = {}
+    const el = Object.assign(new EventTarget(), {
+      isConnected: true,
+      closest: selector => selector === '.instance-shell' ? owner : null,
+      ownerDocument: { defaultView: new EventTarget() },
+      matches: () => hovered,
+      getBoundingClientRect: () => rect,
+    })
+    const watchOverlayDwell = evaluateSlice(readFileSync(new URL('../src/overlay-dwell.ts', import.meta.url), 'utf8'), {
+      from: 'export function watchOverlayDwell', binding: 'watchOverlayDwell',
+      params: { MutationObserver: class {
+        constructor(callback) { ownerChanged = callback }
+        observe(node, options) {
+          assert.equal(node, owner)
+          assert.deepEqual(options.attributeFilter, ['inert'])
+        }
+        disconnect() { ownerChanged = undefined }
+      } },
+    })
+    const schedule = evaluateSlice(module, {
+      from: '  const cancelShow = useCallback(', to: '  const withdraw = useCallback(', binding: 'showAfterDelay',
+      params: {
+        useEffect() {}, useCallback: fn => fn, openOnClick: false, disabled: false, pinned: false,
+        anchor: { current: el }, triggers: { current: { hover: hoverTrigger, focus: !hoverTrigger } },
+        showTimer: { current: null }, unwatchDwell: { current: null }, watchOverlayDwell,
+        onlyWhenClipped: false, measureTooltipAnchor: anchor => anchor.getBoundingClientRect(),
+        setPos: value => { pos = value }, withdraw: () => { pos = null }, announce() {},
+        setTimeout: fn => { callback = fn; return 1 },
+        clearTimeout: () => { callback = undefined },
+      },
+    })
+    schedule(500, hoverTrigger)
+    if (exit) el.dispatchEvent(new Event('pointerleave'))
+    if (hidden) ownerChanged?.()
+    callback?.()
+    assert.equal(ownerChanged, undefined, 'ending the dwell disconnects its observer')
+    return pos
+  }
+  assert.equal(run(source, { exit: true, hovered: false })?.width, 20)
+  assert.equal(run(code, { exit: true, hovered: true }), null, 'leave cancels even if the anchor resurfaces before expiry')
+  assert.equal(run(code, { hidden: true, hovered: true }), null, 'the old dwell cannot open on a quick source return')
+  assert.equal(run(code, { exit: false, hovered: false }), null)
+  assert.equal(run(code, { exit: false, hovered: true })?.width, 20)
+  assert.equal(run(code, { exit: false, hovered: false, hoverTrigger: false })?.width, 20)
+})
+
+test('a file preview discards its dwell on owner loss and rechecks hover before opening', () => {
+  const source = readFileSync(FILES.hoverCard, 'utf8')
+  const { code } = applyVendorPatches(FILES.hoverCard, source)
+  const run = (module, { hidden, hovered }) => {
+    let phase = 'closed'
+    let timer
+    let ownerChanged
+    const rootRef = { current: { matches: () => hovered } }
+    const timerRef = { current: null }
+    const unwatchDwell = { current: null }
+    const clearTimer = evaluateSlice(module, {
+      from: '  const clearTimer = useCallback(', to: '  const dismissImmediately', binding: 'clearTimer',
+      params: { useCallback: fn => fn, timerRef, unwatchDwell, clearTimeout: () => { timer = undefined } },
+    })
+    // Evaluate the actual delayed arm from the pointer-enter handler.
+    const start = module.indexOf("        if (group?.isWarm()) setPhase('open')")
+    const end = module.indexOf('      }}\n      onPointerLeave', start)
+    assert.ok(start >= 0 && end > start)
+    const enter = evaluateSlice('function enter() {\n' + module.slice(start, end) + '\n}', {
+      from: 'function enter()', binding: 'enter',
+      params: {
+        rootRef, clearTimer, group: null, openDelayMs: 500, timerRef, unwatchDwell,
+        setPhase: value => { phase = value },
+        setTimeout: fn => { timer = fn; return 1 },
+        watchOverlayDwell: (_target, cancel) => {
+          ownerChanged = cancel
+          return () => { ownerChanged = undefined }
+        },
+      },
+    })
+    enter()
+    if (hidden) ownerChanged?.()
+    timer?.()
+    return phase
+  }
+  assert.equal(run(source, { hidden: true, hovered: false }), 'open')
+  assert.equal(run(code, { hidden: true, hovered: true }), 'closed')
+  assert.equal(run(code, { hovered: false }), 'closed')
+  assert.equal(run(code, { hovered: true }), 'open')
+})
+
 test('explicit turn navigation directs Markdown work until the reader takes over', async () => {
   const source = readFileSync(FILES.chatNavigation, 'utf8')
   const { code } = applyVendorPatches(IDS.chatNavigation, source)
@@ -2747,6 +2931,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-renderer/src/client/styles/document-styles.ts', key: 'documentStyles', real: IDS.documentStylesReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/scoped-slots.tsx', key: 'scopedSlots', real: FILES.scopedSlots, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx', key: 'menu', real: FILES.menu, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/client/Tooltip.tsx', key: 'tooltip', real: FILES.tooltip, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/client/HoverCard.tsx', key: 'hoverCard', real: FILES.hoverCard, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts', key: 'documentViewport', real: IDS.documentViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts', key: 'themePresenter', real: IDS.themePresenter, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-layout/src/client/index.ts', key: 'layoutIndex', real: IDS.layoutIndex, loader: 'ts', route: '' },

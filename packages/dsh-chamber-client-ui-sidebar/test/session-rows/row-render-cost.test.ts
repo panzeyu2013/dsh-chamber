@@ -166,7 +166,8 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.match(REVEAL, /const gitFlagsVersion = usePaintedGitFlagsVersion\(\)/,
     'the section git-flags version must ride the same shared gate')
   const MENUS = stripComments(read('../../src/client/sidebar-root-menus.ts'))
-  assert.match(MENUS, /usePaintedSourceSearch\(sortMenuOpen, search => search\?\.expanded === true, painted\)/,
+  assert.match(MENUS, /const canShowMenu = painted && !collapsed/)
+  assert.match(MENUS, /usePaintedSourceSearch\(sortMenuOpen, search => search\?\.expanded === true, canShowMenu\)/,
     'the shell-level menu only observes the open anchor source and its capsule visibility')
   const HEADER = stripComments(read('../../src/client/ServerSectionHeader.tsx'))
   assert.match(HEADER, /usePaintedExternalStore\(subscribePanelAxes/)
@@ -191,7 +192,7 @@ test('every page-level store the sidebar reads also rides the painted gate', () 
   assert.ok(NAVIGATION.indexOf('<SidebarPaintedContext.Provider value={painted}>') < NAVIGATION.indexOf('<SessionTodoArea'),
     'the provider must wrap the todo area, not only the list')
   // 壳级 hook 在 provider 之上：painted 必须显式传入（不能靠 context 默认 true）。
-  assert.match(ROOT, /useSidebarMenus\(\{ servers, runAction, painted \}\)/,
+  assert.match(ROOT, /useSidebarMenus\(\{ servers, runAction, painted, collapsed \}\)/,
     'the shell-level menus hook receives the gate explicitly')
 })
 import { paintedSnapshot } from '../../src/client/painted-snapshot.ts'

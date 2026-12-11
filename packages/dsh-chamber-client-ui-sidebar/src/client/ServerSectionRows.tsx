@@ -25,6 +25,7 @@ import { sessionHoverStatuses } from './session-hover-status.ts'
 import { ROW_CARD_OPEN_DELAY_MS, findProjectedRow, rowHalf } from './server-section-model.ts'
 import { sessionRowPresentation } from './server-section-session-state.tsx'
 import { useSidebarRow } from './sidebar-context.ts'
+import { useNativeHoverLeave } from './use-native-hover-leave.ts'
 import cc from './sidebar-chamber.module.css'
 
 export interface ServerSectionSessionRowsProps {
@@ -152,6 +153,7 @@ const SessionRow = memo(function SessionRow({
   useEffect(() => () => window.removeEventListener('blur', disarmRename), [disarmRename])
   const titleRef = useRef<HTMLSpanElement | null>(null)
   const marquee = useHoverMarquee(titleRef, { hold: menuOpenRow })
+  const { watch: watchMarqueeLeave, leave: leaveMarquee } = useNativeHoverLeave(marquee.onPointerLeave)
   const dragPreview = useRowDragPreview(cc.rowDragPreview)
   // Search reveal focuses the row only for keyboard or assistive technology activation.
   useEffect(() => {
@@ -342,10 +344,11 @@ const SessionRow = memo(function SessionRow({
       onPointerEnter={(event) => {
         // 行位移把本行搬到静止指针下时浏览器会合成 pointerenter（hover-motion-gate.ts 头注
         // 的实测），门控行不 arm 跑马灯——否则用户没指向它，标题却自己开始爬行。
-        if (event.currentTarget.hasAttribute(HOVER_GATE_ATTR)) return
+        if (event.pointerType === 'touch' || event.currentTarget.hasAttribute(HOVER_GATE_ATTR)) return
         marquee.onPointerEnter(event)
+        watchMarqueeLeave(event.currentTarget)
       }}
-      onPointerLeave={marquee.onPointerLeave}
+      onPointerLeave={leaveMarquee}
     >
       {/* 座席转移（补丁 13）：座席只在**本实例**（当前页面 ctx 的拥有者）的行上求值——
           occupant（官方 ui-schedule 的 schedule-mark / 卡片任务列表）读的是本实例 Host 的
