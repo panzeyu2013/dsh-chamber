@@ -29,6 +29,7 @@
   - 恢复默认节流后同一测量台：隐藏期 rAF 0、CSS 动画暂停、`visibilitychange` 恢复，renderer CPU 0.0–0.1%；**网络流不受影响**（该轮实测的载体是页面 SSE；design 26 §D6 之后长活流走页面通道 WS，同为网络流、结论不变）（隐藏 9s 收 9/9 条、`maxGap` 1005ms、0 错误），唤醒后的连接复检走宿主事件（Swift：`didWakeNotification` → `__host.systemResume`；Electron 归档面 `powerMonitor.on('resume')`）→ `dsh-chamber:system-resume` 的推送（非计时器，不受节流影响）。被节流的只有<1s 定时器（100ms→1Hz；1s 保持 1Hz），3s/15s/30s/60s/120s 各档看门狗节奏不变。
   - **Swift 腿**：实机取证确认窗口隐藏时（未区分最小化与其他 Space）WebContent 仍 24–25% CPU 且 `document.visibilityState` 仍为 `visible`（WebKit 不把「不在可见 Space / 完全遮挡」映射到页面可见性）⇒ 宿主在可见性变化时向页面派发 `dsh-chamber:shell-visibility` 事件（`detail = {visible, occluded, active}`，覆盖 orderOut/最小化/Cmd+H/失去 key/遮挡与另一可见 Space/恢复/导航重放；`active = NSApp.isActive`、`occluded = visible && !window.occlusionState.contains(.visible)`；同值去重、失败 loud 不阻断、didFinish 首次注入并每次导航重放；旧壳缺 `active` 的回退见下条）；页面 `shell-visibility.ts` 归一后供 `background-phase.ts#shouldRunBackgroundPhase = document.visibilityState === 'visible' && isShellVisible()`（无事件默认可见，浏览器直开/SSR 保持旧行为），相位消费方统一经该门判定、不在消费方另开第二判断（`InstanceView` 的 1Hz 会话健康采样、`session-facts-source` 的静默对账、`use-shell-retry` 的图返回探针、**每源 mux 的 30s 基线对账**——隐藏/遮挡期只留 5 分钟自愈兜底，恢复边沿对每个观察者立即 `reconcile()` 补偿一轮——同经该门，见 §7「隐藏期不采样、不重臂」）；恢复补偿订阅同一事件的 visible 边沿（visible 且未遮挡）并与页面 visibilitychange 共用一轮去重（250ms），隐藏态没有页面事件也不会漏掉「恢复后补偿一轮」。**边界**：相位门同时停掉壳侧两个常驻定时器——6.7Hz 拖拽板轮询（停表，遮挡只停表、隐藏才清 drag 快照）与 1Hz 渲染看门狗（停表并 reset 证据），映射 = `ShellPhasePlan`，落点与取舍见 [design 25 §5.7](../desktop/25-macos-swift-native-shell.md)；边沿是主事实通道：可见边沿后 250ms 补读一次、停表期每 30s 低频补读兜底（同值命中派发去重，不成环），漏接的可见通知最多 30s 自愈。不断 vendor 会话流，隐藏壳的 WS/React 仍跑（design 06 §4.2 的隐藏壳降载裁决）。**验收**：手工清单归 §5；验收程序归 `docs/checklists/`。
   - **纯 CSS 动画的相位投影**。相位门关闭时用 `document.getAnimations()` 找到现存的 CSS 动画及其伪元素的宿主，只对这些宿主标记暂停。隐藏期间捕获新到的 `animationstart`，按同一规则暂停。恢复可见只移除本次写入的标记，保留动画原有的 CSS 播放状态。缺少 `getAnimations` 的引擎沿用文档根属性回退。Swift WKWebView 在两个 SSH 测试来源和约 45,000 个 DOM 节点下，同机各 6 次模拟遮挡恢复，恢复事件到下一次帧回调由 80–97 ms 降至 0–2 ms。 [相位投影](../../../packages/renderer/src/phase-attribute.ts)
+  - **横向标签条。** 当前视图完成启动并揭示后，窗口可见时观察右栏 Dockkit 标签条及标签宽度。条带确有横向溢出时启用渐隐遮罩及两条滚动时间轴。离屏、遮挡、等待揭示或无溢出时移除时间轴。单纯暂停动画会保留时间轴对象。 [溢出观察](../../../packages/renderer/src/dockkit-tab-overflow.ts)
   - **Rejected alternatives（CSS 动画暂停）**。用根节点属性批量开关后代规则，会在恢复时让 WebKit 重新计算已挂载会话与侧栏的样式。用 Web Animations API 逐个 `pause()` / `play()` 会接管动画作者的播放状态。按插件维护静态名单会漏掉动态加载的动画。
   - **两条门不得混用（相位门 ≠ 注意力门）**：相位门 = `document.visibilityState === 'visible' && isShellVisible()`（可见且未遮挡；后台算力/采样停表/keep-awake）语义不变；注意力门 = `pageForegroundOf(detail, docFacts) = docFacts.visibilityState === 'visible' && isShellVisible(detail) && (detail.active ?? docFacts.hasFocus)`（页面可见 ∧ 窗口在屏 ∧ 应用前台），只服务未读与横幅（[06 §4.2](../client/06-sidebar-enhancements.md)、[19 §3.3](../client/19-notifications.md)）。页面侧单源 = `packages/renderer/src/page-attention.ts`（纯谓词 + `currentPageForeground()` + `subscribePageForeground` 边沿）；`active` 是既有壳可见性事件的 additive 字段（`NSApp.isActive`），**不新增派生字段、不建第二事实通道**；orderOut 前的强制 `.hidden` 派发合成 `active=false`（`visible=false` 已压过注意力，非实时激活读数）。**回退边界**：detail 缺 `active`（旧壳/web 直开）时用 `document.hasFocus()`——旧壳在子 webview/原生面板抢焦点时可能抖动，新壳 `active` 在场不受影响；无壳事件时注意力边沿退化到 window focus/blur + `visibilitychange`。**取舍**：注意力边沿不复用 `page-schedule.ts` 的 focused 读数（该模块无订阅 API），改为新增 `focus`/`blur`/`visibilitychange` 监听并复用既有壳事件单订阅——成本 = ≤3 个页面监听（window focus/blur + document visibilitychange）、每条边沿 1 次回调、无计时器、无 RTT；去重基准 = 订阅时的派生布尔（初始不 notify）。
   - **可见性派发**。事实变化会重放页面事件、派生 focused，并记录 visible、occluded、active、key 与 focused。可见/遮挡边沿负责 keep-awake、拖拽和可见性复检。渲染卡死探针同时要求应用激活，失活即停表并清除先前探测证据。同相位 force 仍可补发页面状态。
@@ -224,9 +225,10 @@
 
 ### D5 keep-awake（v1 设置项，默认关）
 
-- 行为契约：设置项 `keepAwake`（默认关，settings 壳「通用」入口，设计 15）在**开启且窗口可见**（visible 且未遮挡 = 相位门，**不含** `active` 注意力门，见 §D1）时防应用挂起；orderOut/最小化/Cmd+H/切 Space 遮挡期间释放，恢复可见重新持有；退出/停用即释放。仅防应用挂起，不阻止显示器关闭，不引入后台任务。隐藏期长任务可睡 = 当前取舍（是否新增「无条件保持」显式选项待产品裁决，登记见本文件 §D5 的 Rejected alternatives ③ 与 §5 的 v1 范围边界）。**Swift 落点**：`ProcessInfo.processInfo.beginActivity`（`SwiftEdgeHostLegs.swift` 的 `desired = keepAwakeRequested && windowVisible`；design 25 §5 E7）；**Electron 归档面**：`powerSaveBlocker.start('prevent-app-suspension')`。
+- **保持唤醒设置。** `keepAwake` 默认关。开启时只在窗口可见且未遮挡期间持有系统空闲睡眠断言。隐藏、遮挡、最小化、退出或停用即释放，恢复可见重新持有。 [Swift 宿主腿](../../../macos/Sources/DSHChamber/SwiftEdgeHostLegs.swift)
+- **临时后台保活。** macOS 应用菜单可为长任务主动防止系统空闲睡眠 30 分钟，窗口隐藏期间仍生效。用户可通过同一菜单提前结束，退出也释放。macOS 电源管理器负责计时和到期释放。两种断言均允许显示器休眠。 [限时断言](../../../macos/Sources/DSHChamber/TimedKeepAwake.swift)
 
-**Rejected alternatives（keep-awake 可见性门）**：① 维持「设置开启即无条件持有」的旧行为——隐藏/遮挡期仍阻止应用挂起（实机取证：keep-awake 断言已持约 89 h、整机放电约 34 W），与「隐藏窗口不消耗前台算力」的相位目标相反，且隐藏期会话本可随系统睡眠由宿主重连恢复；② 只改默认值或在设置面加说明而不动持有判据——默认值已是关，用户开启后的持有范围问题原样存在，等于用文档偏移代替行为修正；③ 按需可见（现行）——`desired = keepAwakeRequested && windowVisible`，orderOut/最小化/Cmd+H/遮挡即释放、恢复可见重持；接受代价 = 隐藏期长任务可能随系统睡眠暂停，是否新增「无条件保持」显式选项待产品裁决（见上）。
+**Rejected alternatives（keep-awake 可见性门）**。隐藏时无限期持有断言曾持续约 89 小时。由应用 UI 计时释放可能受挂起、卡顿和后台计时合并影响。系统期限提供独立的释放边界。
 
 ### D6 登录自启（v1 设置项）+ 后台启动（v1 不做）
 
@@ -274,7 +276,9 @@
 
 ## 7. 观察者对账与页面恢复
 
-Swift 立即按最新窗口状态切换原生相位。对应的文档可见性事件由 WKWebView 求值成功后确认。前台投递失败时只补发当前修订，后续窗口事件及导航重放会废弃此前的补发。这样后台返回后，恢复调度和可见性订阅能读到同一份前台状态。[文档可见性投递](../../../macos/Sources/DSHChamber/ShellVisibilityDelivery.swift)
+Swift 立即按最新窗口状态切换原生相位。对应的文档可见性事件由 WKWebView 求值成功后确认。前台投递失败时只补发当前修订。窗口状态变化、文档提交或内容进程退出会使旧投递失效。在窗口可见且页面加载完成时，Chamber 等当前文档的前台事件确认后再补发最新的运行时与更新信息快照。更新恢复与失败事件继续即时发送。 [文档可见性投递](../../../macos/Sources/DSHChamber/ShellVisibilityDelivery.swift) · [暂存快照](../../../macos/Sources/DSHChamber/HiddenPageStatePushes.swift)
+
+复显时，仍连通的 `$events` 观察者可复用最近半个前台对账周期内的可信基线，并重排正常对账。Gateway 的事件订阅须有完整基线，内容和连接活动都在最近三分之一静默窗内才复用。来源恢复、基线缺失或过期时继续取样。Sidecar 重启触发显式对账。每次复显强制重拉会让仍存活的来源竞争页面调度和连接预算。 [来源对账](../../../packages/renderer/src/source-facts-reconcile.ts)
 
 官方事件连接代结束时取消在途 waterfall。每次调用拥有自己的插件上下文，回调结束时释放，退役连接代的回答会被丢弃。新代握手独立于旧回调是否遵守取消。**Rejected alternatives**。等待所有插件 Promise 再重建会让一个未完成的交互阻塞同来源所有会话。强制销毁正在被插件使用的上下文也会破坏调用生命周期。[远端事件交付](../../../packages/dsh-api-gateway/src/client/remote-events.ts)
 

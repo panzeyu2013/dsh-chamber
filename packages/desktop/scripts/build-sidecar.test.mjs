@@ -66,6 +66,7 @@ import {
   verifyVendorDshDocs,
   verifyVendorDshRuntime,
 } from './build-sidecar.mjs'
+import { tunePackagedSkillWatchers } from './packaged-skill-watch.mjs'
 // office 资产的 4 文件清单与在场判定单源 = prepare-office-assets.mjs（装配侧不另抄一份）。
 import { OFFICE_SKILL_FILES, verifyOfficeAssets } from './prepare-office-assets.mjs'
 import { platformExecutableName, resolveElectronPackageDir, sharedDistDirFor } from './electron-shared.mjs'
@@ -291,6 +292,43 @@ test('③c dry-run 真校验输入源（显式缺失即抛 / 默认缺失 warn�
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('copied skill preset defaults preserve provider roots and explicit intervals', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-skill-watch-defaults-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bundle = path.join(root, 'node_modules', '@deepseek-ai', 'dsh-web-app')
+  mkdirSync(path.join(bundle, 'presets'), { recursive: true })
+  writeFileSync(path.join(bundle, 'package.json'), JSON.stringify({ dsh: { bundle: {
+    patch: ['./cordis.patch.yml', './presets/standard.patch.yml', './presets/ptc.patch.yml'],
+  } } }))
+  const defaultConfig = `- insert:
+    - id: preset-standard
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: standard
+        plugins:
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js new URL('./assets/', baseUrl).pathname
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+`
+  const disabled = '- id: skill-filesystem\n  disabled: true\n'
+  const standard = path.join(bundle, 'presets', 'standard.patch.yml')
+  const ptc = path.join(bundle, 'presets', 'ptc.patch.yml')
+  const main = path.join(bundle, 'cordis.patch.yml')
+  const ownInterval = defaultConfig.replace('customSkillDirs:', 'watchPollIntervalMs: 250\n              customSkillDirs:')
+  writeFileSync(standard, defaultConfig)
+  writeFileSync(ptc, ownInterval)
+  writeFileSync(main, disabled)
+  assert.deepEqual(tunePackagedSkillWatchers(root), ['dsh-web-app/presets/standard.patch.yml'])
+  assert.equal(readFileSync(standard, 'utf8'), defaultConfig.replace('customSkillDirs:', 'watchPollIntervalMs: 1000\n              customSkillDirs:'))
+  assert.equal(readFileSync(ptc, 'utf8'), ownInterval)
+  assert.equal(readFileSync(main, 'utf8'), disabled)
+  assert.deepEqual(tunePackagedSkillWatchers(root), [], 'reassembly is idempotent')
 })
 
 test('③d vendor/dsh + pnpm 拷贝（Electron extraResources 同款过滤器）', () => {

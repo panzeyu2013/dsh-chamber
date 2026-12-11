@@ -105,7 +105,9 @@ export function decodeResidentSnapshot(raw: unknown): ResidentSnapshotView {
   const release = raw.lastRelease
   if (isRecord(release) && typeof release.sourceId === 'string' && release.sourceId !== '') {
     const at = nonNegativeFinite(release.at)
-    if (at !== undefined) view.lastRelease = { sourceId: release.sourceId, at }
+    if (at !== undefined) view.lastRelease = {
+      sourceId: release.sourceId, at, ...(release.automatic === true ? { automatic: true } : {}),
+    }
   }
   return view
 }
@@ -279,7 +281,7 @@ export function releaseClick(arm: ReleaseArmState, id: string, now: number): Rel
 
 // ---- 最近一次释放（观察面：来源 + 原因）----
 
-/** Label of the source whose manual release finished most recently. */
+/** Label of the source whose release finished most recently. */
 export function lastReleasedSourceLabel(snapshot: ResidentSnapshotView): string | undefined {
   const release = snapshot.lastRelease
   if (release === undefined) return undefined

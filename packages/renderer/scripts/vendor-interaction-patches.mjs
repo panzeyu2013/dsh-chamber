@@ -1272,7 +1272,8 @@ export const SESSION_INTERACTION_PATCHES = Object.freeze([
       Object.freeze({
         expect: '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()',
         replace: '  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()\n'
-          + "  ctx.provide('chamberHasSavedReadingPosition', (sessionId: SessionId): boolean => chatScrollPositions.has(sessionId))",
+          + "  ctx.provide('chamberHasSavedReadingPosition', (sessionId: SessionId): boolean => chatScrollPositions.has(sessionId))\n"
+          + "  ctx.provide('chamberHasAnySavedReadingPosition', (): boolean => chatScrollPositions.size > 0)",
       }),
       Object.freeze({
         expect: "import { ChatView } from './chat/ChatView.tsx'",

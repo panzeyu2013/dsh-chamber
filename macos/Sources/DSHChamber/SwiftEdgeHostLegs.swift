@@ -275,6 +275,7 @@ public final class SwiftEdgeHostLegs {
     private var keepAwakeActivity: NSObjectProtocol?
     /// keep-awake 设置意图（settings 壳的 setKeepAwake；默认 off）。
     private var keepAwakeRequested = false
+    let timedKeepAwake = TimedKeepAwake()
     /// 最近一次收到的窗口可见性（D3）。无接线 / headless = 默认可见 → 旧行为。
     private var windowVisible = true
 
@@ -286,7 +287,7 @@ public final class SwiftEdgeHostLegs {
     /// D3 按需：断言 = 设置开启 **且** 窗口可见。可见性事实来自 D2 的宿主可见性腿
     /// （MainWindowController.pushShellVisibility → windowVisibilityDidChange），
     /// 与渲染侧前台相位门同源；窗口隐藏 / 遮挡 / 最小化期间不再持长期断言
-    /// （实机症状 = 无窗数月仍持 89h）。隐藏期「前台任务」（需保活的长任务）不适用本判据；「遮挡即释放」的取舍由产品裁决。
+    /// （实机症状 = 无窗数月仍持 89h）。明确开启的临时保活由系统单独计时。
     private func updateKeepAwake(enabled: Bool) {
         keepAwakeRequested = enabled
         reconcileKeepAwake()
@@ -325,6 +326,7 @@ public final class SwiftEdgeHostLegs {
     /// 退出清理：显式收回 keep-awake。窗口可能
     /// 已关闭，故不经 A 桥的 no-window 守卫路径（respond 会被挡掉）。
     public func clearKeepAwake() {
+        timedKeepAwake.end()
         updateKeepAwake(enabled: false)
     }
 

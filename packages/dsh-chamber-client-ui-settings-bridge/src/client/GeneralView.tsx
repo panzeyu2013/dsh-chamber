@@ -13,6 +13,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { residentBridge } from '@dsh-chamber/dsh-chamber-client-core'
 import type { SettingsBridgeKey } from '../locales.ts'
 import type { ChamberSettingsStatus, NotificationSurface } from '../ambient/settings-bridge.d.ts'
 import { applySettingsPatch, getSettingsStatus, subscribeSettings } from './settings-store.ts'
@@ -140,6 +141,7 @@ function isMacPlatform(): boolean {
 
 export function GeneralView({ t }: { t: GeneralTranslate }) {
   const status = useSyncExternalStore(subscribeSettings, getSettingsStatus)
+  const idleBudget = useSyncExternalStore(residentBridge.subscribeIdleBudget, residentBridge.idleBudgetEnabled)
   const [saveError, setSaveError] = useState<string | null>(null)
   // Per-instance labelledby (useId): N-ctx shells mount one settings panel each in the
   // SAME document — a static id would alias. The radio group name is generated inside
@@ -304,6 +306,16 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             onChange={(next) => save({ vscodeOpenInNewWindow: next })}
           />
         </div>
+        {typeof window !== 'undefined' && window.dshChamber?.browser !== undefined && (
+          <label className={css.generalSwitchRow}>
+            <div className={css.generalCardText}>
+              <span className={css.generalFieldLabel}>{t('generalIdleViewBudget')}</span>
+              <p className={css.generalHint}>{t('generalIdleViewBudgetDesc')}</p>
+            </div>
+            <input type="checkbox" className={css.generalCardCheck} checked={idleBudget}
+              onChange={event => residentBridge.setIdleBudget(event.currentTarget.checked)} />
+          </label>
+        )}
       </div>
 
       {/* 会话待办区：主开关（默认开）是无边框披露行，开启后展开子设置（三类事件

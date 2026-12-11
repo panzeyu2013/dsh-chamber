@@ -59,6 +59,8 @@ web profile 的 `--port` 固定（非 0 随机）。起始端口本地默认 175
 
 ---
 
+Swift sidecar 在复制内建运行时后，为官方 base 和 web-app 预设资源中的默认 `skill-filesystem` 设置 1 秒探测间隔。资源内的显式配置保留优先级，Cordis 继续应用用户的 profile 和 home 层。已有技能根由文件系统事件监听。缺失路径发现和写入稳定检查使用该间隔。关闭监听会延误技能目录创建和编辑的发现。 [装配配置](../../../packages/desktop/scripts/packaged-skill-watch.mjs)
+
 ## 3. 详细设计
 
 ### 3.1 spawn（detached）与启动命令

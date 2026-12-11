@@ -2,6 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { observeDockkitTabOverflow } from '../../src/dockkit-tab-overflow.ts'
 import { installPhaseAttribute } from '../../src/phase-attribute.ts'
 import {
   installShellVisibilityListener,
@@ -130,4 +131,50 @@ test('the stylesheet fallback still starts hidden and resumes on old engines', (
   doc.dispatchEvent(new Event('visibilitychange'))
   assert.equal(root.attributes.has('data-chamber-phase'), false)
   dispose()
+})
+
+test('Dockkit discovery stops observing the shell once the right column mounts', t => {
+  const observed = new Map<object, MutationObserverFixture>()
+  class MutationObserverFixture {
+    readonly notify: () => void
+    constructor(notify: () => void) { this.notify = notify }
+    observe(target: object): void { observed.set(target, this) }
+    disconnect(): void {
+      for (const [target, observer] of observed) if (observer === this) observed.delete(target)
+    }
+  }
+  class ResizeObserverFixture {
+    observe(): void {}
+    disconnect(): void {}
+  }
+  for (const [name, value] of Object.entries({
+    MutationObserver: MutationObserverFixture,
+    ResizeObserver: ResizeObserverFixture,
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name)
+    t.after(() => {
+      if (previous !== undefined) Object.defineProperty(globalThis, name, previous)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+    Object.defineProperty(globalThis, name, { value, configurable: true })
+  }
+  const doc = documentFixture('visible')
+  const rightbar = { querySelectorAll: () => [] }
+  let mounted = false
+  const root = {
+    ownerDocument: doc,
+    querySelector(selector: string) { return mounted && selector === '[data-rightbar-col]' ? rightbar : null },
+  }
+  const dispose = observeDockkitTabOverflow(root as unknown as HTMLElement)
+  t.after(dispose)
+  assert.deepEqual([...observed.keys()], [root])
+  mounted = true
+  observed.get(root)?.notify()
+  assert.deepEqual([...observed.keys()], [rightbar])
+  doc.visibilityState = 'hidden'
+  doc.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(observed.size, 0)
+  doc.visibilityState = 'visible'
+  doc.dispatchEvent(new Event('visibilitychange'))
+  assert.deepEqual([...observed.keys()], [rightbar])
 })

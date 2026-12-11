@@ -1,8 +1,8 @@
 /**
- * Publish resident diagnostics and admit explicit releases. DOM walks are
+ * Publish resident diagnostics and admit manual or budgeted releases. DOM walks are
  * scoped to the subscribed diagnostics panel.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from '../background-phase.ts'
 import { afterNextPaint } from '../frame-coalescer.ts'
 import { presentationInteractionHeld, useInputActivity } from './use-input-activity.ts'
@@ -11,6 +11,7 @@ import {
   residentBridge, type ResidentReleaseFact,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { buildResidentSnapshot } from '../resident-snapshot.ts'
+import { olderIdleViews } from '../resident-budget.ts'
 
 /** Minimal structural shell-state shape the guard needs (avoids importing shell.ts). */
 export interface ResidentShellStateLike {
@@ -45,10 +46,13 @@ export interface ResidentGuardDeps {
   readonly labels: Readonly<Record<string, string>>
   /** Whether the scheduler accepted the disposal and enqueued the unmount. */
   readonly reclaimView: (id: string, reason: 'release') => boolean
+  readonly mayReleaseIdleInstance: (id: string) => boolean
 }
 
 /** Only sample a stable set of views while the diagnostic panel is listening. */
 const DOM_SAMPLE_QUIET_MS = 1_000
+const RECENT_HIDDEN_REMOTES = 2
+const IDLE_RELEASE_MS = 30_000
 
 function monotonicNow(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -83,6 +87,7 @@ function shellDomNodes(id: string): number | undefined {
 
 export function useResidentGuard(deps: ResidentGuardDeps) {
   useInputActivity()
+  const idleBudgetEnabled = useSyncExternalStore(residentBridge.subscribeIdleBudget, residentBridge.idleBudgetEnabled)
   const depsRef = useRef(deps)
   depsRef.current = deps
   const lastActiveAtRef = useRef<Record<string, number>>({})
@@ -114,7 +119,7 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
     }))
   }, [])
 
-  const releaseSource = useCallback((id: string): boolean => {
+  const releaseSource = useCallback((id: string, automatic = false): boolean => {
     const d = depsRef.current
     const view = liveView(d)
     if (id === d.localId || releasingRef.current.has(id) || !d.mountedViews.includes(id)) return false
@@ -123,6 +128,7 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
     if (!isSettledShell(shell)) return false
     const surface = findInstanceView(id)
     if (surface !== null && presentationInteractionHeld(surface)) return false
+    if (automatic && !d.mayReleaseIdleInstance(id)) return false
     releasingRef.current.set(id, undefined)
     let accepted = false
     try {
@@ -131,7 +137,7 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
       if (!accepted) releasingRef.current.delete(id)
     }
     if (!accepted) return false
-    releasingRef.current.set(id, { shell, fact: { sourceId: id, at: monotonicNow() } })
+    releasingRef.current.set(id, { shell, fact: { sourceId: id, at: monotonicNow(), ...(automatic ? { automatic: true } : {}) } })
     return true
   }, [])
 
@@ -169,6 +175,45 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
   }, [deps.mountedViews, deps.labels, deps.shellStates])
 
   useEffect(() => residentBridge.onReleaseRequest(releaseSource), [releaseSource])
+
+  useEffect(() => {
+    if (!idleBudgetEnabled || typeof document === 'undefined') return
+    let cancel: (() => void) | undefined
+    const schedule = (visible: boolean): void => {
+      cancel?.()
+      cancel = undefined
+      if (!visible) return
+      const d = depsRef.current
+      const view = liveView(d)
+      if (view.active !== view.painted || view.painted === '') return
+      const activeAt = (id: string): number => lastActiveAtRef.current[id] ?? 0
+      const hidden = d.mountedViews.filter(id => id !== d.localId && id !== view.painted
+        && d.shellStates[id]?.booted === true)
+      const older = olderIdleViews(hidden, lastActiveAtRef.current, RECENT_HIDDEN_REMOTES)
+      if (older.length === 0) return
+      const quietUntil = activeAt(view.painted) + IDLE_RELEASE_MS
+      const check = (): void => {
+        cancel = afterNextPaint(() => {
+          const current = liveView(depsRef.current)
+          if (current.active !== view.active || current.painted !== view.painted || !residentBridge.idleBudgetEnabled()
+            || !shouldRunBackgroundPhase(document.visibilityState)) return
+          for (const id of older) {
+            if (monotonicNow() - activeAt(id) >= IDLE_RELEASE_MS && releaseSource(id, true)) return
+          }
+          // Task completion and closing a tab can make a view releasable without changing shell state.
+          wait(IDLE_RELEASE_MS)
+        }, { requireFrame: true })
+      }
+      const wait = (delay: number): void => {
+        const timer = setTimeout(check, delay)
+        cancel = () => clearTimeout(timer)
+      }
+      wait(Math.max(0, quietUntil - monotonicNow()))
+    }
+    const unsubscribe = subscribeBackgroundPhase(document, schedule)
+    schedule(shouldRunBackgroundPhase(document.visibilityState))
+    return () => { cancel?.(); unsubscribe() }
+  }, [idleBudgetEnabled, deps.activeView, deps.paintedView, deps.mountedViews, deps.shellStates, releaseSource])
 
   // DOM walks are driven by diagnostics, one shell after each paint for a settled view.
   useEffect(() => {

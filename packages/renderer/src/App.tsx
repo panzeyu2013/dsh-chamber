@@ -75,7 +75,7 @@ import { useProjectionPublish } from './app-hooks/use-projection-publish.ts'
 import { useDeliveryAcks } from './app-hooks/use-delivery-acks.ts'
 import { useSourceLifecycle } from './app-hooks/use-source-lifecycle.ts'
 import { useNotificationBoot } from './app-hooks/use-notification-boot.ts'
-import { reconnectInstanceConnection, disposeAllShells, disposeInstanceShell, type ShellState } from './shell.ts'
+import { reconnectInstanceConnection, disposeAllShells, disposeInstanceShell, mayReleaseIdleInstance, type ShellState } from './shell.ts'
 // 官方 Button atom，按 DEEP SOURCE PATH 导入：package BARREL 还会把 primitives 的
 // markdown / CodeBlock 家族带进 main graph（它在 App mount 前求值），deep path 只把
 // 它们留在 chamber entry。
@@ -1145,7 +1145,7 @@ export default function App() {
     mountedViews, activeView, paintedView, viewStore,
     pendingView: pendingViewRef, settingsTarget: settingsTargetRef,
     shellStates, localId: LOCAL_INSTANCE_ID,
-    labels: serverLabels, reclaimView,
+    labels: serverLabels, reclaimView, mayReleaseIdleInstance,
   })
   useVisibilityCompensation({
     runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,

@@ -39,7 +39,16 @@ final class ShellVisibilityDelivery {
         self.schedule = schedule
     }
 
-    func publish(_ facts: ShellVisibilityFacts, force: Bool, send: @escaping Send) {
+    var foregroundAcknowledged: Bool { delivered?.foregroundAllowed == true }
+
+    func invalidateDocument() {
+        revision &+= 1
+        pending = nil
+        delivered = nil
+    }
+
+    func publish(_ facts: ShellVisibilityFacts, force: Bool,
+                 didDeliver: (() -> Void)? = nil, send: @escaping Send) {
         guard force || (pending ?? delivered) != facts else { return }
         revision &+= 1
         pending = facts
@@ -52,6 +61,7 @@ final class ShellVisibilityDelivery {
                 if error == nil {
                     self.delivered = facts
                     self.pending = nil
+                    didDeliver?()
                 } else if facts.foregroundAllowed && number < 3 {
                     self.schedule([0.1, 0.4, 1.6][number]) { attempt(number + 1) }
                 } else {

@@ -15,6 +15,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { clearHostPathScope, publishHostPathScope } from '../host-path-scope.ts'
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { observeDockkitTabOverflow } from '../dockkit-tab-overflow.ts'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { createListenerSet, dismissVisibleRowCard } from '@dsh-chamber/dsh-chamber-client-core'
 import { useSourcePresentation } from '../app-hooks/use-source-presentation.ts'
@@ -644,6 +645,11 @@ export default function InstanceView({
     holdOutgoingConversation: holdOutgoingConversation === true,
     failedSessionId: openRecovery === 'failed' ? currentSessionId : undefined,
   })
+  useEffect(() => {
+    const root = containerRef.current
+    if (active && !veilVisible && shell.booted && root !== null
+      && CSS.supports('animation-timeline', 'scroll(self inline)')) return observeDockkitTabOverflow(root)
+  }, [active, veilVisible, shell.booted, retryToken])
   const switchAction = selection !== undefined && selection.signal === sessionSwitchAction?.signal
     ? sessionSwitchAction : undefined
   const showOpenRecovery = selection === undefined || (selection.sourceId === instanceId && selection.sessionId === currentSessionId)

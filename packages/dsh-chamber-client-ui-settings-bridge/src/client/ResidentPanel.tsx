@@ -124,7 +124,7 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
   useEffect(() => {
     if (releasingId === null) return
     const release = snapshot.lastRelease
-    if (release !== undefined && release.sourceId === releasingId && release.at >= requestedAtRef.current) {
+    if (release !== undefined && !release.automatic && release.sourceId === releasingId && release.at >= requestedAtRef.current) {
       setReleasingId(null)
     }
   }, [snapshot, releasingId])
@@ -201,7 +201,7 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
       <p className={css.generalHint}>{t('generalResidentReleaseHint')}</p>
       {lastReleased !== undefined && (
         <p className={css.generalHint} role="status">
-          {t('generalResidentLastRelease', { label: lastReleased })}
+          {t(snapshot.lastRelease?.automatic ? 'generalResidentLastIdleRelease' : 'generalResidentLastRelease', { label: lastReleased })}
         </p>
       )}
       {releaseRequested && (

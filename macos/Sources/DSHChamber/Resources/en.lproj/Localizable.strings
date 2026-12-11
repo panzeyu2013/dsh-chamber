@@ -18,6 +18,8 @@
 /* ===== 主菜单：App ===== */
 "menu.aboutApp" = "About %@";
 "menu.checkForUpdates" = "Check for Updates…";
+"menu.timedKeepAwake" = "Keep Awake in Background for 30 Minutes";
+"menu.endTimedKeepAwake" = "End Temporary Keep Awake";
 "menu.services" = "Services";
 "menu.hideApp" = "Hide %@";
 "menu.hideOthers" = "Hide Others";

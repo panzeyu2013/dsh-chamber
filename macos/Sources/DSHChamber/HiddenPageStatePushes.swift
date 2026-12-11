@@ -1,4 +1,4 @@
-/// Runtime and update UI snapshots can wait until the window is on screen.
+/// Runtime and update UI snapshots can wait until the window can paint them.
 /// Other push channels retain their normal delivery and acknowledgement paths.
 struct HiddenPageStatePushes {
     private static let runtime = "dsh-chamber:runtime-state-changed"
@@ -9,9 +9,9 @@ struct HiddenPageStatePushes {
     private var pending: [String: AnyCodable] = [:]
 
     /// Live delivery supersedes any earlier snapshot for the same channel.
-    mutating func shouldDefer(event: String, payload: AnyCodable?, windowVisible: Bool) -> Bool {
+    mutating func shouldDefer(event: String, payload: AnyCodable?, foregroundAllowed: Bool) -> Bool {
         guard event == Self.runtime || event == Self.update else { return false }
-        guard !windowVisible, let payload, Self.isSnapshot(event: event, payload: payload) else {
+        guard !foregroundAllowed, let payload, Self.isSnapshot(event: event, payload: payload) else {
             pending.removeValue(forKey: event)
             return false
         }
@@ -27,8 +27,9 @@ struct HiddenPageStatePushes {
         return state["restartFailureText"] == nil && state["failureKind"] != .string("download-network")
     }
 
-    mutating func takeDeferred() -> [(event: String, payload: AnyCodable)] {
-        [Self.runtime, Self.update].compactMap { event in
+    mutating func takeDeferred(foregroundAllowed: Bool, pageLoading: Bool) -> [(event: String, payload: AnyCodable)] {
+        guard foregroundAllowed, !pageLoading else { return [] }
+        return [Self.runtime, Self.update].compactMap { event in
             pending.removeValue(forKey: event).map { (event, $0) }
         }
     }

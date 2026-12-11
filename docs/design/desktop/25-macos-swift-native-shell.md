@@ -181,7 +181,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 | 边沿 | 现行 Swift 契约（不变量/边界） |
 |---|---|
 | E1/E20 | `NSWindow`+`WKWebView`；`windowShouldClose` 按 14 D1 hide 而非关、mac Dock 为恢复入口；close-behavior='quit' 走完整确认链，绝不无窗常驻；重建只允许单窗 |
-| E7 | keep-awake = 设置开启且窗口可见（遮挡/最小化即释放），启动期 reconcile `keepAwake`（缺省 off / 损坏 loud+off；14 §D5） |
+| E7 | keep-awake 设置开启且窗口可见时持有断言。启动时读取 `keepAwake`，缺省关，损坏落日志并关。应用菜单另有可取消的临时后台断言。 [行为契约](../runtime/14-sleep-background.md#d5-keep-awakev1-设置项默认关) |
 | E19 | 三事件映射（didStartProvisional/didFinish/webViewWebContentProcessDidTerminate）+ 500ms 有界重载（60s ≤3 次 + NSAlert）；unresponsive 腿 v1 不可移植 → `RendererHangWatchdog` 心跳探针；前端 boot 逃生归页面（05 §4.3）；**自动重载 = EXTRA+**（上游当前 pin 无对应符号；本壳语义 = §3.3 启动序列的 WebView 恢复腿） |
 | E21 | 宿主可见性事实（`dsh-chamber:shell-visibility {visible, occluded, active}`；`active = NSApp.isActive` 为 additive 字段）= 页面唯一事实通道（14 §D1）；相位门（可见且未遮挡）与注意力门（相位 ∧ active）分用，`focused` 事实按 `isKeyWindow && foregroundAllowed && NSApp.isActive` 派生、应用失活另有 `didResignActive` 显式推 `false` 兜底（§4.1）。 |
 | E3/E4/E16 | Edit 菜单保 Cmd+C/V/全选（上游菜单基准 = registry native-chrome evidence，见 §4.1）；网页 Notification 无预拒绝 API（双路径风险待实测）；剪贴板写自动放行、读走 NSPasteboard 用户授权 |
@@ -202,11 +202,11 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 **页面调度采样**。出货页每 250 ms 取一次事件循环样本。有界存活性观测期间才共享帧采样，文档隐藏或 Swift 窗口离屏、完全遮挡时停表。Inspector 可用 `__dshChamberPageTickMode` 对照 `on-demand`（默认）、`sampled-raf`、`raf`、`timer` 与 `off`。以 `__dshChamberPageTickIntervalMs` 调整定时采样间隔，支持 16–5000 ms。Swift 的独立卡死看门狗只在窗口可见、未遮挡且应用激活时运行。宿主每秒检查期限，每 5 秒至多探测一次，每次探测在页面最多安排一帧。取舍见 [后台与恢复 §D1](../runtime/14-sleep-background.md)。
 
-系统隐藏应用时，AppKit 在失去 key 的通知中仍可能通过 `NSApp.keyWindow` 返回原主窗，WebKit 因此能在文档已经隐藏后继续更新编辑光标。主窗可见且是应用的 key window 时，[Swift 壳](../../../macos/Sources/DSHChamber/ShellApplicationHide.swift) 在 `willHide` 先通过 `orderOut` 让窗口离屏，保留 WKWebView 的第一响应者和页面选区。在 `didUnhide` 恢复本次被主动移出屏幕且仍需恢复的同一个主窗。显式关窗会取消这次恢复。最小化和其他窗口的隐藏由 AppKit 处理。
+系统隐藏应用时，AppKit 在失去 key 的通知中仍可能通过 `NSApp.keyWindow` 返回原主窗，WebKit 因此能在文档已经隐藏后继续更新编辑光标。[Swift 壳](../../../macos/Sources/DSHChamber/ShellApplicationHide.swift) 在 `willHide` 先移出可见的主窗，条件是它持有 key，或 AppKit 暂无 key 且仍认它为 main window。WKWebView 的第一响应者和页面选区继续有效。`didUnhide` 复原本次移出的同一窗口，已有其他 key window 时在其下恢复。显式关窗取消恢复。最小化由 AppKit 处理。
 
 **Rejected alternatives（隐藏时的编辑光标）**。切走 WKWebView 的第一响应者会让紧接复显的首键插错位置。调用应用失活无法保证 WebKit 收敛到隐窗的焦点状态。补发 WebKit 的视图可见性回调只更新可见性，实测仍有光标唤醒。 [WebKit 的窗口活跃判定](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/mac/PageClientImplMac.mm#L172-L176)
 
-主窗离屏时，Swift 对运行时和普通更新状态各保留最新快照。窗口恢复且页面加载完成后，先投递可见性状态，再补发快照。更新失败、恢复信号和未知更新相位走实时交付，实时快照覆盖同通道待发状态。文档提交、WebContent 终止或 sidecar 重启会清理待发快照。 [快照交付](../../../macos/Sources/DSHChamber/HiddenPageStatePushes.swift) · [更新恢复消费者](../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/update-store.ts)
+主窗离屏或完全遮挡时，Swift 对运行时和普通更新状态各保留最新快照。窗口进入可见且未遮挡相位，页面加载完成后，先投递可见性状态，再补发快照。更新失败、恢复信号和未知更新相位走实时交付，实时快照覆盖同通道待发状态。文档提交、WebContent 终止或 sidecar 重启会清理待发快照。 [快照交付](../../../macos/Sources/DSHChamber/HiddenPageStatePushes.swift) · [更新恢复消费者](../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/update-store.ts)
 
 **Rejected alternatives（隐藏时的页面状态推送）**。每个快照立即唤起 WKWebView 会在离屏时产生页面工作。整条桥暂停会延后通知、深链及其回执。按更新通道一律保留最新值会丢失用来释放下载或重启操作的失败信号。
 

@@ -9,16 +9,20 @@ final class HiddenPageStatePushesTests: XCTestCase {
 
     func testHiddenSnapshotsReplayOnlyTheLatestForEachChannel() {
         var pushes = HiddenPageStatePushes()
-        XCTAssertTrue(pushes.shouldDefer(event: runtime, payload: .object([:]), windowVisible: false))
-        XCTAssertTrue(pushes.shouldDefer(event: update, payload: checking, windowVisible: false))
-        XCTAssertTrue(pushes.shouldDefer(event: runtime, payload: runtimeState, windowVisible: false))
+        XCTAssertTrue(pushes.shouldDefer(event: runtime, payload: .object([:]), foregroundAllowed: false))
+        XCTAssertTrue(pushes.shouldDefer(event: update, payload: checking, foregroundAllowed: false))
+        XCTAssertTrue(pushes.shouldDefer(event: runtime, payload: runtimeState, foregroundAllowed: false))
         let available: AnyCodable = .object(["phase": .string("available")])
-        XCTAssertTrue(pushes.shouldDefer(event: update, payload: available, windowVisible: false))
+        XCTAssertTrue(pushes.shouldDefer(event: update, payload: available, foregroundAllowed: false))
 
-        let replay = pushes.takeDeferred()
+        XCTAssertTrue(pushes.takeDeferred(foregroundAllowed: false, pageLoading: false).isEmpty,
+                      "Showing a still-occluded window must not drain the snapshots")
+        XCTAssertTrue(pushes.takeDeferred(foregroundAllowed: true, pageLoading: true).isEmpty,
+                      "A visible but loading page must not lose pending snapshots")
+        let replay = pushes.takeDeferred(foregroundAllowed: true, pageLoading: false)
         XCTAssertEqual(replay.map(\.event), [runtime, update])
         XCTAssertEqual(replay.map(\.payload), [runtimeState, available])
-        XCTAssertTrue(pushes.takeDeferred().isEmpty)
+        XCTAssertTrue(pushes.takeDeferred(foregroundAllowed: true, pageLoading: false).isEmpty)
     }
 
     func testRecoveryPushesStayLiveAndSupersedeEarlierUpdateSnapshots() {
@@ -30,30 +34,30 @@ final class HiddenPageStatePushesTests: XCTestCase {
         ]
         for recovery in recoveryStates {
             var pushes = HiddenPageStatePushes()
-            XCTAssertTrue(pushes.shouldDefer(event: runtime, payload: runtimeState, windowVisible: false))
-            XCTAssertTrue(pushes.shouldDefer(event: update, payload: checking, windowVisible: false))
-            XCTAssertFalse(pushes.shouldDefer(event: update, payload: recovery, windowVisible: false))
-            XCTAssertEqual(pushes.takeDeferred().map(\.event), [runtime])
+            XCTAssertTrue(pushes.shouldDefer(event: runtime, payload: runtimeState, foregroundAllowed: false))
+            XCTAssertTrue(pushes.shouldDefer(event: update, payload: checking, foregroundAllowed: false))
+            XCTAssertFalse(pushes.shouldDefer(event: update, payload: recovery, foregroundAllowed: false))
+            XCTAssertEqual(pushes.takeDeferred(foregroundAllowed: true, pageLoading: false).map(\.event), [runtime])
         }
     }
 
     func testVisiblePushWinsOverDeferredSnapshotAndResetClearsPendingState() {
         var pushes = HiddenPageStatePushes()
-        XCTAssertTrue(pushes.shouldDefer(event: runtime, payload: .object([:]), windowVisible: false))
-        XCTAssertFalse(pushes.shouldDefer(event: runtime, payload: runtimeState, windowVisible: true))
-        XCTAssertTrue(pushes.takeDeferred().isEmpty)
+        XCTAssertTrue(pushes.shouldDefer(event: runtime, payload: .object([:]), foregroundAllowed: false))
+        XCTAssertFalse(pushes.shouldDefer(event: runtime, payload: runtimeState, foregroundAllowed: true))
+        XCTAssertTrue(pushes.takeDeferred(foregroundAllowed: true, pageLoading: false).isEmpty)
 
-        XCTAssertTrue(pushes.shouldDefer(event: update, payload: checking, windowVisible: false))
+        XCTAssertTrue(pushes.shouldDefer(event: update, payload: checking, foregroundAllowed: false))
         pushes.reset()
-        XCTAssertTrue(pushes.takeDeferred().isEmpty)
+        XCTAssertTrue(pushes.takeDeferred(foregroundAllowed: true, pageLoading: false).isEmpty)
     }
 
     func testEventChannelsAndUnknownUpdateShapesStayLive() {
         var pushes = HiddenPageStatePushes()
         XCTAssertFalse(pushes.shouldDefer(event: "dsh-chamber:notification-open",
-                                          payload: .object([:]), windowVisible: false))
-        XCTAssertFalse(pushes.shouldDefer(event: update, payload: .object([:]), windowVisible: false))
-        XCTAssertFalse(pushes.shouldDefer(event: runtime, payload: nil, windowVisible: false))
-        XCTAssertTrue(pushes.takeDeferred().isEmpty)
+                                          payload: .object([:]), foregroundAllowed: false))
+        XCTAssertFalse(pushes.shouldDefer(event: update, payload: .object([:]), foregroundAllowed: false))
+        XCTAssertFalse(pushes.shouldDefer(event: runtime, payload: nil, foregroundAllowed: false))
+        XCTAssertTrue(pushes.takeDeferred(foregroundAllowed: true, pageLoading: false).isEmpty)
     }
 }

@@ -373,13 +373,13 @@
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3435,
+      "lines": 3434,
       "target": 3272,
       "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first."
     },
     {
       "path": "macos/Sources/DSHChamber/AppDelegate.swift",
-      "lines": 2068,
+      "lines": 2067,
       "target": 2160,
       "note": "FROZEN, no adjudicated target: app lifecycle assembly (env/packaged-path resolution, BridgeClient creation, sidecar start, main window, tray, quit confirmation), including system-shutdown quit confirmation and the visibility-restore legs. The row locks growth only; DSH_CHAMBER_APP_SESSION_ID injection stays non-secret."
     },

@@ -12,12 +12,38 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createSourceMuxFacts, openEventsFrame, type MuxSocket } from '../../src/source-mux-facts.ts'
+import { createFactsReconcileQueue } from '../../src/source-facts-reconcile.ts'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
 const LIFECYCLE = read('../../src/app-hooks/use-session-facts-lifecycle.ts')
 const COMPENSATION = read('../../src/app-hooks/use-visibility-compensation.ts')
 const APP = read('../../src/App.tsx')
+
+test('a resume preserves the forced remote reads left by a hidden restart', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const document = { visibilityState: 'hidden' }
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: document })
+  const reasons: Array<'resume' | undefined> = []
+  const queue = createFactsReconcileQueue(new Map([['remote', { reconcile: reason => reasons.push(reason) }]]), new Map())
+  t.after(() => {
+    queue.cancel()
+    t.mock.timers.reset()
+    if (previous) Object.defineProperty(globalThis, 'document', previous)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  queue.reconcile()
+  t.mock.timers.tick(100)
+  assert.equal(reasons.length, 0)
+  document.visibilityState = 'visible'
+  queue.reconcileOnResume()
+  t.mock.timers.tick(100)
+  assert.deepEqual(reasons, [undefined])
+  queue.reconcileOnResume()
+  t.mock.timers.tick(100)
+  assert.deepEqual(reasons, [undefined, 'resume'])
+})
 
 test('a return re-arms the live observer cadence after five hidden minutes; a queued observer waits for admission', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
@@ -56,19 +82,28 @@ test('a return re-arms the live observer cadence after five hidden minutes; a qu
   socket.onmessage!({ data: JSON.stringify({ type: 'item', streamId: 'events', value: { type: 'ready', clientId: 'live' } }) })
   await settle()
   assert.equal(reads, 1)
+  document.visibilityState = 'visible'
+  facts.reconcile('resume')
+  await settle()
+  assert.equal(reads, 1, 'a fresh live baseline survives a short loss of visibility')
+  t.mock.timers.tick(30_000)
+  await settle()
+  assert.equal(reads, 2, 'skipping a fresh read still arms the normal cadence')
+  document.visibilityState = 'hidden'
+  t.mock.timers.tick(30_000)
   t.mock.timers.tick(300_000)
   await settle()
-  assert.equal(reads, 1, 'the hidden fallback checks visibility without running a baseline')
+  assert.equal(reads, 2, 'the hidden fallback checks visibility without running a baseline')
   document.visibilityState = 'visible'
-  facts.reconcile()
+  facts.reconcile('resume')
   await settle()
-  assert.equal(reads, 2, 'the return immediately runs the baseline')
+  assert.equal(reads, 3, 'the return refreshes an aged baseline immediately')
   t.mock.timers.tick(29_999)
   await settle()
-  assert.equal(reads, 2)
+  assert.equal(reads, 3)
   t.mock.timers.tick(1)
   await settle()
-  assert.equal(reads, 3, 'the return also replaces the five-minute timer with the foreground cadence')
+  assert.equal(reads, 4, 'the return also replaces the five-minute timer with the foreground cadence')
 })
 
 test('the foreground edge has ONE owner (visibility compensation) and the facts hook only registers', () => {
@@ -80,7 +115,7 @@ test('the foreground edge has ONE owner (visibility compensation) and the facts 
   assert.match(COMPENSATION, /reconcileFactsRef\.current\(\)/,
     'the compensation round must drain the registered facts/mux reconcile')
   // 事实 hook 不得自建第二套相位边沿（接线锁 shell-visibility.test.ts 同判据）。
-  assert.match(LIFECYCLE, /reconcileFactsRef\.current = reconcile/,
+  assert.match(LIFECYCLE, /reconcileFactsRef\.current = reconcileOnResume/,
     'the facts hook registers its reconcile surface instead of subscribing phase edges')
   assert.doesNotMatch(LIFECYCLE, /subscribeShellVisibility|subscribeForegroundPhase/,
     'no second phase edge may live in the facts hook')

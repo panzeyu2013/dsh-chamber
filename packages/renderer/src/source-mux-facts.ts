@@ -708,7 +708,7 @@ export interface SourceMuxStatus {
 export interface SourceMuxFacts {
   start(): void
   stop(): void
-  reconcile(): void
+  reconcile(reason?: 'resume'): void
   status(): SourceMuxStatus
 }
 
@@ -2049,11 +2049,15 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       // 基线从连接 open 后取；连接失败时不得宣称已有可信事实。
       connect()
     },
-    reconcile(): void {
+    reconcile(reason): void {
       if (stopped || (cancelOpening && socket === null)) return
       // 相位恢复时把兜底节拍也拉回 30s：只补一轮 baseline 不够——隐藏期武装的 5 分钟
       // 自愈 timer 仍在途，不重臂会让恢复后最长再等 5 分钟才回到常态对账。
       armReconcile()
+      if (reason === 'resume' && socketReady && baselineTrusted && lastTrustedBaselineAt !== null) {
+        const age = now() - lastTrustedBaselineAt
+        if (age >= 0 && age < reconcileIntervalMs / 2) return
+      }
       runBaseline()
     },
     stop(): void {

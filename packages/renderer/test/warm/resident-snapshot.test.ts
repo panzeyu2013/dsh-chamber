@@ -6,6 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import { canReleaseIdleView, olderIdleViews } from '../../src/resident-budget.ts'
 import { buildResidentSnapshot, type ResidentSnapshotInputs } from '../../src/resident-snapshot.ts'
 
 function inputs(overrides: Partial<ResidentSnapshotInputs> = {}): ResidentSnapshotInputs {
@@ -114,4 +115,62 @@ test('purity: the builder never mutates its inputs', () => {
   buildResidentSnapshot(input)
   buildResidentSnapshot(input)
   assert.equal(JSON.stringify({ mounted: input.mountedIds, lastActiveAt, released: [...input.releasedIds] }), before)
+})
+
+test('the idle budget reserves the two most recent offscreen remotes', () => {
+  assert.deepEqual(olderIdleViews([], {}, 2), [])
+  assert.deepEqual(olderIdleViews(['a', 'b'], { a: 20, b: 15 }, 2), [])
+  assert.deepEqual(olderIdleViews(['a', 'b', 'c', 'd'], { a: 30, b: 10, c: 20, d: 5 }, 2), ['d', 'b'])
+})
+
+function fixture() {
+  const row = { id: 'session', running: false, retainedBy: { mainView: 1, sidebarView: 1 } as Record<string, number> }
+  const catalog = { phase: 'ready', byId: { session: row } }
+  const input = { draft: '', phase: 'plain', attachmentIds: [] as string[] }
+  const session = { running: false, historyLoadStatus: 'idle', openState: 'open', awaitingFirstTurn: false, pendingSubmissions: [] as string[] }
+  const state = { tabs: [] as { sessionId: string }[], anchor: false }
+  const faces: Record<string, unknown> = {
+    chamberHasAnySavedReadingPosition: () => state.anchor,
+    sidebarRight: { openTabs: { getSnapshot: () => state.tabs } },
+    sessions: { list: { getSnapshot: () => catalog }, binding: (id: string) => id === row.id
+      ? { ctx: {}, session: { getSnapshot: () => session } } : undefined },
+    conversation: { input: { for: () => ({ state: { getSnapshot: () => input } }) } },
+  }
+  return { context: { get: (key: string) => faces[key] }, faces, catalog, row, input, session, state }
+}
+
+test('an idle main conversation and its empty right sidebar can be released together', () => {
+  const f = fixture()
+  assert.equal(canReleaseIdleView(f.context), true)
+  f.catalog.phase = 'pending'
+  assert.equal(canReleaseIdleView(f.context), false)
+  f.catalog.phase = 'ready'
+  f.row.running = true
+  assert.equal(canReleaseIdleView(f.context), false)
+  f.row.running = false
+  f.session.pendingSubmissions.push('in-flight')
+  assert.equal(canReleaseIdleView(f.context), false)
+  f.session.pendingSubmissions.length = 0
+  f.session.historyLoadStatus = 'pendingConsumption'
+  assert.equal(canReleaseIdleView(f.context), false)
+})
+
+test('anchors, guest tabs, drafts, and extraneous retainers veto the budget', () => {
+  const f = fixture()
+  f.state.anchor = true
+  assert.equal(canReleaseIdleView(f.context), false)
+  f.state.anchor = false
+  f.state.tabs.push({ sessionId: 'another-instance-session' })
+  assert.equal(canReleaseIdleView(f.context), true)
+  f.state.tabs.push({ sessionId: 'session' })
+  assert.equal(canReleaseIdleView(f.context), false)
+  f.state.tabs.length = 0
+  f.input.draft = 'draft'
+  assert.equal(canReleaseIdleView(f.context), false)
+  f.input.draft = ''
+  f.row.retainedBy.draft = 1
+  assert.equal(canReleaseIdleView(f.context), false)
+  delete f.row.retainedBy.draft
+  delete f.faces.sidebarRight
+  assert.equal(canReleaseIdleView(f.context), false)
 })

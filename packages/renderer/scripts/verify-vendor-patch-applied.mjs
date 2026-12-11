@@ -129,8 +129,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
-    what: 'the chat context exposes the presence of a saved reading position',
-    present: /\.provide\(["']chamberHasSavedReadingPosition["'],\s*\(?([\w$]+)\)?\s*=>\s*[\w$]+\.has\(\1\)\)/u,
+    what: 'the chat context checks one or all saved reading positions against the same map',
+    present: /([\w$]+)\.provide\(["']chamberHasSavedReadingPosition["'],\s*\(?([\w$]+)\)?\s*=>\s*([\w$]+)\.has\(\2\)\)\s*[,;]\s*\1\.provide\(["']chamberHasAnySavedReadingPosition["'],\s*\(\)\s*=>\s*\3\.size\s*>\s*0\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts',

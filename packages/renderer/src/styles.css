@@ -186,6 +186,14 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
   transition: none !important;
 }
 
+/* Dockkit's two scroll timelines start before animationstart can mark an owner.
+   Arm the edge fade only after a visible strip reports actual overflow. */
+.instance-shell [data-rightbar-col] [data-dockkit-strip-tabs]:not([data-chamber-dockkit-overflow]),
+:is(.instance-hidden, .instance-pending, .instance-veil-held) .instance-shell [data-rightbar-col] [data-dockkit-strip-tabs] {
+  animation-name: none;
+  mask-image: none;
+}
+
 /* 后台 boot 的视图（空闲预热 / 切换后仍在加载）：仅 visibility 隐藏——
    保留完整 style/layout（dsh 虚拟列表等依赖测量与 IntersectionObserver 的
    机制在 boot 期间正常工作；content-visibility 会跳过这些）。boot 是一次性

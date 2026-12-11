@@ -6256,6 +6256,8 @@ test('remote reopens at the tail stay compact while saved reading, repair and ol
     binding: 'chatScrollPositions',
   })
   const hasSavedReadingPosition = services.get('chamberHasSavedReadingPosition')
+  const hasAnySavedReadingPosition = services.get('chamberHasAnySavedReadingPosition')
+  assert.equal(hasAnySavedReadingPosition(), false)
   const compactWindow = { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } }
   for (const transport of ['ssh', 'http']) {
     const remote = sessionOpenHarness(patched.code, transport, hasSavedReadingPosition)
@@ -6268,6 +6270,7 @@ test('remote reopens at the tail stay compact while saved reading, repair and ol
     assert.deepEqual(remote.streams[1].firstOptions, compactWindow)
     assert.deepEqual(remote.streams[1].reconnectOptions, compactWindow)
     readingPositions.set('session', { anchorKey: 'message-4', anchorTop: 12, scrollTop: 230 })
+    assert.equal(hasAnySavedReadingPosition(), true)
     await remote.makeSession().doOpen(0)
     assert.equal(remote.streams[2].firstOptions, undefined)
     assert.equal(remote.streams[2].reconnectOptions, undefined)

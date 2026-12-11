@@ -92,6 +92,7 @@ import {
 import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { PendingOpenQueue } from './pending-open-queue.ts'
 import { PERF_MARKS, perfMark } from './perf-marks.ts'
+import { canReleaseIdleView } from './resident-budget.ts'
 import { scopeWarmHistoryOpening, type ViewStore } from './host/view-store.ts'
 
 const CHAMBER_BOOT = '@dsh-chamber/app'
@@ -1322,6 +1323,15 @@ export function openInstanceSession(instanceId: string, sessionId: string, signa
 export function currentSessionFace(instanceId: string): SessionsLoose | undefined {
   try { return entries.get(instanceId)?.entry.runtimeCtx?.sessions as unknown as SessionsLoose | undefined }
   catch { return undefined }
+}
+
+/** A hidden source can cold-start only when its live UI owns no protected state. */
+export function mayReleaseIdleInstance(instanceId: string): boolean {
+  const holder = entries.get(instanceId)
+  if (holder?.lastState?.booted !== true || holder.lastState.degraded !== null
+    || holder.activeDispatchCancels.size !== 0 || lastRequestedSession.get(instanceId)?.task !== undefined) return false
+  const ctx = holder.entry.runtimeCtx
+  return ctx !== undefined && canReleaseIdleView(ctx)
 }
 
 /** Session data kept by the current shell can present with its composer. */

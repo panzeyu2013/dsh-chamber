@@ -327,7 +327,7 @@ export interface SessionFactsSourceUpdate {
 
 export interface SessionFactsSource {
   update(input: SessionFactsSourceUpdate): void
-  reconcile(): void
+  reconcile(reason?: 'resume'): void
   stop(): void
   /** undefined = 当前没有可用事实（degraded/未连接；legacy 404 两分支均给快照，不在此列）。 */
   subscribe(listener: (snapshot: SessionFactsSnapshot | undefined) => void): () => void
@@ -1421,7 +1421,22 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
 
   return {
     update,
-    reconcile() { void probeOnce() },
+    reconcile(reason) {
+      const snapshot = state.snapshot
+      // A brief loss of visibility does not invalidate a complete, recently
+      // observed baseline with a live stream. The regular silence watchdog
+      // still owns the next full read. Explicit recovery always probes.
+      if (reason === 'resume' && snapshot?.mode === 'sse' && state.subscription !== null
+        && isFactsDecisionUsable(snapshot) && (snapshot.baselines ?? 0) > 0 && snapshot.lastEventAt !== null) {
+        const at = now()
+        const contentAge = at - snapshot.lastEventAt
+        const linkAge = at - state.lastLivenessAt
+        const freshForMs = silenceMs / 3
+        if (contentAge >= 0 && contentAge < freshForMs && state.lastLivenessAt > 0
+          && linkAge >= 0 && linkAge < freshForMs) return
+      }
+      void probeOnce()
+    },
     stop,
     subscribe(listener) {
       listeners.add(listener)

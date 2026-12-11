@@ -1558,9 +1558,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                                     active: appIsActive)
     }
 
-    /// 页面派发脚本（纯函数）：detail 与 renderer shell-visibility.ts 的
-    /// ShellVisibilityDetail 同形状（visible/occluded/active 都是布尔；active
-    /// 是 additive 字段，旧页忽略未知键，新页用它补 document.hasFocus 的缺口）。
+    /// detail 与 renderer 的 ShellVisibilityDetail 同形状。
     static func shellVisibilityScript(_ facts: ShellVisibilityFacts) -> String {
         "window.dispatchEvent(new CustomEvent('\(shellVisibilityEventName)', "
             + "{detail: {visible: \(facts.visible), occluded: \(facts.occluded), active: \(facts.active)}}))"
@@ -1576,26 +1574,24 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                                          occlusionState: window.occlusionState)
     }
 
-    /// 当前「前台相位允许」读数（D3 keep-awake 联动 + 恢复路径补发用；
-    /// 相位门口径 = visible && !occluded，刻意不含 active）。
+    /// 原生前台相位（visible && !occluded）。
     var shellForegroundVisible: Bool { currentShellVisibilityFacts().foregroundAllowed }
 
-    /// 读当前事实并派发（按值去重；force = 每次加载完成 / 恢复路径补一枪——
-    /// 只穿透事实去重，同相位不重跑相位钩子，见 ShellVisibilityDispatchPlan）。
+    private var foregroundPageAcknowledged: Bool {
+        visibilityDelivery.foregroundAcknowledged && shellForegroundVisible
+    }
+
     func pushShellVisibility(force: Bool = false) {
         dispatchShellVisibility(currentShellVisibilityFacts(), force: force)
     }
 
-    /// 派发一条可见性事实：相位/注意力分域（纯计划 = ShellVisibilityDispatchPlan）。
-    ///   - phaseChanged（visible/occluded 变化或首次）才跑 D3 相位回调与原生定时器漏斗；
-    ///   - 任何变化都推 focused 派生 + 落盘五项事实行（visible/occluded/active/key/focused）
-    ///     + 派发页面 JS 事件（注意力门）。
-    /// 失败 loud 一行、不阻断：页面未就绪 / 文档已换时，下一次导航的 didFinish
-    /// 会 force 补发（页面侧监听器随模块重装）。
+    /// 原生相位立即更新，页面快照等当前文档确认可见性后发送。
     private func dispatchShellVisibility(_ facts: ShellVisibilityFacts, force: Bool = false) {
         let plan = ShellVisibilityDispatchPlan.plan(previous: lastShellVisibilityFacts,
                                                     next: facts, force: force)
-        visibilityDelivery.publish(facts, force: force) { [weak self] facts, done in
+        visibilityDelivery.publish(facts, force: force, didDeliver: { [weak self] in
+            self?.drainDeferredPageState()
+        }) { [weak self] facts, done in
             self?.evaluateJS(Self.shellVisibilityScript(facts)) { error in
                 if let error { shellLog("[shell] 页面可见性事实派发失败：\(error.localizedDescription)") }
                 done(error)
@@ -1614,16 +1610,17 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                                        appIsActive: facts.active)
         pushHostFacts(["focused": focused])
         shellLog("[shell] 页面可见性事实 visible=\(facts.visible) occluded=\(facts.occluded)"
-            + " active=\(facts.active) key=\(windowKey) focused=\(focused)"
+            + " active=\(facts.active) key=\(windowKey) focused=\(focused) keyRef=\(window != nil && NSApp.keyWindow === window)"
             + "（前台相位\(facts.foregroundAllowed ? "允许" : "暂停")）")
-        if facts.visible, webView?.isLoading == false {
-            for push in hiddenPageStatePushes.takeDeferred() {
-                emitToPage(event: push.event, payload: push.payload)
-            }
+    }
+
+    private func drainDeferredPageState() {
+        for push in hiddenPageStatePushes.takeDeferred(foregroundAllowed: foregroundPageAcknowledged,
+                                                       pageLoading: webView?.isLoading != false) {
+            emitToPage(event: push.event, payload: push.payload)
         }
     }
 
-    /// AppKit 遮挡状态变化（另一 Space / 完全遮挡 / 恢复）。
     @objc private func shellVisibilityDidChange(_ note: Notification) {
         pushShellVisibility()
     }
@@ -1883,7 +1880,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                     shellLog("[shell] browser-guest 来源退役：\(retiredSourceIds.count) 个 sourceId、\(retired) 个 guest")
                 }
                 if !hiddenPageStatePushes.shouldDefer(event: channel, payload: payload,
-                                                      windowVisible: currentShellVisibilityFacts().visible) {
+                    foregroundAllowed: foregroundPageAcknowledged && webView?.isLoading == false) {
                     emitToPage(event: channel, payload: payload)
                 }
             }
@@ -1986,7 +1983,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     }
 
     @objc private func appWillHide(_ note: Notification) {
-        applicationHide.willHide(mainWindow: window, keyWindow: NSApp.keyWindow)
+        applicationHide.willHide(mainWindow: window, keyWindow: NSApp.keyWindow, appMainWindow: NSApp.mainWindow)
     }
 
     /// 最小化/隐藏期间的材质兜底（上游 darwin `applyBackdrop` 的等价面）。
@@ -1994,7 +1991,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 先派发可见性事实（D2），再走材质分支（guard 掉材质时事实仍已派发）。
     @objc private func windowBackdropVisibilityDidChange(_ note: Notification) {
         if note.name == NSApplication.didUnhideNotification {
-            applicationHide.didUnhide(mainWindow: window)
+            applicationHide.didUnhide(mainWindow: window, keyWindow: NSApp.keyWindow)
         }
         pushShellVisibility()
         if note.name == NSApplication.didUnhideNotification { sendMainWindowShownIfEdge() }
@@ -2415,6 +2412,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        visibilityDelivery.invalidateDocument()
         hiddenPageStatePushes.reset()
         hostPaths?.invalidatePage()
         bridgeHandler.noteCommitted(url: webView.url?.absoluteString)
@@ -2485,8 +2483,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // 渲染进程终止后的恢复导航成功也在此把 alive 收敛回 true（崩溃回调
         // webViewWebContentProcessDidTerminate 推 false 并触发 E19 有界重载）。
         pushHostFacts(Self.navigationFacts(for: .finished))
-        // 首次注入 / 每次文档装载后重放（导航重置 document，页面侧监听器随模块重装；
-        // 页面加载前的宿主派发（启动首显的 didBecomeKey）会丢，这里 force 补一枪）。
+        // 文档装载完成后向重装的页面监听器重放可见性。
         pushShellVisibility(force: true)
         // E19 三事件映射之二：加载完成 = core 的确定性 replay 边（drain 待发
         // 通知点击/深链 intent）。
@@ -2903,6 +2900,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 恢复导航成功由 didFinish 推回 alive:true 并 drain。
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         hangWatchdog.reset()
+        visibilityDelivery.invalidateDocument()
         hiddenPageStatePushes.reset()
         crashesSinceLoad += 1
         let now = Date()
@@ -2941,6 +2939,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                  didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
         handleLoadFailure(in: webView, error: error)
+        drainDeferredPageState()
     }
 
     private func handleLoadFailure(in webView: WKWebView, error: Error, committed: Bool = false) {

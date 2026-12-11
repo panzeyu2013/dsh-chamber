@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useState, type RefObject, type UIEventHandler } from 'react'
 import { bindPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from './background-phase.ts'
 import { frameText, readDocumentLocale } from './locales.ts'
 
 const WINDOW_ROWS = 80
@@ -167,9 +168,21 @@ function gapIndex(plan: TranscriptWindowPlan, from: number, to: number, distance
   return from
 }
 
-function flowChildren(column: HTMLElement): readonly HTMLElement[] {
-  const flow = column.querySelector(':scope > [data-slot="conversation.chat.flow"]') ?? column
-  return Array.from(flow.children) as HTMLElement[]
+type TranscriptPosition = { readonly bottom: number; readonly index: number } & (
+  | { readonly kind: 'row' }
+  | { readonly kind: 'gap'; readonly top: number; readonly next: number }
+)
+
+/** Find the first DOM box crossing the reader line, even if adjacent boxes overlap. */
+function firstPositionAfter(positions: readonly TranscriptPosition[], line: number): TranscriptPosition | undefined {
+  let from = 0
+  let to = positions.length
+  while (from < to) {
+    const middle = (from + to) >>> 1
+    if (positions[middle]!.bottom > line) to = middle
+    else from = middle + 1
+  }
+  return positions[from]
 }
 
 interface TranscriptState {
@@ -202,7 +215,14 @@ export function useTranscriptWindow({
   const sizes = useMemo(() => new Map<string, number>(), [sessionId, presentation])
   const groups = useMemo<TranscriptGroupMemory>(() => ({ open: new Map(), reveal: new Map() }), [sessionId])
   const geometry = useMemo(() => ({ width: 0 }), [sizes])
-  const keys = useMemo(() => entries.map(flowKey), [entries])
+  // The assembler publishes new entries as a reply streams, even when the
+  // rendered row order stays the same. Preserve the layout plan for that order.
+  const nextKeys = useMemo(() => entries.map(flowKey), [entries])
+  const [rowOrder, setRowOrder] = useState(nextKeys)
+  const sameOrder = rowOrder === nextKeys || (rowOrder.length === nextKeys.length
+    && nextKeys.every((key, index) => rowOrder[index] === key))
+  const keys = sameOrder ? rowOrder : nextKeys
+  if (!sameOrder) setRowOrder(nextKeys)
   const indices = useMemo(() => {
     const result = new Map<string, number>()
     keys.forEach((key, index) => { result.set(key, index) })
@@ -212,11 +232,12 @@ export function useTranscriptWindow({
     : indices.get(key) ?? groupIndex(key), [indices, groupIndex])
   const enabled = entries.length > WINDOW_ROWS
     && (globalThis as { __dshChamberTranscriptWindow?: boolean }).__dshChamberTranscriptWindow !== false
+  const anchor = indexOf(state.selection?.[0])
+  const endpoint = indexOf(state.selection?.[1])
+  const focus = indexOf(state.focus)
+  const middle = indexOf(state.middle ?? restoreKey)
   const plan = useMemo(() => {
     if (!enabled) return undefined
-    const anchor = indexOf(state.selection?.[0])
-    const endpoint = indexOf(state.selection?.[1])
-    const focus = indexOf(state.focus)
     const retain: RowRange[] = []
     if (anchor !== undefined && endpoint !== undefined) {
       const start = Math.min(anchor, endpoint)
@@ -228,8 +249,8 @@ export function useTranscriptWindow({
       if (selected !== undefined) retain.push({ start: selected, end: selected + 1 })
     }
     if (focus !== undefined) retain.push({ start: focus, end: focus + 1 })
-    return renderPlan(keys, sizes, indexOf(state.middle ?? restoreKey), retain)
-  }, [enabled, keys, sizes, indexOf, restoreKey, state])
+    return renderPlan(keys, sizes, middle, retain)
+  }, [enabled, keys, sizes, anchor, endpoint, focus, middle])
   useLayoutEffect(() => {
     const index = indexOf(restoreKey)
     if (enabled && index !== undefined) update(current => current.middle === undefined
@@ -322,37 +343,60 @@ export function useTranscriptWindow({
     const source = column.closest<HTMLElement>('[data-instance]')?.dataset.instance
     let frame: number | undefined
     let measure = true
-    const sample = (): void => {
+    let positions: TranscriptPosition[] = []
+    let observedRows = new Set<HTMLElement>()
+    const measurePositions = (origin: number, flow: HTMLElement, observer: ResizeObserver | undefined): void => {
+      const width = column.clientWidth
+      if (width !== geometry.width) {
+        geometry.width = width
+        sizes.clear()
+      }
+      const nextRows = new Set<HTMLElement>()
+      positions = []
+      let farthestBottom = Number.NEGATIVE_INFINITY
+      for (const row of Array.from(flow.children) as HTMLElement[]) {
+        const key = row.dataset.chatAnchorKey
+        const index = key === undefined ? undefined : indices.get(key)
+        if (key !== undefined && index !== undefined) {
+          nextRows.add(row)
+          const rect = row.getBoundingClientRect()
+          const size = Math.max(0, rect.height + (Number.parseFloat(getComputedStyle(row).marginTop) || 0))
+          sizes.set(key, size)
+          if (rect.height > 0) {
+            farthestBottom = Math.max(farthestBottom, rect.bottom - origin)
+            positions.push({ kind: 'row', index, bottom: farthestBottom })
+          }
+        } else if (row.dataset.chamberTranscriptGap !== undefined && !row.hidden) {
+          const rect = row.getBoundingClientRect()
+          farthestBottom = Math.max(farthestBottom, rect.bottom - origin)
+          positions.push({ kind: 'gap', index: Number(row.dataset.chamberTranscriptGap),
+            next: Number(row.dataset.chamberTranscriptNext), top: rect.top - origin, bottom: farthestBottom })
+        }
+      }
+      // A row can resize while another shrinks by the same amount, leaving
+      // the column's box unchanged. Observe the keyed boxes as well.
+      if (observer !== undefined) {
+        for (const row of observedRows) if (!nextRows.has(row)) observer.unobserve(row)
+        for (const row of nextRows) if (!observedRows.has(row)) observer.observe(row, { box: 'border-box' })
+      }
+      observedRows = nextRows
+      measure = false
+    }
+
+    const sample = (flow: HTMLElement, observer: ResizeObserver | undefined): void => {
       frame = undefined
       const height = scroller.clientHeight
-      if (height === 0 || motionActive()) return
-      const line = scroller.getBoundingClientRect().top + Math.min(64, height / 5)
-      if (measure) {
-        const width = column.clientWidth
-        if (width !== geometry.width) {
-          geometry.width = width
-          sizes.clear()
-        }
+      if (height === 0 || motionActive()) {
+        measure = true
+        return
       }
-      const rows = flowChildren(column)
-      let visible: number | undefined
-      for (const row of rows) {
-        const key = row.dataset.chatAnchorKey
-        if (key !== undefined && indices.has(key) && (measure || visible === undefined)) {
-          const rect = row.getBoundingClientRect()
-          if (measure) {
-            const size = Math.max(0, rect.height + (Number.parseFloat(getComputedStyle(row).marginTop) || 0))
-            sizes.set(key, size)
-          }
-          if (visible === undefined && rect.height > 0 && rect.bottom > line) visible = indices.get(key)
-        } else if (visible === undefined && row.dataset.chamberTranscriptGap !== undefined && !row.hidden) {
-          const rect = row.getBoundingClientRect()
-          if (rect.bottom > line) visible = gapIndex(plan, Number(row.dataset.chamberTranscriptGap),
-            Number(row.dataset.chamberTranscriptNext), Math.max(0, line - rect.top))
-        }
-      }
-      measure = false
-      if (visible === undefined) return
+      const origin = column.getBoundingClientRect().top
+      if (measure || observer === undefined) measurePositions(origin, flow, observer)
+      const line = scroller.getBoundingClientRect().top + Math.min(64, height / 5) - origin
+      const position = firstPositionAfter(positions, line)
+      if (position === undefined) return
+      const visible = position.kind === 'row' ? position.index
+        : gapIndex(plan, position.index, position.next, Math.max(0, line - position.top))
       const index = visible
       const main = plan.ranges.find(range => index >= range.start && index < range.end)
       if (main !== undefined && (main.start === 0 || visible - main.start >= WINDOW_MARGIN)
@@ -360,23 +404,68 @@ export function useTranscriptWindow({
       const middle = keys[visible]
       if (middle !== undefined) update(current => current.middle === middle ? current : { ...current, middle })
     }
-    const schedule = (): void => { frame ??= requestAnimationFrame(sample) }
 
     return bindPaintedSource(source, () => {
-      measure = true
-      const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+      const page = column.ownerDocument
+      let flow = column
+      const schedule = (): void => { frame ??= requestAnimationFrame(() => sample(flow, observer)) }
+      const invalidate = (): void => {
         measure = true
         schedule()
+      }
+      const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(invalidate)
+      // Margins can change while every observed border box keeps its size.
+      // Watch the flow roots so streamed Markdown descendants do not invalidate the cache.
+      const flowObserver = new MutationObserver(records => {
+        if (records.some(record => record.type === 'childList')) observeFlow()
+        invalidate()
       })
-      observer?.observe(column)
-      observer?.observe(scroller)
-      scroller.addEventListener('scroll', schedule, { passive: true })
-      schedule()
-      return () => {
+      const observeFlow = (): void => {
+        flowObserver.disconnect()
+        flow = column.querySelector<HTMLElement>(':scope > [data-slot="conversation.chat.flow"]') ?? column
+        flowObserver.observe(column, { childList: true, attributes: true,
+          attributeFilter: ['data-chat-motion', 'data-input-fold'] })
+        if (flow !== column) flowObserver.observe(flow, { childList: true })
+        const rowChanges: MutationObserverInit = {
+          attributes: true,
+          attributeFilter: [
+            'class', 'style', 'hidden', 'data-chat-anchor-key', 'data-chat-group-key',
+            'data-chat-group-part', 'data-chat-flow-kind', 'data-chamber-transcript-gap', 'data-chamber-transcript-next',
+          ],
+        }
+        for (const row of Array.from(flow.children)) flowObserver.observe(row, rowChanges)
+      }
+      const spacingSettled = (event: TransitionEvent): void => {
+        if (event.propertyName === 'margin-top' && event.target instanceof HTMLElement
+          && event.target.parentElement === flow) invalidate()
+      }
+      const setVisible = (visible: boolean): void => {
+        if (visible) {
+          measure = true
+          observeFlow()
+          observer?.observe(column)
+          observer?.observe(scroller)
+          column.addEventListener('transitionend', spacingSettled)
+          column.addEventListener('transitioncancel', spacingSettled)
+          scroller.addEventListener('scroll', schedule, { passive: true })
+          schedule()
+          return
+        }
         if (frame !== undefined) cancelAnimationFrame(frame)
         frame = undefined
         observer?.disconnect()
+        flowObserver.disconnect()
+        observedRows.clear()
+        positions = []
+        column.removeEventListener('transitionend', spacingSettled)
+        column.removeEventListener('transitioncancel', spacingSettled)
         scroller.removeEventListener('scroll', schedule)
+      }
+      const stopVisibility = subscribeBackgroundPhase(page, setVisible)
+      setVisible(shouldRunBackgroundPhase(page.visibilityState))
+      return () => {
+        stopVisibility()
+        setVisible(false)
       }
     })
   }, [columnRef, geometry, indices, keys, listRef, motionActive, plan, sizes, update])

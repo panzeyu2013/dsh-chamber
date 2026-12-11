@@ -58,6 +58,8 @@ import Foundation
 public enum NativeTextKey: String, CaseIterable {
     case menuAboutApp = "menu.aboutApp"
     case menuCheckForUpdates = "menu.checkForUpdates"
+    case menuTimedKeepAwake = "menu.timedKeepAwake"
+    case menuEndTimedKeepAwake = "menu.endTimedKeepAwake"
     case menuServices = "menu.services"
     case menuHideApp = "menu.hideApp"
     case menuHideOthers = "menu.hideOthers"

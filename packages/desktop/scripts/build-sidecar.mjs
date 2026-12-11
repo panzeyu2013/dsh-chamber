@@ -76,6 +76,7 @@ import { ARTIFACT_GROUPS } from '../../../scripts/lib/build-artifacts.mjs'
 import { isCliEntry, runCliTool } from '../../../scripts/lib/cli.mjs'
 import { payloadNodePath } from '../../../scripts/lib/sidecar-assembly.mjs'
 import { copyTreeClone } from '../../../scripts/lib/clone-copy.mjs'
+import { tunePackagedSkillWatchers } from './packaged-skill-watch.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const desktopDir = path.resolve(here, '..')
@@ -926,6 +927,8 @@ export async function runBuildSidecar(options, io = {}) {
     if (!copyVendorDsh(options.vendorDshDir, layout.vendorDsh)) {
       throw new Error(`内置 dsh 工作区源不存在：${options.vendorDshDir}（先跑 bundle:dsh；或显式 --skip-vendor）`)
     }
+    const skillWatchDefaults = tunePackagedSkillWatchers(layout.vendorDsh)
+    if (skillWatchDefaults.length > 0) io.log(`[build-sidecar] skill watcher defaults: ${skillWatchDefaults.join(', ')}`)
     io.log(`[build-sidecar] vendor/dsh → ${layout.vendorDsh}`)
     if (!copyPnpm(options.pnpmDir, layout.pnpm)) {
       throw new Error(`内嵌 pnpm 源不存在：${options.pnpmDir}（先 pnpm install；或显式 --skip-vendor）`)

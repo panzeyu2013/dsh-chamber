@@ -1351,7 +1351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// App 菜单里的「服务」父项（NSApp.servicesMenu 的接线目标）。
     static let servicesItemTag = 1101
 
-    static func makeMainMenu() -> NSMenu {
+    static func makeMainMenu(appDelegate: AppDelegate? = nil) -> NSMenu {
         let mainMenu = NSMenu()
 
         let appMenuItem = NSMenuItem()
@@ -1366,15 +1366,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         appMenu.addItem(withTitle: NativeText.format(.menuAboutApp, appName),
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
-        // 「检查更新…」的 macOS 标准位置（About 之后）：
-        // 原生壳的安装腿由 Sparkle 承担；未配置 feed/公钥（dev、dry-run）时禁用，
-        // 绝不假装能更新。
+        // Sparkle 未配置 feed 或公钥时禁用检查更新。
         let checkForUpdates = NSMenuItem(title: NativeText.string(.menuCheckForUpdates),
                                          action: #selector(AppUpdater.checkForUpdates(_:)),
                                          keyEquivalent: "")
         checkForUpdates.target = AppUpdater.shared
         checkForUpdates.isEnabled = AppUpdater.shared.isAvailable
         appMenu.addItem(checkForUpdates)
+        appMenu.addItem(TimedKeepAwakeMenu.item(target: appDelegate))
         appMenu.addItem(.separator())
         let servicesItem = NSMenuItem(title: NativeText.string(.menuServices), action: nil, keyEquivalent: "")
         servicesItem.tag = Self.servicesItemTag
@@ -1703,7 +1702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     private func installMainMenu() {
-        let menu = Self.makeMainMenu()
+        let menu = Self.makeMainMenu(appDelegate: self)
         NSApp.mainMenu = menu
         // 一律按 tag 接线，绝不按标题（标题已本地化，按标题查找会静默失效）。
         NSApp.windowsMenu = menu.items.first { $0.tag == Self.windowSectionTag }?.submenu
