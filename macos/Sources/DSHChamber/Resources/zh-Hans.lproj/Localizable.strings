@@ -87,15 +87,26 @@
 /* ===== 退出确认 ===== */
 "quit.confirmTitle" = "退出 %@？";
 "quit.confirmDetail" = "退出将停止%@。确定退出？";
+"quit.activeTasks" = "本地正在运行的任务和排队消息";
+"quit.scheduledTasks" = "本地定时提醒";
+"quit.updatePending" = "退出时可能安装更新。";
 "quit.reasonsSeparator" = "与";
 "quit.confirmButton" = "退出";
 "quit.cancelButton" = "取消";
 
 /* ===== 退出决策不可得 ===== */
-"quit.unavailableTitle" = "dsh sidecar 未响应退出请求";
-"quit.unavailableDetail" = "dsh sidecar 未在 %d 秒内应答退出决策，本次退出已取消。可以继续等待 sidecar 恢复，或强制退出（强制退出仍会执行既有清理）。";
+"quit.unavailableTitle" = "无法确认本地任务状态";
+"quit.unavailableDetail" = "未能在 %d 秒内确认本地任务状态，本次退出已取消。可以继续等待本地实例恢复，或强制退出并停止本地实例。";
 "quit.waitButton" = "继续等待";
 "quit.forceButton" = "强制退出";
+
+"update.tasksTitle" = "安装更新";
+"update.tasksConfirm" = "安装更新会停止本地正在运行的任务和排队消息。现在安装吗？";
+"update.tasksInstall" = "停止任务并安装";
+"update.tasksLater" = "稍后安装";
+"update.tasksUnavailable" = "无法确认本地任务状态。请等待本地实例恢复，或先在连接设置中停止本地实例再重试。";
+"update.tasksChanged" = "确认后出现了新的本地任务、排队消息或定时提醒。请重新检查后再确认。";
+"update.tasksStopFailed" = "未能确认本地实例已正常停止。请检查本地实例后重试。";
 
 /* ===== 致命提示标题与正文（AppDelegate.fatalStartup 的用户可见原因；日志仍中文） ===== */
 "fatal.startupFailedTitle" = "%@ 启动失败";
@@ -103,6 +114,31 @@
 "recovery.exitButton" = "退出";
 "recovery.restartButton" = "重启";
 "recovery.safeModeRestartButton" = "安全模式重启";
+"recovery.disablePlugins" = "备份并禁用第三方插件";
+"recovery.diagnosticReport" = "在 Finder 中显示诊断报告";
+"recovery.getReport" = "获取诊断报告";
+"recovery.reportPending" = "正在保存诊断报告。选择“获取诊断报告”可再次检查。";
+"recovery.reportLocation" = "诊断报告：%@";
+"recovery.reportShareHint" = "可在 Finder 中查看报告，并在联系技术支持时附上文件。";
+"recovery.reportRevealFailed" = "无法在 Finder 中定位报告。请通过下方路径查找文件。";
+"recovery.addressInUse" = "另一个 DSH 实例正在使用所需端口。请关闭该实例，再重启 Chamber。";
+"recovery.reinstall" = "如果应用文件缺失或损坏，请退出并重新安装 Chamber。任务数据存储在独立位置。";
+"recovery.detailTruncated" = "… 错误详情已截短。";
+"recovery.operationFailed" = "恢复操作失败";
+"recovery.noReport" = "诊断报告暂不可用。";
+"recovery.confirmProfile" = "Chamber 将停止本地实例，备份其 Web profile，并恢复该 profile 默认的插件包列表和插件设置。已安装的包会保留。完成后应用将重启。";
+"recovery.cancel" = "取消";
+"recovery.profileBusy" = "本地 profile 正被另一进程使用。请等它停止后重试。";
+"recovery.profileUnsafe" = "无法安全读取本地 Web profile。";
+"recovery.writersUnproven" = "无法确认所有本地 profile 写入进程均已停止。";
+"recovery.tasksUnavailable" = "无法核对本地任务。请等本地实例状态稳定后重试。";
+"recovery.tasksChanged" = "确认后本地任务发生了变化。请重新核对任务并确认恢复。";
+"recovery.runtimeUnavailable" = "无法加载随 dsh 运行时安装的恢复工具。";
+"recovery.profileFailed" = "本地 profile 恢复未能完成，可重试或打开诊断报告。";
+"recovery.restartFailed" = "无法确认应用已重启。可以重试或退出。";
+"recovery.resumeFailed" = "本地服务未能恢复。请重启 Chamber 后重新连接。";
+"recovery.backup" = "Profile 备份位置 %@";
+"recovery.waitForUpdate" = "请等待当前更新或退出检查结束，再重试恢复。";
 "fatal.nodeResolveFailed" = "node 解析失败：%@";
 "fatal.sidecarScriptMissingExplicit" = "DSH_CHAMBER_SHELL_SIDECAR 指向的 sidecar 脚本不存在：%@";
 "fatal.sidecarScriptMissingPackaged" = "装配态缺少 sidecar 脚本：%@（DSH_CHAMBER_SHELL_SIDECAR 可显式指定）";
@@ -118,7 +154,7 @@
 
 /* ===== 渲染恢复放弃 ===== */
 "renderer.crashTitle" = "dsh-chamber 前端异常";
-"renderer.crashDetail" = "前端渲染进程反复无响应/崩溃，已停止自动恢复。请重新启动应用。";
+"renderer.crashDetail" = "界面多次无响应或意外关闭，已停止自动恢复。";
 "renderer.recovering" = "页面正在恢复…";
 
 /* ===== sidecar 启动失败报告（SidecarStartupFailure） ===== */

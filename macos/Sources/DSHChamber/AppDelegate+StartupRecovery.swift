@@ -1,129 +1,25 @@
 import AppKit
 
-/**
- * 启动失败恢复（C4 启动与修复；升级计划 §12.10 的 Swift 半边）。
- *
- * 与主进程 `startup-error.ts` 的三选恢复同构：致命启动失败（或运行期 fatal）
- * 不再单键呈现后静默 exit(1)，而是给用户三选——退出 / 重启 / 安全模式重启——
- * 默认高亮与 Return/小键盘 Enter/Esc 都落**安全项**（三选 = 第三键，两选 = 重启）；
- * 呈现后进程去向只由用户选择决定。锁冲突（「已在运行」）用两选：安全模式重启救不了
- * 锁冲突（另一实例仍持锁）。
- *
- * 文案源 = 本仓的 `NativeText`（`ShellLocale`/`ShellStrings` 按 design 25 §5.1 不取件）。
- * 安全模式 env 名与 TS 侧 `SAFE_MODE_ENV`、控制面 `safe-mode.ts` 同一字面量。
- */
+/// Immutable targets. Sidecar stop and the cleanup state access are synchronized by their owners.
+private struct RecoveryStop: @unchecked Sendable {
+    let supervisor: SidecarSupervisor?
+    let bridge: BridgeClient?
+
+    func run() -> Bool {
+        if let supervisor { supervisor.stop() } else { bridge?.stop() }
+        let state = supervisor?.state
+        guard supervisor?.directoryLock.isHeld != true else { return false }
+        shellLog(AppDelegate.recoveryCleanupSummary(
+            supervisorState: state, lockRecordPath: supervisor?.directoryLock.recordPath ?? ""))
+        return AppDelegate.canRelaunchAfterCleanup(supervisorState: state)
+    }
+}
+
 extension AppDelegate {
-    /// 恢复框的选项集（锁冲突两选，其余致命三选）。
-    enum RecoveryChoices: Equatable {
-        case threeWay
-        case twoWay
-    }
-
-    /// 恢复框所属阶段：启动期（通常无可用窗口，app-modal）/ 运行期（优先 sheet）。
-    enum RecoveryPhase: Equatable {
-        case startup
-        case runtime
-
-        /// 恢复框标题（复用既有 fatal 文案键，前缀 = 可见应用名）。
-        var titleText: String {
-            switch self {
-            case .startup: return NativeText.format(.fatalStartupFailedTitle, MainWindowController.displayName)
-            case .runtime: return NativeText.format(.fatalSidecarAbnormalTitle, MainWindowController.displayName)
-            }
-        }
-
-        /// 恢复选择那一行的日志标签。
-        var logLabel: String {
-            switch self {
-            case .startup: return "启动"
-            case .runtime: return "运行期"
-            }
-        }
-    }
-
-    /// 启动失败恢复动作：退出 / 重启 / 安全模式重启。
-    enum StartupRecoveryAction: Equatable {
-        case exit
-        case restart
-        case safeModeRestart
-    }
-
-    /// 安全模式 env 名（与 TS 侧 `SAFE_MODE_ENV`、控制面 `safe-mode.ts` 同一字面量）。
     static var safeModeEnvironmentKey: String { "DSH_CHAMBER_SAFE_MODE" }
 
-    /// 安全模式是否生效（只认 "1"，与既有 DSH_CHAMBER_* 开关同契约）。
     static func isSafeModeEnabled(environment: [String: String]) -> Bool {
         environment[safeModeEnvironmentKey] == "1"
-    }
-
-    /// S-43 按键纪律：Return（36）/小键盘 Enter（76）/Esc（53）都命中安全项。
-    static func startupRecoveryKeyIsSafe(keyCode: UInt16) -> Bool {
-        keyCode == 36 || keyCode == 76 || keyCode == 53
-    }
-
-    /// 安全项下标（退出=0 / 重启=1 / 安全模式重启=2）——绝不散成魔法数。
-    static var recoverySafeButtonIndex: Int { 2 }
-
-    /// 对话框响应 → 动作：未知响应同样落安全项（绝不静默退出）。
-    static func startupRecoveryAction(for response: NSApplication.ModalResponse,
-                                      choices: RecoveryChoices = .threeWay) -> StartupRecoveryAction {
-        if choices == .twoWay { return response == .alertFirstButtonReturn ? .exit : .restart }
-        switch response {
-        case .alertFirstButtonReturn: return .exit
-        case .alertSecondButtonReturn: return .restart
-        default: return .safeModeRestart
-        }
-    }
-
-    /// 恢复框（纯构造，便于用例断言按钮序与默认键）：AppKit 会给首个按钮自动挂
-    /// "\r"，显式清掉——蓝色默认高亮与 Enter 都只落安全项。
-    static func makeStartupRecoveryAlert(message: String,
-                                         phase: RecoveryPhase = .startup,
-                                         choices: RecoveryChoices = .threeWay) -> NSAlert {
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = phase.titleText
-        alert.informativeText = message
-        let exitButton = alert.addButton(withTitle: NativeText.string(.recoveryExitButton))
-        exitButton.keyEquivalent = ""
-        let restartButton = alert.addButton(withTitle: NativeText.string(.recoveryRestartButton))
-        restartButton.keyEquivalent = choices == .twoWay ? "\r" : ""
-        guard choices == .threeWay else { return alert }
-        let safeButton = alert.addButton(withTitle: NativeText.string(.recoverySafeModeRestartButton))
-        safeButton.keyEquivalent = "\r"
-        return alert
-    }
-
-    /// 模态呈现（与退出确认同款本地 keyDown 监视器）：安全键映射到安全项按钮并吞掉事件。
-    static func runStartupRecoveryAlert(_ alert: NSAlert) -> NSApplication.ModalResponse {
-        let safeResponse: NSApplication.ModalResponse = alert.buttons.count >= 3
-            ? .alertThirdButtonReturn
-            : .alertSecondButtonReturn
-        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard Self.startupRecoveryKeyIsSafe(keyCode: event.keyCode) else { return event }
-            NSApplication.shared.stopModal(withCode: safeResponse)
-            return nil
-        }
-        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
-        return alert.runModal()
-    }
-
-    /// 运行期呈现：有可见窗口用 sheet（非阻塞），否则退回同一 app-modal 监视器。
-    /// 两种呈现都是完整三选，没有单键降级分支。
-    static func runRuntimeRecoveryAlert(_ alert: NSAlert) -> NSApplication.ModalResponse {
-        guard let window = NSApp.windows.first(where: { $0.isVisible }) else {
-            return Self.runStartupRecoveryAlert(alert)
-        }
-        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard Self.startupRecoveryKeyIsSafe(keyCode: event.keyCode) else { return event }
-            alert.buttons[Self.recoverySafeButtonIndex].performClick(nil)
-            return nil
-        }
-        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
-        alert.beginSheetModal(for: window) { response in
-            NSApplication.shared.stopModal(withCode: response)
-        }
-        return NSApplication.shared.runModal(for: alert.window)
     }
 
     /// 单次呈现门：首个进入者呈现，其余只 loud 记录（绝不自行 exit）。
@@ -181,14 +77,15 @@ extension AppDelegate {
         case .stopped:
             return "[shell] 清理完成：sidecar=stopped、目录锁已释放（\(lockRecordPath)）"
         default:
-            return "[shell] 重启已放弃：sidecar 未停止（state=\(supervisorState)）——目录锁可能仍被持有，绝不带锁重启；按退出处理"
+            return "[shell] sidecar 仍未停止（state=\(supervisorState)），绝不带锁重启"
         }
     }
 
     /// 重启环境：安全模式才注入 env（新实例继承）。
     static func recoveryRelaunchEnvironment(base: [String: String], safeMode: Bool) -> [String: String] {
         var environment = base
-        if safeMode { environment[safeModeEnvironmentKey] = "1" }
+        // LaunchServices can inherit variables omitted from the configuration.
+        environment[safeModeEnvironmentKey] = safeMode ? "1" : "0"
         return environment
     }
 
@@ -198,29 +95,321 @@ extension AppDelegate {
         return bundleURL
     }
 
-    /// 三选恢复的唯一呈现 + 执行出口：呈现 → 响应映射 → 动作；重启腿由调用方注入
-    /// （先清理再 relaunch 的判据在那边）。
-    static func runThreeChoiceRecovery(message: String,
-                                       phase: RecoveryPhase,
-                                       choices: RecoveryChoices = .threeWay,
-                                       relaunch: (Bool) -> Bool) -> Never {
-        let response: NSApplication.ModalResponse
-        switch phase {
-        case .startup:
-            response = Self.runStartupRecoveryAlert(
-                Self.makeStartupRecoveryAlert(message: message, phase: .startup, choices: choices))
-        case .runtime:
-            response = Self.runRuntimeRecoveryAlert(
-                Self.makeStartupRecoveryAlert(message: message, phase: .runtime))
+    /// Stops the supervisor before offline recovery or LaunchServices can take ownership.
+    @MainActor
+    private func stopForRecovery() async -> Bool {
+        invalidateSidecarSession()
+        mainWindowController?.noteSidecarReady(false)
+        mainWindowController?.suppressRendererRecovery()
+        mainWindowController?.noteQuitting()
+        bridge?.edgeHostLegs?.clearKeepAwake()
+        bridge?.edgeHostLegs?.clearBadge()
+        let stop = RecoveryStop(supervisor: supervisor, bridge: bridge)
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: stop.run())
+            }
         }
-        let action = Self.startupRecoveryAction(for: response, choices: choices)
-        shellLog("[shell] \(phase.logLabel)失败恢复选择：\(action)")
-        switch action {
-        case .exit:
-            exit(1)
-        case .restart, .safeModeRestart:
-            if relaunch(action == .safeModeRestart) { exit(0) }
-            exit(1)
+    }
+
+    var hasRecoverySidecar: Bool {
+        guard let supervisor else { return bridge?.isRunning == true }
+        return supervisor.state == .running || supervisor.state == .restarting
+    }
+
+    @MainActor
+    func authorizeRecoveryInspection() throws {
+        guard !quitGate.isConfirmed, !quitGate.isConfirming, !quitGate.isDecisionInFlight,
+              !AppUpdater.shared.checkingInstallationTasks, !AppUpdater.shared.mayInstallOnQuit else {
+            throw LocalProfileRecovery.Failure("update-pending")
         }
+    }
+
+    @MainActor
+    func inspectRecoveryTasks() async throws -> UpdateTaskProtection.Inspection? {
+        try authorizeRecoveryInspection()
+        guard hasRecoverySidecar else { return nil }
+        guard let bridge else { throw UpdateTaskProtection.Refusal.unavailable }
+        do { return try await UpdateTaskProtection.inspect(using: bridge, includingReminders: true) }
+        catch { throw UpdateTaskProtection.Refusal(error: error) }
+    }
+
+    @MainActor
+    func prepareRecoveryStop(_ inspection: UpdateTaskProtection.Inspection?) async throws {
+        try authorizeRecoveryInspection()
+        if let inspection {
+            guard let bridge else { throw UpdateTaskProtection.Refusal.unavailable }
+            do { try await UpdateTaskProtection.prepare(token: inspection.token, using: bridge) }
+            catch { throw UpdateTaskProtection.Refusal(error: error) }
+        } else if hasRecoverySidecar {
+            throw UpdateTaskProtection.Refusal.changed
+        }
+        // Installation authorization and ordinary quit are suspended for this recovery action.
+        // System shutdown can still take over while the sidecar is checking the tasks.
+        guard !quitGate.isConfirmed else { throw UpdateTaskProtection.Refusal.unavailable }
+        guard await stopForRecovery() else { throw LocalProfileRecovery.Failure("writers-unproven") }
+        guard !quitGate.isConfirmed else { throw UpdateTaskProtection.Refusal.unavailable }
+    }
+
+    @MainActor
+    func resumeAfterRecoveryFailure() throws {
+        guard !quitGate.isConfirmed, let supervisor else { throw LocalProfileRecovery.Failure("restart-failed") }
+        mainWindowController?.resumeAfterRecovery()
+        try supervisor.resumeAfterRecovery()
+    }
+
+    @MainActor
+    func enqueueFatalRecovery(_ incident: FatalRecoveryIncident) {
+        guard !quitGate.isConfirmed else { return }
+        Self.enterRecoveryPresentation(message: incident.message) {
+            let phase: RecoveryReportPhase = incident.phase == .startup ? .startup : .running
+            let report = saveRecoveryReport(incident.source, phase: phase, detail: incident.reportDetail,
+                                            evidence: incident.evidence)
+            pendingFatalRecovery = (incident, report)
+            presentPendingFatalRecovery()
+        }
+    }
+
+    @MainActor
+    func presentPendingFatalRecovery() {
+        guard !recoveryInProgress, !quitGate.isConfirmed, !quitGate.isConfirming,
+              !quitGate.isDecisionInFlight, let (incident, report) = pendingFatalRecovery else { return }
+        pendingFatalRecovery = nil
+        recoveryInProgress = true
+        Task { @MainActor in
+            defer { self.recoveryInProgress = false }
+            await self.runFatalRecovery(incident, report: report)
+        }
+    }
+
+    @MainActor
+    private func runFatalRecovery(_ incident: FatalRecoveryIncident, report: RecoveryReportReceipt) async {
+        _ = await report.wait()
+        var title = incident.title
+        var failure: String?
+        while !quitGate.isConfirmed {
+            let status = report.state
+            let actions = RecoveryDialog.actions(for: incident, canRestart: recoveryAppURL != nil,
+                                                 canDisablePlugins: localProfileRecovery != nil, report: status)
+            let detail = RecoveryDialog.detail(for: incident, report: status, failure: failure)
+            let alert = RecoveryDialog.makeAlert(title: title, detail: detail, actions: actions)
+            let window = incident.phase == .runtime ? mainWindowController?.window : nil
+            let response = await RecoveryDialog.present(alert, actions: actions, on: window)
+            guard !quitGate.isConfirmed else { return }
+            guard let action = RecoveryDialog.action(for: response, actions: actions) else { continue }
+            shellLog("[shell] 致命故障恢复选择：\(action)")
+            do {
+                switch action {
+                case .quit:
+                    try await requestQuitFromRecovery()
+                case .restart, .safeModeRestart:
+                    guard let url = recoveryAppURL else { throw LocalProfileRecovery.Failure("restart-failed") }
+                    let inspection = try await inspectRecoveryTasks()
+                    if let inspection, !inspection.quitReasons.isEmpty, !confirmTaskInterruption(inspection) { continue }
+                    try await prepareRecoveryStop(inspection)
+                    try await restartForRecovery(at: url, safeMode: action == .safeModeRestart)
+                case .disablePlugins:
+                    try await recoverPluginsAndRestart(restoreOnFailure: false)
+                case .diagnosticReport:
+                    let result = await report.wait()
+                    if case .ready(let file) = result, let root = shellUserDataDir {
+                        let revealed = await revealRecoveryReport(file, userDataDir: root)
+                        title = NativeText.string(revealed ? .recoveryReportShareHint : .recoveryReportRevealFailed)
+                    }
+                }
+            } catch {
+                title = NativeText.string(.recoveryOperationFailed)
+                failure = recoveryErrorText(error)
+            }
+        }
+    }
+
+    private var recoveryAppURL: URL? {
+        Self.recoveryRelaunchBundleURL(bundleURL: Bundle.main.bundleURL, bundleIdentifier: Bundle.main.bundleIdentifier)
+    }
+
+    @MainActor
+    private func restartForRecovery(at url: URL, safeMode: Bool) async throws -> Never {
+        try authorizeRecoveryInspection()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.environment = Self.recoveryRelaunchEnvironment(base: ProcessInfo.processInfo.environment, safeMode: safeMode)
+        let replacement: NSRunningApplication
+        do {
+            replacement = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        } catch {
+            throw LocalProfileRecovery.Failure("restart-failed")
+        }
+        guard replacement.processIdentifier != getpid(), !replacement.isTerminated else {
+            throw LocalProfileRecovery.Failure("restart-failed")
+        }
+        exit(0)
+    }
+
+    @MainActor
+    private func recoverPluginsAndRestart(restoreOnFailure: Bool) async throws {
+        guard let url = recoveryAppURL, let worker = localProfileRecovery else {
+            throw LocalProfileRecovery.Failure("runtime-unavailable")
+        }
+        let shouldRestoreService = restoreOnFailure && hasRecoverySidecar
+        let inspection = try await inspectRecoveryTasks()
+        var detail = NativeText.string(.recoveryConfirmProfile)
+        if let inspection, !inspection.quitReasons.isEmpty {
+            detail += "\n\n" + QuitCoordinator.confirmDetail(reasons: inspection.quitReasons)
+        }
+        guard confirmPluginRecovery(detail: detail) else { return }
+        try await prepareRecoveryStop(inspection)
+
+        var backup: String?
+        do {
+            backup = try await worker.run()
+            if let backup {
+                let alert = NSAlert()
+                alert.messageText = NativeText.string(.recoveryDisablePlugins)
+                alert.informativeText = NativeText.format(.recoveryBackup, backup)
+                alert.addButton(withTitle: NativeText.string(.recoveryRestartButton))
+                _ = alert.runModal()
+            }
+            try await restartForRecovery(at: url, safeMode: false)
+        } catch {
+            let failure = error as? LocalProfileRecovery.Failure ?? .init("write-failed")
+            let backup = failure.backup ?? backup
+            if shouldRestoreService {
+                do { try resumeAfterRecoveryFailure() }
+                catch { throw LocalProfileRecovery.Failure("resume-failed", backup: backup) }
+            }
+            throw LocalProfileRecovery.Failure(failure.reason, backup: backup)
+        }
+    }
+
+    private func confirmTaskInterruption(_ inspection: UpdateTaskProtection.Inspection) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = NativeText.string(.recoveryRestartButton)
+        alert.informativeText = QuitCoordinator.confirmDetail(reasons: inspection.quitReasons)
+        alert.addButton(withTitle: NativeText.string(.recoveryRestartButton)).keyEquivalent = ""
+        alert.addButton(withTitle: NativeText.string(.recoveryCancel)).keyEquivalent = "\r"
+        return Self.runQuitConfirmationAlert(alert) == .alertFirstButtonReturn
+    }
+
+    private func confirmPluginRecovery(detail: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = NativeText.string(.recoveryDisablePlugins)
+        alert.informativeText = detail
+        alert.addButton(withTitle: NativeText.string(.recoveryDisablePlugins)).keyEquivalent = ""
+        alert.addButton(withTitle: NativeText.string(.recoveryCancel)).keyEquivalent = "\r"
+        return Self.runQuitConfirmationAlert(alert) == .alertFirstButtonReturn
+    }
+
+    private func recoveryErrorText(_ error: Error) -> String {
+        if let refusal = error as? UpdateTaskProtection.Refusal {
+            switch refusal {
+            case .unavailable: return NativeText.string(.recoveryTasksUnavailable)
+            case .changed: return NativeText.string(.recoveryTasksChanged)
+            case .stopFailed: return NativeText.string(.recoveryWritersUnproven)
+            }
+        }
+        let failure = error as? LocalProfileRecovery.Failure ?? .init("write-failed")
+        guard let backup = failure.backup else { return failure.message }
+        return failure.message + "\n\n" + NativeText.format(.recoveryBackup, backup)
+    }
+
+    @MainActor
+    @discardableResult
+    func saveRecoveryReport(_ source: RecoveryReportSource, phase: RecoveryReportPhase,
+                            detail: String, hostAttemptSince: Date? = nil,
+                            evidence: [String] = []) -> RecoveryReportReceipt {
+        let receipt = RecoveryReportReceipt()
+        guard let root = shellUserDataDir else { receipt.complete(nil); return receipt }
+        let rendererErrors = mainWindowController?.rendererDiagnostics?.reportLines ?? []
+        let now = Date()
+        RecoveryReports.queue.async {
+            let file = RecoveryReports(userDataDir: root).write(source, phase: phase, detail: detail,
+                hostAttemptSince: hostAttemptSince, evidence: evidence, rendererErrors: rendererErrors, now: now)
+            if let file { shellLog("[shell] 已保存诊断报告 \(file.lastPathComponent)") }
+            else { shellLog("[shell] 无法保存诊断报告（来源 \(source.rawValue)）") }
+            DispatchQueue.main.async { receipt.complete(file) }
+        }
+        return receipt
+    }
+
+    @MainActor
+    func recordLocalHostFailure(_ payload: AnyCodable?) {
+        guard case .object(let fields)? = payload, case .string(let phase)? = fields["phase"],
+              let reportPhase = RecoveryReportPhase(rawValue: phase), reportPhase != .unknown,
+              case .string(let state)? = fields["state"], state == "error" || state == "restart-exhausted",
+              case .number(let since)? = fields["since"], since.isFinite, since > 0 else { return }
+        var evidence = RecoveryEvidence.hostLines(fields["diagnostic"])
+        if let exit = RecoveryEvidence.exitLine(fields["exit"]) { evidence.insert(exit, at: 0) }
+        if case .bool(true)? = fields["historyIncomplete"] { evidence.append("Plugin history: a journal write failed") }
+        saveRecoveryReport(.localHost, phase: reportPhase, detail: state,
+                           hostAttemptSince: Date(timeIntervalSince1970: since / 1000), evidence: evidence)
+    }
+
+    @MainActor
+    func recordPreviousNativeCrash(_ line: String) {
+        let record = line.components(separatedBy: "（记录：").first ?? ""
+        let phase = RecoveryReportPhase.allRecordedPhases.first { record.contains("phase=\($0.rawValue)") } ?? .unknown
+        let signal = CrashDiagnostics.defaultSignals.map(CrashDiagnostics.signalName)
+            .first { record.contains("kind=signal name=\($0) ") }
+        saveRecoveryReport(.nativeShell, phase: phase, detail: signal ?? (record.contains("kind=exception ") ? "native-exception" : "unavailable"))
+    }
+
+    @MainActor
+    private func revealRecoveryReport(_ file: URL?, userDataDir: String) async -> Bool {
+        let report: URL? = await withCheckedContinuation { continuation in
+            RecoveryReports.queue.async {
+                let reports = RecoveryReports(userDataDir: userDataDir)
+                let checked = file.flatMap { reports.canReveal($0) ? $0 : nil }
+                continuation.resume(returning: file == nil ? reports.latest() : checked)
+            }
+        }
+        guard let report, !quitGate.isConfirmed else { return false }
+        NSWorkspace.shared.activateFileViewerSelecting([report])
+        return true
+    }
+
+    @objc func showLatestRecoveryReport(_ sender: Any?) {
+        guard !recoveryInProgress else { return }
+        recoveryInProgress = true
+        Task { @MainActor in
+            defer {
+                self.recoveryInProgress = false
+                self.presentPendingFatalRecovery()
+            }
+            if let root = self.shellUserDataDir, await self.revealRecoveryReport(nil, userDataDir: root) { return }
+            if !self.quitGate.isConfirmed { self.presentRecoveryMessage(NativeText.string(.recoveryNoReport)) }
+        }
+    }
+
+    @objc func recoverLocalPlugins(_ sender: Any?) {
+        guard !recoveryInProgress else { return }
+        recoveryInProgress = true
+        Task { @MainActor in
+            defer {
+                self.recoveryInProgress = false
+                self.presentPendingFatalRecovery()
+            }
+            do { try await self.recoverPluginsAndRestart(restoreOnFailure: true) }
+            catch {
+                if !self.quitGate.isConfirmed { self.presentRecoveryMessage(self.recoveryErrorText(error)) }
+            }
+        }
+    }
+
+    static func addRecoveryItems(to menu: NSMenu) {
+        menu.addItem(withTitle: NativeText.string(.recoveryDiagnosticReport),
+                     action: #selector(AppDelegate.showLatestRecoveryReport(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: NativeText.string(.recoveryDisablePlugins),
+                     action: #selector(AppDelegate.recoverLocalPlugins(_:)), keyEquivalent: "")
+    }
+
+    private func presentRecoveryMessage(_ message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.addButton(withTitle: NativeText.string(.recoveryCancel))
+        alert.runModal()
     }
 }

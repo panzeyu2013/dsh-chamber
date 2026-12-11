@@ -192,6 +192,8 @@ export const GROUPS = {
     // surface (flat paths on purpose; kept out of the test/<domain>/ regrouping).
     'electron-free-gate.test.ts',
     'node-edges.test.ts',
+    'test/runtime/local-task-protection.test.ts',
+    'test/runtime/local-profile-recovery.test.ts',
     { file: 'sidecar-stdio.test.ts', startEarly: true },
     'bridge-manifest.test.ts',
     'bridge-shim.test.ts',

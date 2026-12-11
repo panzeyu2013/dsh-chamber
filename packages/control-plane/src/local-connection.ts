@@ -12,7 +12,8 @@
  * is always managed; there is no external/claim takeover mode.
  */
 
-import { DSH_WRITER_QUIESCENCE_UNKNOWN_CODE, isWriterQuiescenceUnknown, SpawnLifecycleError, spawnDsh } from './spawn-dsh.ts'
+import { DSH_WRITER_QUIESCENCE_UNKNOWN_CODE, isWriterQuiescenceUnknown, SpawnLifecycleError, spawnDsh, type SpawnDshOptions } from './spawn-dsh.ts'
+import type { LocalHostIpc } from './spawn-dsh.ts'
 import { clearAuthCookie } from './browser-auth-cookie.ts'
 import { probeHostIdentity as probeHostIdentityFn } from './dsh-client.ts'
 import { createHostLogWriter } from './host-logs.ts'
@@ -47,6 +48,7 @@ export interface SpawnedDsh {
     signalCode?: string | null
   }
   port: number
+  ipc?: LocalHostIpc
   /** The managed host pid (the durable ledger identity), when the spawn layer knows it. */
   readonly pid?: number
   stop(): Promise<void>
@@ -89,6 +91,9 @@ export interface LocalConnectionDeps {
     dshPortBase?: number
     /** Aborted by stop() so a readiness wait cannot outlive writer quiescence. */
     signal?: AbortSignal
+    parentIpc?: boolean
+    installedHostArgs?: SpawnDshOptions['installedHostArgs']
+    observeHostSpawn?: SpawnDshOptions['observeHostSpawn']
   }) => Promise<SpawnedDsh>
   probeHostIdentity?: ProbeIdentityFn
   /**
@@ -144,6 +149,10 @@ export interface LocalConnectionOptions {
    * by the two desktop entries; absent keeps process.env.
    */
   hostEnv?: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
+  /** Opt in to the managed host's private Node parent channel. */
+  parentIpc?: boolean
+  installedHostArgs?: SpawnDshOptions['installedHostArgs']
+  observeHostSpawn?: SpawnDshOptions['observeHostSpawn']
 }
 
 /** The local connection adapter surface (the createLocalConnection return). */
@@ -164,6 +173,7 @@ export interface LocalConnection {
    * liveness fact for quit-risk decisions).
    */
   hasLiveProcess(): boolean
+  getHostIpc(): LocalHostIpc | null
   /**
    * The unproven writer record, if any (see LocalWriterSuspect). Non-null ⇒ a managed
    * process group may still be writing DSH_HOME: stop() must not report quiescence.
@@ -250,6 +260,7 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
   options?: LocalConnectionOptions
   deps?: LocalConnectionDeps
 }): LocalConnection {
+  const parentIpc = options.parentIpc === true
   const failureThrottleMs = options.failureThrottleMs ?? FAILURE_THROTTLE_MS
   const healthIntervalMs = options.healthIntervalMs ?? HEALTH_INTERVAL_MS
   const healthProbeTimeoutMs = options.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS
@@ -492,7 +503,7 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
    * this controller and then awaits the owning start/restart promise; it cannot
    * report quiescence while a child is still booting or being reclaimed.
    */
-  async function spawnWithOwnership(options: {
+  async function spawnWithOwnership(spawnOptions: {
     stateDir: string
     dshHome: string
     dshWorkspacePath: string
@@ -507,10 +518,13 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
     spawnAbortController = controller
     try {
       return await spawnDshFn({
-        ...options,
+        ...spawnOptions,
         ...(hostEnv === undefined ? {} : { hostEnv }),
         ...(ownerInstanceId === undefined ? {} : { ownerInstanceId }),
         ...(dshPortBase === undefined ? {} : { dshPortBase }),
+        ...(parentIpc ? { parentIpc: true } : {}),
+        installedHostArgs: options.installedHostArgs,
+        observeHostSpawn: options.observeHostSpawn,
         signal: controller.signal,
       })
     } finally {
@@ -1056,6 +1070,10 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
     /** The unproven writer record (see LocalWriterSuspect); null when quiescence is proven. */
     getWriterSuspect(): LocalWriterSuspect | null {
       return writerSuspect
+    },
+
+    getHostIpc() {
+      return acceptingNewRequests && isChildAlive(child) ? child?.ipc ?? null : null
     },
 
     /** Whether a new request may be admitted (see the interface docblock). */

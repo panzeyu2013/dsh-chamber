@@ -1,39 +1,7 @@
-//
-//  StartupRecoveryTests.swift
-//  DSHChamberTests
-//
-//  启动失败恢复（C4）的纯决策与接线锁步：三选布局/按键纪律/响应映射/安全模式
-//  env/重启判据/单次呈现门，以及 AppDelegate 的两处接线（fatalStartup →
-//  runThreeChoiceRecovery；取锁失败先 stop() 再 fatal）。
-//
 import XCTest
 @testable import DSHChamber
 
 final class StartupRecoveryTests: XCTestCase {
-    func testThreeChoiceAlertLayoutPutsSafeModeRestartLastAndDefault() {
-        let alert = AppDelegate.makeStartupRecoveryAlert(message: "boom")
-        XCTAssertEqual(alert.alertStyle, .critical)
-        XCTAssertEqual(alert.informativeText, "boom")
-        XCTAssertEqual(alert.buttons.count, 3)
-        XCTAssertEqual(alert.buttons[AppDelegate.recoverySafeButtonIndex].keyEquivalent, "\r")
-    }
-
-    func testResponseMappingLandsSafeItemOnUnknownResponses() {
-        XCTAssertEqual(AppDelegate.startupRecoveryAction(for: .alertFirstButtonReturn), .exit)
-        XCTAssertEqual(AppDelegate.startupRecoveryAction(for: .alertSecondButtonReturn), .restart)
-        XCTAssertEqual(AppDelegate.startupRecoveryAction(for: .alertThirdButtonReturn), .safeModeRestart)
-        XCTAssertEqual(AppDelegate.startupRecoveryAction(for: .abort), .safeModeRestart)
-        XCTAssertEqual(AppDelegate.startupRecoveryAction(for: .stop), .safeModeRestart)
-    }
-
-    func testSafeRecoveryKeysAreReturnKeypadEnterAndEscape() {
-        XCTAssertTrue(AppDelegate.startupRecoveryKeyIsSafe(keyCode: 36))
-        XCTAssertTrue(AppDelegate.startupRecoveryKeyIsSafe(keyCode: 76))
-        XCTAssertTrue(AppDelegate.startupRecoveryKeyIsSafe(keyCode: 53))
-        XCTAssertFalse(AppDelegate.startupRecoveryKeyIsSafe(keyCode: 0))
-        XCTAssertFalse(AppDelegate.startupRecoveryKeyIsSafe(keyCode: 1))
-    }
-
     func testSafeModeEnvOnlyLiteralOne() {
         XCTAssertEqual(AppDelegate.safeModeEnvironmentKey, "DSH_CHAMBER_SAFE_MODE")
         XCTAssertTrue(AppDelegate.isSafeModeEnabled(environment: ["DSH_CHAMBER_SAFE_MODE": "1"]))
@@ -47,9 +15,11 @@ final class StartupRecoveryTests: XCTestCase {
         XCTAssertFalse(AppDelegate.canRelaunchAfterCleanup(supervisorState: .running))
     }
 
-    func testRelaunchEnvironmentInjectsSafeModeOnlyWhenRequested() {
-        let plain = AppDelegate.recoveryRelaunchEnvironment(base: ["PATH": "/usr/bin"], safeMode: false)
-        XCTAssertNil(plain["DSH_CHAMBER_SAFE_MODE"])
+    func testRelaunchEnvironmentExplicitlyOverridesInheritedSafeMode() {
+        let plain = AppDelegate.recoveryRelaunchEnvironment(
+            base: ["PATH": "/usr/bin", "DSH_CHAMBER_SAFE_MODE": "1"], safeMode: false)
+        XCTAssertEqual(plain["DSH_CHAMBER_SAFE_MODE"], "0")
+        XCTAssertFalse(AppDelegate.isSafeModeEnabled(environment: plain))
         let safe = AppDelegate.recoveryRelaunchEnvironment(base: ["PATH": "/usr/bin"], safeMode: true)
         XCTAssertEqual(safe["DSH_CHAMBER_SAFE_MODE"], "1")
         XCTAssertEqual(safe["PATH"], "/usr/bin")
@@ -120,22 +90,13 @@ final class StartupRecoveryTests: XCTestCase {
         XCTAssertEqual(probe.ordered, ["stop", "fatal"], "必须先停 supervisor（放 flock）再进 fatal 分流")
     }
 
-    func testFatalStartupRoutesThroughThreeChoiceAndCleansBeforeRelaunch() throws {
-        let source = try RecoveryChoicesTests.appDelegateSource()
-        XCTAssertTrue(source.contains("Self.enterRecoveryPresentation(message: message)"),
-                      "fatalStartup 必须经统一封装（claim → present）")
-        XCTAssertTrue(source.contains("phase: .startup, choices: choices"),
-                      "fatalStartup 必须走三选恢复框")
-        XCTAssertTrue(source.contains("Self.recoverFailedStartup(supervisor: supervisor)"),
-                      "取锁/spawn 失败必须先把局部 supervisor 停掉再 fatal")
-        let stop = source.range(of: "supervisor.stop()")
-        let launch = source.range(of: "NSWorkspace.shared.openApplication")
-        XCTAssertNotNil(stop); XCTAssertNotNil(launch)
-        if let stop, let launch {
-            XCTAssertLessThan(stop.lowerBound, launch.lowerBound, "先清理（含 flock 释放）再拉起新实例")
-        }
-        XCTAssertTrue(source.contains("guard Self.canRelaunchAfterCleanup(supervisorState: state) else { return false }"),
-                      "清理判据不成立绝不重启（绝不带锁重启/不假装成功）")
+    func testFatalActionsUseTheSameReportAndGuardedQuitAndRestart() throws {
+        let app = try RecoveryChoicesTests.source(named: "AppDelegate.swift")
+        let recovery = try RecoveryChoicesTests.source(named: "AppDelegate+StartupRecovery.swift")
+        XCTAssertTrue(app.contains("self.fatalStartup(detail, lockConflict: lockError != nil)"))
+        XCTAssertTrue(app.contains("Self.recoverFailedStartup(supervisor: supervisor)"))
+        XCTAssertTrue(recovery.contains("try await requestQuitFromRecovery()"))
+        XCTAssertTrue(recovery.contains("try await prepareRecoveryStop(inspection)"))
+        XCTAssertTrue(recovery.contains("try await NSWorkspace.shared.openApplication"))
     }
-
 }

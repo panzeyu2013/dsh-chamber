@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "exports": {
     ".": "./dist/index.js",
+    "./local-host-lifecycle": "./src/local-host-lifecycle.mjs",
     "./package.json": "./package.json"
   },
   "files": [
@@ -16,6 +17,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@dsh-chamber/dsh-chamber-wire": "workspace:^"
   },
   "devDependencies": {
     "@standard-schema/spec": "^1.1.0"

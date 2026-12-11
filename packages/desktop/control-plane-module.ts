@@ -160,6 +160,10 @@ export const ensurePrivateDirectoryNoFollow = controlPlaneModule.ensurePrivateDi
 export const atomicWritePrivateFileNoFollow = controlPlaneModule.atomicWritePrivateFileNoFollow
 export const atomicWritePrivateFileNoFollowAsync = controlPlaneModule.atomicWritePrivateFileNoFollowAsync
 export const readPrivateFileNoFollow = controlPlaneModule.readPrivateFileNoFollow
+export const createPrivateFileExclusiveNoFollow = controlPlaneModule.createPrivateFileExclusiveNoFollow
+export const removePrivateFileNoFollow = controlPlaneModule.removePrivateFileNoFollow
+export const syncPrivateDirectoryNoFollow = controlPlaneModule.syncPrivateDirectoryNoFollow
+export const runReaper = controlPlaneModule.runReaper
 
 // Owner-only audit-trail core (audit-trail.ts): the shared serializer + hardened
 // append/rotate behind the desktop audit log and the gateway audit.

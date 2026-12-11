@@ -300,6 +300,7 @@ public final class SidecarSupervisor {
     public let directoryLock: SidecarDirectoryLock
     private let deps: Dependencies
     private let stateLock: NSLock = NSLock()
+    private let stopLock = NSLock()
 
     private var sidecar: SupervisedSidecar?
     private var attempts: [Double] = []
@@ -352,6 +353,9 @@ public final class SidecarSupervisor {
 
     /// 主动停止：取消在途重启 → 停进程 → 释放锁。幂等。
     public func stop() {
+        // A second caller must wait for child cleanup before it can release the directory lock.
+        stopLock.lock()
+        defer { stopLock.unlock() }
         stateLock.lock()
         stopping = true
         generation += 1
@@ -365,6 +369,19 @@ public final class SidecarSupervisor {
         current?.stop()
         directoryLock.release()
         deps.log("[supervisor] 已停止（进程已回收、目录锁已释放）")
+    }
+
+    /// Restore a sidecar deliberately stopped by a recoverable native operation.
+    func resumeAfterRecovery() throws {
+        stateLock.lock()
+        let canResume = stopping && stateStorage == .stopped && sidecar == nil
+        if canResume {
+            stopping = false
+            attempts.removeAll()
+        }
+        stateLock.unlock()
+        guard canResume else { throw LocalProfileRecovery.Failure("restart-failed") }
+        guard try start() == .running else { throw LocalProfileRecovery.Failure("restart-failed") }
     }
 
     // MARK: - 内部

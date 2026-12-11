@@ -307,6 +307,11 @@ test('⑥ 缺 payload Node / 无执行位 / 缺 office 资产 → loud（runtime
   try {
     writeFileSync(path.join(sidecar, 'sidecar.js'), '// fake')
     writeFileSync(path.join(sidecar, 'package.json'), '{}')
+    await assert.rejects(
+      runFixtureBuildSwiftApp(argv(sidecar), { log: () => {}, error: () => {} }),
+      /缺少 local-host-launcher\.js/,
+    )
+    writeFileSync(path.join(sidecar, 'local-host-launcher.js'), '// fake')
     // ① payload 内没有 Node → loud（单 Node 下顶层 helper 不被接受）。
     await assert.rejects(
       runFixtureBuildSwiftApp(argv(sidecar), { log: () => {}, error: () => {} }),

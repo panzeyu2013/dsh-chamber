@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@dsh-chamber/dsh-chamber-client-core": "workspace:^",
+    "@dsh-chamber/dsh-chamber-seed-client-graph": "workspace:^",
     "@dsh-chamber/dsh-chamber-wire": "workspace:^",
     "@electron/asar": "^3.2.1",
     "electron": "43.4.0",

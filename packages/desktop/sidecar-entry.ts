@@ -19,7 +19,9 @@ import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { computeQuitRisk, shouldHideToTray } from './chamber-settings.ts'
+import { shouldHideToTray } from './chamber-settings.ts'
+import { createLocalTaskProtection } from './local-task-protection.ts'
+import { createLocalRecoveryDiagnostics, installedDiagnosticHostArgs } from './local-recovery-diagnostics.ts'
 // control-plane 一律经 facade 取（不要 import 裸包名）：装配态目录没有 node_modules，
 // facade 在打包态加载 <sidecar>/dist/control-plane/index.js，裸说明符会 ERR_MODULE_NOT_FOUND。
 import {
@@ -210,9 +212,7 @@ const nodeEdges = createNodeEdges({
   onRendererLifecycle(event) {
     onRendererLifecycle(event)
   },
-  // 关窗/退出决策投影：事实取自无头 ctx（chamber settings 实时 holder +
-  // LOCAL_RUNNING_STATES × localProcessAlive），决策由 chamber-settings 两个纯函数合成。
-  projectQuitFacts(input) {
+  async projectQuitFacts(input) {
     if (headless === null) {
       throw new Error('sidecar-edges:quit-facts-before-ctx-ready')
     }
@@ -222,16 +222,24 @@ const nodeEdges = createNodeEdges({
       input.recoveryAvailable,
       input.quitRequested,
     )
-    const risk = computeQuitRisk({
-      quitConfirmation: facts.quitConfirmation,
-      localRunning: facts.localRunning,
-      updateDownloadReady: facts.updateDownloadReady,
-    })
+    if (!input.quitRequested || (!facts.quitConfirmation && !input.updatePending)) {
+      return { hideOnClose, quitNeedsConfirm: false, quitReasons: [] }
+    }
+    const activity = await localTaskProtection.inspect('quit', input.updatePending)
+    const quitReasons: string[] = []
+    if (activity.activeTasks) quitReasons.push('active-tasks')
+    if (activity.scheduledTasks) quitReasons.push('scheduled-tasks')
     return {
       hideOnClose,
-      quitNeedsConfirm: risk.needsConfirm,
-      quitReasons: risk.reasons,
+      quitNeedsConfirm: quitReasons.length > 0,
+      quitReasons,
+      installToken: activity.installToken,
     }
+  },
+  updateTasks(input) {
+    return input.action === 'prepare'
+      ? localTaskProtection.prepare(input.token)
+      : localTaskProtection.inspect(input.action === 'inspect-quit' ? 'quit' : 'inspect', true)
   },
   // 原生更新阶段入站：__host.nativeUpdatePhase → headless 更新控制器（同一 UpdateState
   // 投影）。装配完成前 loud 拒绝，绝不静默丢弃用户可见阶段；控制器单源。
@@ -296,7 +304,8 @@ async function handleInboundLine(line: string): Promise<void> {
   const hostInbound = Object.values(HOST_INBOUND).includes(method as (typeof HOST_INBOUND)[keyof typeof HOST_INBOUND])
   try {
     if (hostInbound) {
-      const outcome = nodeEdges.handleHostInbound(method, payload ?? null)
+      const decision = nodeEdges.handleHostInbound(method, payload ?? null)
+      const outcome = decision instanceof Promise ? await decision : decision
       // __host.systemResume 是双腿消费点：core 回灌（onSystemResume → held/push 状态机）之外，
       // 装配侧补唤醒后重探陈旧 transport（叶自带早退，失败 loud 且绝不反噬本帧）。
       if (method === HOST_INBOUND.systemResume) {
@@ -346,6 +355,12 @@ const dshPath = resolveSidecarBuiltinDshWorkspace({
 if (args.dshPath === null && dshPath !== null) {
   console.log('[sidecar] dev 内建 dsh 工作区回退：' + dshPath)
 }
+if (process.argv[2] === '--recover-local-profile') {
+  const { recoverLocalProfile } = await import('./local-profile-recovery.ts')
+  const result = await recoverLocalProfile(args.userDataDir, dshPath)
+  await new Promise<void>(resolve => { process.stdout.write(`${JSON.stringify(result)}\n`, () => resolve()) })
+  process.exit(result.ok ? EXIT_GRACEFUL : EXIT_STARTUP_FAILURE)
+}
 const shellVersion = ((): string => {
   try {
     const pkg = JSON.parse(readFileSync(path.join(moduleDir, 'package.json'), 'utf8')) as { version?: string }
@@ -358,6 +373,7 @@ const shellVersion = ((): string => {
 let headless: HeadlessCtxAssembly | null = null
 let ctx: ShellAssemblyCtx | null = null
 let controlPlaneInstance: Awaited<ReturnType<typeof createControlPlane>> | null = null
+const localTaskProtection = createLocalTaskProtection(() => controlPlaneInstance)
 /** <userData> host-root 租约（R2 §3.6 L2）：boot 首段取得，两条写者腿静止后释放。 */
 let hostRootLease: StateRootLease | null = null
 let shuttingDown = false
@@ -507,8 +523,17 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
         canExposeLocal: () => true,
       }
     : (headless!.localSpawnGates as unknown as SpawnGateShape)
+  const recovery = createLocalRecoveryDiagnostics(args.userDataDir, payload => {
+    writeProtocolLine({ notify: 'localHostFailure', payload })
+  })
+  const hostLauncher = path.join(moduleDir, isPackagedSidecarRuntime() ? 'local-host-launcher.js' : 'local-host-launcher.ts')
   const controlPlane = createControlPlane({
     port: args.port ?? 17500,
+    localConnectionOptions: {
+      parentIpc: true,
+      installedHostArgs: argv => installedDiagnosticHostArgs(hostLauncher, argv),
+      observeHostSpawn: recovery.observeHostSpawn,
+    },
     stateDir: stateRootDir(args.userDataDir),
     // 宿主 PATH 无 pnpm 时供给随包 launcher（design 02 §3.1）；与 main.ts 同参。
     pnpmEntry: headless!.pnpmEntry,
@@ -535,7 +560,9 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
         ? { packagedDshWorkspace: dshPath } : {}),
     },
     getDshWorkspacePath: () => spawnGates.getDshWorkspacePath(),
-    canStartLocal: () => spawnGates.canStartLocal(),
+    canStartLocal: () => localTaskProtection.preparing
+      ? { ok: false, reason: 'update-installing' }
+      : spawnGates.canStartLocal(),
     canExposeLocal: () => spawnGates.canExposeLocal(),
   })
 
@@ -550,6 +577,7 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
   console.log('[sidecar] control plane listening on http://127.0.0.1:' + controlPlane.port)
   perfMark('planeListening')
   controlPlaneInstance = controlPlane
+  recovery.bind(controlPlane)
 
   // plane 晚绑定（代理注册/会话 refresh/restart 宿主腿/connectionState 投影/
   // onLocalStateChange 订阅）→ 启动尾部（refreshRuntimeEvidence + 运行时启动事务）。

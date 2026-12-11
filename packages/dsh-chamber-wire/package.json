@@ -45,6 +45,9 @@
       "types": "./src/host-identity.ts",
       "default": "./src/host-identity.ts"
     },
+    "./local-task-protection": "./src/local-task-protection.ts",
+    "./local-plugin-operation": "./src/local-plugin-operation.ts",
+    "./local-host-diagnostic": "./src/local-host-diagnostic.ts",
     "./session-state": {
       "types": "./src/session-state.ts",
       "default": "./src/session-state.ts"

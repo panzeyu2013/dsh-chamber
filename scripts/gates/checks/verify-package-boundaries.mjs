@@ -209,11 +209,11 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
   'packages/dsh-chamber-client-ui-browser': ['.', './client'],
   'packages/dsh-chamber-client-ui-sidebar': ['.', './client', './navigation-host'],
   'packages/dsh-chamber-seed-archive-cleanup': ['.'],
-  'packages/dsh-chamber-seed-client-graph': ['.'],
+  'packages/dsh-chamber-seed-client-graph': ['.', './local-host-lifecycle'],
   'packages/dsh-chamber-seed-git-worktree': ['.'],
   'packages/dsh-chamber-seed-open-in': ['.'],
   'packages/dsh-chamber-wire': [
-    '.', './forward', './host-identity', './html-preview', './json-guards', './mux-frame', './page-channel', './plugin-manifest', './plugin-row', './runtime-status', './session-state',
+    '.', './forward', './host-identity', './html-preview', './json-guards', './local-host-diagnostic', './local-plugin-operation', './local-task-protection', './mux-frame', './page-channel', './plugin-manifest', './plugin-row', './runtime-status', './session-state',
   ],
   'packages/dsh-runtime': ['.'],
   'packages/dsh-stream-state': ['.'],

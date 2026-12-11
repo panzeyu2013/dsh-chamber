@@ -93,6 +93,9 @@ importers:
       '@dsh-chamber/dsh-chamber-client-core':
         specifier: workspace:^
         version: link:../dsh-chamber-client-core
+      '@dsh-chamber/dsh-chamber-seed-client-graph':
+        specifier: workspace:^
+        version: link:../dsh-chamber-seed-client-graph
       '@dsh-chamber/dsh-chamber-wire':
         specifier: workspace:^
         version: link:../dsh-chamber-wire
@@ -514,6 +517,9 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../vendor/harness-packages/@deepseek-ai/dsh-typert-protocol
+      '@dsh-chamber/dsh-chamber-wire':
+        specifier: workspace:^
+        version: link:../dsh-chamber-wire
     devDependencies:
       '@standard-schema/spec':
         specifier: ^1.1.0

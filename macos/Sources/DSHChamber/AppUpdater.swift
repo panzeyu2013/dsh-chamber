@@ -30,7 +30,8 @@ import Sparkle
 ///   available 相位经 nativeUpdatePhase 投到设置页；用户发起的「检查更新…」
 ///   （页面按钮 / App 菜单）仍走标准 Sparkle 窗口。
 /// - 安装前回调：Sparkle 替换 bundle 期间不能留着活着的 sidecar/本地 dsh，故
-///   willInstallUpdate 里先跑 onWillInstall（AppDelegate 注入清理链）。
+///   Sparkle 在重启前暂停，Swift 核查本地任务，确认后由 sidecar 复查并停止宿主。
+///   放行后 willInstallUpdate 执行 AppDelegate 注入的清理链。
 /// - 安装前**显示**准备（P20-B）：设置行/页面的「重启并安装」先经
 ///   performInstall 等主窗退出全屏（≤5s，FullscreenPreparation），确认面不在
 ///   全屏 Space 里弹出；超时以稳定码 fullscreen-timeout 拒绝并可重试。App 菜单
@@ -42,13 +43,8 @@ import Sparkle
 /// - 阶段上报：SPUUpdaterDelegate 回调经 note 投影成页面同款七值
 ///   阶段，再由 AppDelegate 经冻结线 __host.nativeUpdatePhase
 ///   {phase, version, error} 交 sidecar（sidecar 映射进 update-state 投影）。
-/// - 退出时安装：**不实现** willInstallUpdateOnQuit——
-///   该回调只在 automaticallyDownloadsUpdates=true 的 automatic-update driver 里
-///   被调用；Electron 侧是 autoInstallOnAppQuit=true **且 autoDownload=false**
-///   （updater.ts:947-948），接线自动下载会引入 Electron 没有的后台自动下载。
-///   用户可见的「已下载，退出时安装」仍由 Sparkle 标准 resumable 路径承担：
-///   标准窗内下载完成后可选择立即安装/退出时安装，阶段经 didDownloadUpdate →
-///   downloaded 投到页面。
+/// - 安装前按本地任务状态确认，再关闭请求准入并复查。Sparkle 暂存更新时，
+///   退出也经同一检查。自动检查继续由 Sparkle 调度，下载由用户触发。
 /// - 更新通道 = **纯用户偏好**（v4，无版本后缀项）：Info.plist 的两条通道 URL
 ///   （stable appcast + 滚动 beta appcast）由 build-swift-app 的
 ///   --sparkle-stable-feed / --sparkle-beta-feed **成对**注入到所有 native 构建
@@ -306,6 +302,14 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
 
     /// 安装前清理回调（AppDelegate 注入：停 sidecar、收 keep-awake/角标）。
     var onWillInstall: (() -> Void)?
+    var authorizeInstallation: (@MainActor () async -> Bool)?
+    private(set) var checkingInstallationTasks = false
+    private var installerMayBeStaged = false
+    // A download can finish and stage the installer while AppKit is still terminating.
+    var mayInstallOnQuit: Bool {
+        installerMayBeStaged || phaseProjector.lastReport?.phase == .downloading
+    }
+    private var vetoInstallContinuation = false
 
     /// 阶段上报出口（AppDelegate 注入：经 __host.nativeUpdatePhase 交 sidecar）。
     /// 只在 note 判定相位确有变化时调用（去重，见 NativeUpdatePhaseProjector）。
@@ -376,6 +380,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
                                                      updaterDelegate: self,
                                                      userDriverDelegate: self)
         controller.updater.automaticallyChecksForUpdates = configuration.automaticChecks
+        controller.updater.automaticallyDownloadsUpdates = false
         if let interval = configuration.checkInterval, interval > 0 {
             controller.updater.updateCheckInterval = interval
         }
@@ -720,6 +725,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool,
                                                    forUpdate update: SUAppcastItem,
                                                    state: SPUUserUpdateState) {
+        if state.stage == .installing { installerMayBeStaged = true }
         presentStandardUpdate(handleShowingUpdate: handleShowingUpdate,
                               userInitiated: state.userInitiated,
                               version: update.displayVersionString)
@@ -778,6 +784,29 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
 
     func userDidCancelDownload(_ updater: SPUUpdater) {
         note(.downloadCancelled)
+    }
+
+    func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        installerMayBeStaged = true
+    }
+
+    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+                 untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
+        checkingInstallationTasks = true
+        Task { @MainActor in
+            let approved = await self.authorizeInstallation?() ?? false
+            self.checkingInstallationTasks = false
+            self.vetoInstallContinuation = !approved
+            // Sparkle re-enters its installer synchronously and consults shouldRelaunch
+            // before it sends the install command. A veto ends this attempt cleanly.
+            installHandler()
+            self.vetoInstallContinuation = false
+        }
+        return true
+    }
+
+    func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
+        !checkingInstallationTasks && !vetoInstallContinuation
     }
 
     /// Sparkle 替换 bundle 前先停受管进程（安装路径不保证先走我们的退出链）。

@@ -29,11 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: - 状态
 
-    private var bridge: BridgeClient?
-    private var supervisor: SidecarSupervisor?
-    private var mainWindowController: MainWindowController?
+    private(set) var bridge: BridgeClient?
+    private(set) var supervisor: SidecarSupervisor?
+    private(set) var mainWindowController: MainWindowController?
     /// 启动期解析出的 userData 根（ready 重报调试事实时要重读设置文件，故须留存）。
-    private var shellUserDataDir: String?
+    private(set) var shellUserDataDir: String?
+    private(set) var localProfileRecovery: LocalProfileRecovery?
+    private var sidecarHasBeenReady = false
+    var recoveryInProgress = false
+    var pendingFatalRecovery: (FatalRecoveryIncident, RecoveryReportReceipt)?
+    private var recoveryQuitReply: CheckedContinuation<Bool, Never>?
     /// 启动 reconcile 的调试回读（含失败原因）。投递被 ready 门推迟（invoke 只在
     /// ready 帧后到达），且在「无活事实可读」时作为回落——见 reportDebugModeFactOnReady。
     private var debugModeStartupFact: (enabled: Bool, inspectable: Bool, reason: String?)?
@@ -42,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         self?.sendDeepLink(url)
     }
     /// 退出单飞/已确认门（E9/E20；语义照搬 main.ts 三标志）。
-    private let quitGate = QuitGate()
+    let quitGate = QuitGate()
     /// 关窗决策缓存：只存 close 语境、当前世代的
     /// 应答。`QuitFactsCache` 自带世代号，跨语境/跨世代的应答一律丢弃。
     private var quitFactsCache = QuitFactsCache()
@@ -192,7 +197,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // ② 再安装未捕获异常/信号处理器（记录与标记都落 <userData>/logs/，叶子走
         //    ShellLog.openSignalSafeLeaf 的同一套目录/权限/常规文件判据）。
         // 失败静默（install 不抛错）：诊断绝不成为新的致命面。
-        CrashDiagnostics.reportPreviousCrashIfNeeded(userDataDir: stateDir)
+        if let previous = CrashDiagnostics.reportPreviousCrashIfNeeded(userDataDir: stateDir) {
+            recordPreviousNativeCrash(previous)
+        }
         crashDiagnostics = CrashDiagnostics.install(userDataDir: stateDir)
         // ① Node 路径：DSH_CHAMBER_SHELL_NODE_BIN（须可执行）→ 装配态自带
         //    <Resources>/sidecar/primary-runtime/dependencies/node/bin/node（payload 内
@@ -204,9 +211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 env: env, resourcesDir: resourcesDir, isPackaged: isPackaged,
                 isExecutable: isExecutable)
         } catch let error as PackagedLayout.PathResolutionError {
-            fatalStartup(error.message)
+            return fatalStartup(error.message)
         } catch {
-            fatalStartup(NativeText.format(.fatalNodeResolveFailed, error.localizedDescription))
+            return fatalStartup(NativeText.format(.fatalNodeResolveFailed, error.localizedDescription))
         }
         shellLog("[shell] node = \(nodePath)")
 
@@ -217,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             env: env, resourcesDir: resourcesDir, isPackaged: isPackaged, exists: fileExists)
         guard let sidecarPath = resolvedSidecar ?? Self.findSidecarUpwards(),
               fileExists(sidecarPath) else {
-            fatalStartup(Self.missingSidecarMessage(
+            return fatalStartup(Self.missingSidecarMessage(
                 isPackaged: isPackaged, resourcesDir: resourcesDir,
                 explicitPath: env["DSH_CHAMBER_SHELL_SIDECAR"].flatMap { $0.isEmpty ? nil : $0 }))
         }
@@ -351,7 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     // .app 会在缺宿主域的情况下照常启动，用户看到的是功能静默缺席
                     // （dev 形状不注入这些 flag，不受影响）。
                     if !missingHosts.isEmpty {
-                        fatalStartup(NativeText.format(.fatalHostPackagesMissing,
+                        return fatalStartup(NativeText.format(.fatalHostPackagesMissing,
                                                        missingHosts.joined(separator: NativeText.string(.commonListSeparator)))
                             + NativeText.string(.fatalHostPackagesMissingHint))
                     }
@@ -377,6 +384,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             childEnv["ELECTRON_RUN_AS_NODE"] = "1"
             shellLog("[shell] 注入 ELECTRON_RUN_AS_NODE=1（Electron 二进制当 Node 用）")
         }
+        if isRealSidecarScript {
+            localProfileRecovery = LocalProfileRecovery(nodePath: nodePath, arguments: sidecarArguments,
+                                                        environment: childEnv, userDataDir: stateDir)
+        }
 
         // ④ 控制面 URL：DSH_CHAMBER_SHELL_CP_URL 显式覆盖；缺省派生自 resolvedCPPort
         //    （DSH_CHAMBER_SHELL_PORT > DSH_CHAMBER_CP_PORT > dev 探测/packaged 缺省）
@@ -389,14 +400,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let rawCPURL: URL
         if let explicit = env["DSH_CHAMBER_SHELL_CP_URL"] {
             guard let url = URL(string: explicit) else {
-                fatalStartup(NativeText.string(.fatalCpURLUnparsable))
+                return fatalStartup(NativeText.string(.fatalCpURLUnparsable))
             }
             rawCPURL = url
         } else if let url = Self.defaultControlPlaneURL(isPackaged: isPackaged, port: resolvedCPPort) {
             rawCPURL = url
         } else {
             // 走到这里 = 既无显式 CP URL、也没解析出端口。
-            fatalStartup(NativeText.string(.fatalCpURLUnderivable))
+            return fatalStartup(NativeText.string(.fatalCpURLUnderivable))
         }
         // 壳文档 = 根路径 + 无 query（A 桥信任边界，TrustGuard.isTrustedDocument）。
         // 配置带路径/query（如 /index.html、?fixture=1）时只取 origin 根，否则首载
@@ -454,6 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // 启动完成（sidecar ready + A 桥门放开）：之后的崩溃记录标 phase=running，
                 // 「上次异常退出」因此能区分启动期与运行期（§22.3.1 的 source/phase 字段）。
                 CrashDiagnostics.markPhaseRunning()
+                self.sidecarHasBeenReady = true
                 self.mainWindowController?.noteSidecarReady()
                 self.handleSidecarReady()
             }
@@ -465,7 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // 内部资源名只进落盘日志（<userData>/logs/shell.log），不进用户可见提示框。
             ShellLog.shared.append("[shell] 内部 shim 资源名："
                 + "\(MainWindowController.shimResourceName)（bundle=\(ChamberResources.bundleName)）")
-            fatalStartup(shimFailure)
+            return fatalStartup(shimFailure)
         }
         let controller = MainWindowController(cpURL: cpURL, bridge: bridge,
                                               shimSource: shimSource)
@@ -517,11 +529,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     log: { shellLog($0) },
                     onFatal: { [weak self] message in
                         DispatchQueue.main.async {
-                            // 真实原因（退出码 + stderr 摘要 + 端口占用
-                            // 提示）同时进失败说明页，而不是只
-                            // WebKit 的 ATS 文案/「请检查装配配置」。
-                            self?.mainWindowController?.noteStartupFailure(message)
-                            Self.presentFatalAlert(message)
+                            guard let self, !self.quitGate.isConfirmed else { return }
+                            self.mainWindowController?.noteStartupFailure(message)
+                            self.enqueueFatalRecovery(.init(message: message,
+                                phase: self.sidecarHasBeenReady ? .runtime : .startup, source: .sidecar))
                         }
                     },
                     // 进程已死 → 新进程未就绪，深链必须重新缓冲
@@ -562,14 +573,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 let detail = lockError?.description
                     ?? NativeText.format(.fatalSidecarStartFailedDetail,
                                          error.localizedDescription)
-                // 锁冲突两选（安全模式重启救不了锁冲突，另一实例仍持锁）；其余启动
-                // 失败三选。局部 supervisor 可能已取到 flock（spawn/取锁失败）：fatal
-                // 分流前先 stop()（幂等）放掉进程与目录锁，否则重启腿的新实例会撞上
-                // 自己的锁。
-                let recoveryChoices: RecoveryChoices = lockError == nil ? .threeWay : .twoWay
                 Self.recoverFailedStartup(supervisor: supervisor) {
-                    self.fatalStartup(detail, choices: recoveryChoices)
+                    self.fatalStartup(detail, lockConflict: lockError != nil)
                 }
+                return
             }
             self.supervisor = supervisor
             shellLog("[shell] bridge 已启动（Supervisor 守护，锁=\(lockDir)/.dsh-chamber.lock）")
@@ -577,7 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             do {
                 try bridge.start()
             } catch {
-                fatalStartup(NativeText.format(.fatalBridgeStartFailed, error.localizedDescription))
+                return fatalStartup(NativeText.format(.fatalBridgeStartFailed, error.localizedDescription))
             }
             shellLog("[shell] bridge 已启动（自定义 sidecar 形状：无目录锁/无守护）")
         }
@@ -678,7 +685,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         // 应用内更新：Sparkle 装配必须在 installMainMenu
         // 之前——菜单项按 isAvailable 决定 enable。安装前清理链在此注入。
+        AppUpdater.shared.authorizeInstallation = { [weak self] in
+            guard let self, !self.recoveryInProgress, !self.quitGate.isConfirmed, !self.awaitingTerminateReply else { return false }
+            return await UpdateTaskProtection.authorize(using: self.bridge, quitGate: self.quitGate,
+                runConfirmation: { Self.runQuitConfirmationAlert($0) })
+        }
         AppUpdater.shared.onWillInstall = { [weak self] in
+            self?.quitGate.markConfirmed()
             self?.bridge?.edgeHostLegs?.clearKeepAwake()
             self?.bridge?.edgeHostLegs?.clearBadge()
             self?.mainWindowController?.noteQuitting()
@@ -779,39 +792,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: - 关窗 / 退出链（E1/E9/E20；决策单源在 core，见 __host.quitFacts）
 
-    /// 退出请求（Cmd+Q / NSApp.terminate / close-behavior='quit' 转来）。
-    /// 三分支（design 25 §5 E20/§3.3(4)，对照 main.ts before-quit）：
-    ///  - 已确认 → 直接进入清理（≤5s 硬顶）；
-    ///  - 无需确认（core 决策）→ 置确认位后进入清理；
-    ///  - 需确认 → NSAlert「退出/取消」：退出走清理，取消则恢复窗口（绝不无窗滞留）。
-    /// 决策请求失败且实例仍在 → NSAlert「继续等待/强制退出」（绝不静默取消）；
-    /// sidecar 已停 → 无保护内容，放行退出（绝不静默放行有实例的退出）。
+    /// Check local tasks before ordinary termination. System shutdown uses the confirmed leg.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // 注销/关机豁免（P10，design 14 §D2）必须在**最前**——早于 isConfirmed 与
-        // beginDecision。确认框在开或在飞决策时 beginDecision 会失败（单飞门），
-        // 下方分支返回 .terminateCancel，那正好把系统登出挡回去（登出挂起）。
+        // Shutdown takes priority over an outstanding quit decision or dialog.
         if sessionEnding {
             shellLog("[shell] 注销/关机退出：豁免退出确认（design 14 §D2 / design 25 §5 E9）")
-            // 确认框正阻塞在 runModal 里（用户在 Cmd+Q 确认面时注销/关机）：先中止
-            // 它，否则它稍后会把这一轮登出 reply 成「取消」（presentQuitConfirmation
-            // 的 abort 分支已按已确认态跳过恢复与 reply）。
-            if quitGate.isConfirming {
+            if quitGate.isConfirming || (recoveryInProgress && NSApp.modalWindow != nil) {
                 shellLog("[shell] 注销/关机：中止在开的退出确认框（abortModal）")
                 NSApp.abortModal()
             }
             quitGate.markConfirmed()
         }
         if quitGate.isConfirmed {
-            // 已确认分支同样要走 .terminateLater（清理链），必须置位 awaiting——
-            // 否则 reply(toApplicationShouldTerminate:) 变 no-op，重入退出时会挂死。
             let later = beginTerminationCleanup()
             if later { awaitingTerminateReply = true }
             return later ? .terminateLater : .terminateNow
         }
+        if recoveryInProgress || AppUpdater.shared.checkingInstallationTasks { return .terminateCancel }
         guard quitGate.beginDecision() else {
-            // S-52：在飞的关窗决策不会自己返回 .terminateLater（它没有 reply 轮次）。
-            // Sparkle quit 无超时等待，被吞掉会让更新永远装不上；把这次 terminate
-            // 并入在飞决策（记标志 + 维持 awaiting），由 close 决策结算时转退出。
+            // Preserve AppKit's reply slot while a close decision is in flight.
             if quitGate.isDecisionInFlight && !awaitingTerminateReply {
                 terminateRequestedWhileDeciding = true
                 awaitingTerminateReply = true
@@ -822,39 +821,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return .terminateCancel
         }
         awaitingTerminateReply = true
+        decideQuit()
+        return .terminateLater
+    }
+
+    private func decideQuit() {
         requestQuitFacts(quitRequested: true) { [weak self] facts in
             guard let self else { return }
             self.quitGate.endDecision()
+            if self.quitGate.isConfirmed { return }
             guard let facts else {
-                // 决策不可得（sidecar 无应答/超时/解码失败）：区分「可能有本地
-                // 保护内容」与「无内容可保护」——前者经提示框诚实取消
-                // （绝不静默吞掉 Cmd+Q），后者放行（与 main.ts cp===null 语义
-                // 同向，避免应用变成退不掉）。动作映射单源在
-                // QuitCoordinator.unavailableAction。
-                let sidecarLive = self.supervisor?.state == .running
-                    || self.supervisor?.state == .restarting
-                switch QuitCoordinator.unavailableAction(sidecarLive: sidecarLive) {
+                if AppUpdater.shared.mayInstallOnQuit {
+                    self.refuseQuitForUpdate(.unavailable)
+                    return
+                }
+                switch QuitCoordinator.unavailableAction(sidecarLive: self.hasRecoverySidecar) {
                 case .alertThenCancel:
                     self.presentQuitUnavailableAlert()
                 case .proceed:
                     shellLog("[shell] 退出决策不可得且 sidecar 未运行：无本地保护内容，放行退出")
-                    self.quitGate.markConfirmed()
-                    if !self.beginTerminationCleanup() {
-                        self.replyTerminate(true)
-                    }
+                    self.finishQuit(facts: nil)
                 }
                 return
             }
             if !facts.quitNeedsConfirm {
-                self.quitGate.markConfirmed()
-                if !self.beginTerminationCleanup() {
-                    self.replyTerminate(true)
-                }
+                self.finishQuit(facts: facts)
                 return
             }
             self.presentQuitConfirmation(facts: facts)
         }
-        return .terminateLater
+    }
+
+    private func finishQuit(facts: QuitFacts?) {
+        if let token = facts?.installToken {
+            guard let bridge else { refuseQuitForUpdate(.unavailable); return }
+            guard quitGate.beginDecision() else { return }
+            Task { @MainActor in
+                do {
+                    try await UpdateTaskProtection.prepare(token: token, using: bridge)
+                    self.quitGate.endDecision()
+                    if !self.quitGate.isConfirmed { self.commitQuit() }
+                } catch {
+                    self.quitGate.endDecision()
+                    if !self.quitGate.isConfirmed { self.refuseQuitForUpdate(.init(error: error)) }
+                }
+            }
+            return
+        }
+        // A Sparkle extraction can start while a regular quit decision is in flight.
+        if AppUpdater.shared.mayInstallOnQuit {
+            if quitGate.beginDecision() { decideQuit() }
+            return
+        }
+        commitQuit()
+    }
+
+    private func commitQuit() {
+        quitGate.markConfirmed()
+        if !beginTerminationCleanup() { replyTerminate(true) }
+    }
+
+    private func refuseQuitForUpdate(_ refusal: UpdateTaskProtection.Refusal) {
+        restoreMainWindow()
+        UpdateTaskProtection.showRefusal(refusal, quitGate: quitGate)
+        replyTerminate(false)
     }
 
     /// 关窗请求（windowShouldClose 委托）：hide-to-tray → orderOut 隐藏
@@ -862,10 +892,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// 真退出在途放行关闭；决策失败保守隐藏（不关窗、不退出）。
     func handleWindowCloseRequest() -> Bool {
         if quitGate.isConfirmed { return true }
-        // 有缓存事实时**立即**决策——Electron 的
-        // 关窗判定是同步的（设置已在主进程）；每次都等一次 B 桥往返会让窗口
-        // 最长 2s 无响应，用户以为卡死。缓存缺失才走异步请求，并在返回
-        // 前顺手刷新缓存（后台，不阻塞本次决策）。
+        if recoveryInProgress { return false }
+        // 缓存命中时立即关窗，并在后台刷新；缓存缺失时才等 B 桥。
         if let facts = quitFactsCache.current() {
             requestQuitFacts(quitRequested: false) { _ in }
             switch QuitCoordinator.closeAction(facts: facts) {
@@ -887,6 +915,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self.quitGate.endDecision()
             // S-52：在飞关窗决策期间收到的退出请求优先结算为退出。
             if self.consumePendingTerminate() { return }
+            if self.pendingFatalRecovery != nil {
+                Task { @MainActor in self.presentPendingFatalRecovery() }
+                return
+            }
             guard let facts else {
                 shellLog("[shell] 关窗决策获取失败：保守隐藏窗口（不关闭、不退出）")
                 self.mainWindowController?.noteWindowHiddenExplicitly()
@@ -919,12 +951,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         alert.alertStyle = .warning
         alert.messageText = NativeText.format(.quitConfirmTitle, MainWindowController.displayName)
         alert.informativeText = QuitCoordinator.confirmDetail(reasons: facts.quitReasons)
+        if facts.installToken != nil { alert.informativeText += "\n\n" + NativeText.string(.quitUpdatePending) }
         alert.addButton(withTitle: NativeText.string(.quitConfirmButton))
         let cancelButton = alert.addButton(withTitle: NativeText.string(.quitCancelButton))
-        // 与 Electron 对齐（main.ts:1064-1066 buttons ['退出','取消'] defaultId: 1
-        // cancelId: 1）：Enter 命中「取消」这个安全项。
-        // 保留 "\r" 让「取消」在版式上就是默认按钮（蓝色高亮）；实际按键解析
-        // 见 runQuitConfirmationAlert。
+        // 「取消」保持默认高亮，实际按键解析见 runQuitConfirmationAlert。
         cancelButton.keyEquivalent = "\r"
         let response = Self.runQuitConfirmationAlert(alert)
         quitGate.endConfirm()
@@ -936,10 +966,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         if response == .alertFirstButtonReturn {
-            quitGate.markConfirmed()
-            if !beginTerminationCleanup() {
-                replyTerminate(true)
-            }
+            finishQuit(facts: facts)
             return
         }
         // 取消：本次退出作废，恢复窗口（mac close-behavior='quit' 时窗口可能
@@ -1001,10 +1028,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         if response == .alertSecondButtonReturn {
             shellLog("[shell] 用户选择强制退出（quitFacts 不可得）：走既有清理链")
-            quitGate.markConfirmed()
-            if !beginTerminationCleanup() {
-                replyTerminate(true)
-            }
+            finishQuit(facts: nil)
             return
         }
         shellLog("[shell] 用户选择继续等待：本次退出取消，保留本地实例")
@@ -1025,16 +1049,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 守卫的直接清理入口，而不是 A 桥 respond（会被守卫挡掉）。
         bridge?.edgeHostLegs?.clearKeepAwake()
         bridge?.edgeHostLegs?.clearBadge()
-        guard supervisor != nil else { return false }
+        guard supervisor != nil || (recoveryQuitReply != nil && bridge?.isRunning == true) else { return false }
         guard !quitCleanupStarted else { return true }
         quitCleanupStarted = true
         shellLog("[shell] 退出清理：停止 sidecar（≤\(Int(Self.quitCleanupTimeout))s 硬顶）")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.supervisor?.stop()
+            if let supervisor = self?.supervisor { supervisor.stop() } else { self?.bridge?.stop() }
             DispatchQueue.main.async { self?.replyTerminate(true) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitCleanupTimeout) { [weak self] in
-            guard let self, self.awaitingTerminateReply else { return }
+            guard let self, self.awaitingTerminateReply || self.recoveryQuitReply != nil else { return }
             // 5s 硬顶 = **直接退出**，不再 reply 放行后让 applicationWillTerminate
             // 二次同步 stop()：那条路径会在 AppKit 的 willTerminate 里等仍在飞行的
             // stop() 收尾（SIGTERM 5s + 有界收尸 2s，最坏 ≈7s），突破设计硬顶。
@@ -1047,33 +1071,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return true
     }
 
-    /// 关窗决策结算：若期间收到退出请求（Sparkle quit / 二次 terminate），
-    /// 并入一次退出（置确认位走清理链并 reply 那轮 .terminateLater）。
+    /// A quit queued during a close check still needs a fresh quit inspection.
     @discardableResult
     private func consumePendingTerminate() -> Bool {
         guard terminateRequestedWhileDeciding else { return false }
         terminateRequestedWhileDeciding = false
-        quitGate.markConfirmed()
-        shellLog("[shell] 在飞关窗决策结算：并入了退出请求，转入退出清理")
-        if !beginTerminationCleanup() {
-            replyTerminate(true)
-        }
+        if quitGate.beginDecision() { decideQuit() }
         return true
     }
 
-    /// `reply(toApplicationShouldTerminate:)` 恰一次（每轮 .terminateLater）。
+    /// Reuse the normal quit decision and cleanup when AppKit has no termination request to reply to.
+    @MainActor
+    func requestQuitFromRecovery() async throws {
+        guard !quitGate.isConfirmed, !awaitingTerminateReply, !AppUpdater.shared.checkingInstallationTasks,
+              quitGate.beginDecision() else {
+            throw LocalProfileRecovery.Failure("update-pending")
+        }
+        let proceed = await withCheckedContinuation { continuation in
+            recoveryQuitReply = continuation
+            decideQuit()
+        }
+        if proceed {
+            crashDiagnostics?.clearMarker()
+            exit(1)
+        }
+    }
+
+    /// Reply once to the recovery action or the outstanding AppKit termination request.
     private func replyTerminate(_ proceed: Bool) {
-        guard awaitingTerminateReply else { return }
-        // 已确认（含注销/关机豁免 markConfirmed）后不再接受「取消」回复：那一轮
-        // .terminateLater 由退出清理链 reply(true) 收尾。若这里放行 false（例如
-        // 确认框被 abortModal 中止后走到取消分支、或在途决策回调晚到），系统登出
-        // 会被这条取消挡住。本行是**唯一**的取消闸口。
+        let replyToAppKit = awaitingTerminateReply
+        let replyToRecovery = recoveryQuitReply
+        guard replyToAppKit || replyToRecovery != nil else { return }
         if !proceed, quitGate.isConfirmed {
             shellLog("[shell] 退出已确认：忽略取消回复（清理链负责 reply(true)）")
             return
         }
         awaitingTerminateReply = false
-        NSApp.reply(toApplicationShouldTerminate: proceed)
+        recoveryQuitReply = nil
+        if replyToAppKit { NSApp.reply(toApplicationShouldTerminate: proceed) }
+        replyToRecovery?.resume(returning: proceed && !replyToAppKit)
+        if !proceed {
+            Task { @MainActor in self.presentPendingFatalRecovery() }
+        }
     }
 
     /// 首个已提交内容到达 → 呈现并激活主窗（装配期不无条件显示）。
@@ -1098,49 +1137,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// 请求 core 决策（`__host.quitFacts`；见 node-edges.ts projectQuitFacts）。
-    /// macOS Dock 恒为恢复入口 → recoveryAvailable 恒 true（design 14 D1）。
-    /// 超时/失败 → nil（调用方按「可能有本地保护内容」分支诚实处理）。
+    /// The Dock can restore a hidden window. Only close decisions populate the cache.
     private func requestQuitFacts(quitRequested: Bool, completion: @escaping (QuitFacts?) -> Void) {
         guard let bridge else {
-            completion(nil)
+            DispatchQueue.main.async { completion(nil) }
             return
         }
-        // 单次完成守卫：Task{@MainActor} 与 main.asyncAfter 同在主线程队列，
-        // 先到者胜（Swift 5 模式下闭包捕获可变局部量，无并发写）。
-        var finished = false
-        // 请求发起时的世代号：应答跨过一次失效（设置变更 / sidecar 重启）即作废。
+        let updatePending = quitRequested && AppUpdater.shared.mayInstallOnQuit
         let requestToken = quitFactsCache.token
-        let finish: (QuitFacts?) -> Void = { [weak self] facts in
-            guard !finished else { return }
-            finished = true
-            // 成功取到的事实留作缓存，供下一次关窗决策即时使用；但
-            // **只有 close 语境**（quitRequested=false）且世代未失效的应答可以写入
-            // ——退出语境的投影里 hideOnClose 恒 false，缓存它会把下一次关窗变成
-            // 退出（一次被取消的退出即可复现）。
-            if let facts {
-                self?.quitFactsCache.store(facts, requestToken: requestToken, closeContext: !quitRequested)
-            }
-            completion(facts)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitFactsTimeout) {
-            if !finished {
-                shellLog("[shell] quitFacts 请求超时（\(Self.quitFactsTimeout)s）——按不可得处理")
-            }
-            finish(nil)
-        }
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             do {
                 let result = try await bridge.invoke(
                     method: HostInboundMethod.quitFacts,
                     payload: .object([
                         "quitRequested": .bool(quitRequested),
                         "recoveryAvailable": .bool(true),
-                    ]))
-                finish(QuitFacts.decode(result))
+                        "updatePending": .bool(updatePending),
+                    ]), timeout: Self.quitFactsTimeout)
+                let facts = QuitFacts.decode(result)
+                if let facts { self?.quitFactsCache.store(facts, requestToken: requestToken, closeContext: !quitRequested) }
+                completion(updatePending && facts?.installToken == nil ? nil : facts)
             } catch {
                 shellLog("[shell] quitFacts 请求失败：\(error.localizedDescription)")
-                finish(nil)
+                completion(nil)
             }
         }
     }
@@ -1229,28 +1248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// fatal 分流（Supervisor 不可恢复：锁冲突 / 重启耗尽 / spawn 失败）——
-    /// 与 Electron 对齐（main.ts:246-266 fatal = 弹框后 app.exit(1)）：
-    /// 呈现致命提示后**终止进程**，绝不留一个对着死桥的窗口
-    /// （所有 invoke 恒 code 2 的僵尸 UI）。
-    ///
-    /// 呈现语义：
-    /// - **单次呈现门**：同一 fatal 会同时走 Supervisor.onFatal 与本类的
-    ///   `fatalStartup`（锁冲突实测连弹两个文案相同的框）——首个呈现后其余丢弃；
-    /// - **非阻塞**：有可见窗口时用 sheet（`beginSheetModal`），主线程继续服务
-    ///   其余 edge 腿；无窗口才退回 `runModal`（否则会占用主线程导致 UI 腿
-    ///   `main-thread-busy`）。
-    /// 运行期致命（sidecar 异常/崩溃）：与启动期同一套三选，优先 sheet 呈现；
-    /// 单次呈现门 = RecoveryPresentationGate（与 fatalStartup 共用，绝不留两套门）。
-    private static func presentFatalAlert(_ message: String) {
-        let delegate = NSApp.delegate as? AppDelegate
-        Self.enterRecoveryPresentation(message: message) {
-            Self.runThreeChoiceRecovery(message: message, phase: .runtime) { safeMode in
-                delegate?.performRecoveryRelaunch(safeMode: safeMode) ?? false
-            }
-        }
-    }
-
     // MARK: - 启动辅助
 
     /// 自当前工作目录向上（≤6 层）查找 dev 态 sidecar 脚本
@@ -1266,9 +1263,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return nil
     }
 
-    /// 致命启动错误：stderr 一行（无 GUI 可验证）+ 弹窗提示后退出。
-    /// 与 `presentFatalAlert` 共用单次呈现门：同一 fatal 已呈现（如 Supervisor
-    /// 的锁冲突分流）时不再弹第二个框，但仍按致命路径退出。
     /// 二次启动深链转发通知名（本壳私有，Electron 的 second-instance
     /// 事件对偶）。
     static let secondaryDeepLinkNotification = Notification.Name("com.dshchamber.native.deep-link")
@@ -1332,69 +1326,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             secondaryShowWindowNotification, object: nil, userInfo: nil, deliverImmediately: true)
     }
 
-    /// 恢复重启腿：先回收受管 sidecar（幂等 stop() = 进程回收 + flock 释放），
-    /// 判据通过才以 LaunchServices 拉起新实例（安全模式才注入 env）。任何一步不成立
-    /// 都按退出处理——绝不带锁重启，也绝不假装重启成功。
-    fileprivate func performRecoveryRelaunch(safeMode: Bool) -> Bool {
-        let label = safeMode ? "安全模式重启" : "重启"
-        shellLog("[shell] 恢复动作：\(label)——先走既有清理链（停止 sidecar/控制面并释放目录锁）")
-        if let supervisor {
-            supervisor.stop()
-            let state = supervisor.state
-            shellLog(Self.recoveryCleanupSummary(
-                supervisorState: state, lockRecordPath: supervisor.directoryLock.recordPath))
-            guard Self.canRelaunchAfterCleanup(supervisorState: state) else { return false }
-        } else {
-            bridge?.stop()
-            shellLog(Self.recoveryCleanupSummary(supervisorState: nil))
-        }
-        guard let appURL = Self.recoveryRelaunchBundleURL(
-            bundleURL: Bundle.main.bundleURL,
-            bundleIdentifier: Bundle.main.bundleIdentifier) else {
-            shellLog("[shell] 重启不可用：非 .app 装配（swift run/dev）——按退出处理")
-            return false
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = true
-        configuration.environment = Self.recoveryRelaunchEnvironment(
-            base: ProcessInfo.processInfo.environment, safeMode: safeMode)
-        var launched = false
-        var failed = false
-        NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, error in
-            if let error {
-                failed = true
-                shellLog("[shell] 重启失败：\(error.localizedDescription)")
-            } else {
-                launched = true
-                shellLog("[shell] 已请求 LaunchServices 启动新实例（安全模式=\(safeMode)，独立实例）")
-            }
-        }
-        let deadline = Date().addingTimeInterval(5)
-        while !launched && !failed && Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
-        }
-        if !launched {
-            shellLog("[shell] 重启未确认（LaunchServices 5s 内无成功回执）——按退出处理")
-        }
-        return launched
+    func invalidateSidecarSession() {
+        deepLinks.reset()
+        quitFactsCache.invalidate()
     }
 
-    /// 致命启动失败：呈现三选恢复框（锁冲突由调用方传 twoWay），进程去向只由用户
-    /// 选择决定——绝不静默 exit(1)。重复 fatal：呈现门已置位，只 loud 记录并把本线程
-    /// 停住等待首个呈现者的决策结果（绝不自行为进程做决定，B1）。
-    private func fatalStartup(_ message: String, choices: RecoveryChoices = .threeWay) -> Never {
-        // 致命启动错误是白屏/秒退的头号原因：stderr 已有一行，同时**只落盘**
-        // （不重复打到 stdout）留档。
+    @MainActor
+    private func fatalStartup(_ message: String, lockConflict: Bool = false) {
         ShellLog.shared.append("[shell] 致命错误：\(message)")
         fputs("[shell] 致命错误：\(message)\n", stderr)
-        Self.enterRecoveryPresentation(message: message) {
-            Self.runThreeChoiceRecovery(message: message, phase: .startup, choices: choices) { safeMode in
-                self.performRecoveryRelaunch(safeMode: safeMode)
-            }
-        }
-        while true {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(1))
-        }
+        enqueueFatalRecovery(.init(message: message, phase: .startup,
+                                   source: .appStartup, lockConflict: lockConflict))
     }
 
     /// 主菜单按 tag 装配与本地化，关闭页面交给当前文档的快捷键注册表。
@@ -1571,12 +1513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         windowMenuItem.submenu = windowMenu
         mainMenu.setSubmenu(windowMenu, for: windowMenuItem)
 
-        // Help 组（macOS 标准菜单位置 = Window 之后）。
-        // 最小且诚实的帮助项：打开项目页（仓库主页）——原生壳没有页面桥帮助面，
-        // 这是唯一不依赖 sidecar/页面状态的帮助入口，且走既有外部打开路径。
-        // 明确不加 DevTools 项：运行期检查器入口是设置页里的调试模式开关
-        // （默认关、可撤销、带信任边界说明），菜单里绝不出现检查器入口
-        // （菜单项本身就是产品面）。
+        // Help recovery entries remain available with a failed sidecar or page.
         let helpMenuItem = NSMenuItem()
         helpMenuItem.tag = Self.helpSectionTag
         mainMenu.addItem(helpMenuItem)
@@ -1585,6 +1522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                     action: #selector(AppDelegate.openHelpPage(_:)),
                                     keyEquivalent: "?")
         help.keyEquivalentModifierMask = [.command]
+        Self.addRecoveryItems(to: helpMenu)
         helpMenuItem.submenu = helpMenu
         mainMenu.setSubmenu(helpMenu, for: helpMenuItem)
 

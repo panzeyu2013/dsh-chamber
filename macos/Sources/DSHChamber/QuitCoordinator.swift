@@ -4,9 +4,7 @@
 //
 //  纯逻辑片（design 25 §5 三行 + §3.3(4) 退出链；wire =
 //  `__host.quitFacts`）。职责边界：
-//   - 决策**单源在 core**（chamber-settings 的 shouldHideToTray / computeQuitRisk
-//     由 sidecar 依据 chamber settings + LOCAL_RUNNING_STATES × localProcessAlive
-//     合成）——Swift 只解码决策并执行宿主动作，绝不复制判据；
+//   - Sidecar combines Chamber settings and a fresh local host inspection for quit.
 //   - 本文件只放可单测的纯逻辑：决策解码、关窗动作映射、确认文案、
 //     退出单飞/已确认门（AppKit 回调可重入，语义照搬 main.ts
 //     quitRequested / quitConfirmed / confirmingQuit 三标志）。
@@ -24,15 +22,17 @@ protocol MainWindowCloseDeciding: AnyObject {
 public struct QuitFacts: Equatable {
     /// 关窗是否隐藏（close-behavior='hide-to-tray' 且存在恢复入口且非退出在途）。
     public var hideOnClose: Bool
-    /// 退出是否需要用户确认（本地实例在跑且确认开关开启）。
+    /// Whether quitting would interrupt local work the user needs to confirm.
     public var quitNeedsConfirm: Bool
-    /// 确认原因（本地化文案片段，core 侧生成）。
+    /// Reason codes localized by the native shell.
     public var quitReasons: [String]
+    public var installToken: String?
 
-    public init(hideOnClose: Bool, quitNeedsConfirm: Bool, quitReasons: [String]) {
+    public init(hideOnClose: Bool, quitNeedsConfirm: Bool, quitReasons: [String], installToken: String? = nil) {
         self.hideOnClose = hideOnClose
         self.quitNeedsConfirm = quitNeedsConfirm
         self.quitReasons = quitReasons
+        self.installToken = installToken
     }
 
     /// 从 B 桥 result 解码；形状不符 → nil（调用方走保守路径：不退出/不关窗）。
@@ -48,7 +48,10 @@ public struct QuitFacts: Equatable {
                 if case .string(let text) = item { reasons.append(text) }
             }
         }
-        return QuitFacts(hideOnClose: hideOnClose, quitNeedsConfirm: needsConfirm, quitReasons: reasons)
+        let installToken: String?
+        if case .string(let token)? = object["installToken"] { installToken = token } else { installToken = nil }
+        return QuitFacts(hideOnClose: hideOnClose, quitNeedsConfirm: needsConfirm,
+                         quitReasons: reasons, installToken: installToken)
     }
 }
 
@@ -118,8 +121,15 @@ public enum QuitCoordinator {
     /// 本地化：quit.confirmDetail 为整句模板（%@ = reasons 连接串）；
     /// quit.reasonsSeparator = 列表连接词（zh「与」/ en「 and 」）。
     public static func confirmDetail(reasons: [String]) -> String {
-        NativeText.format(.quitConfirmDetail,
-                          reasons.joined(separator: NativeText.string(.quitReasonsSeparator)))
+        let labels = reasons.map { reason in
+            switch reason {
+            case "active-tasks": return NativeText.string(.quitActiveTasks)
+            case "scheduled-tasks": return NativeText.string(.quitScheduledTasks)
+            default: return reason
+            }
+        }
+        return NativeText.format(.quitConfirmDetail,
+                                 labels.joined(separator: NativeText.string(.quitReasonsSeparator)))
     }
 
     /// 退出决策不可得（`__host.quitFacts` 超时/调用失败/解码失败）时的动作

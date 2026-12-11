@@ -48,6 +48,19 @@ final class QuitCoordinatorTests: XCTestCase {
             quitReasons: ["正在运行的本地 dsh 实例"]))
     }
 
+    func testInstallQuitKeepsTheInspectionTokenAndLocalizesBothReasons() throws {
+        let facts = try XCTUnwrap(QuitFacts.decode(.object([
+            "hideOnClose": .bool(false),
+            "quitNeedsConfirm": .bool(true),
+            "quitReasons": .array([.string("active-tasks"), .string("scheduled-tasks")]),
+            "installToken": .string("confirmed-inspection"),
+        ])))
+        XCTAssertEqual(facts.installToken, "confirmed-inspection")
+        let detail = QuitCoordinator.confirmDetail(reasons: facts.quitReasons)
+        XCTAssertTrue(detail.contains(NativeText.string(.quitActiveTasks)))
+        XCTAssertTrue(detail.contains(NativeText.string(.quitScheduledTasks)))
+    }
+
     func testDecodeRejectsMalformedPayload() {
         XCTAssertNil(QuitFacts.decode(nil))
         XCTAssertNil(QuitFacts.decode(.null))
@@ -96,12 +109,11 @@ final class QuitCoordinatorTests: XCTestCase {
         XCTAssertEqual(QuitCoordinator.unavailableAction(sidecarLive: false), .proceed)
     }
 
-    /// 提示框给出两个选择：默认安全项「继续等待」与「强制退出」；文案须说明
-    /// sidecar 未应答且本次退出已取消。
+    /// 提示框说明本地任务状态不可得和退出结果，并保留等待和强制退出两个选择。
     func testUnavailableAlertOffersWaitAndForce() {
         XCTAssertEqual(QuitCoordinator.UnavailableAlert.waitButtonTitle, "继续等待")
         XCTAssertEqual(QuitCoordinator.UnavailableAlert.forceButtonTitle, "强制退出")
-        XCTAssertTrue(QuitCoordinator.UnavailableAlert.messageText.contains("sidecar"))
+        XCTAssertEqual(QuitCoordinator.UnavailableAlert.messageText, "无法确认本地任务状态")
         XCTAssertTrue(QuitCoordinator.UnavailableAlert.informativeText.contains("2 秒"))
         XCTAssertTrue(QuitCoordinator.UnavailableAlert.informativeText.contains("取消"))
     }
@@ -324,14 +336,14 @@ final class QuitCoordinatorTests: XCTestCase {
         let source = Self.codeOnly(try Self.macOSSource("Sources/DSHChamber/AppDelegate.swift"))
         XCTAssertTrue(source.contains("closeContext: !quitRequested)"),
                       "写入缓存必须以请求语境作为 closeContext（退出语境不得入缓存）")
-        // 只数次数会被「把两处失效搬进同一函数」骗过——同时钉住语境。
+        // 核对三个失效现场，保障恢复停机期间不会使用上一代的决定。
         let invalidateSites = source.components(separatedBy: "quitFactsCache.invalidate()")
-        XCTAssertEqual(invalidateSites.count - 1, 2,
-                       "失效点必须恰好两处（设置变更 + sidecar ready），且都在代码行里")
+        XCTAssertEqual(invalidateSites.count - 1, 3)
         XCTAssertTrue(String(invalidateSites[0].suffix(1500)).contains("controller.onSettingsChanged = {"),
                       "第一处失效必须留在 onSettingsChanged 闭包里（设置变更当场作废旧决定）")
         XCTAssertTrue(String(invalidateSites[1].suffix(1500)).contains("func handleSidecarReady()"),
                       "第二处失效必须留在 handleSidecarReady 里（新世代重新读盘后不得复用旧事实）")
+        XCTAssertTrue(String(invalidateSites[2].suffix(200)).contains("func invalidateSidecarSession()"))
         XCTAssertTrue(source.contains("if let facts = quitFactsCache.current()"),
                       "关窗路径必须读缓存（S3·V9 即时决策）")
     }

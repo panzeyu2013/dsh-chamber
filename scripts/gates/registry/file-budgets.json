@@ -295,7 +295,7 @@
     },
     {
       "path": "packages/control-plane/src/spawn-dsh.ts",
-      "lines": 1289,
+      "lines": 1282,
       "target": 1286,
       "note": "FROZEN, no adjudicated target: managed dsh spawn + process lifecycle (port ladder, readiness window, writer-quiescence classification, node executable discovery, group signalling). The node-discovery block is the only self-contained leaf and it carries the platform fallback order pinned by design 22/23; no split is adjudicated yet, so the row locks growth only.；SpawnLifecycleError 携带 pid + sanitizeManagedDshEnv 剥 DSH_CHAMBER_*（子进程环境不扩散会话身份）；+1 (alpha.4 identity chain wiring; review-justified raise)."
     },
@@ -373,13 +373,13 @@
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3457,
+      "lines": 3435,
       "target": 3272,
       "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first."
     },
     {
       "path": "macos/Sources/DSHChamber/AppDelegate.swift",
-      "lines": 2130,
+      "lines": 2068,
       "target": 2160,
       "note": "FROZEN, no adjudicated target: app lifecycle assembly (env/packaged-path resolution, BridgeClient creation, sidecar start, main window, tray, quit confirmation), including system-shutdown quit confirmation and the visibility-restore legs. The row locks growth only; DSH_CHAMBER_APP_SESSION_ID injection stays non-secret."
     },

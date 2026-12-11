@@ -14,7 +14,7 @@
  *       en.lproj/zh-Hans.lproj         ← 本地化：从资源包平移出来的
  *         Localizable.strings，**必须落在 Contents/Resources 根**（Bundle.main 与
  *         系统框架的本地化解析层）；缺席即装配期 fail（assertLocalizationsPresent）
- *       sidecar/{primary-runtime/, office-skills/, sidecar.js, package.json, dist/…}
+ *       sidecar/{primary-runtime/, office-skills/, sidecar.js, local-host-launcher.js, package.json, dist/…}
  *                                     ← build-sidecar 产物（单 Node 裁决：装配内唯一的
  *                                     Node 在 primary-runtime/dependencies/node/bin/node）
  *       dist/web/                     ← renderer 产物（可选；sidecar 静态伺服；
@@ -1251,8 +1251,10 @@ export async function runBuildSwiftApp(
         )
       }
     }
-    if (!existsSync(path.join(layout.sidecarDir, 'sidecar.js'))) {
-      throw new Error(`sidecar 装配目录缺少 sidecar.js：${layout.sidecarDir}`)
+    for (const file of [path.join(layout.sidecarDir, 'sidecar.js'), path.join(layout.sidecarDir, 'local-host-launcher.js')]) {
+      if (!existsSync(file)) {
+        throw new Error(`sidecar 装配目录缺少 ${path.basename(file)}：${layout.sidecarDir}`)
+      }
     }
     // 缺 payload Node 时 runtime 会静默回落 PATH 上的系统 node——签名与打包
     // 都会成功，但发布物的运行时依赖构建机环境。存在性与可执行位必须在这里

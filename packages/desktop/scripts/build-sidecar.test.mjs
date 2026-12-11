@@ -535,6 +535,7 @@ test('⑥ 真实装配（--skip-node）：sidecar.js / package.json / control-pl
     )
     const layout = sidecarLayout(out)
     assert.ok(existsSync(layout.entry), 'sidecar.js 应产出')
+    assert.ok(existsSync(layout.hostLauncher), '诊断宿主入口应随 sidecar 装配')
     assert.ok(existsSync(layout.controlPlaneEntry), 'control-plane 编译产物应拷贝')
     const pkg = JSON.parse(readFileSync(layout.packageJson, 'utf8'))
     assert.equal(pkg.type, 'module')

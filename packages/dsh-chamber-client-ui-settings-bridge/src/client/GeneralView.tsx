@@ -285,8 +285,6 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             onChange={(next) => save({ keepAwake: next })}
           />
 
-          {/* 退出确认：仅本地实例运行中时确认，远程连接不影响关闭，更新已下载时豁免；
-              未水合时按默认 true 渲染（`!== false`），与「绝不假 off」一致。 */}
           <ToggleCard
             label={t('generalQuitConfirm')}
             hint={t('generalQuitConfirmDesc')}

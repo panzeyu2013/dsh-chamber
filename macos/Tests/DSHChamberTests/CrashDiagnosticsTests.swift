@@ -34,6 +34,70 @@ final class CrashDiagnosticsTests: XCTestCase {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
+    func testRecoveryReportsRetainTenPrivateReportsAndWhitelistHistory() throws {
+        let reports = RecoveryReports(userDataDir: tempDir.path)
+        let logs = tempDir.appendingPathComponent("logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let privateLog = logs.appendingPathComponent("shell.log")
+        try "raw secret log".write(to: privateLog, atomically: true, encoding: .utf8)
+        let history = logs.appendingPathComponent("local-plugin-operations.json")
+        try """
+        [{"time":"2026-12-10T00:00:00.000Z","operation":{"id":"12345678-1234-1234-1234-123456789abc","reason":"bundle","stage":"enable","phase":"settled","application":"failed","target":"@test/example","secret":"raw secret operation"}}]
+        """.write(to: history, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: history.path)
+
+        var expectedLatest: URL?
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        for offset in 0..<13 {
+            expectedLatest = try XCTUnwrap(reports.write(.sidecar, phase: .startup, detail: "raw secret error",
+                                                         now: start.addingTimeInterval(Double(offset))))
+        }
+        let latest = try XCTUnwrap(reports.latest())
+        XCTAssertEqual(latest.path, expectedLatest?.path)
+        XCTAssertTrue(reports.canReveal(latest))
+        let names = try FileManager.default.contentsOfDirectory(atPath: logs.path)
+        XCTAssertEqual(names.filter { $0.hasPrefix("crash-") }.count, 10)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: latest.path)[.posixPermissions] as? Int, 0o600)
+        let body = try String(contentsOf: latest, encoding: .utf8)
+        XCTAssertTrue(body.contains("source: sidecar\nphase: startup"))
+        XCTAssertTrue(body.contains("bundle enable settled @test/example failed"))
+        XCTAssertFalse(body.contains("raw secret"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: privateLog.path))
+        XCTAssertFalse(reports.canReveal(privateLog))
+    }
+
+    func testRecoveryReportsRejectLinkedLogDirectory() throws {
+        let target = tempDir.appendingPathComponent("elsewhere")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createSymbolicLink(at: tempDir.appendingPathComponent("logs"), withDestinationURL: target)
+        let reports = RecoveryReports(userDataDir: tempDir.path)
+        XCTAssertNil(reports.write(.localHost, phase: .startup, detail: "error"))
+        XCTAssertNil(reports.latest())
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.path), [])
+    }
+
+    func testStructuredHostEvidenceKeepsCausesAndProvidersWithoutErrorText() throws {
+        let json = """
+        {
+          "errors":[{"kind":"StartupError","stage":"required-plugins","frames":[],"message":"private-token"},
+                    {"kind":"Error","stage":"module-load","code":"ERR_MODULE_NOT_FOUND","parent":0,
+                     "frames":[{"module":"@test/package","line":4,"column":2}]}],
+          "inactive":[{"id":"modules","module":"@test/package","required":true,"outcome":"pending"}],
+          "plugins":[{"id":"modules","module":"@test/package","version":"1.0.0","state":"pending","source":"package","missing":["fixtures"]}],
+          "services":[{"consumer":"modules","service":"fixtures","providers":[{"entry":"provider","state":"failed","visibility":"same-scope"}],
+                       "omittedProviders":0}],
+          "omittedErrors":0,"omittedPlugins":0,"omittedServices":0,"omittedInactive":0
+        }
+        """
+        let value = try JSONDecoder().decode(AnyCodable.self, from: Data(json.utf8))
+        let lines = RecoveryEvidence.hostLines(value).joined(separator: "\n")
+        XCTAssertTrue(lines.contains("code=ERR_MODULE_NOT_FOUND cause-of=#0"))
+        XCTAssertTrue(lines.contains("@test/package:4:2"))
+        XCTAssertTrue(lines.contains("required=true outcome=pending"))
+        XCTAssertTrue(lines.contains("modules needs fixtures providers=provider/failed/same-scope"))
+        XCTAssertFalse(lines.contains("private-token"))
+    }
+
     // MARK: - 路径 / 名称 / 格式（纯函数）
 
     func testPathRulesShareShellLogDirectory() {

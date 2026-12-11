@@ -33,21 +33,12 @@ import {
   HOST_RENDERER_LIFECYCLE_EVENTS,
   NATIVE_UPDATE_PHASES,
   QUIT_INBOUND_ERROR,
-  type HostRendererLifecycleEvent,
+  type NodeEdgesDeps,
 } from './node-edges.ts'
 import { rendererPushDelivered } from './shell-core.ts'
 import { createTrustedIpc } from './renderer-trust.ts'
 
-function makeEdges(overrides: {
-  onDeepLink?: (url: string) => void
-  onRendererLifecycle?: (event: HostRendererLifecycleEvent) => void
-  debugModeApplied?: (input: { enabled: boolean; inspectable: boolean; apiAvailable: boolean; reason?: string }) => void
-  projectQuitFacts?: (input: { quitRequested: boolean; recoveryAvailable: boolean }) => {
-    hideOnClose: boolean
-    quitNeedsConfirm: boolean
-    quitReasons: string[]
-  }
-} = {}) {
+function makeEdges(overrides: Partial<NodeEdgesDeps> = {}) {
   return createNodeEdges({
     sendEdge: async () => null,
     sendNotify: () => {},
@@ -64,6 +55,7 @@ test('① 保留 method 名与 core 拼写一致（含 E13/E19/E20 新增三条�
     deepLink: '__host.deepLink',
     rendererLifecycle: '__host.rendererLifecycle',
     quitFacts: '__host.quitFacts',
+    updateTasks: '__host.updateTasks',
     nativeUpdatePhase: '__host.nativeUpdatePhase',
     debugModeApplied: '__host.debugModeApplied',
   })
@@ -232,28 +224,42 @@ test('⑦ 未知 __host.* → loud 拒绝', () => {
   })
 })
 
-test('⑧ __host.quitFacts 返回注入投影的决策（E1/E9/E20）', () => {
-  const seen: Array<{ quitRequested: boolean; recoveryAvailable: boolean }> = []
+test('⑧ __host.quitFacts returns the host inspection and preserves the staged-update confirmation', async () => {
+  const seen: unknown[] = []
   const edges = makeEdges({
-    projectQuitFacts: (input) => {
+    projectQuitFacts: async (input) => {
       seen.push(input)
-      return { hideOnClose: !input.quitRequested, quitNeedsConfirm: true, quitReasons: ['正在运行的本地 dsh 实例'] }
+      return { hideOnClose: false, quitNeedsConfirm: true, quitReasons: ['scheduled-tasks'], installToken: 'inspection' }
     },
   })
-  const outcome = edges.handleHostInbound(HOST_INBOUND.quitFacts, {
-    quitRequested: false,
+  const outcome = await edges.handleHostInbound(HOST_INBOUND.quitFacts, {
+    quitRequested: true,
     recoveryAvailable: true,
+    updatePending: true,
   })
   assert.deepEqual(outcome, {
     ok: true,
-    result: { hideOnClose: true, quitNeedsConfirm: true, quitReasons: ['正在运行的本地 dsh 实例'] },
+    result: { hideOnClose: false, quitNeedsConfirm: true, quitReasons: ['scheduled-tasks'], installToken: 'inspection' },
   })
-  assert.deepEqual(seen, [{ quitRequested: false, recoveryAvailable: true }])
+  assert.deepEqual(seen, [{ quitRequested: true, recoveryAvailable: true, updatePending: true }])
+})
+
+test('recovery inspection requests reminder facts over the private lifecycle channel', async () => {
+  const seen: unknown[] = []
+  const edges = makeEdges({
+    updateTasks: async input => {
+      seen.push(input)
+      return { activeTasks: false, scheduledTasks: true, installToken: 'fixture' }
+    },
+  })
+  const outcome = await edges.handleHostInbound(HOST_INBOUND.updateTasks, { action: 'inspect-quit' })
+  assert.deepEqual(seen, [{ action: 'inspect-quit' }])
+  assert.deepEqual(outcome, { ok: true, result: { activeTasks: false, scheduledTasks: true, installToken: 'fixture' } })
 })
 
 test('⑨ __host.quitFacts 入参非法 / 未注入汇 → loud 拒绝', () => {
   const edges = makeEdges({
-    projectQuitFacts: () => ({ hideOnClose: true, quitNeedsConfirm: false, quitReasons: [] }),
+    projectQuitFacts: async () => ({ hideOnClose: true, quitNeedsConfirm: false, quitReasons: [] }),
   })
   assert.deepEqual(edges.handleHostInbound(HOST_INBOUND.quitFacts, {}), {
     ok: false,
@@ -261,6 +267,10 @@ test('⑨ __host.quitFacts 入参非法 / 未注入汇 → loud 拒绝', () => {
   })
   assert.deepEqual(
     edges.handleHostInbound(HOST_INBOUND.quitFacts, { quitRequested: 'yes', recoveryAvailable: true }),
+    { ok: false, error: 'sidecar-edges:quit-facts-invalid-input' },
+  )
+  assert.deepEqual(
+    edges.handleHostInbound(HOST_INBOUND.quitFacts, { quitRequested: true, recoveryAvailable: true, updatePending: null }),
     { ok: false, error: 'sidecar-edges:quit-facts-invalid-input' },
   )
   const bare = makeEdges()

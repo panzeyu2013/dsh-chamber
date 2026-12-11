@@ -169,6 +169,8 @@
     <string>__SPARKLE_BETA_FEED_URL__</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
     <key>SUScheduledCheckInterval</key>
     <integer>600</integer>
     <key>CFBundleURLTypes</key>

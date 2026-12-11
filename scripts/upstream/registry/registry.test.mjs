@@ -122,9 +122,9 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
       'packages/desktop/shortcuts-bridge.ts#DESKTOP_SHORTCUTS_CHANNELS',
       'packages/desktop/shortcuts-bridge.ts#DesktopShortcutsBridge',
       'packages/desktop/shortcuts-bridge.ts#desktopKeyEvent',
-      'packages/desktop/chamber-lock.ts#acquireChamberLock',
-      'packages/desktop/fatal-report.ts#CONSOLE_RING_BYTES',
-      'packages/desktop/shell-locale.ts#resolveShellLocale',
+      'macos/Sources/DSHChamber/AppDelegate.swift#requestQuitFromRecovery',
+    'packages/desktop/chamber-lock.ts#acquireChamberLock',
+        'packages/desktop/shell-locale.ts#resolveShellLocale',
       'packages/desktop/startup-error.ts#planStartupRecovery',
       'packages/desktop/update-confirmation.ts#parseConfirmationRevision',
       'packages/desktop/update-headless.ts#selectLatestReleaseVersion',
@@ -415,7 +415,7 @@ test('§4.5 审计网负向：重复行 / 未知分类 / 断路径 / registry �
   const drifted = JSON.parse(JSON.stringify(registry))
   for (const entry of drifted.entries) {
     if (entry.id === 'mirror.dsh-desktop-native-chrome-seats') {
-      entry.evidence = entry.evidence.replace('crash-report,startup-error', 'crash-report')
+      entry.evidence = entry.evidence.replace('quit-confirmation,startup-error', 'quit-confirmation')
     }
   }
   assert.ok(

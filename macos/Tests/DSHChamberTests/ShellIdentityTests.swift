@@ -547,7 +547,8 @@ final class ShellIdentityTests: XCTestCase {
                           "sessionEnding 门必须在 isConfirmed 之前（第一行）")
         XCTAssertLessThan(sessionGate.lowerBound, decisionGate.lowerBound,
                           "sessionEnding 门必须在 beginDecision 之前（登出不被挡住）")
-        XCTAssertTrue(app.contains("if quitGate.isConfirming {"), "确认框在开要先看 confirming")
+        XCTAssertTrue(app.contains("if quitGate.isConfirming || (recoveryInProgress && NSApp.modalWindow != nil)"),
+                      "系统注销可以中止普通退出确认和致命恢复的模态对话框")
         XCTAssertTrue(app.contains("NSApp.abortModal()"),
                       "确认框在开时 abortModal（否则登出被 .terminateCancel 挡住）")
         // .terminateLater 必须置 awaiting（复用既有已确认分支）：否则 reply 变 no-op

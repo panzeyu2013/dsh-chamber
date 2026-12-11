@@ -157,6 +157,7 @@ export function sidecarLayout(outDir) {
   return {
     outDir,
     entry: path.join(outDir, 'sidecar.js'),
+    hostLauncher: path.join(outDir, 'local-host-launcher.js'),
     packageJson: path.join(outDir, 'package.json'),
     dist: path.join(outDir, 'dist'),
     controlPlaneDist: path.join(outDir, 'dist', 'control-plane'),
@@ -584,7 +585,7 @@ export function buildPlan(options) {
     '[1] tsc -p tsconfig.sidecar.build.json（编译闭包校验，noEmit）',
   ]
   if (options.skipBundle) steps.push('[2] 跳过 esbuild 打包（--skip-bundle）')
-  else steps.push(`[2] esbuild 打包 sidecar-entry.ts → ${layout.entry}`)
+  else steps.push(`[2] esbuild 打包 sidecar-entry.ts 与 local-host-launcher.ts → ${layout.entry}、${layout.hostLauncher}`)
   steps.push(`[3] 拷贝 dist/control-plane → ${layout.controlPlaneDist}`)
   steps.push(`[3b] 写装配 package.json（shell-core 模块级 version 读取依赖）→ ${layout.packageJson}`)
   if (options.skipHostPackages) steps.push('[3c] 跳过 host 包拷贝（--skip-host-packages）')
@@ -614,7 +615,7 @@ export function buildPlan(options) {
     steps.push(`[4d] office 技能资产：${options.officeAssetsDir} → ${layout.officeSkills}`
       + (options.requireOfficeAssets ? '（--require-office-assets：缺件 fail-closed）' : '（未准备则跳过；发布腿用 --require-office-assets）'))
   }
-  steps.push('[5] 断言：sidecar.js / dist/control-plane / package.json 产物存在')
+  steps.push('[5] 断言：sidecar.js / local-host-launcher.js / dist/control-plane / package.json 产物存在')
   return steps
 }
 
@@ -689,7 +690,10 @@ async function bundleSidecar(layout) {
   const esbuildModule = await import(pathToFileURL(esbuildEntry).href)
   mkdirSync(layout.outDir, { recursive: true })
   const result = await esbuildModule.build({
-    entryPoints: [path.join(desktopDir, 'sidecar-entry.ts')],
+    entryPoints: {
+      sidecar: path.join(desktopDir, 'sidecar-entry.ts'),
+      'local-host-launcher': path.join(desktopDir, 'local-host-launcher.ts'),
+    },
     absWorkingDir: desktopDir,
     bundle: true,
     platform: 'node',
@@ -699,7 +703,7 @@ async function bundleSidecar(layout) {
     // （打包态无裸说明符解析）；electron 只被 updater.ts 的缺省 seam 惰性 require
     // （Swift flavor 永不触达，但必须保持 external 以免 esbuild 试图解析）。
     external: ['@dsh-chamber/control-plane', 'electron', './dist/control-plane/index.js'],
-    outfile: layout.entry,
+    outdir: layout.outDir,
     logLevel: 'warning',
   })
   if (result.errors.length > 0) {
@@ -984,8 +988,10 @@ export async function runBuildSidecar(options, io = {}) {
   }
 
   // 5. 终态断言：装配产物必须真的落盘（--skip-* 的缺位已在上面显式产生）。
-  if (!options.skipBundle && !existsSync(layout.entry)) {
-    throw new Error(`装配产物缺失：sidecar.js（${layout.entry}）`)
+  if (!options.skipBundle) {
+    for (const file of [layout.entry, layout.hostLauncher]) {
+      if (!existsSync(file)) throw new Error(`装配产物缺失：${file}`)
+    }
   }
   for (const [label, file] of [
     ['dist/control-plane/index.js', layout.controlPlaneEntry],

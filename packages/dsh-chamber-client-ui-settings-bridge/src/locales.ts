@@ -42,7 +42,7 @@ export const zh = {
   generalKeepAwake: '保持唤醒',
   generalKeepAwakeDesc: '窗口可见时防止系统休眠',
   generalQuitConfirm: '退出确认',
-  generalQuitConfirmDesc: '仅本地实例运行时确认退出',
+  generalQuitConfirmDesc: '退出会中断本地任务、排队消息或定时提醒时提示确认',
   generalVscodeNewWindow: 'VS Code 新窗口打开',
   // 性能与内存（只读，D3）：常驻来源表 + 手动释放 + 系统/页面内存读数。释放是两击
   // in-place 确认（不用系统弹窗）；DOM 节点数是「每壳估算」而非字节内存。
@@ -382,7 +382,7 @@ export const en: Record<keyof typeof zh, string> = {
   generalKeepAwake: 'Keep awake',
   generalKeepAwakeDesc: 'Prevents the system from sleeping while the window is visible',
   generalQuitConfirm: 'Quit confirmation',
-  generalQuitConfirmDesc: 'Confirms before quitting only while the local instance is running',
+  generalQuitConfirmDesc: 'Ask before quitting would interrupt local tasks, queued messages, or scheduled reminders',
   generalVscodeNewWindow: 'Open VS Code in a new window',
   // Performance & memory (read-only, D3): resident source table + manual release +
   // system/page memory readings. Release is an in-place two-click confirm (no

@@ -20,6 +20,7 @@ private final class FakeSidecar: SupervisedSidecar {
 
     /// 启动期间钩子（模拟「进程在 launch 提交前就退出」/「stop 在启动期间到达」）。
     var duringStart: (() -> Void)?
+    var duringStop: (() -> Void)?
 
     func start() throws {
         if let startError { throw startError }
@@ -29,6 +30,7 @@ private final class FakeSidecar: SupervisedSidecar {
     }
 
     func stop() {
+        duringStop?()
         stopCount += 1
         isRunning = false
     }
@@ -505,5 +507,34 @@ final class SidecarSupervisorTests: XCTestCase {
         supervisor.stop()
         XCTAssertEqual(sidecar.stopCount, 1, "重复 stop 只停一次")
         XCTAssertEqual(supervisor.state, .stopped)
+    }
+
+    func testConcurrentStopsKeepDirectoryLockedUntilTheChildStops() throws {
+        let sidecar = FakeSidecar()
+        let (supervisor, _) = makeSupervisor(dir: makeTempDir(), sidecar: sidecar)
+        let enteredStop = DispatchSemaphore(value: 0)
+        let releaseStop = DispatchSemaphore(value: 0)
+        let secondStarted = DispatchSemaphore(value: 0)
+        let secondFinished = DispatchSemaphore(value: 0)
+        sidecar.duringStop = {
+            enteredStop.signal()
+            _ = releaseStop.wait(timeout: .now() + 3)
+        }
+        try supervisor.start()
+        let stops = DispatchGroup()
+        DispatchQueue.global().async(group: stops) { supervisor.stop() }
+        XCTAssertEqual(enteredStop.wait(timeout: .now() + 2), .success)
+        DispatchQueue.global().async(group: stops) {
+            secondStarted.signal()
+            supervisor.stop()
+            secondFinished.signal()
+        }
+        XCTAssertEqual(secondStarted.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(secondFinished.wait(timeout: .now() + 0.05), .timedOut)
+        XCTAssertTrue(supervisor.directoryLock.isHeld)
+        releaseStop.signal()
+        XCTAssertEqual(stops.wait(timeout: .now() + 2), .success)
+        XCTAssertFalse(supervisor.directoryLock.isHeld)
+        XCTAssertEqual(sidecar.stopCount, 1)
     }
 }

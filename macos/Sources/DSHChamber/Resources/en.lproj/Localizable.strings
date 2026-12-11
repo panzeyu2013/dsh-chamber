@@ -79,22 +79,58 @@
 /* ===== 退出确认 ===== */
 "quit.confirmTitle" = "Quit %@?";
 "quit.confirmDetail" = "Quitting will stop %@. Quit anyway?";
+"quit.activeTasks" = "active local tasks and queued messages";
+"quit.scheduledTasks" = "local scheduled reminders";
+"quit.updatePending" = "An update may install when you quit.";
 "quit.reasonsSeparator" = " and ";
 "quit.confirmButton" = "Quit";
 "quit.cancelButton" = "Cancel";
 
 /* ===== 退出决策不可得 ===== */
-"quit.unavailableTitle" = "The dsh sidecar is not responding to the quit request";
-"quit.unavailableDetail" = "The dsh sidecar did not answer the quit decision within %d seconds, so this quit was cancelled. You can keep waiting for the sidecar to recover, or force quit (forcing a quit still runs the existing cleanup).";
+"quit.unavailableTitle" = "Could not check local tasks";
+"quit.unavailableDetail" = "Chamber could not check local tasks within %d seconds and cancelled this quit. You can wait for the local instance to recover or force quit and stop it.";
 "quit.waitButton" = "Keep Waiting";
 "quit.forceButton" = "Force Quit";
+
+"update.tasksTitle" = "Install Update";
+"update.tasksConfirm" = "Installing this update will interrupt active local tasks and queued messages. Install now?";
+"update.tasksInstall" = "Stop Tasks and Install";
+"update.tasksLater" = "Install Later";
+"update.tasksUnavailable" = "Chamber could not check local tasks. Wait for the local instance to recover, or stop the instance in Connections before trying again.";
+"update.tasksChanged" = "New local work or a scheduled reminder appeared after confirmation. Check again before continuing.";
+"update.tasksStopFailed" = "Chamber could not verify that the local instance shut down cleanly. Check the local instance and try again.";
 
 /* ===== 致命提示标题与正文（AppDelegate.fatalStartup 的用户可见原因；日志仍中文） ===== */
 "fatal.startupFailedTitle" = "%@ failed to start";
 "fatal.sidecarAbnormalTitle" = "%@ sidecar error";
 "recovery.exitButton" = "Quit";
 "recovery.restartButton" = "Restart";
-"recovery.safeModeRestartButton" = "Restart in safe mode";
+"recovery.safeModeRestartButton" = "Restart in Safe Mode";
+"recovery.disablePlugins" = "Back Up and Disable Third-Party Plugins";
+"recovery.diagnosticReport" = "Show Diagnostic Report in Finder";
+"recovery.getReport" = "Get Diagnostic Report";
+"recovery.reportPending" = "The diagnostic report is being saved. Choose Get Diagnostic Report to check again.";
+"recovery.reportLocation" = "Diagnostic report: %@";
+"recovery.reportShareHint" = "Find the report in Finder to share it with support.";
+"recovery.reportRevealFailed" = "The report could not be located in Finder. Use the path below to check for the file.";
+"recovery.addressInUse" = "Another DSH instance is using the required port. Quit that instance, then restart Chamber.";
+"recovery.reinstall" = "If application files are missing or damaged, quit and reinstall Chamber. Tasks are stored separately.";
+"recovery.detailTruncated" = "… Error details shortened.";
+"recovery.operationFailed" = "The recovery operation failed";
+"recovery.noReport" = "A diagnostic report is unavailable.";
+"recovery.confirmProfile" = "Chamber will stop the local instance, back up its Web profile, and restore the default bundle list and plugin settings for that profile. Installed packages will be kept. The app will then restart.";
+"recovery.cancel" = "Cancel";
+"recovery.profileBusy" = "Another process is using the local profile. Try again once it has stopped.";
+"recovery.profileUnsafe" = "Chamber could not safely read the local Web profile.";
+"recovery.writersUnproven" = "Chamber could not verify that all local profile writers have stopped.";
+"recovery.tasksUnavailable" = "Chamber could not check local tasks. Try again once the local instance has settled.";
+"recovery.tasksChanged" = "Local tasks changed after confirmation. Review the tasks and confirm recovery again.";
+"recovery.runtimeUnavailable" = "Chamber could not load the installed dsh runtime's recovery tools.";
+"recovery.profileFailed" = "The local profile recovery could not be completed. Try again or open the diagnostic report.";
+"recovery.restartFailed" = "Chamber could not confirm the restart. You can try again or quit.";
+"recovery.resumeFailed" = "The local service could not resume. Restart Chamber to reconnect.";
+"recovery.backup" = "Profile backup: %@";
+"recovery.waitForUpdate" = "Wait for the current update or quit check to finish before retrying recovery.";
 "fatal.nodeResolveFailed" = "Failed to resolve Node: %@";
 "fatal.sidecarScriptMissingExplicit" = "The sidecar script referenced by DSH_CHAMBER_SHELL_SIDECAR does not exist: %@";
 "fatal.sidecarScriptMissingPackaged" = "The packaged app is missing its sidecar script: %@ (DSH_CHAMBER_SHELL_SIDECAR can override it)";
@@ -110,7 +146,7 @@
 
 /* ===== 渲染恢复放弃 ===== */
 "renderer.crashTitle" = "dsh-chamber Frontend Error";
-"renderer.crashDetail" = "The frontend renderer has repeatedly stopped responding or crashed, so automatic recovery has been stopped. Please restart the app.";
+"renderer.crashDetail" = "The interface repeatedly stopped responding or closed unexpectedly. Automatic recovery has stopped.";
 "renderer.recovering" = "Restoring the page…";
 
 /* ===== sidecar 启动失败报告（SidecarStartupFailure） ===== */

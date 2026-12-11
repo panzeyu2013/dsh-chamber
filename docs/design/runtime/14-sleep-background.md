@@ -21,7 +21,7 @@
 
 - 新设置 `windowCloseBehavior`（**用户可设**，settings 壳固定入口「通用」`__general`，设计 15 平铺形态）：`hide-to-tray`（默认，关窗 → 托盘，dsh 继续运行）/ `quit`（关窗 = 退出应用，与现状行为一致）。
 - 关窗裁决（行为契约）：设置 = hide-to-tray 且非显式退出 ⇒ **隐藏不销毁**；控制面/传输层/dsh 子进程继续运行（**Swift**：`windowShouldClose` 委托 core 决策后 `orderOut`，`MainWindowController.swift` / `AppDelegate.swift`；Electron 归档面：`close` + `preventDefault`/`hide`）。显式退出（托盘「退出」/ Cmd+Q / 应用菜单）走退出清理 single-flight：先阻止新的 runtime 启动并中止在途 runtime operation，再并行等待 plugin-sync/本地插件子进程、transport、control-plane、runtime installer 与在途 runtime transaction；有界超时 fail-loud，不留下孤儿进程（**Swift**：`QuitCoordinator.swift` → sidecar 退出链；Electron 归档面 `will-quit`）。**更新退出腿例外（[design 11](../archive/11-auto-update.md) §3）**：`quitAndInstall` 在 macOS 上**先关闭全部窗口、再退出**（`before-quit` 晚于关窗），因此关窗裁决还接收`updateRestartArmed`——更新重启已武装时 `shouldHideToTray` 恒 false，关窗必须真正关闭；被 hide 吞掉会截断安装/重启链，留下「无窗口仍在运行」的进程（Swift 更新安装链同样武装该门，design 25 §7）。
-- 设置 = `quit` 时关窗仍受 D2 退出确认保护（本地实例运行中先确认再退出；远程隧道/连接不影响关闭——D2），非 darwin 行为与现状一致（关窗即退出）。
+- 设置为 `quit` 时，关窗与 `⌘Q` 一样走 D2 的本地任务检查。
 - Swift 在原生关窗时按 `windowCloseBehavior` 决定隐藏或退出。⌘W 优先执行当前页面的关闭命令。该命令请求关窗时也沿用同一策略。⌘R 整页重载。 [原生快捷键](../desktop/25-macos-swift-native-shell.md#513-关闭页面与录制快捷键)
 - **前置门控：hide-to-tray 仅在恢复入口可用时生效**：托盘/状态项缺失（图标资源缺失 → Electron 归档面 `maybeCreateTray` 跳过 / Swift `statusItem` 构造跳过）时，非 darwin 回退现状（关窗即退出，仍受 D2 确认保护）——**绝不允许窗口被隐藏后无任何恢复入口**。macOS 无托盘也安全（Dock 图标常驻可恢复，`recoveryAvailable` 恒 true，hide 是系统惯例）。
 - **隐藏窗口不消耗前台算力（行为契约）**：隐藏期 renderer 不得继续推进前台动画/发布——前台相位门 `packages/renderer/src/background-phase.ts#shouldRunBackgroundPhase` 必须生效。归档的 Electron 腿（`createMainWindow` webPreferences 不设置 `backgroundThrottling: false`）在 Electron 43.4.0 / Chromium 150 / M5 Pro 120 Hz 上的实测对照（**归档参考**）：
@@ -42,10 +42,9 @@
 
 ### D2 退出确认（quitRisk 投影）
 
-- **口径（用户拍板）**：远程隧道**不影响关闭**——风险只看**本地实例**；且退出确认成为**可设置开关** `quitConfirmation`（默认开；关 → 永不确认）。
-- 开关开启且**本地实例运行中**——判据 = 状态机 running（含 starting/restarting 在途态）**且实际有存活进程**（`localProcessAlive`，经控制面`hasLiveProcess`；状态字符串不是存活事实——restart 序列中 restarting 期间新进程尚未 spawn、死亡进程在下次探活前滞留 ready/degraded）→ 退出确认（**Swift**：`NSAlert`，design 25 §5 E9；Electron 归档面 `dialog.showMessageBox`）：「退出将停止正在运行的本地 dsh 实例」。确认后走既有退出路径。
-- 对齐 OpenChamber quitRisk；这是**唯一允许的退出确认对话框**，与设计 11「更新无弹窗」纪律不冲突（更新提示仍不弹窗）。
-- **豁免：更新安装退出不确认**——updater 状态为 `downloaded` 且未install-blocked 时（设计 11 `autoInstallOnAppQuit`：用户已点过「更新」并被告知「退出时安装」），**跳过退出确认直接退出**（对齐 OpenChamber `if (state.installingUpdate) return;`），避免确认框阻塞/误导已确认的安装流程。
+- `quitConfirmation` 默认开启。普通退出读取本地宿主的实时任务状态，提示运行中的代理（含子代理和待审批回合）、排队的下一步或下一轮消息、运行中或正在停止的后台任务，以及已加载会话中仍在计时的定时提醒。提示列出实际受影响的类别。仅有远程工作时直接退出。关窗隐藏只取窗口设置。失去本地任务事实时，提示继续等待或强制退出。
+- Sparkle 正在下载或已暂存更新时，退出也走 [安装前检查](../desktop/25-macos-swift-native-shell.md#update-task-protection)，即使普通退出确认已关闭。安装前检查成功触发的退出使用已确认分支。
+- **被否方案（任务检查）**。以本地进程存活决定是否提示，会把空闲实例误当成活跃任务。页面会话列表无法权威读取后台任务、排队消息和已启动的提醒，因此通过宿主检查。
 - **豁免：系统关机/注销不确认**——`NSWorkspace.willPowerOffNotification`（注册在 `NSWorkspace.shared.notificationCenter`）置 `sessionEnding`；`applicationShouldTerminate` 最前复用已确认分支，跳过 quitFacts 与确认框（确认框在开时先 `abortModal`），应用重新激活（`NSApplication.didBecomeActiveNotification`）时复位。依据 = 上游桌面 `powerMonitor` 的 shutdown 分支置 `sessionEnding`（归档参考）。复位腿 = 应用激活；登出被取消且应用始终未失活时标志可能残留到下一次激活（真机验收项）。
 - **被否方案（关机/注销豁免）**：不观察 `willPowerOff`（无法区分系统结束与应用内退出）；用 `NSWorkspaceSessionDidResignActive`（Fast User Switching 也发，会误置位）；在关窗委托里豁免（系统注销走 terminate，不必然经关窗）。
 - **单飞**：`quitRequested` 标志置位后不再重复弹确认（防连点/双路径触发两次对话框）；异步退出清理也有独立 single-flight（Electron 归档面 `will-quit`），第二次 quit 事件继续 `preventDefault`，不能因首轮已把 controlPlane holder 清空而提前退出。
