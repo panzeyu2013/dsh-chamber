@@ -1,14 +1,82 @@
 import {
   chamberBridge, type ChamberServerAggregate, type InstanceRuntimeReport,
 } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { gapSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { gapSignature, orderServersForDisplay } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { goalSuppressesPresentation } from '@dsh-chamber/dsh-chamber-client-core/session-row-state'
+import type { ChamberSidebarViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
+import { publishedTodoList, type PublishedTodoEntry } from '@dsh-chamber/dsh-chamber-client-core/todo-attention'
+import type { SidebarTodoPrefs } from '@dsh-chamber/dsh-chamber-client-core/todo-prefs'
+
+/** Keep a pending drag only while its membership is unchanged and the host
+ * still reports a different order. A matching echo needs no membership index. */
+export function keepOrderOverride(wireIds: readonly string[] | undefined, override: readonly string[]): boolean {
+  if (!wireIds || wireIds.length !== override.length) return false
+  if (wireIds.every((id, index) => id === override[index])) return false
+  const members = new Set(wireIds)
+  return override.every(id => members.has(id))
+}
+
+function sameTodoRow(a: PublishedTodoEntry, b: PublishedTodoEntry): boolean {
+  return a.sourceId === b.sourceId && a.sourceFingerprint === b.sourceFingerprint
+    && a.sessionId === b.sessionId && a.kind === b.kind && a.stale === b.stale
+    && a.title === b.title && a.displayTitle === b.displayTitle
+    && a.workspaceTitle === b.workspaceTitle && a.sourceLabel === b.sourceLabel
+}
+
+/** A collapsed strip subscribes only to its first rows and the full count.
+ * Expanding starts a fresh selection that includes all current rows. */
+export function createSidebarTodoSelector(
+  prefs: SidebarTodoPrefs,
+  viewingSourceId: string,
+  serverOrder: readonly string[] | undefined,
+  limit: number,
+) {
+  let previous: readonly ChamberServerAggregate[] | undefined
+  let selected: { entries: PublishedTodoEntry[]; total: number; showSourceDot: boolean } | undefined
+  return (sources: readonly ChamberServerAggregate[]) => {
+    if (previous === sources && selected) return selected
+    const servers = orderServersForDisplay(sources, serverOrder)
+    const { entries, total } = publishedTodoList(servers, prefs, viewingSourceId, limit)
+    const showSourceDot = servers.length > 1 && total > 0
+    previous = sources
+    const prior = selected
+    if (prior && prior.total === total && prior.showSourceDot === showSourceDot
+      && prior.entries.length === entries.length
+      && entries.every((entry, i) => sameTodoRow(entry, prior.entries[i]))) return prior
+    selected = { entries, total, showSourceDot }
+    return selected
+  }
+}
 
 export type SidebarRowFacts = InstanceRuntimeReport['sessions'][string]
 type SourceIdentity = Pick<ChamberServerAggregate, 'id' | 'sourceFingerprint'>
 type Listener = () => void
 
 const NO_ROW_FACTS = Object.freeze({})
+
+/** Selection and connection chrome can change while a source's order inputs
+ * keep their identity. Compare only against the last observed publication:
+ * if a roster returns to A after B, B may still have writes pending. */
+export function createActivitySourceSelector() {
+  let priorPrefs: ChamberSidebarViewPrefs | undefined
+  let prior = new Map<string, ChamberServerAggregate>()
+  return (servers: readonly ChamberServerAggregate[], prefs: ChamberSidebarViewPrefs): ChamberServerAggregate[] => {
+    const next = new Map<string, ChamberServerAggregate>()
+    const changed: ChamberServerAggregate[] = []
+    for (const server of servers) {
+      if (prefs.orderBy?.[server.id] !== 'updated') continue
+      next.set(server.id, server)
+      const previous = prior.get(server.id)
+      if (priorPrefs !== prefs || previous?.sourceFingerprint !== server.sourceFingerprint
+        || previous.workspaces !== server.workspaces || previous.archivedSessions !== server.archivedSessions) {
+        changed.push(server)
+      }
+    }
+    prior = next
+    priorPrefs = prefs
+    return changed
+  }
+}
 
 /** Compare just the runtime inputs read by a normal row and its hover card. */
 export function sameSidebarRowFacts(left: SidebarRowFacts | undefined, right: SidebarRowFacts | undefined): boolean {

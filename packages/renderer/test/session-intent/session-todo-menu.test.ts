@@ -65,3 +65,55 @@ test('a selected menu item cannot reopen a replaced source or an archived sessio
   remote.workspaces[0]!.sessions[0]!.archived = true
   assert.equal(hasSessionTodoMenuTarget([remote], target), false)
 })
+
+test('foreground and source order changes reuse published todo facts without scanning session rows', () => {
+  const visits = [0, 0]
+  function tracked(index: number, id: string, read: string) {
+    const instance = source(id, {
+      pending: { pending: 'question' }, finished: { completed: true }, approved: { pending: 'approval' },
+    }, read)
+    const sessions = instance.runtime!.sessions
+    Object.defineProperty(instance.runtime!, 'sessions', {
+      get() { visits[index]++; return sessions },
+    })
+    return instance
+  }
+  const local = tracked(0, 'local', 'pending')
+  const remote = tracked(1, 'remote', 'approved')
+  const display = (servers: ChamberServerAggregate[], reading?: string) =>
+    projectSessionTodoMenu(servers, defaults, reading).items.map(row => row.sourceId + '/' + row.sessionId)
+  assert.deepEqual(display([local, remote], 'local'), [
+    'local/approved', 'remote/pending', 'remote/approved', 'local/finished', 'remote/finished',
+  ])
+  const first = [...visits]
+  assert.ok(first.every(n => n > 0))
+  assert.equal(display([local, remote]).length, 6)
+  assert.deepEqual(display([remote, local], 'remote'), [
+    'remote/pending', 'local/pending', 'local/approved', 'remote/finished', 'local/finished',
+  ])
+  assert.deepEqual(visits, first, 'only foreground or source order changed')
+  const replacement = tracked(1, 'remote', 'pending')
+  replacement.sourceFingerprint = 'b'.repeat(64)
+  const item = projectSessionTodoMenu([replacement, local], defaults, 'remote').items[0]
+  assert.equal(item?.sourceFingerprint, replacement.sourceFingerprint)
+  assert.equal(item?.sessionId, 'approved')
+  assert.equal(visits[0], first[0])
+  assert.ok(visits[1] > first[1])
+})
+
+test('the visible cap is filled after excluding the attended row without losing overflow', () => {
+  const sessions = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [
+    String(i), i < 4 ? { pending: 'question' as const } : { completed: true },
+  ]))
+  const local = source('local', sessions, '2')
+  const remote = source('remote', { pending: { pending: 'approval' } })
+  const servers = [local, remote]
+  const result = projectSessionTodoMenu(servers, defaults, 'local')
+  assert.deepEqual(result.items.map(row => row.sessionId), ['0', '1', '3', 'pending', '4', '5', '6', '7'])
+  assert.equal(result.remaining, 4)
+  assert.equal(projectSessionTodoMenu(servers, defaults, undefined).remaining, 5)
+  const changed = projectSessionTodoMenu(servers, { ...defaults, onAsk: false }, 'local')
+  assert.equal(changed.items[0]?.sessionId, 'pending')
+  assert.equal(changed.remaining, 1)
+  assert.deepEqual(projectSessionTodoMenu(servers, defaults, 'local'), result)
+})

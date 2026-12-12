@@ -15,8 +15,12 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { usePaintedExternalStore, usePaintedGitFlagsVersion } from './sidebar-painted.ts'
-import { sidebarProjection } from './sidebar-projection-store.ts'
+import { createActivitySourceSelector, keepOrderOverride, sidebarProjection } from './sidebar-projection-store.ts'
 import { isCheckoutRow, sessionFullOrder } from './checkout-row.ts'
+
+// Updated-order writes and their debounce window belong to the entire page.
+// A shell-local cache could miss a pending write from the last visible shell.
+const dirtyActivitySources = createActivitySourceSelector()
 
 export function useSidebarProjection(chamberInstanceId?: string) {
   // Renderer 的 painted 来源是页面级权威（design 06 §2.5）。壳 id 或页面事实未知时按可见处理。
@@ -149,13 +153,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
           changed = true
           continue
         }
-        const orderEqual = wireIds !== undefined
-          && wireIds.length === override.length
-          && wireIds.every((id, index) => override[index] === id)
-        const membershipEqual = wireIds !== undefined
-          && wireIds.length === override.length
-          && override.every(id => wireIds.includes(id))
-        if (wireIds === undefined || orderEqual || !membershipEqual) {
+        if (!keepOrderOverride(wireIds, override)) {
           changed = true
           continue
         }
@@ -172,13 +170,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
           ? undefined
           : server.workspaces.filter(workspace => workspace.ungrouped !== true && workspace.synthetic !== true)
             .map(workspace => workspace.id)
-        const orderEqual = wireIds !== undefined
-          && wireIds.length === override.length
-          && wireIds.every((id, index) => override[index] === id)
-        const membershipEqual = wireIds !== undefined
-          && wireIds.length === override.length
-          && override.every(id => wireIds.includes(id))
-        if (wireIds === undefined || orderEqual || !membershipEqual) {
+        if (!keepOrderOverride(wireIds, override)) {
           changed = true
           continue
         }
@@ -199,44 +191,48 @@ export function useSidebarProjection(chamberInstanceId?: string) {
   // shared store, not this render's snapshot: a stale snapshot would overwrite a
   // just-committed drag or a cleared bookkeeping (which must not be re-added).
   useEffect(() => {
+    if (!painted || isHidden()) return
     const current = getViewPrefs()
+    const changed = dirtyActivitySources(servers, current)
+    if (changed.length === 0) return
     const pendingOrder: Record<string, string[]> = {}
     const pendingTimestamps: Record<string, Record<string, number>> = {}
-    // 账号写入的统一计划（workspace 账号与 flat 账号同一条规则）。归档筛选会让隐藏行离开成员集：
-    // 若把它的 updatedAt 记账一并丢掉，重新显示（show/only 切换）会被当成"首次观测"重新置顶——
-    // 只保留**仍在归档集**的隐藏 id（第四轮 F2：不再无界保留被删除的 id），于是再次曝光不触发
-    // 提升，而清理/删除过的 id 自然离开。合并后的记账与 stored 序都没变就返回 undefined 让调用方
-    // 跳过排写（否则 carried 会让 changed 永久为真，每个投影 tick 都排一次空写；第四轮 F9）。
-    // 判等对象 = pending intent（若有）优先于缓存：否则旧 pending 写会在窗末覆盖本次跳过的新派生
-    // 态（第四轮 correctness finding 2）。
-    const planUpdatedCommit = (
-      accountKey: string,
-      next: ReturnType<typeof nextUpdatedOrder>,
-      archivedSessions: ChamberServerAggregate['archivedSessions'],
-    ): { order: string[]; timestamps: Record<string, number> } | undefined => {
-      if (!next.changed) return undefined
-      const archivedIds = new Set((archivedSessions ?? []).map(row => row.sessionId))
-      const priorTs = current.sessionUpdatedAtByAccount?.[accountKey] ?? {}
-      const carried: Record<string, number> = {}
-      for (const [id, ts] of Object.entries(priorTs)) {
-        if (!(id in next.updatedAt) && archivedIds.has(id)) carried[id] = ts
+    // All accounts are planned before any writes are scheduled.
+    const pendingIntent = peekScheduledActivityWrites()
+    for (const server of changed) {
+      let archivedIds: Set<string> | undefined
+      // 账号写入的统一计划（workspace 账号与 flat 账号同一条规则）。归档筛选会让隐藏行离开成员集：
+      // 若把它的 updatedAt 记账一并丢掉，重新显示（show/only 切换）会被当成"首次观测"重新置顶——
+      // 只保留**仍在归档集**的隐藏 id（第四轮 F2：不再无界保留被删除的 id），于是再次曝光不触发
+      // 提升，而清理/删除过的 id 自然离开。合并后的记账与 stored 序都没变就返回 undefined 让调用方
+      // 跳过排写（否则 carried 会让 changed 永久为真，每个投影 tick 都排一次空写；第四轮 F9）。
+      // 判等对象 = pending intent（若有）优先于缓存：否则旧 pending 写会在窗末覆盖本次跳过的新派生
+      // 态（第四轮 correctness finding 2）。
+      const planUpdatedCommit = (
+        accountKey: string,
+        next: ReturnType<typeof nextUpdatedOrder>,
+      ): { order: string[]; timestamps: Record<string, number> } | undefined => {
+        if (!next.changed && pendingIntent.updatedOrder[accountKey] === undefined) return undefined
+        archivedIds ??= new Set((server.archivedSessions ?? []).map(row => row.sessionId))
+        const priorTs = current.sessionUpdatedAtByAccount?.[accountKey] ?? {}
+        const carried: Record<string, number> = {}
+        for (const [id, ts] of Object.entries(priorTs)) {
+          if (!(id in next.updatedAt) && archivedIds.has(id)) carried[id] = ts
+        }
+        const mergedTs = { ...next.updatedAt, ...carried }
+        const priorOrder = pendingIntent.updatedOrder[accountKey] ?? current.updatedOrder?.[accountKey] ?? []
+        const priorTsForCompare = pendingIntent.sessionUpdatedAtByAccount[accountKey] ?? priorTs
+        const tsEqual = Object.keys(mergedTs).length === Object.keys(priorTsForCompare).length
+          && Object.entries(mergedTs).every(([id, ts]) => priorTsForCompare[id] === ts)
+        const orderEqual = next.order.length === priorOrder.length
+          && next.order.every((id, index) => priorOrder[index] === id)
+        if (tsEqual && orderEqual) return undefined
+        return { order: next.order, timestamps: mergedTs }
       }
-      const mergedTs = { ...next.updatedAt, ...carried }
-      const pendingIntent = peekScheduledActivityWrites()
-      const priorOrder = pendingIntent.updatedOrder[accountKey] ?? current.updatedOrder?.[accountKey] ?? []
-      const priorTsForCompare = pendingIntent.sessionUpdatedAtByAccount[accountKey] ?? priorTs
-      const tsEqual = Object.keys(mergedTs).length === Object.keys(priorTsForCompare).length
-        && Object.entries(mergedTs).every(([id, ts]) => priorTsForCompare[id] === ts)
-      const orderEqual = next.order.length === priorOrder.length
-        && next.order.every((id, index) => priorOrder[index] === id)
-      if (tsEqual && orderEqual) return undefined
-      return { order: next.order, timestamps: mergedTs }
-    }
-    for (const server of servers) {
-      if (current.orderBy?.[server.id] !== 'updated') continue
       // ONE session lookup per source: a family's PLACED sessions live on its derived
       // checkout rows while the account order covers the source's full membership.
-      const serverSessions = new Map(server.workspaces.flatMap(row => row.sessions).map(row => [row.id, row] as const))
+      const flatSessions = server.workspaces.flatMap(workspace => workspace.sessions)
+      const serverSessions = new Map(flatSessions.map(row => [row.id, row] as const))
       for (const workspace of server.workspaces) {
         // A derived checkout row owns NO account: its placed sessions render in the
         // SOURCE workspace's updated order (one account per host workspace), so writing
@@ -255,7 +251,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
           previousUpdatedAt: current.sessionUpdatedAtByAccount?.[accountKey],
           byId: serverSessions,
         })
-        const planned = planUpdatedCommit(accountKey, next, server.archivedSessions)
+        const planned = planUpdatedCommit(accountKey, next)
         if (planned === undefined) continue
         pendingOrder[accountKey] = planned.order
         pendingTimestamps[accountKey] = planned.timestamps
@@ -263,16 +259,15 @@ export function useSidebarProjection(chamberInstanceId?: string) {
       // 单列表账号的 updated 序（仅该来源处于 flat 模式时维护）：成员集 = 全部可见行。
       // 与各组 account 同一条 nextUpdatedOrder 推导与同一防抖写回。
       if ((current.groupBy?.[server.id] ?? 'workspace') === 'flat') {
-        const flatSessions = server.workspaces.flatMap(workspace => workspace.sessions)
         if (flatSessions.length > 0) {
           const accountKey = flatAccountKey(server.id)
           const next = nextUpdatedOrder({
             sessionIds: flatSessions.map(session => session.id),
             stored: current.updatedOrder?.[accountKey],
             previousUpdatedAt: current.sessionUpdatedAtByAccount?.[accountKey],
-            byId: new Map(flatSessions.map(session => [session.id, session] as const)),
+            byId: serverSessions,
           })
-          const planned = planUpdatedCommit(accountKey, next, server.archivedSessions)
+          const planned = planUpdatedCommit(accountKey, next)
           if (planned !== undefined) {
             pendingOrder[accountKey] = planned.order
             pendingTimestamps[accountKey] = planned.timestamps
@@ -289,7 +284,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
     for (const [accountKey, order] of Object.entries(pendingOrder)) {
       scheduleUpdatedOrderWrite(accountKey, order, pendingTimestamps[accountKey])
     }
-  }, [servers, viewPrefs])
+  }, [servers, viewPrefs, painted, isHidden])
   return {
     servers, viewPrefs, painted, orderedServers, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
     sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,

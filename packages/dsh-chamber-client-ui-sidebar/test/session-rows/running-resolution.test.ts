@@ -23,7 +23,7 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { indexSubagentDescendants } from '@dsh-chamber/dsh-chamber-client-core/subagent-lineage'
 import { resolveSessionRunning } from '@dsh-chamber/dsh-chamber-client-core/session-row-state'
-import { currentAfterRetentionUpdate } from '../../src/client/instance-list-face.ts'
+import { currentAfterRetentionUpdate, subscribeSessionProjection } from '../../src/client/instance-list-face.ts'
 
 const retainedList: SessionListState = {
   phase: 'ready',
@@ -34,6 +34,63 @@ const retainedList: SessionListState = {
     b: { id: 'b', displayTitle: 'B', running: false, blank: false, updatedAt: 2, retainedBy: {} },
   },
 }
+
+function projectionFixture() {
+  const subscribers = () => {
+    const listeners = new Set<() => void>()
+    return {
+      subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } },
+      emit() { listeners.forEach(fn => fn()) },
+    }
+  }
+  let snapshot = retainedList
+  let state = ''
+  const list = { ...subscribers(), getSnapshot: () => snapshot }
+  const status = subscribers()
+  const reports: string[] = []
+  function change(value: string) { state = value; status.emit() }
+  function commit() { snapshot = { ...snapshot }; list.emit() }
+  function observe(afterList?: () => void) {
+    return subscribeSessionProjection(list, status, () => {
+      reports.push('list:' + state)
+      afterList?.()
+    }, () => reports.push('status:' + state))
+  }
+  return { list, reports, change, commit, observe }
+}
+
+test('one synchronous list dispatch projects its final status once, standalone edges remain lossless', () => {
+  const f = projectionFixture()
+  f.list.subscribe(() => {
+    for (let index = 1; index <= 120; index++) f.change(String(index))
+  })
+  const stop = f.observe()
+  f.commit()
+  f.change('running')
+  f.change('approval')
+  f.change('cleared')
+  f.change('completed')
+  f.commit()
+  stop()
+  f.commit()
+  f.change('retired')
+  assert.deepEqual(f.reports, [
+    'list:120', 'status:running', 'status:approval', 'status:cleared', 'status:completed', 'list:120',
+  ])
+})
+
+test('status published reentrantly or after the list listener still reaches only its source', () => {
+  const f = projectionFixture()
+  const other = projectionFixture()
+  const stop = f.observe(() => f.change('reentrant'))
+  const stopOther = other.observe()
+  f.list.subscribe(() => f.change('later'))
+  f.commit()
+  assert.deepEqual(f.reports, ['list:', 'status:reentrant', 'status:later'])
+  assert.deepEqual(other.reports, [])
+  stop()
+  stopOther()
+})
 
 test('a reference change preserves catalog rows and follows the official selection', () => {
   const { a, b } = retainedList.byId

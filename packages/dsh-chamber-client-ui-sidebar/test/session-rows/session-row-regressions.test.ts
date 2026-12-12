@@ -142,6 +142,15 @@ test('updated-mode bookkeeping survives a filter-hidden window (no re-promotion 
     'the carry is bounded to ids still in the archive set (no unbounded growth)')
 })
 
+test('updated ordering reads the pending window once and checks it when a roster reverts', () => {
+  assert.match(PROJ, /if \(!painted \|\| isHidden\(\)\) return\s+const current = getViewPrefs\(\)/u)
+  assert.match(PROJ, /const pendingIntent = peekScheduledActivityWrites\(\)\s+for \(const server of changed\)/u)
+  assert.equal(PROJ.match(/peekScheduledActivityWrites\(\)/gu)?.length, 1)
+  assert.match(PROJ, /if \(!next\.changed && pendingIntent\.updatedOrder\[accountKey\] === undefined\) return undefined/u,
+    'a stored A → transient B → stored A transition must replace B while it is still pending')
+  assert.match(PROJ, /archivedIds \?\?= new Set/u, 'archive membership is built at most once per affected source')
+})
+
 test('the workspace prune only runs on an authoritative, unfolded, unfiltered projection (F1)', () => {
   for (const gate of [
     "if ((prefs.archivedFilter?.[server.id] ?? 'default') !== 'default') continue",

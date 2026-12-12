@@ -111,6 +111,81 @@ test('hydration: a late bridge hydrates through the probe chain and pushes updat
   }
 })
 
+test('a replacement push satisfies the todo mirror, a missing push gets one shared read', async (t) => {
+  const surface = makeSurface()
+  const target = Object.assign(new EventTarget(), { dshChamber: { settings: surface } })
+  ;(globalThis as Record<string, unknown>).window = target
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const store = await freshModule()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const ready = () => target.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+  let notifications = 0
+  const menu = store.subscribeTodoPrefs(() => { notifications++ })
+  let sidebar = store.subscribeTodoPrefs(() => {})
+  await Promise.resolve()
+  const initial = store.getTodoPrefs()
+  target.dispatchEvent(new Event('focus'))
+  target.dispatchEvent(new Event('dsh-chamber:shell-visibility'))
+  ready()
+  surface.push(true)
+  t.mock.timers.tick(500)
+  assert.equal(surface.getCalls, 1)
+  assert.equal(store.getTodoPrefs(), initial)
+  assert.equal(notifications, 1)
+
+  surface.status.settings.sessionTodo.enabled = false
+  ready()
+  sidebar()
+  sidebar = store.subscribeTodoPrefs(() => {})
+  t.mock.timers.tick(500)
+  await Promise.resolve()
+  assert.equal(surface.getCalls, 2)
+  assert.equal(store.getTodoPrefs().enabled, false)
+  assert.equal(notifications, 2)
+  assert.equal(surface.activeListeners(), 1)
+  menu()
+  sidebar()
+  ready()
+  t.mock.timers.tick(500)
+  assert.equal(surface.getCalls, 2, 'an unmounted page has no recovery work')
+  const stop = store.subscribeTodoPrefs(() => {})
+  assert.equal(store.getTodoPrefs().enabled, false, 'keep confirmed preferences until the replacement answers')
+  await Promise.resolve()
+  assert.equal(surface.getCalls, 3)
+  stop()
+})
+
+test('retired todo queries cannot replace new settings or detach a live listener', async (t) => {
+  const surface = makeSurface()
+  const replies: Array<{ resolve: (status: typeof surface.status) => void; reject: (error: Error) => void }> = []
+  surface.get = () => new Promise<typeof surface.status>((resolve, reject) => replies.push({ resolve, reject }))
+  const target = Object.assign(new EventTarget(), { dshChamber: { settings: surface } })
+  ;(globalThis as Record<string, unknown>).window = target
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const store = await freshModule()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stop = store.subscribeTodoPrefs(() => {})
+  t.after(stop)
+  for (let i = 0; i < 2; i++) {
+    target.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+    t.mock.timers.tick(500)
+  }
+  assert.equal(replies.length, 3)
+  replies[0]!.reject(new Error('ipc_not_ready'))
+  const stale = makeSurface().status
+  stale.settings.sessionTodo.enabled = false
+  replies[1]!.resolve(stale)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.getTodoPrefs().enabled, true, 'the retired success cannot appear while the replacement is pending')
+  surface.push(false)
+  replies[2]!.resolve(makeSurface().status)
+  await new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(500)
+  assert.equal(store.getTodoPrefs().enabled, false)
+  assert.equal(surface.activeListeners(), 1)
+  assert.equal(replies.length, 3)
+})
+
 test('hydration: persistent get() failures never stack onChanged listeners (round-1 P2 regression)', async () => {
   const surface = makeSurface({ failGet: true })
   ;(globalThis as Record<string, unknown>).window = { dshChamber: { settings: surface } }

@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
-  getInstanceClient, MutationOutcomeUnknownError, releaseInstanceClient, type UnaryResult,
+  bindInstanceClient, getInstanceClient, MutationOutcomeUnknownError, releaseInstanceClient, type UnaryResult,
 } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import {
   archiveSessionForSource,
@@ -28,7 +28,7 @@ import {
 import { onSessionRestored } from '@dsh-chamber/dsh-chamber-client-core/session-restore'
 import { createWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 import { beginSessionNavigation, cancelSessionNavigation } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
-import { startSidebarWorkspaceSession } from '../../src/client/sidebar-root-sessions.ts'
+import { startSidebarFork, startSidebarWorkspaceSession } from '../../src/client/sidebar-root-sessions.ts'
 import { session as sessionRow, snapshot as instanceSnapshot, server as serverFixture } from '../support/derive-fixtures.ts'
 
 interface SessionFacts {
@@ -199,6 +199,63 @@ test('returning to a pending New Session reuses the same host request with the n
   await pending
   assert.equal(calls, 1)
   assert.deepEqual(opens, ['joined'])
+})
+
+test('a late fork keeps its rename, creation receipt and refresh without undoing a newer navigation', async t => {
+  const source = serverFixture('sidebar-late-fork')
+  bindInstanceClient(source.id, source.sourceFingerprint)
+  const opens: string[] = []
+  const refreshes: string[] = []
+  const off = chamberBridge.onOpenSession(open => opens.push(open.sessionId))
+  const stopRefresh = chamberBridge.onRefresh(id => refreshes.push(id))
+  const facts = collectFacts(source.id)
+  t.after(() => { off(); stopRefresh(); facts.off(); releaseInstanceClient(source.id); cancelSessionNavigation() })
+  const run = (_key: string, action: () => Promise<void>) => action()
+  const { renames } = stubForkAndRename(source.id, [])
+  for (const [index, navigate] of [
+    () => chamberBridge.requestOpenSession('elsewhere', 'chosen'),
+    () => chamberBridge.requestActivateSource('elsewhere'),
+  ].entries()) {
+    const reply = deferredCreate()
+    getInstanceClient(source.id).session.fork = () => reply.promise
+    const pending = startSidebarFork(source, { id: 'parent', title: 'Test' }, beginSessionNavigation(), run)
+    navigate()
+    reply.resolve({ ok: true, value: { sessionId: 'child-' + index } })
+    await pending
+  }
+  assert.deepEqual(opens, ['chosen'])
+  assert.deepEqual(refreshes, [source.id, source.id])
+  assert.deepEqual(facts.created.map(fact => fact.sessionId), ['child-0', 'child-1'])
+  assert.equal(renames.length, 2)
+})
+
+test('reversed fork responses only open the most recent click', async t => {
+  const source = serverFixture('sidebar-two-forks')
+  const opens: string[] = []
+  const off = chamberBridge.onOpenSession(open => opens.push(open.sessionId))
+  t.after(() => { off(); releaseInstanceClient(source.id); cancelSessionNavigation() })
+  const run = (_key: string, action: () => Promise<void>) => action()
+  const click = (id: string) => startSidebarFork(source, { id, title: '' }, beginSessionNavigation(), run)
+  const reply = deferredCreate()
+  getInstanceClient(source.id).session.fork = () => reply.promise
+  const pending = click('first')
+  stubForkAndRename(source.id, ['latest'])
+  await click('second')
+  reply.resolve({ ok: true, value: { sessionId: 'late' } })
+  await pending
+  assert.deepEqual(opens, ['latest'])
+})
+
+test('a fork menu captured before source replacement cannot mutate the replacement', async t => {
+  const source = serverFixture('sidebar-replaced-fork')
+  bindInstanceClient(source.id, 'b'.repeat(64))
+  t.after(() => { releaseInstanceClient(source.id); cancelSessionNavigation() })
+  const { forks, renames } = stubForkAndRename(source.id, ['unexpected'])
+  const run = (_key: string, action: () => Promise<void>) => action()
+  await assert.rejects(startSidebarFork(source, { id: 'old', title: 'Old' }, beginSessionNavigation(), run),
+    /the selected source was replaced/)
+  assert.deepEqual(forks, [])
+  assert.deepEqual(renames, [])
 })
 
 test('forkSessionForSource: the child carries its parent and the content (blank:false) fact', async () => {

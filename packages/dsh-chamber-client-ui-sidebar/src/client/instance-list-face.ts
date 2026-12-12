@@ -9,6 +9,7 @@
  */
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionStatusFace } from './session-status-face.ts'
 
 /** The ctx services whose `.list` observable the producer reads. */
 export type InstanceListServiceName = 'sessions' | 'workspaces'
@@ -33,6 +34,36 @@ export function resolveInstanceListFace<T>(
     return undefined
   }
   return list as ObservableSnapshot<T>
+}
+
+/**
+ * sessions.list publishes immutable snapshots synchronously. Its own status
+ * observer can publish once per changed running bit *inside* that dispatch.
+ * While a new list is awaiting our listener, those are intermediate views of
+ * one commit. Let the list listener read the settled pair exactly once.
+ *
+ * Advance the cursor before calling out: reentrant status changes and standalone
+ * events (including two edges in one turn) must be delivered synchronously.
+ * If the list listener runs first, later status events simply take that path.
+ */
+export function subscribeSessionProjection(
+  list: ObservableSnapshot<SessionListState>,
+  status: Pick<SessionStatusFace, 'subscribe'>,
+  onList: () => void,
+  onStatus: () => void,
+): () => void {
+  let delivered = list.getSnapshot()
+  const stopList = list.subscribe(() => {
+    delivered = list.getSnapshot()
+    onList()
+  })
+  const stopStatus = status.subscribe(() => {
+    if (list.getSnapshot() === delivered) onStatus()
+  })
+  return () => {
+    stopStatus()
+    stopList()
+  }
 }
 
 /**

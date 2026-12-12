@@ -245,8 +245,9 @@ export async function forkSessionForSource(
   sourceId: string,
   sessionId: string,
   options: SessionCreationOptions = {},
+  expectedFingerprint?: string,
 ): Promise<string> {
-  const client = getInstanceClient(sourceId)
+  const client = getInstanceClient(sourceId, expectedFingerprint)
   const sourceTitle = options.increaseTitleFrom
   if (sourceTitle === undefined || sourceTitle === '') {
     const childId = await forkSession(client, sessionId)

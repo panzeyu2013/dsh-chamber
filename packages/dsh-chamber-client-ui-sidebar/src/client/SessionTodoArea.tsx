@@ -1,7 +1,7 @@
 /**
  * 会话待办区（sidebar todo area）— pinned attention block between the New
  * Session control and the scroll region (wide only; absent on the rail and
- * while empty). Renders deriveTodoAttention over the SAME chamberBridge
+ * while empty). Renders publishedTodoList over the SAME chamberBridge
  * projection the list rows render: completed-but-unread plus pending
  * interactions (approval / plan-review / question).
  * 交互契约：click 走与 session-row 相同的权威 open 路径（SidebarRoot 的
@@ -16,12 +16,11 @@ import clsx from 'clsx'
 import {
   IconChecklistOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { orderServersForDisplay, sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
-import {
-  deriveTodoAttention, type TodoAttentionEntry, type TodoAttentionKind,
-} from '@dsh-chamber/dsh-chamber-client-core/todo-attention'
+import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import type { TodoAttentionEntry, TodoAttentionKind } from '@dsh-chamber/dsh-chamber-client-core/todo-attention'
 import { getTodoPrefs, subscribeTodoPrefs } from '@dsh-chamber/dsh-chamber-client-core/todo-prefs'
+import { createSidebarTodoSelector } from './sidebar-projection-store.ts'
 import type { SidebarKey } from './locales.ts'
 import cc from './sidebar-chamber.module.css'
 
@@ -48,56 +47,35 @@ export function SessionTodoArea({
   // chamber-global sessionTodo 设置的只读镜像；未注水 = 默认全开。
   // 隐藏壳冻结设置镜像：页面级设置发布不重渲后台待办区。
   const prefs = usePaintedExternalStore(subscribeTodoPrefs, getTodoPrefs)
-  const sources = usePaintedExternalStore(chamberBridge.subscribe, chamberBridge.getServers)
-  const servers = useMemo(() => orderServersForDisplay(sources, serverOrder), [sources, serverOrder])
-  const sourceEntries = useMemo(() => new WeakMap<ChamberServerAggregate, TodoAttentionEntry[]>(), [prefs, chamberInstanceId])
-
-  const entries = useMemo(() => {
-    if (!prefs.enabled) return []
-    const waiting: TodoAttentionEntry[] = []
-    const completed: TodoAttentionEntry[] = []
-    for (const server of servers) {
-      let entries = sourceEntries.get(server)
-      if (entries === undefined) {
-        entries = deriveTodoAttention([server], {
-          viewingSourceId: chamberInstanceId,
-          viewingSessionId: server.runtime?.current,
-          filters: { completed: prefs.onComplete, ask: prefs.onAsk, request: prefs.onRequest },
-        })
-        sourceEntries.set(server, entries)
-      }
-      for (const entry of entries) (entry.kind === 'completed' ? completed : waiting).push(entry)
-    }
-    return [...waiting, ...completed]
-  }, [servers, chamberInstanceId, prefs, sourceEntries])
-
   const [expanded, setExpanded] = useState(false)
-  const overCap = entries.length > TODO_CAP
+  const select = useMemo(() => createSidebarTodoSelector(
+    prefs, chamberInstanceId, serverOrder, expanded ? Infinity : TODO_CAP,
+  ), [prefs, chamberInstanceId, serverOrder, expanded])
+  const { entries, total, showSourceDot } = usePaintedExternalStore(
+    chamberBridge.subscribe, () => select(chamberBridge.getServers()),
+  )
+  const overCap = total > TODO_CAP
   // 计数回到 cap 或以下即折叠：沉寂后重新增长必须重新折叠，而非弹回展开。
   useEffect(() => {
     if (expanded && !overCap) setExpanded(false)
   }, [expanded, overCap])
-  const shown = expanded ? entries : entries.slice(0, TODO_CAP)
-  if (shown.length === 0) return null
-
-  const labelOf = (sourceId: string): string =>
-    servers.find(server => server.id === sourceId)?.label ?? sourceId
+  if (total === 0) return null
 
   return (
     // 区域名带实时条目数（{n}），屏幕阅读器无需依赖 aria-hidden 的计数 pill。
-    <div className={cc.todoArea} role="region" aria-label={t('todo.region.aria', { n: entries.length })}>
+    <div className={cc.todoArea} role="region" aria-label={t('todo.region.aria', { n: total })}>
       <div className={cc.todoHeader}>
         <span className={cc.todoTitle}>{t('todo.title')}</span>
-        <span className={cc.todoCount} aria-hidden="true">{entries.length}</span>
+        <span className={cc.todoCount} aria-hidden="true">{total}</span>
       </div>
       {/* 展开的积压在盒内滚动，不挤压会话列表；下方切换钮保持固定可达。 */}
       <div className={cc.todoRows}>
-        {shown.map(entry => (
+        {entries.map(entry => (
           <TodoRow
             key={`${entry.sourceId}/${entry.sessionId}/${entry.kind}`}
             entry={entry}
-            sourceLabel={labelOf(entry.sourceId)}
-            showSourceDot={servers.length > 1}
+            sourceLabel={entry.sourceLabel}
+            showSourceDot={showSourceDot}
             requestOpen={requestOpen}
             t={t}
           />
@@ -109,7 +87,7 @@ export function SessionTodoArea({
           className={cc.todoMore}
           onClick={() => setExpanded(current => !current)}
         >
-          {expanded ? t('todo.fewer') : t('todo.more', { n: entries.length - TODO_CAP })}
+          {expanded ? t('todo.fewer') : t('todo.more', { n: total - TODO_CAP })}
         </button>
       )}
     </div>

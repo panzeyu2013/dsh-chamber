@@ -62,6 +62,26 @@ export function startSidebarWorkspaceSession(
   })
 }
 
+/** 分叉与定名走 session-mutations（design 05 §2.2）。用户随后切换来源或会话时，
+ *  已发出的请求仍须发布回声和刷新原来源，只有自动打开受最新导航意图约束。 */
+export function startSidebarFork(
+  server: ChamberServerAggregate,
+  session: { id: string; title: string },
+  navigation: AbortSignal,
+  runAction: RunAction,
+): Promise<void> {
+  return runAction(`${server.id}/session/${session.id}/fork`, async () => {
+    const childId = await forkSessionForSource(
+      server.id,
+      session.id,
+      session.title === '' ? {} : { increaseTitleFrom: session.title },
+      server.sourceFingerprint,
+    )
+    chamberBridge.requestRefresh(server.id)
+    if (!navigation.aborted) chamberBridge.requestOpenSession(server.id, childId)
+  })
+}
+
 export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation }: {
   runAction: RunAction
   beginSessionNavigation: () => AbortSignal
@@ -74,20 +94,8 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginS
    *  重复武装同一确认层），键与行错误槽同源 `<source>/session/<id>/archive`。 */
   const archiveActionRef = useRef(new Map<string, Promise<void>>())
 
-  // 分叉：在最后完成的 turn 处 fork，随后 refresh 并打开子会话。Wire
-  // session.fork 只收 { sessionId, atSeq? }；子会话标题由唯一出口
-  // session-mutations 按同来源 skip-taken 定名并 rename（失败非致命：确定性
-  // 失败以继承标题发回声并告警、结果未知保留意图，见 design 05 §2.2）。
   const onForkSession = (server: ChamberServerAggregate, session: { id: string; title: string }): void => {
-    runAction(`${server.id}/session/${session.id}/fork`, async () => {
-      const childId = await forkSessionForSource(
-        server.id,
-        session.id,
-        session.title === '' ? {} : { increaseTitleFrom: session.title },
-      )
-      chamberBridge.requestRefresh(server.id)
-      chamberBridge.requestOpenSession(server.id, childId)
-    })
+    void startSidebarFork(server, session, beginSessionNavigation(), runAction)
   }
 
   const onNewSession = (sourceId: string, workspaceId: string, navigation = beginSessionNavigation()): Promise<void> | undefined =>

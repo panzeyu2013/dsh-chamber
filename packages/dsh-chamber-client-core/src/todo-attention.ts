@@ -2,7 +2,7 @@
  * 会话待办区派生（sidebar todo area）— the chamberBridge projection's PURE
  * attention view: which sessions currently need the user's attention
  * (completed-but-unread, or an agent interaction waiting: approval /
- * plan-review / question). No state of its own, no memory, no DOM — a plain
+ * plan-review / question). The rule itself is pure and has no DOM access, a plain
  * node:test-runnable derivation over the SAME merged runtime facts the
  * row-level state indicators render (06 §4; the merged `completed` bit is written
  * by the official completion-unread bit carried on the channel row).
@@ -32,9 +32,10 @@
  * - Sorting is deterministic and cross-ctx identical: waiting entries first
  *   (they block the agent), completed after; within each group the scan order
  *   of the projected list (source display order → workspace order → session
- *   order) is preserved. The caller slices the cap (3 +「还有 N 项」).
+ *   order) is preserved. The caller selects the cap (3 +「还有 N 项」).
  */
 import type { ChamberServerAggregate } from './aggregate-store.ts'
+import type { SidebarTodoPrefs } from './todo-prefs.ts'
 import { sessionDisplayTitle } from './derive.ts'
 import { goalSuppressesPresentation, subagentActivityOf } from './session-row-state.ts'
 
@@ -67,17 +68,22 @@ export interface TodoAttentionFilters {
   request: boolean
 }
 
-/** Derive the attention entries over the display-ordered servers projection.
- * `viewingSourceId`/`viewingSessionId` exclude the session being read.
- */
+interface TodoSelection {
+  viewingSourceId?: string
+  viewingSessionId?: string
+  filters: TodoAttentionFilters
+}
+
+/** Pure derivation for arbitrary selection inputs, including unpublished data. */
 export function deriveTodoAttention(
   servers: readonly ChamberServerAggregate[],
-  opts: {
-    viewingSourceId?: string
-    viewingSessionId?: string
-    filters: TodoAttentionFilters
-  },
+  opts: TodoSelection,
 ): TodoAttentionEntry[] {
+  const { waiting, completed } = todoGroups(servers, opts)
+  return [...waiting, ...completed]
+}
+
+function todoGroups(servers: readonly ChamberServerAggregate[], opts: TodoSelection) {
   const waiting: TodoAttentionEntry[] = []
   const completed: TodoAttentionEntry[] = []
   for (const server of servers) {
@@ -148,6 +154,72 @@ export function deriveTodoAttention(
       }
     }
   }
-  // 等待类（阻塞 agent）在前、完成未读在后；组内保持列表扫描序。
-  return [...waiting, ...completed]
+  return { waiting, completed }
+}
+
+interface TodoIndex {
+  prefs: SidebarTodoPrefs
+  waiting: TodoAttentionEntry[]
+  completed: TodoAttentionEntry[]
+  currentCount: number
+}
+
+// The bridge replaces a source object whenever any of its facts change.
+// Both the native menu and visible sidebar can read this same projection.
+// Focus and display order are presentation inputs, never row inputs.
+const bySource = new WeakMap<ChamberServerAggregate, TodoIndex>()
+
+function indexFor(server: ChamberServerAggregate, prefs: SidebarTodoPrefs): TodoIndex {
+  const cached = bySource.get(server)
+  if (cached && cached.prefs.onAsk === prefs.onAsk && cached.prefs.onRequest === prefs.onRequest
+    && cached.prefs.onComplete === prefs.onComplete) return cached
+  const groups = todoGroups([server], {
+    filters: { ask: prefs.onAsk, request: prefs.onRequest, completed: prefs.onComplete },
+  })
+  const current = server.runtime?.current
+  let currentCount = 0
+  if (current !== undefined) {
+    for (const group of [groups.waiting, groups.completed]) {
+      for (const entry of group) if (entry.sessionId === current) currentCount++
+    }
+  }
+  const index = { prefs: { ...prefs }, ...groups, currentCount }
+  bySource.set(server, index)
+  return index
+}
+
+export interface PublishedTodoEntry extends TodoAttentionEntry {
+  sourceLabel: string
+  sourceFingerprint: string
+}
+
+/** Accept only immutable, display-ordered bridge snapshots. A bounded view
+ * materializes only its visible entries, with the exact full count. */
+export function publishedTodoList(
+  servers: readonly ChamberServerAggregate[],
+  prefs: SidebarTodoPrefs,
+  viewingSourceId: string | undefined,
+  limit: number,
+) {
+  const entries: PublishedTodoEntry[] = []
+  let total = 0
+  if (!prefs.enabled) return { entries, total }
+  const sources = servers.map(server => {
+    const index = indexFor(server, prefs)
+    const viewing = server.id === viewingSourceId
+    total += index.waiting.length + index.completed.length - (viewing ? index.currentCount : 0)
+    return { server, index, exclude: viewing ? server.runtime?.current : undefined }
+  })
+  if (limit <= 0) return { entries, total }
+  // Preserve group priority across sources, including a cap crossing a group.
+  for (const group of ['waiting', 'completed'] as const) {
+    for (const { server, index, exclude } of sources) {
+      for (const entry of index[group]) {
+        if (entry.sessionId === exclude) continue
+        entries.push({ ...entry, sourceLabel: server.label, sourceFingerprint: server.sourceFingerprint })
+        if (entries.length === limit) return { entries, total }
+      }
+    }
+  }
+  return { entries, total }
 }

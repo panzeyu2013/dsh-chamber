@@ -63,6 +63,9 @@ function bridgeSettings(): SettingsApi | null {
 
 let current: SidebarTodoPrefs | null = null
 const listeners = new Set<() => void>()
+let watchingSidecar = false
+let needsRead = true
+let queryOwner: symbol | null = null
 /** Live onChanged handle (page-lifetime once attached); released ONLY when a one-shot query
  *  failure re-arms the chain — an abandoned handle would stack one more permanent ipcRenderer
  *  listener per retry cycle. */
@@ -81,7 +84,25 @@ export function getTodoPrefs(): SidebarTodoPrefs {
   return current ?? SIDEBAR_TODO_PREFS_DEFAULTS
 }
 
+function resetProbe(): void {
+  queryOwner = null
+  if (retryTimer !== null) clearTimeout(retryTimer)
+  retryTimer = null
+  retryDelayMs = 100
+}
+
+function onSidecarReady(): void {
+  // The ready-time debug readback normally pushes the full settings. Give
+  // that push the first retry interval before asking for a missing snapshot.
+  // Keep the last confirmed filters across source switches in the meantime.
+  resetProbe()
+  needsRead = true
+  if (listeners.size > 0) retryLater()
+}
+
 function apply(status: { settings?: { sessionTodo?: unknown } } | undefined): void {
+  resetProbe()
+  needsRead = false
   const next = todoPrefsOf(status?.settings?.sessionTodo)
   // Identity-preserving: unchanged content never notifies (a same-value push after a query must not re-render every sidebar).
   if (current !== null && current.enabled === next.enabled
@@ -99,16 +120,15 @@ function releaseBridge(): void {
 }
 
 function retryLater(): void {
-  if (retryTimer !== null) return
+  if (retryTimer !== null || listeners.size === 0) return
   retryTimer = setTimeout(() => {
     retryTimer = null
+    if (listeners.size === 0) return
     const api = bridgeSettings()
     if (api === null) {
-      // Keep the slow chain alive only while a subscriber waits unhydrated.
-      if (listeners.size > 0 && current === null) retryLater()
+      retryLater()
       return
     }
-    retryDelayMs = 100
     attach(api)
   }, retryDelayMs)
   retryDelayMs = Math.min(retryDelayMs * 2, 2_000)
@@ -119,6 +139,7 @@ const FAST_PROBE_ATTEMPTS = 20
 const FAST_PROBE_DELAY_MS = 100
 
 function hydrate(attempt: number): void {
+  if (listeners.size === 0) return
   const api = bridgeSettings()
   if (api !== null) {
     attach(api)
@@ -132,18 +153,22 @@ function hydrate(attempt: number): void {
     return
   }
   retryTimer = null
-  if (listeners.size > 0 && current === null) retryLater()
+  retryLater()
 }
 
 function attach(api: SettingsApi): void {
-  if (bridgeUnsubscribe !== null) return
-  bridgeUnsubscribe = api.onChanged((status) => apply(status))
+  bridgeUnsubscribe ??= api.onChanged(apply)
+  if (!needsRead || queryOwner !== null) return
+  const owner = Symbol()
+  queryOwner = owner
   void api.get()
     .then((status) => {
-      // Push wins over a stale query snapshot: only apply the query result when no push has landed.
-      if (current === null) apply(status)
+      // A push (even an unchanged one) or replacement retires both continuations.
+      if (queryOwner === owner) apply(status)
     })
     .catch(() => {
+      if (queryOwner !== owner) return
+      queryOwner = null
       // A one-shot query failure must not leave the strip unhydrated: release the handle (never
       // stack a second permanent listener) and re-arm the retry chain — push-delivered updates
       // stop meanwhile, the price of a clean re-attach.
@@ -155,9 +180,11 @@ function attach(api: SettingsApi): void {
 /** Subscribe to todo-prefs changes; hydrates on the first subscriber (the module never touches the bridge or window before that). */
 export function subscribeTodoPrefs(listener: () => void): () => void {
   listeners.add(listener)
-  if (current === null && bridgeUnsubscribe === null && retryTimer === null) {
-    if (listeners.size === 1) hydrate(0)
+  if (!watchingSidecar && typeof window !== 'undefined') {
+    window.addEventListener?.('dsh-chamber:sidecar-ready', onSidecarReady)
+    watchingSidecar = true
   }
+  if (needsRead && queryOwner === null && retryTimer === null) hydrate(0)
   return () => {
     listeners.delete(listener)
   }

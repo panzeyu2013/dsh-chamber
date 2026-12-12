@@ -1,7 +1,7 @@
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { orderServersForDisplay } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
-import { deriveTodoAttention, type TodoAttentionKind } from '@dsh-chamber/dsh-chamber-client-core/todo-attention'
+import { publishedTodoList, type TodoAttentionKind } from '@dsh-chamber/dsh-chamber-client-core/todo-attention'
 import { getTodoPrefs, subscribeTodoPrefs, type SidebarTodoPrefs } from '@dsh-chamber/dsh-chamber-client-core/todo-prefs'
 import { getViewPrefs, subscribeViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { deliveryMatchesCurrentSource, type SourceOwnershipRegistry } from './deep-link-activation.ts'
@@ -42,26 +42,17 @@ export function projectSessionTodoMenu(
   prefs: SidebarTodoPrefs,
   viewingSourceId: string | undefined,
 ): SessionTodoMenuSnapshot {
-  if (!prefs.enabled) return { items: [], remaining: 0 }
-  const byId = new Map(servers.map(source => [source.id, source]))
-  const entries = deriveTodoAttention(servers, {
-    viewingSourceId,
-    viewingSessionId: viewingSourceId === undefined ? undefined : byId.get(viewingSourceId)?.runtime?.current,
-    filters: { ask: prefs.onAsk, request: prefs.onRequest, completed: prefs.onComplete },
-  })
-  const items = entries.slice(0, MENU_LIMIT).map(entry => {
-    const source = byId.get(entry.sourceId)!
-    return {
-      sourceId: source.id,
-      sourceFingerprint: source.sourceFingerprint,
-      sessionId: entry.sessionId,
-      title: boundedMenuText(entry.displayTitle, 256),
-      sourceLabel: boundedMenuText(source.label || source.id, 128),
-      kind: entry.kind,
-      stale: entry.stale === true,
-    }
-  })
-  return { items, remaining: entries.length - items.length }
+  const { entries, total } = publishedTodoList(servers, prefs, viewingSourceId, MENU_LIMIT)
+  const items = entries.map(entry => ({
+    sourceId: entry.sourceId,
+    sourceFingerprint: entry.sourceFingerprint,
+    sessionId: entry.sessionId,
+    title: boundedMenuText(entry.displayTitle, 256),
+    sourceLabel: boundedMenuText(entry.sourceLabel || entry.sourceId, 128),
+    kind: entry.kind,
+    stale: entry.stale === true,
+  }))
+  return { items, remaining: total - items.length }
 }
 
 export function hasSessionTodoMenuTarget(
