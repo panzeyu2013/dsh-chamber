@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
+import { createHeadlessUpdateController } from '../../update-headless.ts'
 
 const shim = readFileSync(fileURLToPath(new URL('../../../../macos/Sources/DSHChamber/Resources/bridge-shim.js', import.meta.url)), 'utf8')
 const TOKEN = '__DSH_CHAMBER_NATIVE_TOKEN__'
@@ -121,6 +122,10 @@ async function boot(
 
 function carrierOf(page: ReturnType<typeof document>) {
   return page.window.dshDesktop as {
+    updates: {
+      status(): Promise<{ failure?: string }>
+      subscribe(listener: (state: { failure?: string }) => void): () => void
+    }
     shortcuts: {
       get(definitions: readonly unknown[]): Promise<{ revision: string; sequence: number; status: string; error: string | null; usingDefaults: boolean; document: unknown }>
       edit(edit: unknown, revision: string): Promise<{ status: string; snapshot: { revision: string; usingDefaults: boolean; document: unknown; status: string } }>
@@ -129,6 +134,40 @@ function carrierOf(page: ReturnType<typeof document>) {
     keyboard: { closeWindow(revision: string): Promise<void>; subscribe(listener: (input: unknown) => void): () => void }
   }
 }
+
+test('a Swift update failure identifies its operation when hidden progress never reached the document', async () => {
+  const controller = createHeadlessUpdateController({
+    version: '0.2.2', logger: { log() {}, warn() {}, error() {} },
+  })
+  const page = document('eaf2edfe-7318-46c8-96b9-e9ff421e63d9')
+  await boot(page)
+  const { updates } = carrierOf(page)
+  const failures: string[] = []
+  const emit = page.window.__dshChamberEmit as (...args: unknown[]) => void
+  const push = (state: unknown) => emit(TOKEN, 'dsh-chamber:update-state-changed', state)
+  const unsubscribe = updates.subscribe(state => { if (state.failure) failures.push(state.failure) })
+  // Swift forwards errors immediately and coalesces the preceding progress while occluded.
+  const stop = controller.subscribe(state => { if (state.phase === 'error') push(state) })
+  for (const phase of ['downloading', 'installing', 'checking'] as const) {
+    controller.applyNativePhase({ phase, version: null, error: null })
+    assert.equal('failedOperation' in controller.state(), false)
+    controller.applyNativePhase({ phase: 'failed', version: null, error: 'failed' })
+  }
+  assert.deepEqual(failures, ['download', 'install', 'check'])
+  stop()
+  // A newly hydrated document can also miss all prior pushes.
+  controller.applyNativePhase({ phase: 'installing', version: null, error: null })
+  controller.applyNativePhase({ phase: 'failed', version: null, error: 'failed' })
+  const status = updates.status()
+  reply(page, await waitFor(() => lastRequest(page, 'dsh-chamber:update-state')), controller.state())
+  assert.equal((await status).failure, 'install')
+  // Older sidecars lack the field. An unrecognized value must also stay out of the presentation.
+  push({ phase: 'downloading' })
+  push({ phase: 'error' })
+  push({ phase: 'error', failedOperation: 'unknown' })
+  assert.deepEqual(failures.slice(3), ['download', 'download'])
+  unsubscribe()
+})
 
 /** 一次 keydown 事实（KeyboardEvent 子集；无 modifier 时 getModifierState 恒 false）。 */
 function key(code: string, keyValue: string, modifiers: { meta?: boolean } = {}) {

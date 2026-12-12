@@ -954,9 +954,22 @@ struct BrowserGuestDocumentGeneration: Equatable {
     }
 
     /// 跨文档导航开始（didStartProvisionalNavigation）：捕获当时的 currentDocumentId
-    /// 作为待退役 generation。之后的 does-not-commit / 失败重试会被下一次导航开始覆盖。
-    mutating func noteNavigationStarted() {
+    /// 作为待退役 generation。导航取消时原文档仍可使用原生功能。
+    @discardableResult
+    mutating func noteNavigationStarted() -> BrowserGuestDocumentReclaim.Plan? {
+        let superseded = endProvisionalNavigation()
         pendingRetireDocumentId = currentDocumentId
+        return superseded
+    }
+
+    /// 导航取消或被下一次导航取代。原文档仍在时撤销待退役标记。
+    /// 若新文档已通过主帧围栏，必须结清被取代的旧文档，防止租约遗留。
+    mutating func endProvisionalNavigation() -> BrowserGuestDocumentReclaim.Plan? {
+        if let pendingRetireDocumentId, pendingRetireDocumentId != currentDocumentId {
+            return noteCommitted()
+        }
+        pendingRetireDocumentId = nil
+        return nil
     }
 
     /// didCommit（可信壳文档）：把 pending 旧 generation 退役并返回回收计划。
@@ -966,6 +979,7 @@ struct BrowserGuestDocumentGeneration: Equatable {
         defer { pendingRetireDocumentId = nil }
         if let pending = pendingRetireDocumentId {
             retiredDocumentIds.insert(pending)
+            if currentDocumentId == pending { currentDocumentId = nil }
             return .document(pending)
         }
         if let currentDocumentId, isAlive(currentDocumentId) { return .allExcept(currentDocumentId) }
@@ -978,6 +992,12 @@ struct BrowserGuestDocumentGeneration: Equatable {
         if let pendingRetireDocumentId { retiredDocumentIds.insert(pendingRetireDocumentId) }
         currentDocumentId = nil
         pendingRetireDocumentId = nil
+    }
+
+    /// 当前页面在重载尝试期间仍能同步录制状态与待办。关闭窗口、
+    /// 文件操作等动作必须等导航取消或由新文档发起。
+    func permitsNativeInvoke(_ documentId: String, binding: Bool = false) -> Bool {
+        isAlive(documentId) && (binding || pendingRetireDocumentId != documentId)
     }
 
     /// 该 documentId 是否仍是当前且未退役的 generation（acquire 的 await 后复验面）。

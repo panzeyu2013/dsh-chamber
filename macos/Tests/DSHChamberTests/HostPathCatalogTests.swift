@@ -823,10 +823,10 @@ final class HostPathCatalogTests: XCTestCase {
         let eventPrefix = "window.dispatchEvent(new CustomEvent('"
             + MainWindowController.shellVisibilityEventName + "', "
         let onScreen = ShellVisibilityFacts(visible: true, occluded: false, active: true)
-        XCTAssertEqual(MainWindowController.shellVisibilityScript(onScreen),
-                       eventPrefix + "{detail: {visible: true, occluded: false, active: true}}))")
-        XCTAssertEqual(MainWindowController.shellVisibilityScript(.hidden),
-                       eventPrefix + "{detail: {visible: false, occluded: false, active: false}}))")
+        XCTAssertTrue(MainWindowController.shellVisibilityScript(onScreen).contains(
+            eventPrefix + "{detail: {visible: true, occluded: false, active: true}}))"))
+        XCTAssertTrue(MainWindowController.shellVisibilityScript(.hidden).contains(
+            eventPrefix + "{detail: {visible: false, occluded: false, active: false}}))"))
     }
 
     /// 分域纯计划真值：first / 同值 / active-only / visible 或 occluded 变化 / force 同值。
@@ -896,8 +896,9 @@ final class HostPathCatalogTests: XCTestCase {
         guard let funnelBody = functionBody(of: "private func applyPhaseTimers(", in: source) else {
             return XCTFail("applyPhaseTimers not found")
         }
-        XCTAssertTrue(funnelBody.contains("startPhaseRecheckTimer()"),
-                      "the stopped phase must keep a low-frequency recheck")
+        XCTAssertTrue(funnelBody.contains("phaseRecheckTimer?.invalidate()"))
+        XCTAssertTrue(funnelBody.contains("phaseRecheckTimer = plan.recheck.start"))
+        XCTAssertTrue(funnelBody.contains("self.phaseRecheckTimer === timer"))
         let afterPhaseBlock = "\n            applyPhaseTimers(facts)\n        }\n"
             + "        updateHangWatchdog(running: ShellPhasePlan.plan(for: facts).runHangWatchdog)\n"
         XCTAssertTrue(dispatchBody.contains(afterPhaseBlock),
@@ -912,24 +913,96 @@ final class HostPathCatalogTests: XCTestCase {
     }
 
     @MainActor
+    func testRecheckPolicyFollowsPhaseAndReplacementCancelsTheOldTimer() {
+        let active = ShellVisibilityFacts(visible: true, occluded: false, active: true)
+        let covered = ShellVisibilityFacts(visible: true, occluded: true, active: true)
+        let awake = ShellPhasePlan.plan(for: active).recheck
+        let paused = ShellPhasePlan.plan(for: covered).recheck
+        XCTAssertEqual(awake, ShellPhaseTimer(interval: 0.25, repeats: false))
+        XCTAssertEqual(paused, ShellPhaseTimer(interval: 30, repeats: true, tolerance: 5))
+        XCTAssertEqual(paused, ShellPhasePlan.plan(for: .hidden).recheck)
+        let timer = awake.start { _ in XCTFail("Cancelled check fired") }
+        timer.invalidate()
+        XCTAssertFalse(timer.isValid)
+    }
+
+    @MainActor
+    func testRetiringADocumentInvalidatesCallbacksAndProvisionalStartupIsNotAReturn() {
+        var time = 0.0
+        var retries: [() -> Void] = []
+        let delivery = ShellVisibilityDelivery(uptime: { time },
+            slowReturn: { _, _, _ in XCTFail("Unready or retired document") },
+            schedule: { _, retry in retries.append(retry) })
+        let visible = ShellVisibilityFacts(visible: true, occluded: false, active: true)
+        let ok: ShellVisibilityDelivery.Send = { _, reply in time += 1; reply(nil, 1) }
+        delivery.publish(.hidden, force: false, send: ok)
+        delivery.publish(visible, force: false, documentReady: false, send: ok)
+        delivery.publish(.hidden, force: false, send: ok)
+        var sent = 0
+        delivery.publish(visible, force: false) { _, reply in
+            sent += 1
+            reply(NSError(domain: "test", code: 1), nil)
+        }
+        delivery.reset()
+        retries.removeFirst()()
+        XCTAssertEqual(sent, 1)
+        delivery.publish(visible, force: false, send: ok)
+    }
+
+    @MainActor
+    func testSlowReturnMeasuresOnlyTheLatestAttendedDeliveryIncludingRetries() {
+        var time = 0.0
+        var samples: [String] = []
+        var retries: [() -> Void] = []
+        let delivery = ShellVisibilityDelivery(
+            uptime: { time },
+            slowReturn: { samples.append("\(Int($0 * 1000))ms/\($1)/\($2 ?? -1)") },
+            schedule: { _, retry in retries.append(retry) })
+        let active = ShellVisibilityFacts(visible: true, occluded: false, active: true)
+        let inactive = ShellVisibilityFacts(visible: true, occluded: false, active: false)
+        let delayed: ShellVisibilityDelivery.Send = { _, reply in time += 0.5; reply(nil, 25) }
+        delivery.publish(active, force: false, send: delayed)
+        delivery.publish(active, force: true, send: delayed)
+        delivery.publish(inactive, force: false, send: delayed)
+        delivery.publish(active, force: false) { _, reply in time += 0.125; reply(nil, 25) }
+        delivery.publish(.hidden, force: false, send: delayed)
+        var obsolete: ((Error?, Int?) -> Void)?
+        delivery.publish(active, force: false) { _, reply in obsolete = reply }
+        delivery.publish(inactive, force: false, send: delayed)
+        obsolete?(nil, nil)
+        XCTAssertTrue(samples.isEmpty)
+        var fail = true
+        delivery.publish(active, force: false) { _, reply in
+            time += 0.125
+            reply(fail ? NSError(domain: "test", code: 1) : nil, nil)
+            fail = false
+        }
+        time += 0.25
+        retries.removeFirst()()
+        delivery.publish(.hidden, force: false, send: delayed)
+        delivery.publish(active, force: false, send: delayed)
+        XCTAssertEqual(samples, ["500ms/1/-1", "500ms/0/25"])
+    }
+
+    @MainActor
     func testVisibilityRetryCannotReplayAnOlderForegroundOverHidden() {
         var retries: [() -> Void] = []
         var sent: [ShellVisibilityFacts] = []
-        var replies: [(Error?) -> Void] = []
-        let delivery = ShellVisibilityDelivery { _, retry in retries.append(retry) }
+        var replies: [(Error?, Int?) -> Void] = []
+        let delivery = ShellVisibilityDelivery(schedule: { _, retry in retries.append(retry) })
         let send: ShellVisibilityDelivery.Send = { facts, reply in sent.append(facts); replies.append(reply) }
         let visible = ShellVisibilityFacts(visible: true, occluded: false, active: true)
         let error = NSError(domain: "test", code: 1)
         delivery.publish(visible, force: false, send: send)
-        replies.removeFirst()(error)
+        replies.removeFirst()(error, nil)
         delivery.publish(.hidden, force: false, send: send)
         retries.removeFirst()()
         XCTAssertEqual(sent, [visible, .hidden])
-        replies.removeFirst()(nil)
+        replies.removeFirst()(nil, nil)
         delivery.publish(visible, force: false, send: send)
-        replies.removeFirst()(error)
+        replies.removeFirst()(error, nil)
         retries.removeFirst()()
-        replies.removeFirst()(nil)
+        replies.removeFirst()(nil, nil)
         delivery.publish(visible, force: false, send: send)
         XCTAssertEqual(sent, [visible, .hidden, visible, visible])
     }
@@ -959,7 +1032,7 @@ final class HostPathCatalogTests: XCTestCase {
                       "the log line must carry visible/occluded")
         XCTAssertTrue(dispatchBody.contains("active=\\(facts.active) key=\\(windowKey) focused=\\(focused)"),
                       "the log line must carry active/key/focused (P6 fact-level evidence)")
-        XCTAssertTrue(dispatchBody.contains("evaluateJS(Self.shellVisibilityScript(facts))"),
+        XCTAssertTrue(dispatchBody.contains("webView.evaluateJavaScript(Self.shellVisibilityScript(facts))"),
                       "the page event must fire for attention-only changes too")
         XCTAssertTrue(source.contains("selector: #selector(appDidResignActive(_:))"),
                       "application deactivation must still push an explicit focused:false")

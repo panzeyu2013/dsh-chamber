@@ -333,6 +333,84 @@ final class ShellLogTests: XCTestCase {
         log.note("y")
     }
 
+    func testBlockedConsoleDoesNotDelayDiskOrUseWriterTime() {
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let persisted = DispatchSemaphore(value: 0)
+        var disk: [String] = []
+        var dates: [Date] = []
+        var console: [String] = []
+        let delivery = ShellLogDelivery(persist: { message, date in
+            disk.append(message)
+            dates.append(date)
+            if message == "active" { persisted.signal() }
+        }, echo: { message in
+            console.append(message)
+            if message == "inactive" {
+                entered.signal()
+                XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+            }
+        })
+        let first = Date(timeIntervalSince1970: 100)
+        let second = Date(timeIntervalSince1970: 101)
+        delivery.enqueue("inactive", at: first)
+        XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
+        delivery.enqueue("active", at: second)
+        XCTAssertEqual(persisted.wait(timeout: .now() + 2), .success)
+        XCTAssertFalse(delivery.drain(until: .now()), "termination must be able to give up")
+        release.signal()
+        XCTAssertTrue(delivery.drain(until: .now() + 2))
+        XCTAssertEqual(disk, ["inactive", "active"])
+        XCTAssertEqual(console, disk)
+        XCTAssertEqual(dates, [first, second])
+    }
+
+    func testBlockedDiskBoundsBacklogByLinesAndUTF8BytesAndReportsTheGapInOrder() {
+        for (lines, bytes) in [(2, 100), (10, 6)] {
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let echoed = DispatchSemaphore(value: 0)
+            var disk: [String] = []
+            var dates: [Date] = []
+            var console: [String] = []
+            let delivery = ShellLogDelivery(maxLines: lines, maxBytes: bytes, persist: { message, date in
+                disk.append(message)
+                dates.append(date)
+                if message == "start" {
+                    entered.signal()
+                    XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+                }
+            }, echo: { message in console.append(message); echoed.signal() })
+            delivery.enqueue("start")
+            XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
+            XCTAssertEqual(echoed.wait(timeout: .now() + 2), .success)
+            for (index, message) in ["甲", "乙", "丙", "丁"].enumerated() {
+                delivery.enqueue(message, at: Date(timeIntervalSince1970: Double(index)))
+                XCTAssertEqual(echoed.wait(timeout: .now() + 2), .success)
+            }
+            XCTAssertFalse(delivery.drain(until: .now()))
+            release.signal()
+            XCTAssertTrue(delivery.drain(until: .now() + 2))
+            delivery.enqueue("end")
+            XCTAssertTrue(delivery.drain(until: .now() + 2))
+            XCTAssertEqual(console, ["start", "甲", "乙", "丙", "丁", "end"])
+            XCTAssertEqual(disk, ["start", "甲", "乙", "[shell-log] 日志队列已满，丢弃 2 行", "end"])
+            XCTAssertEqual(dates.dropFirst(3).first, Date(timeIntervalSince1970: 2))
+        }
+    }
+
+    func testConcurrentProducersHaveOneOrderAcrossBothDestinations() {
+        var disk: [String] = []
+        var console: [String] = []
+        let delivery = ShellLogDelivery(persist: { message, _ in disk.append(message) },
+                                        echo: { console.append($0) })
+        DispatchQueue.concurrentPerform(iterations: 128) { delivery.enqueue(String($0)) }
+        XCTAssertTrue(delivery.drain(until: .now() + 2))
+        XCTAssertEqual(Set(disk), Set((0..<128).map { String($0) }))
+        XCTAssertEqual(disk.count, 128)
+        XCTAssertEqual(console, disk)
+    }
+
     // MARK: - 源码锁步：关键点必须经 shellLog 落盘
 
     func testKeyLifecyclePointsRouteThroughShellLog() throws {

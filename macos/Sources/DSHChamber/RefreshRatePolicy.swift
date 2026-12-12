@@ -14,8 +14,9 @@
 //      （_WKProcessPoolConfiguration.injectedBundleURL；所属类自 macOS 12 起 deprecated，
 //      属性本身无单独注解）虽存在但本壳未采用也未实测——本类型只如实折算并写日志，绝不假装消除。
 //
-//  本文件是纯逻辑（只有 apply(to:) 一处 SPI 桥接）：上限折算与启动日志可单测。
+//  采集窗口所在屏的模式，折算上限并生成启动日志。
 //
+import AppKit
 import DSHChamberWebKitSupport
 import Foundation
 import WebKit
@@ -48,6 +49,24 @@ extension RefreshRatePreference {
 }
 
 enum RefreshRatePolicy {
+    /// 当前显示模式的刷新率（读数，不是 WebKit 的 nominal 本体）。与 WebKit **同源但不等价**：
+    /// WebKit 用 `CVDisplayLinkGetNominalOutputVideoRefreshPeriod`（DisplayLinkMac 取整），
+    /// 且只在 display link 初始化时缓存一次（`DisplayLink::displayPropertiesChanged()` 在 WebKit 侧为
+    /// 空实现），取不到时回落 60；本函数读 `CGDisplayCopyDisplayMode().refreshRate`
+    /// （内置屏上该值可能为 0），取不到回落面板上限并标记 isPanelMaximum = true。
+    /// 所以验收一律以 `[shell-fps]` 实测仲裁（见 design 25 §5.1），日志只作对照。
+    /// 窗口没有所在屏时返回 (nil, false)。
+    @MainActor static func currentDisplayRefreshRate(on screen: NSScreen?) -> (rate: Int?, isPanelMaximum: Bool) {
+        guard let screen else { return (nil, false) }
+        let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        if let screenNumber,
+           let mode = CGDisplayCopyDisplayMode(CGDirectDisplayID(truncating: screenNumber)),
+           mode.refreshRate > 0 {
+            return (Int(mode.refreshRate.rounded()), false)
+        }
+        return (screen.maximumFramesPerSecond, true)
+    }
+
     /// WebKit FullSpeedFramesPerSecond（AnimationFrameRate.h）。
     static let webKitFullSpeedFramesPerSecond = 60
     /// WebKit IntervalThrottlingFactor（低电量模式等半速节流）。

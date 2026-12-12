@@ -14,6 +14,16 @@ final class ShellPerfTests: XCTestCase {
         super.tearDown()
     }
 
+    func testForegroundTimerMeasuresExtraTimeAndDiscardsTheInactiveGap() {
+        var timer = ShellPerf.MainTimer()
+        timer.arm(now: 10)
+        XCTAssertNil(timer.tick(now: 11.125))
+        XCTAssertEqual(timer.tick(now: 14.125), 2)
+        XCTAssertNil(timer.tick(now: 15))
+        timer.arm(now: 100)
+        XCTAssertNil(timer.tick(now: 101))
+    }
+
     func testMarkProcessStartIsIdempotentAndMsSinceT0() {
         ShellPerf.resetForTesting()
         let first: TimeInterval = 1_000

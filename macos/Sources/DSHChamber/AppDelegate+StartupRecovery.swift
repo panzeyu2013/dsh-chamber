@@ -215,12 +215,14 @@ extension AppDelegate {
         }
         let action = Self.startupRecoveryAction(for: response, choices: choices)
         shellLog("[shell] \(phase.logLabel)失败恢复选择：\(action)")
+        let status: Int32
         switch action {
         case .exit:
-            exit(1)
+            status = 1
         case .restart, .safeModeRestart:
-            if relaunch(action == .safeModeRestart) { exit(0) }
-            exit(1)
+            status = relaunch(action == .safeModeRestart) ? 0 : 1
         }
+        ShellLog.drainPending()
+        exit(status)
     }
 }

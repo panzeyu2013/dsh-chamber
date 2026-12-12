@@ -119,10 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self.sessionEnding = true
             shellLog("[shell] 系统注销/关机：退出确认豁免已置位（design 14 §D2）")
         }
-        // 复位腿 = NSApplication.didBecomeActiveNotification（AppDelegate 自己注册，
-        // 不转接 MainWindowController 的激活回调——那个回调的语义是
-        // mainWindowShown/唤醒腿）。「登出被其他应用取消」时本 flag 可能残留到
-        // 下一次激活前的短暂窗口，登记为残余（真机验收）。
+        // 其他应用取消登出后，在下一次激活时独立清理豁免，不触发系统唤醒逻辑。
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -511,9 +508,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 directoryLock: SidecarDirectoryLock(userDataDir: lockDir),
                 dependencies: .init(
                     makeSidecar: { bridge },
-                    // supervisor 的取锁/spawn/退出/重启/fatal 行同时落盘
-                    // （shellLog = 原样 stdout + append；spawn 失败与退出码分级
-                    // 因此都能在 <userData>/logs/shell.log 里考古）。
+                    // supervisor 的取锁、启动、退出、重启及故障共用有界日志队列。
+                    // 文件路径为 <userData>/logs/shell.log。
+                    // stdout 阻塞不影响文件的写入。
                     log: { shellLog($0) },
                     onFatal: { [weak self] message in
                         DispatchQueue.main.async {
@@ -554,6 +551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     // 窗口。这里把 argv 里的 dsh-chamber:// 经本壳私有分布式通知
                     // 交给已运行实例，再安静退出。
                     _ = Self.forwardDeepLinksToRunningInstance(arguments: CommandLine.arguments)
+                    ShellLog.drainPending()
                     exit(0)
                 }
                 // 本地化：fatal.sidecarStartFailedDetail（%@ = 底层错误；该 detail
@@ -766,6 +764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        defer { ShellLog.drainPending() }
         shellLog("[shell] applicationWillTerminate：停止 bridge（Supervisor 回收进程 + 释放目录锁）")
         // 正常退出清除「上次异常退出」标记（崩溃处理器只在异常路径写它；
         // SIGKILL/断电这类不可捕获路径不会写标记，见 CrashDiagnostics 头注释）。

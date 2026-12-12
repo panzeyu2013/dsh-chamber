@@ -547,7 +547,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// Sparkle 入口，后到者按忙拒绝（与既有 canCheckForUpdates 忙门同一语义）。
     private var installPreparationInFlight = false
 
-    func performInstall() async -> NativeUpdateActionOutcome {
+    @MainActor
+    func performInstall(isCurrent: () -> Bool = { true }) async -> NativeUpdateActionOutcome {
+        guard isCurrent() else { return .refused(reason: "sidecar-retired") }
         guard isAvailable, let controller else {
             return .refused(reason: unavailableReason)
         }
@@ -563,6 +565,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
             shellLog("[shell] 原生更新安装被拒绝：显示准备失败（\(reason)）")
             return .refused(reason: reason)
         }
+        guard isCurrent() else { return .refused(reason: "sidecar-retired") }
         guard controller.updater.canCheckForUpdates else {
             return .refused(reason: "native-updater-busy")
         }

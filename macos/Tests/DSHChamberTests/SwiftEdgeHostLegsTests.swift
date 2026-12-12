@@ -356,7 +356,7 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     // MARK: - P20-B：updateNativeAction 的异步分流
 
     /// install 需要 ≤5s 的全屏等待，必须走异步应答面（同步面会卡住管道读取
-    /// 线程）；check/download 仍回落同步 respond。测试宿主无 Sparkle 配置 ⇒
+    /// 线程）。check/download 在主线程同步执行。测试宿主无 Sparkle 配置 ⇒
     /// 两条腿都必回诚实拒绝（native-updater-unavailable，绝不假 accepted）。
     func testUpdateNativeActionInstallUsesAsyncLeg() {
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
@@ -376,7 +376,7 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         XCTAssertNil(installBox.value?.0, "无更新器时不得假 ok")
         XCTAssertEqual(installBox.value?.1, "native-updater-unavailable")
 
-        // check 仍走同步 respond（respondAsync 内部回落），拒绝词表不变。
+        // 主线程直接调用 check 时仍同步响应，拒绝词表不变。
         let checkBox = SyncBox<(AnyCodable?, String?)>()
         legs.respondAsync(method: "updateNativeAction",
                           payload: .object(["kind": .string("check")])) { result, error in
@@ -412,6 +412,129 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
         return condition()
+    }
+
+    func testUpdaterActionsFromTheReaderEnterTheMainThread() {
+        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
+        for kind in ["check", "download"] {
+            let box = SyncBox<(Bool, String?)>()
+            DispatchQueue.global().async {
+                legs.respondAsync(method: "updateNativeAction", payload: .object(["kind": .string(kind)])) { _, error in
+                    box.set((Thread.isMainThread, error))
+                }
+            }
+            XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(2)) { box.value != nil })
+            XCTAssertEqual(box.value?.0, true, kind)
+            XCTAssertEqual(box.value?.1, "native-updater-unavailable")
+        }
+    }
+
+    /// The production reader processes a batch under dispatchLock. A badge
+    /// write must not hold up the following notification while AppKit is busy.
+    func testReaderContinuesPastQueuedBadgeAndPreservesDockWriteOrder() {
+        let bridge = BridgeClient(nodePath: "/unused", arguments: [], environment: [:])
+        var writes: [String] = []
+        bridge.edgeHostLegs = SwiftEdgeHostLegs(config: .init(
+            canShowUI: { true },
+            badgeLabel: { writes.last },
+            setBadgeLabel: { value in
+                XCTAssertTrue(Thread.isMainThread)
+                writes.append(value ?? "")
+            }))
+        let received = DispatchSemaphore(value: 0)
+        bridge.onNotify = { event, _ in
+            if event == "after" { received.signal() }
+        }
+        DispatchQueue.global().async {
+            let lines = [
+                #"{"edge":"setBadge","edgeId":1,"payload":{"count":1}}"#,
+                #"{"edge":"setBadge","edgeId":2,"payload":{"count":2}}"#,
+                #"{"notify":"after"}"#,
+            ]
+            bridge.dispatchStdoutForTesting(lines.map { Data($0.utf8) }, generation: 0)
+        }
+        XCTAssertEqual(received.wait(timeout: .now() + 0.5), .success,
+                       "the reader should return to stdout before AppKit runs the first body")
+        XCTAssertTrue(writes.isEmpty)
+        XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(1)) { writes.count == 2 })
+        XCTAssertEqual(writes, ["1", "2"])
+    }
+
+    func testReplacingSidecarCancelsQueuedUIBeforeItCanMutateTheWindow() {
+        let bridge = BridgeClient(nodePath: "/unused", arguments: [], environment: [:])
+        var writes: [String] = []
+        bridge.edgeHostLegs = SwiftEdgeHostLegs(config: .init(
+            canShowUI: { true },
+            uiLegBodyOverride: { _, _ in writes.append("dialog"); return (.number(0), nil) },
+            badgeLabel: { writes.last },
+            setBadgeLabel: { writes.append($0 ?? "") }))
+        let owner = bridge.readerGenerationSnapshot()
+        let old = [
+            #"{"edge":"setBadge","edgeId":1,"payload":{"count":1}}"#,
+            #"{"edge":"showMessage","edgeId":2,"payload":{}}"#,
+        ]
+        bridge.dispatchStdoutForTesting(old.map { Data($0.utf8) }, generation: owner)
+        bridge.advanceSessionGenerationForTesting()
+        // An already decoded frame may enter the responder after the replacement.
+        bridge.handleIncomingLine(Data(old[0].utf8), generation: owner)
+        let fresh = Data(#"{"edge":"setBadge","edgeId":1,"payload":{"count":2}}"#.utf8)
+        bridge.dispatchStdoutForTesting([fresh], generation: bridge.readerGenerationSnapshot())
+        XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(1)) { writes.last == "2" })
+        XCTAssertEqual(writes, ["2"], "rejecting the old reply alone still permits stale side effects")
+    }
+
+    func testRetiredUpdaterNeverReachesSparkle() {
+        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
+        for kind in ["check", "download", "install"] {
+            let box = SyncBox<String>()
+            legs.respondAsync(method: "updateNativeAction", payload: .object(["kind": .string(kind)]),
+                              isCurrent: { false }) { _, error in box.set(error ?? "unexpected success") }
+            XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(1)) { box.value != nil })
+            XCTAssertEqual(box.value, "sidecar-retired", kind)
+        }
+    }
+
+    func testQueuedBadgeRetainsShortTimeoutAndCannotWriteAfterAbandonment() {
+        var writes = 0
+        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }, badgeLabel: { nil },
+                                                 setBadgeLabel: { _ in writes += 1 }))
+        let submitted = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let box = SyncBox<String>()
+        DispatchQueue.global().async {
+            legs.respondAsync(method: "setBadge", payload: .object(["count": .number(2)])) { _, error in
+                box.set(error ?? "unexpected success")
+                finished.signal()
+            }
+            submitted.signal()
+        }
+        XCTAssertEqual(submitted.wait(timeout: .now() + 0.5), .success)
+        XCTAssertEqual(finished.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(box.value, "swift-edge-ui-unavailable:setBadge:main-thread-busy")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(writes, 0)
+        XCTAssertEqual(finished.wait(timeout: .now()), .timedOut, "late body must not reply twice")
+    }
+
+    func testQueuedUIUsesTheSameErrorsAndReadbackAsTheBridge() {
+        var label: String?
+        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
+                                                 badgeLabel: { label }, setBadgeLabel: { label = $0 }))
+        for method in ["setBadge", "focusMainWindow", "setKeepAwake", "setDebugMode", "setLoginItem",
+                       "showItemInFolder", "showError", "openExternal", "openPath"] {
+            XCTAssertTrue(legs.canHandleAsync(method: method), method)
+            XCTAssertFalse(SwiftEdgeHostLegs().canHandleAsync(method: method), method)
+        }
+        let bridge = BridgeClient(nodePath: "/unused", arguments: [], environment: [:])
+        bridge.edgeHostLegs = legs
+        for payload in [AnyCodable.null, .object(["count": .number(7)]), .object(["count": .number(0)])] {
+            let expected = bridge.defaultEdgeResponse(method: "setBadge", payload: payload)
+            let box = SyncBox<(AnyCodable?, String?)>()
+            legs.respondAsync(method: "setBadge", payload: payload) { box.set(($0, $1)) }
+            XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(1)) { box.value != nil })
+            XCTAssertEqual(box.value?.0, expected.result)
+            XCTAssertEqual(box.value?.1, expected.error)
+        }
     }
 
     /// 交互腿（showMessage）不得在旧 1s 上限处失败：慢 body（1.5s）的结果必须
@@ -476,10 +599,10 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     func testNonInteractiveLegKeepsShortBound() {
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
         let box = SyncBox<(AnyCodable?, String?)>()
-        var bodyRan = false
+        let bodyRan = SyncBox<Bool>()
         DispatchQueue.global().async {
             let outcome = legs.performUI(method: "setBadge", body: {
-                bodyRan = true
+                bodyRan.set(true)
                 return (nil, nil)
             })
             box.set(outcome)
@@ -492,7 +615,7 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         }
         XCTAssertEqual(box.value?.1, "swift-edge-ui-unavailable:setBadge:main-thread-busy")
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertFalse(bodyRan, "超时后 body 也不得补执行（同一弃权位）")
+        XCTAssertNil(bodyRan.value, "超时后 body 也不得补执行（同一弃权位）")
     }
 
     /// EdgePayload.int 对非有限/越界值返回 nil，绝不 trap。
@@ -520,6 +643,7 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         private(set) var addRequests: [UNNotificationRequest] = []
         private(set) var removedIdentifierBatches: [[String]] = []
         private(set) var requestAuthorizationCount = 0
+        var onRequestAuthorization: (() -> Void)?
         private var pendingAddCompletion: ((Error?) -> Void)?
 
         func authorizationStatus(_ completion: @escaping (EdgeNotificationAuthorization) -> Void) {
@@ -528,6 +652,7 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
 
         func requestAuthorization(_ completion: @escaping (Bool, Error?) -> Void) {
             requestAuthorizationCount += 1
+            onRequestAuthorization?()
             completion(granted, requestError)
         }
 
@@ -599,6 +724,59 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
                       "identifier 必须进 OS 标识（P-07 逐条退役依赖末段 id）")
         XCTAssertEqual(legs.notificationRegistry.trackedCount, 1,
                        "成功后保留登记（供来源/逐条退役）")
+    }
+
+    func testNotificationSuccessReleasesDeadlineAndCompletion() {
+        let center = FakeNotificationCenter()
+        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
+                                                   notificationCenter: { center },
+                                                   notificationAddTimeout: 30))
+        weak var retained: NSObject?
+        do {
+            let lifetime = NSObject()
+            retained = lifetime
+            legs.respondAsync(method: "showNativeNotification", payload: notificationPayload()) { [lifetime] _, _ in
+                withExtendedLifetime(lifetime) {}
+            }
+        }
+        XCTAssertEqual(center.addRequests.count, 1)
+        XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(1)) { retained == nil },
+                      "a completed delivery must not retain the callback until the add timeout")
+    }
+
+    func testRetiredNotificationIsCancelledWhileAwaitingAuthorization() {
+        let center = FakeNotificationCenter()
+        center.status = .notDetermined
+        var current = true
+        center.onRequestAuthorization = { current = false }
+        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }, notificationCenter: { center }))
+        var replies: [AnyCodable?] = []
+        legs.respondAsync(method: "showNativeNotification", payload: notificationPayload(),
+                          isCurrent: { current }) { result, _ in replies.append(result) }
+        XCTAssertEqual(center.requestAuthorizationCount, 1)
+        XCTAssertTrue(center.addRequests.isEmpty)
+        XCTAssertEqual(legs.notificationRegistry.trackedCount, 0)
+        XCTAssertEqual(replies, [.object(["shown": .bool(false), "error": .string("sidecar-retired"),
+                                          "failureClass": .string("retryable")])])
+    }
+
+    func testSidecarReplacementDuringNotificationAddRemovesOnlyItsLateBanner() {
+        let center = FakeNotificationCenter()
+        center.completeAddImmediately = false
+        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }, notificationCenter: { center }))
+        var current = true
+        var replies: [AnyCodable?] = []
+        legs.respondAsync(method: "showNativeNotification", payload: notificationPayload(),
+                          isCurrent: { current }) { result, _ in replies.append(result) }
+        current = false
+        center.completeAddImmediately = true
+        let fresh = deliverNotification(legs, payload: notificationPayload())
+        XCTAssertEqual(fresh.result, .object(["shown": .bool(true)]))
+        center.completePendingAdd()
+        XCTAssertEqual(replies, [.object(["shown": .bool(false), "error": .string("sidecar-retired"),
+                                          "failureClass": .string("retryable")])])
+        XCTAssertEqual(center.removedIdentifierBatches, [[center.addRequests[0].identifier]])
+        XCTAssertEqual(legs.notificationRegistry.retire(sourceIds: ["local"]), [center.addRequests[1].identifier])
     }
 
     /// 授权 denied：先查状态、绝不 add、回 {shown:false,error}（core 释放去重
@@ -685,6 +863,7 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         center.completePendingAdd()
         Thread.sleep(forTimeInterval: 0.1)
         XCTAssertEqual(counter.value, 1, "超时后晚到的完成不得补发第二个回执")
+        XCTAssertEqual(legs.notificationRegistry.trackedCount, 0)
         XCTAssertEqual(center.removedIdentifierBatches,
                        [[center.addRequests[0].identifier]],
                        "晚到的成功横幅必须按 identifier 立即清除")

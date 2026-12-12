@@ -156,6 +156,14 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 - 护栏：Swift 只接受自己 spawn 的进程 fd；帧长上限与超时；非协议帧 fail-loud。事件推送经 B 桥到 Swift → A 桥 emit，事件名清单 = manifest。
 - **出站写与期限**：Swift 的 invoke 和 edge 应答共用每个 sidecar 会话独立的串行写器；排队上限为 64 帧 / 16 MiB（另有正在写的单帧 ≤4 MiB）。edge 应答越过尚未写出的普通请求，满队列时可淘汰排队请求并将其明确结算为写失败。invoke 在登记 pending 时启动全程期限（缺省 60s，页面普通 45s、长交互 720s），涵盖排队、管道背压、sidecar 执行与响应读取；过期排队帧在真正写入前丢弃。单次物理写超过 20s 时重建 sidecar；stop / 自然退出立即作废旧写器，重启使用新写器。写抛错可能留下半帧，因此同样作废整条出站传输并终止本代 sidecar，由 Supervisor 建立新协议会话。已经进入内核的写不能撤回，超时后的远端副作用须靠宿主事实对账；sidecar 对未收到 edge 应答另设普通 30s / 交互 660s 期限。
 
+[宿主 UI 调用](../../../macos/Sources/DSHChamber/SwiftEdgeHostLegs.swift)通过主队列异步回执。默认桥的管道读取线程可以继续处理其他消息。徽标、聚焦等普通 UI 调用保留 1 秒期限，消息对话框保留 600 秒。过期后尚未开始的动作被跳过，已经开始的动作无法撤销，迟到的结果不能再次回执。通知投递与原生更新沿用各自的完成条件。默认桥把请求绑定到读入帧的 sidecar 代次，在执行主队列动作前、通知授权返回后和退出全屏准备安装时重新核对。请求完成即取消对应的期限计时器，迟到的通知投递成功会触发清理。只丢弃旧代回执仍会让排队中的旧请求改写新窗口的徽标。
+
+[页面调用](../../../macos/Sources/DSHChamber/PageInvoke.swift)的普通成功结果在主线程和管道读取线程之外编码为脚本。主线程提交前重新核对目标文档。就绪登记保留与生命周期事件的入队顺序，原生短回复和错误仍在主线程组装。
+
+- **期限回收**。每个未决 invoke 和每次实际写入各自持有一个一次性 `DispatchSourceTimer`（`BridgeDeadline.swift`）。登记与启动受同一把所属锁保护。取出续体时撤销请求计时器，实际写返回、抛错或写器失效时撤销写计时器。已开始执行的回调仍须在锁内核对请求 id 和登记代际，或核对写器状态和写序号。只有移除未决请求的路径能在锁外恢复续体。请求超时后若管道仍阻塞，写期限继续生效。
+
+**Rejected alternatives（B 桥期限）**。每一帧都用 `asyncAfter` 延迟检查，会让已完成的调用在两个期限到达时再次调度并争用锁。让写入和请求共用一个计时器，会在请求超时时一并撤掉阻塞写的保护。
+
 **Rejected alternatives（B 桥写出）**：继续在 invoke / stdout 回调线程持锁直接写 stdin，会让满管道绕过 invoke 期限并堵住 edge 应答；只把同步写包进全局串行队列，会让旧会话的阻塞写占住新会话；写失败后继续使用同一 NDJSON 管道，可能把新帧拼到半帧后面。每会话有界写器把这些风险分别收敛到请求期限、会话代际和协议重建。
 
 #### 4.4.3 通道 manifest（防双份漂移）
@@ -164,8 +172,14 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 ### 4.5 通知点击与深链去重语义（design 19 §3.3 / 16 §4.2 的宿主移植）
 
-- 通知 click：`pendingNotificationOpens` 有界 ACK 队列与去重/限速留 core；**click 回执路由的存活期 = dispose / 来源退役 / 有界淘汰**——显示成功不得注销（否则 Swift flavor 点击命中不到路由；`node-edges.ts` 的审计修复）。来源退役经 `sourceId` 扣掉路由（`showNativeNotification` 载荷携带 `sourceId`），Swift `NotificationDeliveryRegistry`（sourceId → identifier，FIFO 16）在 retire 时用 `removeDeliveredNotifications` 移除已投递横幅。非 silent 通知用系统默认声（Electron darwin 具名 `Glass` 在 UNUserNotificationCenter 无对应资源——差异已登记，`SwiftEdgeHostLegs.swift`）。**对象登记/淘汰（BoundedActiveNotifications 持 Electron Notification 宿主对象）属 electron-edges**（core 不能持有宿主对象；UNUserNotificationCenter 的 delegate 由系统持有、Swift 无防 GC 坑也无 close 事件需登记）。HostEdges showNativeNotification 返回 click 回执绑定；**click 顺序** = NSApp.activate + 窗口 orderFront（含无窗重建，applicationShouldHandleReopen 同路）→ 回 B 桥 notification-clicked → core 队列 → 窗口就绪后 push。就绪/重建竞态兜底 = **事件映射**（§5 E19；WKWebView 三个触发点 → 4 个 wire 事件，含窗口关闭 `closed`）：didStartProvisionalNavigation（复位 ready 位 + requeue in-flight）/ didFinish（drain）/ `webViewWebContentProcessDidTerminate`（复位 + requeue + 有界重载）。
+- 通知 click：`pendingNotificationOpens` 有界 ACK 队列与去重/限速留 core；**click 回执路由的存活期 = dispose / 来源退役 / 有界淘汰**——显示成功不得注销（否则 Swift flavor 点击命中不到路由；`node-edges.ts` 的审计修复）。来源退役经 `sourceId` 扣掉路由（`showNativeNotification` 载荷携带 `sourceId`），Swift `NotificationDeliveryRegistry`（sourceId → identifier，FIFO 16）在 retire 时用 `removeDeliveredNotifications` 移除已投递横幅。非 silent 通知用系统默认声（Electron darwin 具名 `Glass` 在 UNUserNotificationCenter 无对应资源——差异已登记，`SwiftEdgeHostLegs.swift`）。**对象登记/淘汰（BoundedActiveNotifications 持 Electron Notification 宿主对象）属 electron-edges**（core 不能持有宿主对象；UNUserNotificationCenter 的 delegate 由系统持有、Swift 无防 GC 坑也无 close 事件需登记）。HostEdges showNativeNotification 返回 click 回执绑定；**click 顺序** = NSApp.activate + 窗口 orderFront（含无窗重建，applicationShouldHandleReopen 同路）→ 回 B 桥 notification-clicked → core 队列 → 窗口就绪后 push。
 - 深链：**macOS = open-url 事件 + argv 防御式扫描双路径**（归一化 intent key 去重）——Swift 侧 = `application(_:open:)`（冷启动先于 ready → Swift 暂存，ready 后按序转交）+ 二次启动 argv 深链（`AppDelegate` 的 secondaryDeepLink 私有通知，与二次启动显窗请求同路）→ B 桥 deep-link(url) → core enqueueDeepLink（归一化去重、VS Code intent、proof 队列不动；`dsh-chamber://open` 的 open intent 分支在 VS Code 解析之前只做一次 `focusMainWindow` 焦点唤醒，不导航页面）；Win/Linux 的 second-instance argv 扫描仅 Electron flavor 保留。
+
+[主窗加载状态](../../../macos/Sources/DSHChamber/ShellDocumentLoad.swift)分别跟踪已提交页面和候选导航，按 WKNavigation 身份匹配回调。开始尝试导航即报告加载中、撤销在途文件操作。原页面仍能同步录制和待办状态。首次装载直接开始新一代，已有页面则在替代文档的可信首调或提交时开始，以先到者为准。此时才清理绑定并发送 `did-start-loading`，由 core 重置就绪、重排在途投递并撤销旧转发。提交前取消或失败时保留仍在场的页面和租约。旧页面若仍在加载，继续等它完成。所有加载结束时，`did-finish-load` 唤醒待投递队列。崩溃和真正关窗使旧登记立即失效。
+
+主窗事实、生命周期、恢复信号和两个无载荷的就绪登记在调用时按序进入同一条有界写入队列，写管道和等待应答均不占主线程。通知和深链消费者先订阅再[登记就绪](../../../packages/renderer/src/delivery-readiness.ts)，sidecar 重启后各自重新登记，每次最多尝试 5 次，间隔 500 ms。旧进程的失败回执不能启动新重试。已在 Swift 等待主线程的点击和深链只投递给原文档，换代后的重排交给 core。
+
+**被否方案（文档交接）**。预导航即撤销就绪会使取消后仍在显示的页面丢失投递资格。等所有资源加载完再重置，又会覆盖新页面已经完成的登记。分别创建异步任务发送窗口事实和就绪请求会让旧登记越过重置。
 
 ## 5. 原生边沿逐项设计（Electron → Swift 映射）
 
@@ -175,7 +189,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 |---|---|
 | E1/E20 | `NSWindow`+`WKWebView`；`windowShouldClose` 按 14 D1 hide 而非关、mac Dock 为恢复入口；close-behavior='quit' 走完整确认链，绝不无窗常驻；重建只允许单窗 |
 | E7 | keep-awake = 设置开启且窗口可见（遮挡/最小化即释放），启动期 reconcile `keepAwake`（缺省 off / 损坏 loud+off；14 §D5） |
-| E19 | 三事件映射（didStartProvisional/didFinish/webViewWebContentProcessDidTerminate）+ 500ms 有界重载（60s ≤3 次 + NSAlert）；unresponsive 腿 v1 不可移植 → `RendererHangWatchdog` 心跳探针；前端 boot 逃生归页面（05 §4.3）；**自动重载 = EXTRA+**（上游当前 pin 无对应符号；本壳语义 = §3.3 启动序列的 WebView 恢复腿） |
+| E19 | 文档交接（§4.5）及 WebContent 进程终止恢复+ 500ms 有界重载（60s ≤3 次 + NSAlert）；unresponsive 腿 v1 不可移植 → `RendererHangWatchdog` 心跳探针；前端 boot 逃生归页面（05 §4.3）；**自动重载 = EXTRA+**（上游当前 pin 无对应符号；本壳语义 = §3.3 启动序列的 WebView 恢复腿） |
 | E21 | 宿主可见性事实（`dsh-chamber:shell-visibility {visible, occluded, active}`；`active = NSApp.isActive` 为 additive 字段）= 页面唯一事实通道（14 §D1）；相位门（可见且未遮挡）与注意力门（相位 ∧ active）分用，`focused` 事实按 `isKeyWindow && foregroundAllowed && NSApp.isActive` 派生、应用失活另有 `didResignActive` 显式推 `false` 兜底（§4.1）。 |
 | E3/E4/E16 | Edit 菜单保 Cmd+C/V/全选（上游菜单基准 = registry native-chrome evidence，见 §4.1）；网页 Notification 无预拒绝 API（双路径风险待实测）；剪贴板写自动放行、读走 NSPasteboard 用户授权 |
 | E2/E5/E6/E8–E15/E17/E18 | Tray/Dock 角标/唤醒补发/NSOpenPanel/NSAlert/外链/SMAppService/safeStorage（不移植，诚实 0600 明文）/crashReporter（不移植）等映射；逐项细节单源 = `macos/Sources/DSHChamber/` 源码，Electron 冻结面见 [electron-frozen.md](../../progress/electron-frozen.md) |
@@ -189,7 +203,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 - **决议**：**关闭该偏好**——`WKPreferences` 只有私有 SPI（`WKPreferencesPrivate.h` 的 `_features` / `_setEnabled:forFeature:`，`_features` 需 macOS 13.3+），Swift 无直调面 ⇒ 新增独立 C target `macos/Sources/DSHChamberWebKitSupport`（唯一职责 = 关偏好；公共 C 面只一个函数，零状态、零第三方依赖）。**必须在构造 `WKWebView(frame:configuration:)` 之前调用**（创建后再改不生效；稳态前提 = 未换屏、未发生节流原因变化、未重启 WebProcess）：偏好变更会下发 WebProcess，但偏好变更路径不重设刷新节奏——节奏只在 `RenderingUpdateScheduler::adjustRenderingUpdateFrequency()` 的既有触发点（页面创建、换屏、节流原因变化）更新，`Page::settingsDidChange()` 不做。装配点 = `MainWindowController.setupWindow()`；折算与日志在 `RefreshRatePolicy`（纯逻辑，可单测）。
 - **低电量模式 ×2 不覆盖（accepted）**：该状态由 WebContent 进程内 `WebCore::LowPowerModeNotifier` 直读系统状态；WebKit 内确有强制「关」的钩子（`Page::setLowPowerModeEnabledOverrideForTesting(false)` + `m_throttlingReasonsOverridenForTesting`），但只经 `Internals`（`window.internals`）暴露给布局测试，WKWebView/UI 进程无可达面 ⇒ 结论是「无应用级开关」，不是「不存在能强制关的钩子」。关闭偏好后低电量模式页面更新上限 = 显示器刷新率 ÷ 2（120Hz 屏 = 60fps；偏好仍开时是 nearest(nominal) ÷ 2 = 30fps）；要满 120fps 只能退出低电量模式（系统设置 > 电池），壳只如实写日志。系统级限制按 accepted 登记差异，不追求注入 bundle 覆盖原型。
 - **`DSH_CHAMBER_SHELL_DEBUG` 帧率观测**：`DSH_CHAMBER_SHELL_DEBUG=1` 注入 rAF 计数（每 2s 一行 `[shell-fps]`，走既有 shellConsole 回传）；缺省/打包态不注入（S14/T-11 调试面纪律不变）。
-- **启动日志（唯一对照口径）**：`[shell] 刷新率：显示器刷新率 120fps（当前模式）；prefer-60fps 偏好=已关闭(跟随显示器刷新率)；低电量模式=开 → 页面更新上限约 60fps（…）`——由 `RefreshRatePolicy.startupLogLine` 产出。刷新率取窗口所在屏的当前模式（`CGDisplayCopyDisplayMode`；取不到回落面板上限 `NSScreen.maximumFramesPerSecond` 并标「面板上限」）；建窗后立即记一次，并在换屏/屏幕参数变化（同屏改刷新率）/低电量模式切换/首次获得 key（上屏兜底）时按值去重补记（`MainWindowController.logRefreshRateIfChanged`）。`RefreshRatePolicyTests` 钉住 60/120/30 三个实测点、上游整数除法折算、接线时序（apply 先于 `WKWebView` 构造）与 SPI 不可用时的诚实降级（unknown 按 WebKit 默认折算，绝不虚报 120）；同屏改刷新率时 WebKit 是否重读 nominal 未证实，验收以 `[shell-fps]` 实测为准。
+- **启动日志（唯一对照口径）**：`[shell] 刷新率：显示器刷新率 120fps（当前模式）；prefer-60fps 偏好=已关闭(跟随显示器刷新率)；低电量模式=开 → 页面更新上限约 60fps（…）`——由 `RefreshRatePolicy.startupLogLine` 产出。刷新率取窗口所在屏的当前模式（`CGDisplayCopyDisplayMode`；取不到回落面板上限 `NSScreen.maximumFramesPerSecond` 并标「面板上限」）；建窗后立即记一次，并在换屏/屏幕参数变化（同屏改刷新率）/低电量模式切换时按值去重补记。仅在此前缺失所在屏读数时，取得 key 才补采（`MainWindowController.logRefreshRateIfChanged`）。`RefreshRatePolicyTests` 钉住 60/120/30 三个实测点、上游整数除法折算、接线时序（apply 先于 `WKWebView` 构造）与 SPI 不可用时的诚实降级（unknown 按 WebKit 默认折算，绝不虚报 120）；同屏改刷新率时 WebKit 是否重读 nominal 未证实，验收以 `[shell-fps]` 实测为准。
 
 **隐藏/电池降频（不采纳；渲染 P0 批工作名 D4，非本设计编号）**：现有 C target 只有单向「关偏好」函数（`DSHChamberWebKitSupport.h`），且建页后改偏好实测不生效（上文「创建后再改不生效」）⇒ 隐藏/遮挡/低电量时把偏好置回 near-60 只能建页时定型或重建视图；扩 C target 双向函数并重建视图的成本/收益未证，**不采纳**——隐藏期由 D2 相位门 + keep-awake 条件降载，真机若仍见 GPU/合成开销再按 §5.1 测量协议重开。
 
@@ -199,9 +213,19 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 **Rejected alternatives（隐藏时的编辑光标）**。切走 WKWebView 的第一响应者会让紧接复显的首键插错位置。调用应用失活无法保证 WebKit 收敛到隐窗的焦点状态。补发 WebKit 的视图可见性回调只更新可见性，实测仍有光标唤醒。 [WebKit 的窗口活跃判定](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/mac/PageClientImplMac.mm#L172-L176)
 
-主窗离屏时，Swift 对运行时和普通更新状态各保留最新快照。窗口恢复且页面加载完成后，先投递可见性状态，再补发快照。更新失败、恢复信号和未知更新相位走实时交付，实时快照覆盖同通道待发状态。文档提交、WebContent 终止或 sidecar 重启会清理待发快照。 [快照交付](../../../macos/Sources/DSHChamber/HiddenPageStatePushes.swift) · [更新恢复消费者](../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/update-store.ts)
+[状态队列](../../../macos/Sources/DSHChamber/HiddenPageStatePushes.swift)在后台串行整理运行时和更新状态。主窗隐藏、完全遮挡或文档未就绪时，每个通道只留一份普通快照，不为它们派发主线程任务。仅失去应用焦点时可见窗口继续接收状态。失败、恢复信号与未知更新状态保持实时交付，覆盖同通道较旧的快照。如果在检查、下载或安装期间转入错误，[sidecar 更新控制器](../../../packages/desktop/update-headless.ts)在错误快照附上 `failedOperation`。[Swift 桥](../../../macos/Sources/DSHChamber/Resources/bridge-shim.js)可据此显示失败操作，字段缺失或无效时使用最近观察到的操作。窗口相位与[前台计时](../runtime/14-sleep-background.md)共用事实来源。
 
-**Rejected alternatives（隐藏时的页面状态推送）**。每个快照立即唤起 WKWebView 会在离屏时产生页面工作。整条桥暂停会延后通知、深链及其回执。按更新通道一律保留最新值会丢失用来释放下载或重启操作的失败信号。
+已完成加载的同源文档与就绪的 sidecar 同时在场时，恢复先提交可见性，再补送最新快照。[状态交付](../../../macos/Sources/DSHChamber/PagePushDelivery.swift)将运行时、更新与 SSH 状态按序编码。每批最多 32 条，脚本达到 64 KiB 后结束当前批，单条载荷保持完整。主线程复核可见性代次后提交，收到 WebKit 完成回调才提交下一批。回调失败也释放名额，不重放可能已执行的监听器。中途隐藏时合并未提交的普通快照，保留失败信号与每次 SSH 变化。页面长时间无回调时，必须保序的消息仍会在原生端积累。
+
+来源清单变更、通知点击和深链按接收顺序直接进主队列。来源退役先释放关联的原生浏览器，再让页面撤销旧清单的有效性，后续点击才能等待新清单。文档换代、WebContent 终止、关窗及 sidecar 更换清理旧状态队列并撤销旧文档的点击和深链。旧回执无法释放新批次，原生来源退役不随文档失效。
+
+[设置](../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/settings-store.ts)和[运行时](../../../packages/dsh-chamber-client-core/src/runtime-management.ts)在 sidecar 重新就绪时作废旧查询，有订阅者才补查。设置丢弃未确认的本地覆盖，不自动重放保存。运行时重新确认前不放行本地启动。普通切换应用不触发换代。设置首次恢复结束后，只有存在订阅者才继续安排失败重试。宿主串行保存设置，成功回执清除截至该次写入的本地覆盖，保留其后提交的修改。失败只撤销该次写入。设置入口只订阅指示状态，详情页仍接收下载进度。让每个已挂载的入口都订阅逐次进度，会把一次下载的重绘扩散到其他来源。
+
+[更新状态](../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/update-store.ts)按操作区分下载与安装回执。sidecar 重启后废弃旧查询和快照，有订阅者才立即重读，已到达的推送优先。重启本身或普通的已下载快照都不能解除安装保护。明确的失败推送或换代后权威查询中的失败可恢复重试，迟到的操作回执不能解除新操作的保护。
+
+普通[壳日志](../../../macos/Sources/DSHChamber/ShellLog.swift)在提交时取时间，分别向文件和标准输出顺序写入。每个出口最多保留一批在写、一批等待，每批上限 256 行或 256 KiB。超出时该出口记录首个丢弃时间与丢弃行数。正常退出为两个出口合计预留最多 100 ms，强制退出可能缺少尾部记录。崩溃标记仍使用独立的信号安全路径。
+
+**被否方案（后台恢复）**。只在主队列分批而不等 WebKit 回调，仍会把积压转交给 WebKit。让管道读取线程等待 UI 操作，会连带阻塞无关请求。暂停整条桥会延后通知和深链。只保留最后一条更新会丢失解除待处理动作所需的失败信号。让标准输出和文件共用单个写入队列，在管道堵塞时也会阻止诊断文件落盘。
 
 **Rejected alternatives（本决策）**：① 接受 60fps、不做——同机 Electron/Chromium 是 120fps，双 flavor 刷新率不同且原生侧更差，无产品理由保留；关闭偏好只是一个 SPI 调用的成本。② 等 WebKit 公开开关——无时间表，期间 60fps 上限持续（S-48）；落地已按「SPI 缺失即 Unknown 降级」设计，换公开 API 只需替换 `apply(to:)` 一处。③ 页面内规避（CSS 合成/自绘）——节流点在引擎调度器，页面拿不到旁路；流式文本必须走渲染更新。④ 按显示器能力门控（仅 `NSScreen.maximumFramesPerSecond > 60` 时关偏好）——页面创建后再改偏好不生效，换屏后无法重配；60Hz 屏 `nominal = 60`、`framesPerSecondNearestFullSpeed(60) = 60` 本不额外限制；建窗前 `NSScreen.main` 未必是最终屏。⑤ 覆盖低电量模式（injected bundle / UI 进程转发 / dyld interpose）——注入面（`_WKProcessPoolConfiguration.injectedBundleURL`，所属类自 macOS 12 deprecated）存在但未实测，覆盖需自建 bundle 并链接 WebCore 测试钩子，代价远超收益；UI 进程不转发。⑥ 换渲染引擎（Chromium/CEF）——唯一能在低电量模式拿满 120fps 的路径，但超出路线 A 定义，发布/签名代价巨大；电池场景替代品是 Electron flavor（已归档）。
 

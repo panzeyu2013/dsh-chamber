@@ -54,6 +54,25 @@ enum ShellPerf {
         DispatchQueue.global(qos: .utility).async { shellLog(line) }
     }
 
+    /// Measure missed main-run-loop time with the existing visible watchdog.
+    /// A late tick is evidence about native scheduling only. It never adds or
+    /// removes renderer strikes. Each activation starts a fresh interval.
+    struct MainTimer {
+        static let interval: TimeInterval = 1
+        private var previous: TimeInterval?
+
+        mutating func arm(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+            previous = now
+        }
+
+        mutating func tick(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval? {
+            defer { previous = now }
+            guard let previous else { return nil }
+            let delay = now - previous - Self.interval
+            return delay >= 0.15 ? delay : nil
+        }
+    }
+
     final class SidecarBoot {
         // BridgeClient configures the sink before starting. All reads use its reader lock.
         var sink: ((String) -> Void)?

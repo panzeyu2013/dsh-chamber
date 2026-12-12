@@ -103,6 +103,116 @@ final class BridgeClientLineReadTests: XCTestCase {
                       "存活但不读 stdin 的 sidecar 必须在写期限后被终止并交给 Supervisor 重建")
     }
 
+    func testHostEventsEnterWriterInCallOrderBeforeAnyReply() throws {
+        let file = testTemporaryDirectory.appendingPathComponent("dsh-host-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let bridge = BridgeClient(nodePath: "/bin/sh",
+                                  arguments: ["-c", "exec /bin/cat > \"$1\"", "cat", file.path],
+                                  environment: [:])
+        try bridge.start()
+        defer { bridge.stop() }
+
+        let ids = Array(1...16)
+        for id in ids {
+            let method = id.isMultiple(of: 2) ? "__host.rendererLifecycle" : "__host.hostFacts"
+            bridge.postHostEvent(method: method, payload: .number(Double(id))) { XCTFail("\($0)") }
+        }
+        XCTAssertEqual(bridge.pendingRequestCount, ids.count, "调用返回前必须登记，不能等待前一条响应")
+        let cancelled = try XCTUnwrap(bridge.deadlineCancellationForTesting(id: 1))
+        XCTAssertTrue(waitUntil {
+            let data = (try? Data(contentsOf: file)) ?? Data()
+            return data.filter { $0 == 10 }.count == ids.count
+        })
+        let frames = try Data(contentsOf: file).split(separator: 10).map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: $0) as? [String: Any])
+        }
+        XCTAssertEqual(frames.compactMap { $0["id"] as? Int }, ids)
+        XCTAssertEqual(frames.compactMap { $0["payload"] as? Int }, ids)
+        for id in ids.reversed() {
+            bridge.handleIncomingLine(#"{"id":\#(id),"ok":true,"result":null}"#)
+        }
+        XCTAssertEqual(bridge.pendingRequestCount, 0)
+        XCTAssertTrue(cancelled())
+    }
+
+    func testHostEventResetCannotOvertakeAnAcceptedReadinessCall() throws {
+        let file = testTemporaryDirectory.appendingPathComponent("dsh-ready-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let bridge = BridgeClient(nodePath: "/bin/sh",
+                                  arguments: ["-c", "exec /bin/cat > \"$1\"", "cat", file.path],
+                                  environment: [:])
+        try bridge.start()
+        defer { bridge.stop() }
+        let expected = ["dsh-chamber:notifications-ready", "__host.rendererLifecycle", "dsh-chamber:deep-link-ready"]
+        let replies = expectation(description: "both calls return to their original owner")
+        replies.expectedFulfillmentCount = 2
+        for method in expected {
+            if method == "__host.rendererLifecycle" {
+                bridge.postHostEvent(method: method, payload: .object(["event": .string("did-start-loading")])) {
+                    XCTFail("\($0)")
+                }
+            } else {
+                bridge.enqueueRequest(method: method, payload: .null, timeout: 45) { result in
+                    XCTAssertEqual(try? result.get(), .bool(true))
+                    replies.fulfill()
+                }
+            }
+        }
+        XCTAssertEqual(bridge.pendingRequestCount, 3)
+        XCTAssertTrue(waitUntil { ((try? Data(contentsOf: file)) ?? Data()).filter { $0 == 10 }.count == 3 })
+        let methods = try Data(contentsOf: file).split(separator: 10).map {
+            try XCTUnwrap((JSONSerialization.jsonObject(with: $0) as? [String: Any])?["method"] as? String)
+        }
+        XCTAssertEqual(methods, expected)
+        for id in [3, 2, 1] {
+            bridge.handleIncomingLine(#"{"id":\#(id),"ok":true,"result":true}"#)
+        }
+        wait(for: [replies], timeout: 1)
+        XCTAssertEqual(bridge.pendingRequestCount, 0)
+    }
+
+    func testHostEventFailureSettlesOnceAcrossDuplicateResponseAndStop() throws {
+        let bridge = try makeSilentBridge()
+        defer { bridge.stop() }
+        var codes: [Int] = []
+        func post() {
+            bridge.postHostEvent(method: "__host.hostFacts", payload: nil) {
+                codes.append(($0 as NSError).code)
+            }
+        }
+        post()
+        post()
+        let cancelled = try XCTUnwrap(bridge.deadlineCancellationForTesting(id: 2))
+        for _ in 0..<2 { bridge.handleIncomingLine(#"{"id":1,"ok":false,"error":"rejected"}"#) }
+        XCTAssertFalse(cancelled())
+        bridge.stop()
+        XCTAssertTrue(cancelled())
+        post()
+        XCTAssertEqual(codes, [BridgeClient.errorCodeInvocationFailed,
+                               BridgeClient.errorCodePendingDropped, BridgeClient.errorCodeNotRunning])
+        XCTAssertEqual(bridge.pendingRequestCount, 0)
+    }
+
+    func testInvokeTimeoutAndLateResponseLeaveTheNextDeadlineIntact() async throws {
+        let bridge = try makeSilentBridge()
+        defer { bridge.stop() }
+        do {
+            _ = try await bridge.invoke(method: "unanswered", timeout: 0.05)
+            XCTFail("无响应请求必须超时")
+        } catch {
+            XCTAssertEqual((error as NSError).code, BridgeClient.errorCodeTimedOut)
+        }
+        let next = Task { try await bridge.invoke(method: "next", timeout: 3) }
+        XCTAssertTrue(waitUntil { bridge.pendingRequestCount == 1 })
+        let cancelled = try XCTUnwrap(bridge.deadlineCancellationForTesting(id: 2))
+        bridge.handleIncomingLine(#"{"id":1,"ok":true,"result":"late"}"#)
+        XCTAssertFalse(cancelled(), "迟到响应不得取消另一请求的期限")
+        bridge.handleIncomingLine(#"{"id":2,"ok":true,"result":"next"}"#)
+        let value = try await next.value
+        XCTAssertEqual(value, .string("next"))
+        XCTAssertTrue(cancelled(), "正常返回时必须已撤销期限")
+    }
+
     func testBrokenStdinTerminatesProtocolSession() async throws {
         // 子进程存活却主动关 stdin；Swift 写入必须失败并结束整个会话。
         // 否则 write 在半帧失败后继续写后续帧会破坏 NDJSON 边界。
@@ -421,10 +531,14 @@ final class BridgeClientLineReadTests: XCTestCase {
         bridge.advanceSessionGenerationForTesting()
         let newRequest = Task { try await bridge.invoke(method: "probe") }
         XCTAssertTrue(waitUntil { bridge.pendingRequestCount == 2 })
+        let oldCancelled = try XCTUnwrap(bridge.deadlineCancellationForTesting(id: 1))
+        let newCancelled = try XCTUnwrap(bridge.deadlineCancellationForTesting(id: 2))
 
         // 旧代际结算：只清旧桶（返回值 false = 已非当前会话），新会话请求必须存活。
         // 全局代际门版本（修复前）会整字典跳过或整字典清空，两种都在此失败。
         XCTAssertFalse(bridge.failAllPendingForTesting(reason: "旧会话收尾", generation: generation))
+        XCTAssertTrue(oldCancelled())
+        XCTAssertFalse(newCancelled(), "旧代际收尾不得撤销新请求的期限")
         guard bridge.pendingRequestCount == 1 else {
             // 守卫失效时两个桶都会被留着——此处直接返回，绝不让 await 悬挂测试
             XCTFail("旧代际结算只应清旧桶，新会话请求必须存活（实际 \(bridge.pendingRequestCount)）")
@@ -436,6 +550,7 @@ final class BridgeClientLineReadTests: XCTestCase {
 
         XCTAssertTrue(bridge.failAllPendingForTesting(
             reason: "新会话收尾", generation: bridge.readerGenerationSnapshot()))
+        XCTAssertTrue(newCancelled())
         XCTAssertEqual(bridge.pendingRequestCount, 0)
         do {
             _ = try await newRequest.value

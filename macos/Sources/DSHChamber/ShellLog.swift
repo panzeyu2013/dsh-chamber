@@ -22,15 +22,27 @@
 //
 //  纪律：大小上限 + 单份轮转（shell.log → shell.log.1），
 //  失败静默降级为 stdout（日志写不进去绝不能成为新的致命面）；0600/0700；
-//  只记录已经在 stdout 上打印过的非秘密文本（路径/错误文案，绝不含凭据）。
+//  只记录可公开打印的非秘密文本（路径/错误文案，绝不含凭据）。
 //
 import Foundation
 
 /// 原生壳落盘日志（单例 + 可测的文件写入核心）。
 public final class ShellLog {
 
-    /// 进程级共享实例（AppDelegate 启动时 configure；未 configure 时只打印）。
+    /// 进程级共享实例（AppDelegate 启动时 configure，之前的落盘记录暂存）。
     public static let shared = ShellLog()
+
+    /// AppKit 只提交事件。标准输出即使被管道阻塞，也不妨碍写入诊断文件。
+    fileprivate static let delivery = ShellLogDelivery(
+        persist: { message, date in shared.append(message, at: date) },
+        echo: { message in
+            try? FileHandle.standardOutput.write(contentsOf: Data((message + "\n").utf8))
+        })
+
+    /// 仅在正常退出时给两个输出共用一次有界排空机会。强制退出不等待。
+    static func drainPending() {
+        _ = delivery.drain(until: .now() + .milliseconds(100))
+    }
 
     /// sidecar stderr 透传行的独立落盘实例。
     ///
@@ -59,7 +71,7 @@ public final class ShellLog {
     /// 启动早期的 shellLog（applicationWillFinishLaunching 的阶段日志、didFinish
     /// 顶部若干行）发生在 ShellLog.configure 之前；Finder/Dock 双击启动时 stdout
     /// 无处可看。有界缓冲在 configure/打开成功后按原顺序补写；超出上限的行丢弃
-    /// （仍已打印到 stdout）并补一条截断标记。
+    /// （不影响 stdout 队列）并补一条截断标记。
     public static let maxPendingLines = 64
     /// 截断标记行的稳定片段（单测直测；完整行还带已丢弃行数）。
     static let pendingOverflowMarkerFragment = "configure 前日志缓冲超上限"
@@ -101,7 +113,7 @@ public final class ShellLog {
     }
 
     /// - Parameters:
-    ///   - fileURL: nil = 不落盘（只打印；单测/未配置态）。
+    ///   - fileURL: nil = 暂存到有界缓冲（单测/未配置态）。
     ///   - maxBytes: 单文件字节上限（达到即轮转）。
     ///   - now: 时间源（单测注入）。
     public init(fileURL: URL? = nil,
@@ -128,7 +140,7 @@ public final class ShellLog {
     }
 
     /// 配置共享实例的落盘位置并打开文件（幂等：同路径已打开则不动）。
-    /// 打开失败静默（note/append 仍打印）。
+    /// 打开失败时静默降级到有界缓冲。
     public func configure(userDataDir: String, maxBytes: Int = ShellLog.defaultMaxBytes) {
         configure(fileURL: Self.fileURL(userDataDir: userDataDir), maxBytes: maxBytes)
     }
@@ -140,6 +152,8 @@ public final class ShellLog {
 
     /// 配置任意文件的落盘位置并打开（幂等：同路径已打开则不动）。打开失败静默。
     public func configure(fileURL: URL, maxBytes: Int = ShellLog.defaultMaxBytes) {
+        // 启动早期记录先进入原有的有界缓冲，配置成功后按原顺序补写。
+        if self === Self.shared { Self.delivery.finishDiskWrites() }
         let url = fileURL
         lock.lock()
         if handle != nil, fileURLStorage?.path == url.path {
@@ -161,7 +175,7 @@ public final class ShellLog {
         lock.unlock()
     }
 
-    /// 打印 + 落盘（壳内统一出口；stdout 行保持原样）。
+    /// 同步打印 + 落盘。AppKit 热路径使用文件末尾的 shellLog。
     public func note(_ message: String) {
         print(message)
         append(message)
@@ -170,7 +184,14 @@ public final class ShellLog {
     /// 仅落盘（时间戳 + 原文 + 换行）；未配置/打开失败 = **有界缓冲**
     /// （见 maxPendingLines，configure 后补写），绝不抛错。
     public func append(_ message: String) {
-        let line = Self.formatLine(message, at: now())
+        let date = now()
+        // 显式同步写入（如启动失败）不能越过先前提交的现场记录。
+        if self === Self.shared { Self.delivery.finishDiskWrites() }
+        append(message, at: date)
+    }
+
+    private func append(_ message: String, at date: Date) {
+        let line = Self.formatLine(message, at: date)
         lock.lock()
         defer { lock.unlock() }
         guard handle != nil else {
@@ -187,7 +208,7 @@ public final class ShellLog {
         "[\(timestampFormatter.string(from: date))] \(message)\n"
     }
 
-    /// 截断标记文案（configure 前缓冲超上限时补写；丢弃行只进过 stdout）。
+    /// 截断标记文案（configure 前缓冲超上限时补写）。
     static func pendingOverflowMarker(droppedCount: Int) -> String {
         "[shell-log] \(pendingOverflowMarkerFragment)：已丢弃 \(droppedCount) 行"
             + "（仅 stdout），保留最早 \(maxPendingLines) 行"
@@ -380,9 +401,93 @@ public final class ShellLog {
     }
 }
 
-/// 壳内日志统一出口：保持既有 stdout 行不变，同时落盘
-/// <userData>/logs/shell.log（ShellLog.shared，AppDelegate 启动时
-/// configure）。未配置/打开失败时与 print 等价——日志绝不成为新的失败面。
+/// 两个出口按同一把锁确定提交顺序，各自只保留一个在写批次和一个等待批次。
+/// 格式化与写入始终在锁外进行，任一出口受阻时另一个出口仍可独立推进。
+final class ShellLogDelivery {
+    private struct Entry {
+        let message: String
+        let date: Date
+    }
+
+    private final class Destination {
+        let write: (Entry) -> Void
+        let idle = DispatchGroup()
+        var running = false
+        var pending: [Entry] = []
+        var bytes = 0
+        var dropped = 0
+        var firstDrop: Date?
+
+        init(write: @escaping (Entry) -> Void) { self.write = write }
+    }
+
+    private let lock = NSLock()
+    private let disk: Destination
+    private let console: Destination
+    private let maxLines: Int
+    private let maxBytes: Int
+
+    init(maxLines: Int = 256, maxBytes: Int = ShellLog.defaultMaxBytes,
+         persist: @escaping (String, Date) -> Void, echo: @escaping (String) -> Void) {
+        self.maxLines = maxLines
+        self.maxBytes = maxBytes
+        disk = Destination { persist($0.message, $0.date) }
+        console = Destination { echo($0.message) }
+    }
+
+    func enqueue(_ message: String, at date: Date = Date()) {
+        let entry = Entry(message: message, date: date)
+        let bytes = message.utf8.count
+        lock.lock()
+        defer { lock.unlock() }
+        for target in [disk, console] {
+            // 溢出后先结算缺口再接收新记录，标记沿用第一条丢弃消息的时间。
+            if target.dropped == 0, target.pending.count < maxLines, bytes <= maxBytes - target.bytes {
+                target.pending.append(entry)
+                target.bytes += bytes
+            } else {
+                if target.dropped == 0 { target.firstDrop = date }
+                target.dropped += 1
+            }
+            if target.running { continue }
+            target.running = true
+            target.idle.enter()
+            DispatchQueue.global(qos: .utility).async { self.writeBatches(to: target) }
+        }
+    }
+
+    private func writeBatches(to target: Destination) {
+        while true {
+            lock.lock()
+            guard !target.pending.isEmpty || target.dropped > 0 else {
+                target.running = false
+                target.idle.leave()
+                lock.unlock()
+                return
+            }
+            let batch = target.pending
+            let dropped = target.dropped
+            let firstDrop = target.firstDrop
+            target.pending = []
+            target.bytes = 0
+            target.dropped = 0
+            target.firstDrop = nil
+            lock.unlock()
+            for entry in batch { target.write(entry) }
+            if let firstDrop {
+                target.write(Entry(message: "[shell-log] 日志队列已满，丢弃 \(dropped) 行", date: firstDrop))
+            }
+        }
+    }
+
+    fileprivate func finishDiskWrites() { disk.idle.wait() }
+
+    func drain(until deadline: DispatchTime) -> Bool {
+        disk.idle.wait(timeout: deadline) == .success && console.idle.wait(timeout: deadline) == .success
+    }
+}
+
+/// 壳内普通日志在提交时取时间，后台按序分别写入 shell.log 和 stdout。
 public func shellLog(_ message: String) {
-    ShellLog.shared.note(message)
+    ShellLog.delivery.enqueue(message)
 }

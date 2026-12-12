@@ -29,8 +29,7 @@ struct RendererHangWatchdog {
     enum Action: Equatable {
         case nothing
         case probe(UInt64)
-        /// The JS thread answered, but past the round-trip budget: evidence of an
-        /// input-blocked page, not (yet) a frame strike.
+        /// A slow reply. The returned frame count independently determines progress.
         case inputBlock(rtt: TimeInterval)
         case reload
     }
@@ -62,45 +61,38 @@ struct RendererHangWatchdog {
     }
 
     /// A late callback from an expired probe or a previous navigation is inert.
-    /// `rtt` (seconds) is the round trip the caller timed with the shell's
-    /// monotonic clock. Over budget is input-block evidence even when a frame
-    /// arrived: the frame count is still recorded as progress first, so a later
-    /// healthy probe cannot turn it into a frame strike (Electron
-    /// `RendererFrameWatchdog.succeeded`).
+    /// The first reply establishes the frame baseline even if it arrived late.
     mutating func noteProbeSucceeded(
         id: UInt64,
         frameCount: Int,
         rtt: TimeInterval? = nil
     ) -> Action {
         guard activeProbeID == id else { return .nothing }
-        probeInFlightSince = nil
-        activeProbeID = nil
-        let progressed: Bool
-        if let previous = lastFrameCount {
-            progressed = frameCount > previous
-        } else {
-            progressed = true
-        }
+        let progressed = lastFrameCount.map { frameCount > $0 } ?? true
         lastFrameCount = frameCount
-        if let rtt, rtt > Self.inputBlockRtt {
-            inputBlockStrikes += 1
-            if inputBlockStrikes >= Self.maxStrikes {
-                reset()
-                return .reload
-            }
-            return .inputBlock(rtt: rtt)
-        }
-        inputBlockStrikes = 0
-        strikes = progressed ? 0 : strikes + 1
-        return reachedLimit()
+        return finishProbe(progressed: progressed, rtt: rtt)
     }
 
     mutating func noteProbeFailed(id: UInt64) -> Action {
         guard activeProbeID == id else { return .nothing }
+        return finishProbe(progressed: false, rtt: nil)
+    }
+
+    /// Each probe advances both streaks exactly once. New frames break a stall
+    /// even on slow replies. Timeouts have no measured RTT and break the run of
+    /// slow replies, but still count towards consecutive failures to progress.
+    private mutating func finishProbe(progressed: Bool, rtt: TimeInterval?) -> Action {
         probeInFlightSince = nil
         activeProbeID = nil
-        strikes += 1
-        return reachedLimit()
+        strikes = progressed ? 0 : strikes + 1
+        let slow = rtt.flatMap { $0 > Self.inputBlockRtt ? $0 : nil }
+        inputBlockStrikes = slow == nil ? 0 : inputBlockStrikes + 1
+        if strikes >= Self.maxStrikes || inputBlockStrikes >= Self.maxStrikes {
+            reset()
+            return .reload
+        }
+        if let slow { return .inputBlock(rtt: slow) }
+        return .nothing
     }
 
     /// A one-second timer observes the real three-second deadline even though
@@ -120,10 +112,82 @@ struct RendererHangWatchdog {
         probeInFlightSince = now
         return .probe(nextProbeID)
     }
+}
 
-    private mutating func reachedLimit() -> Action {
-        guard strikes >= Self.maxStrikes else { return .nothing }
-        reset()
-        return .reload
+/// A reply can sit in WebKit or the UI queue after JS has already run.
+/// Uptime remains authoritative for the round trip and all deadlines. Only
+/// discount a slow sample when both wall-clock anchors put JS inside budget
+/// and the return leg alone exceeded it. A clock correction, bad stamp or
+/// missing timestamp cannot by itself turn a fast reply into a slow one.
+struct RendererProbeTiming {
+    private let started: TimeInterval
+    private let sent: TimeInterval
+
+    init(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+         wall: TimeInterval = Date().timeIntervalSince1970) {
+        started = uptime
+        sent = (wall * 1000).rounded(.down) / 1000 // JS Date.now() precision
     }
+
+    func sample(executedAt: TimeInterval?,
+                uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                wall: TimeInterval = Date().timeIntervalSince1970) -> (rtt: TimeInterval, slowReturn: Bool) {
+        let rtt = uptime - started
+        let budget = RendererHangWatchdog.inputBlockRtt
+        guard rtt > budget, let executedAt, executedAt >= sent, executedAt <= wall else {
+            return (rtt, false)
+        }
+        let returnTime = min(wall - executedAt, rtt - (executedAt - sent))
+        return (rtt, returnTime > budget && rtt - returnTime <= budget)
+    }
+}
+
+extension RendererHangWatchdog {
+    /// JS 求值确认事件循环能应答，rAF 计数确认可见页面仍在调度帧。
+    /// 只有 Swift 发起一次探针时才请求一帧，静态页面也可以因此提供进度证据。
+    /// JS 回调只记本帧，不续接新的计时器或帧。
+    /// 注入时文档隐藏直接返回 null（Swift 重置探针，不累计 strike），
+    /// 帧回调到达时文档已隐藏则跳过计数。可见后由 Swift 的下一次探针恢复采样。
+    /// 未收到帧回调时保留 armed，避免多个探针堆积帧请求。
+    /// internal（非 private）：单测在 JavaScriptCore 里直跑本字面量
+    /// （RendererProgressScriptTests），不复制第二份脚本。
+    static let progressScript = """
+    (function () {
+      if (document.visibilityState !== 'visible') return null;
+      var name = '__dshChamberFrameProgress';
+      function arm(state) {
+        if (state.armed) return;
+        state.armed = true;
+        requestAnimationFrame(function () { frame(state); });
+      }
+      // Only an explicit frame-stop fault stops progress. Ignore hostile getters.
+      function faultStopsLoop() {
+        try {
+          var injected = window.__dshChamberInjection;
+          if (injected === null
+              || (typeof injected !== 'object' && typeof injected !== 'function')) { return false; }
+          if (typeof injected.armed !== 'function') { return false; }
+          return injected.armed().indexOf('frame-stop') !== -1;
+        } catch (e) { return false; }
+      }
+      function frame(state) {
+        state.armed = false;
+        if (document.visibilityState !== 'visible') { return; }
+        if (faultStopsLoop()) { return; }
+        state.frames += 1;
+      }
+      var state = window[name];
+      if (!state) {
+        state = { frames: 0, armed: false };
+        Object.defineProperty(window, name, { value: state });
+      }
+      arm(state);
+      var executedAt = null;
+      try {
+        var now = Date.now();
+        if (Number.isFinite(now)) executedAt = now / 1000;
+      } catch (_) {}
+      return { frames: state.frames, executedAt: executedAt };
+    })()
+    """
 }

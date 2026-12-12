@@ -30,10 +30,11 @@ final class RendererProgressScriptTests: XCTestCase {
         /// 一次探针注入 = evaluateJavaScript 的等价动作；隐藏文档返回 nil。
         func probe() throws -> Int? {
             context.exception = nil
-            let value = context.evaluateScript(MainWindowController.rendererProgressScript)
+            let value = context.evaluateScript(RendererHangWatchdog.progressScript)
             XCTAssertNil(context.exception, "探针脚本不得抛错")
             guard let value, !value.isNull, !value.isUndefined else { return nil }
-            return Int(value.toInt32())
+            let reply = try XCTUnwrap(value.toDictionary())
+            return try XCTUnwrap(reply["frames"] as? Int)
         }
 
         func runFrame() {
@@ -50,6 +51,38 @@ final class RendererProgressScriptTests: XCTestCase {
         func pending() -> Int {
             Int(context.evaluateScript("scheduled.length").toInt32())
         }
+    }
+
+    func testVisibilityTimingCannotLoseOrRepeatTheEvent() throws {
+        let script = MainWindowController.shellVisibilityScript(.init(visible: true, occluded: false, active: true))
+        for failAt in [0, 1, 2] {
+            let page = try ProbePage(injection: """
+                var reads = 0, events = 0, active = false;
+                var performance = { now: function() {
+                  if (++reads === \(failAt)) throw Error('clock unavailable');
+                  return reads * 175;
+                }};
+                function CustomEvent(name, init) { this.detail = init.detail; }
+                window.dispatchEvent = function(e) { events++; active = e.detail.active; };
+                """)
+            let result = try XCTUnwrap(page.context.evaluateScript(script))
+            XCTAssertNil(page.context.exception)
+            if failAt == 0 { XCTAssertEqual(result.toInt32(), 175) }
+            else { XCTAssertTrue(result.isNull) }
+            XCTAssertEqual(page.context.evaluateScript("events").toInt32(), 1)
+            XCTAssertTrue(page.context.evaluateScript("active").toBool())
+            XCTAssertEqual(page.pending(), 0)
+        }
+    }
+
+    func testClockStampIsOptionalAndDoesNotAffectFrames() throws {
+        let page = try ProbePage(injection: "Date.now = function() { return 1234567; };")
+        let value = try XCTUnwrap(page.context.evaluateScript(RendererHangWatchdog.progressScript))
+        XCTAssertEqual(value.toDictionary()?["executedAt"] as? Double, 1234.567)
+        page.runFrame()
+        page.context.evaluateScript("Date.now = function() { throw Error('no clock'); };")
+        XCTAssertEqual(try page.probe(), 1)
+        XCTAssertEqual(page.pending(), 1)
     }
 
     // MARK: - (a) 无注入：既有语义不得变

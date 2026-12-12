@@ -399,29 +399,25 @@ public final class SwiftEdgeHostLegs {
     /// 点必须 ≤ node 侧且二者有明确缓冲。跨语言锁步见 CrossLanguageLockstepTests。
     static let interactiveLegTimeout: TimeInterval = 600
 
-    /// 异步宿主腿入口：非 nil 时 BridgeClient 默认应答器改经
-    /// 它应答（reply 可延迟调用，恰一次契约由 sendEdgeReply 守卫）；本入口
-    /// 内部先走同步 respond——命中实现腿（非 unimplemented/ui-unavailable）
-    /// 立即 reply；未实现/UI 不可用则回落 v1 默认表（由 BridgeClient 判定
-    /// 前缀后自行处理）。AppKit 宿主接线（MainWindowController/AppDelegate）
-    /// 可在子类/扩展中把通知/对话框腿接到本异步入口。
+    /// The default bridge responder runs inside the serial stdout reader.
+    /// Submit UI work to the main queue and return immediately so a busy
+    /// window cannot delay unrelated responses, pushes or termination.
     public func respondAsync(
         method: String,
         payload: AnyCodable?,
+        isCurrent: @escaping () -> Bool = { true },
         completion: @escaping (AnyCodable?, String?) -> Void
     ) {
         switch method {
         case "showNativeNotification":
-            scheduleNotification(payload: payload, completion: completion)
+            scheduleNotification(payload: payload, isCurrent: isCurrent, completion: completion)
         case "showMessage":
             // 交互腿经异步入口应答——模态在主线程执行、完成才 reply，
             // 既不占住管道读取线程，也不在 1s 处丢弃模态结果。
-            performInteractiveUI(method: method, payload: payload, completion: completion)
+            performInteractiveUI(method: method, payload: payload, isCurrent: isCurrent, completion: completion)
         case "updateNativeAction":
-            // 更新动作：**只有 kind=install 走异步**——安装确认前要先退出全屏
-            // （P20-B，最多 5s），同步面会把 BridgeClient 的管道读取线程卡在等待
-            // 上；check/download 与未知 kind 仍走同步 respond（结果与改前逐字
-            // 一致，node 侧普通 edge 30s 预算足够 5s 等待，sidecar-entry.ts）。
+            // Sparkle actions all enter on the main thread. Only install
+            // needs to await fullscreen preparation before its reply.
             let requestedKind: String
             if case .object(let dict)? = payload, case .string(let value)? = dict["kind"] {
                 requestedKind = value
@@ -430,12 +426,17 @@ public final class SwiftEdgeHostLegs {
                 requestedKind = AppUpdater.NativeUpdateActionKind.check.rawValue
             }
             guard requestedKind == AppUpdater.NativeUpdateActionKind.install.rawValue else {
-                let outcome = respond(method: method, payload: payload)
-                completion(outcome.result, outcome.error)
+                let run = {
+                    guard isCurrent() else { completion(nil, "sidecar-retired"); return }
+                    let outcome = self.respond(method: method, payload: payload)
+                    completion(outcome.result, outcome.error)
+                }
+                if Thread.isMainThread { run() }
+                else { DispatchQueue.main.async { run() } }
                 return
             }
             Task { @MainActor in
-                let outcome = await AppUpdater.shared.performInstall()
+                let outcome = await AppUpdater.shared.performInstall(isCurrent: isCurrent)
                 switch outcome {
                 case .accepted:
                     completion(.object(["ok": .bool(true),
@@ -448,21 +449,31 @@ public final class SwiftEdgeHostLegs {
                 }
             }
         default:
-            let outcome = respond(method: method, payload: payload)
-            completion(outcome.result, outcome.error)
+            guard canHandleAsync(method: method) else {
+                let outcome = respond(method: method, payload: payload)
+                completion(outcome.result, outcome.error)
+                return
+            }
+            scheduleUI(method: method, timeout: Self.uiLegTimeout, isCurrent: isCurrent, body: {
+                self.respond(method: method, payload: payload)
+            }) { result, error in
+                // Preserve the wire fallback used by BridgeClient.defaultEdgeResponse.
+                if error?.hasPrefix(Self.unimplementedPrefix) == true {
+                    completion(nil, Self.unimplementedPrefix + method)
+                } else {
+                    completion(result, error)
+                }
+            }
         }
     }
 
-    /// 异步腿面（canShowUI 为真时由本类真实接管，BridgeClient 默认应答器据此
-    /// 走 respondAsync）：showNativeNotification 调度 + showMessage 交互模态
-    /// （10 分钟上限，完成才 reply）+ updateNativeAction 的 kind=install
-    /// （P20-B：安装前退全屏 ≤5s；其余 kind 在 respondAsync 内回落同步 respond）。
-    /// canHandleAsync 不接收 payload，故这里按**方法**整体放行（UI 可用时）；
-    /// 「仅 install 异步」的分流在 respondAsync 内按 kind 判定。
+    /// Keep headless and unknown methods on the synchronous rejection path.
     public func canHandleAsync(method: String) -> Bool {
         switch method {
-        case "showNativeNotification", "showMessage", "updateNativeAction":
-            return self.config.canShowUI()
+        case "showNativeNotification", "showMessage", "updateNativeAction",
+             "focusMainWindow", "setBadge", "setDebugMode", "setKeepAwake",
+             "showItemInFolder", "showError", "setLoginItem", "openExternal", "openPath":
+            return config.canShowUI()
         default:
             return false
         }
@@ -479,6 +490,7 @@ public final class SwiftEdgeHostLegs {
     /// 接线（UNUserNotificationCenterDelegate）。
     private func scheduleNotification(
         payload: AnyCodable?,
+        isCurrent: @escaping () -> Bool,
         completion: @escaping (AnyCodable?, String?) -> Void
     ) {
         guard self.config.canShowUI() else {
@@ -525,11 +537,12 @@ public final class SwiftEdgeHostLegs {
                                 "failureClass": .string(permanent ? "permanent" : "retryable")]), nil)
         }
         let deliver: () -> Void = { [registry = notificationRegistry] in
+            guard isCurrent() else { fail("sidecar-retired", false); return }
             // 有界等待：超时先回失败；add 晚到的成功横幅由完成回调
             // 立即清除，绝不给用户留一条「已报失败」的通知。
-            DispatchQueue.global().asyncAfter(deadline: .now() + self.config.notificationAddTimeout) {
-                guard replyGate.claim() else { return }
-                shellLog("[shell] 通知投递超时（\(self.config.notificationAddTimeout)s）——诚实回 {shown:false}")
+            let timeout = self.config.notificationAddTimeout
+            replyGate.arm(after: timeout) {
+                shellLog("[shell] 通知投递超时（\(timeout)s）——诚实回 {shown:false}")
                 completion(.object(["shown": .bool(false),
                                     "error": .string("swift-edge-notification-add-timeout")]), nil)
             }
@@ -546,17 +559,21 @@ public final class SwiftEdgeHostLegs {
                     ]), nil)
                     return
                 }
-                let retiredInFlight = tracked
-                    && registry.finishDelivery(sourceId: dispatch.sourceId,
-                                               identifier: identifier,
-                                               delivered: true)
-                if retiredInFlight {
-                    // 在途期间来源已被退役：横幅刚落地，立即清除。
+                // Timed-out or retired deliveries have no live click route.
+                // Remove the exact banner and reclaim its tracking slot once.
+                let current = isCurrent()
+                let replying = replyGate.claim()
+                let keep = current && replying
+                let retired = tracked && registry.finishDelivery(sourceId: dispatch.sourceId,
+                                                                  identifier: identifier,
+                                                                  delivered: keep)
+                if retired || !keep {
                     center.removeDeliveredNotifications(withIdentifiers: [identifier])
                 }
-                guard replyGate.claim() else {
-                    // 超时已回失败：晚到的横幅立即清除，保持回执与通知中心一致。
-                    center.removeDeliveredNotifications(withIdentifiers: [identifier])
+                guard replying else { return }
+                guard current else {
+                    completion(.object(["shown": .bool(false), "error": .string("sidecar-retired"),
+                                        "failureClass": .string("retryable")]), nil)
                     return
                 }
                 completion(.object(["shown": .bool(true)]), nil)
@@ -567,6 +584,7 @@ public final class SwiftEdgeHostLegs {
         // add，未授权会以错误回调收敛）；已授权/临时授权
         // 直接投递；unknown 按已获准前进（add 结果才是权威裁决）。
         notificationAuthorizationStatus(center: center) { status in
+            guard isCurrent() else { fail("sidecar-retired", false); return }
             switch status {
             case .denied:
                 shellLog("[shell] 通知未授权（denied）——拒绝投递（P-06）")
@@ -630,7 +648,7 @@ public final class SwiftEdgeHostLegs {
             case .accepted:
                 return (.object(["ok": .bool(true), "kind": .string(kind)]), nil)
             case .refused(let reason):
-                print("[shell] 原生更新动作被拒绝：\(kind) → \(reason)")
+                shellLog("[shell] 原生更新动作被拒绝：\(kind) → \(reason)")
                 return (nil, reason)
             }
         case "focusMainWindow":
@@ -843,9 +861,8 @@ public final class SwiftEdgeHostLegs {
         }
     }
 
-    /// 同步 UI 腿入口（有界等待；body 主线程执行）。默认超时 = 非交互腿
-    /// 1s；交互腿调用方传 interactiveLegTimeout。超时 → 置弃权位：已排定
-    /// 未执行的 body 不再执行（不得「已失败但 body 稍后照常弹模态」）。
+    /// Synchronous API for direct callers. The production bridge dispatches
+    /// via respondAsync, so these bodies already run on the main thread.
     func performUI(method: String,
                    timeout: TimeInterval = SwiftEdgeHostLegs.uiLegTimeout,
                    body: @escaping () -> (result: AnyCodable?, error: String?))
@@ -853,9 +870,7 @@ public final class SwiftEdgeHostLegs {
         guard self.config.canShowUI() else {
             return (nil, Self.uiUnavailablePrefix + method)
         }
-        // 主线程 hop：本腿由 BridgeClient 的**管道读取线程**调用，而 body 里全是
-        // AppKit（makeKeyAndOrderFront / NSApp.activate / dockTile）。AppKit 只
-        // 允许主线程访问——统一在此收敛，腿实现不必各自记得 hop。
+        // 默认桥已经在主线程调用。只有直接从后台走同步 API 时才需要有界等待。
         if Thread.isMainThread {
             return body()
         }
@@ -865,7 +880,7 @@ public final class SwiftEdgeHostLegs {
         // （core 侧报 leg 失败，可重试）；交互腿用 10 分钟上限（node 侧同值），
         // 非交互腿保持 1s。
         var outcome: (result: AnyCodable?, error: String?) = (nil, nil)
-        let gate = InteractiveCallGate()
+        let gate = HostUIReplyGate()
         let semaphore = DispatchSemaphore(value: 0)
         DispatchQueue.main.async {
             guard !gate.isAbandoned else { return }
@@ -887,22 +902,38 @@ public final class SwiftEdgeHostLegs {
     func performInteractiveUI(method: String,
                               payload: AnyCodable?,
                               timeout: TimeInterval = SwiftEdgeHostLegs.interactiveLegTimeout,
+                              isCurrent: @escaping () -> Bool = { true },
                               completion: @escaping (AnyCodable?, String?) -> Void) {
-        guard self.config.canShowUI() else {
+        scheduleUI(method: method, timeout: timeout, isCurrent: isCurrent,
+                   body: { self.uiBody(method: method, payload: payload) }, completion: completion)
+    }
+
+    /// FIFO submission from the reader. Both the short and interactive legs
+    /// own one cancellable deadline. A late body cannot retry an abandoned
+    /// action, and a late result cannot answer a second time.
+    private func scheduleUI(method: String, timeout: TimeInterval,
+                            isCurrent: @escaping () -> Bool,
+                            body: @escaping () -> (result: AnyCodable?, error: String?),
+                            completion: @escaping (AnyCodable?, String?) -> Void) {
+        guard config.canShowUI() else {
             completion(nil, Self.uiUnavailablePrefix + method)
             return
         }
-        let gate = InteractiveCallGate()
-        DispatchQueue.main.async {
-            guard !gate.isAbandoned else { return }
-            let outcome = self.uiBody(method: method, payload: payload)
-            _ = gate.finishIfActive {
-                completion(outcome.result, outcome.error)
-            }
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+        let gate = HostUIReplyGate()
+        let deadline = makeBridgeDeadline(after: timeout) {
             guard gate.beginTimeout() else { return }
             completion(nil, Self.uiUnavailablePrefix + method + ":main-thread-busy")
+        }
+        DispatchQueue.main.async {
+            // A stale reply is discarded by the bridge. The action itself must
+            // also be guarded here, before touching the window or the system.
+            let current = isCurrent()
+            guard !gate.isAbandoned else { return }
+            let outcome = current ? body() : (result: nil, error: "sidecar-retired")
+            _ = gate.finishIfActive {
+                deadline.cancel()
+                completion(outcome.result, outcome.error)
+            }
         }
     }
 
@@ -982,11 +1013,11 @@ public final class SwiftEdgeHostLegs {
     }
 }
 
-/// 交互 UI 腿的恰一次应答/弃权门（线程安全）：
+/// 宿主 UI 请求的恰一次应答/弃权门（线程安全）：
 ///  - body 完成 → finishIfActive 恰好一次交付结果（超时已抢占则不再交付）；
 ///  - 超时 → beginTimeout 抢占并置弃权位，已排定未执行的 body 见位即退出
 ///    ——超时后绝不补执行（无双重执行）。
-private final class InteractiveCallGate {
+private final class HostUIReplyGate {
     private let lock = NSLock()
     private var finished = false
     private var abandoned = false
@@ -1026,12 +1057,26 @@ private final class InteractiveCallGate {
 private final class NotificationReplyGate {
     private let lock = NSLock()
     private var finished = false
+    private var deadline: DispatchSourceTimer?
+
+    /// Keep the timer alive even if the notification center loses its callback.
+    /// The winner disarms it, releasing the completion and avoiding idle wakeups.
+    func arm(after timeout: TimeInterval, onTimeout: @escaping () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished, deadline == nil else { return }
+        deadline = makeBridgeDeadline(after: timeout) { [self] in
+            if claim() { onTimeout() }
+        }
+    }
 
     func claim() -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard !finished else { return false }
         finished = true
+        deadline?.cancel()
+        deadline = nil
         return true
     }
 }

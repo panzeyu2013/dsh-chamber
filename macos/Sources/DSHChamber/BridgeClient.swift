@@ -31,9 +31,9 @@
 //
 // id 纪律与并发模型：
 //   - id 自 1 起单调递增（NSLock 保护）；sidecar 原样 echo，pending 字典
-//     以 id 为键把响应配对回发起时的 continuation——**id 的所有权 = pending
-//     字典条目**：谁在锁内 removeValue 成功，谁负责 resume（恰好一次）。
-//   - 写帧 = **每会话一个有界串行写器**（invoke / edge 共用；单帧 ≤4 MiB）。
+//     以 id 配对 invoke 续体或宿主事件回调。谁在锁内 removeValue 成功，
+//     谁负责在锁外结算（恰好一次）。
+//   - 每会话一个有界串行写器（invoke / 宿主事件 / edge 共用，单帧 ≤4 MiB）。
 //     管道背压只会占住写器线程，不会阻塞页面 invoke 或 stdout edge 回调；
 //     invoke 期限从登记时起算；单次管道写超过 20s 会终止本代 sidecar。
 //     stop / 自然退出清空旧会话的排队帧，新会话使用独立写器，旧写任务
@@ -393,14 +393,8 @@ public final class BridgeClient {
     /// 生效，防旧收尾把新会话 reader 标记 finished。
     private var readerGeneration = 0
     private var nextID = 1
-    /// 未决请求条目（锁保护）：续体与**登记时的会话代际**同处一条记录——二者同增
-    /// 同删（分成两张表就有「漏更新其中一张」的隐患）。终局结算按代际分桶：既不误杀
-    /// 新会话的请求，也不让旧会话的 invoke 悬挂。
-    private struct PendingEntry {
-        let continuation: CheckedContinuation<AnyCodable, Error>
-        let generation: Int
-    }
-    private var pending: [Int: PendingEntry] = [:]
+    /// 续体、登记代际和期限同增同删，终局结算只清对应代际。
+    private var pending: [Int: BridgePendingRequest] = [:]
 
     /// 一个 sidecar 会话只使用一个写器。队列按字节和帧数双重限流，避免
     /// 不读 stdin 的子进程把页面请求积成无界闭包 / Data。只有 drain 线程做
@@ -425,7 +419,9 @@ public final class BridgeClient {
         private var draining = false
         private var invalidated = false
         private var nextWriteSerial = 1
-        private var activeWriteSerial: Int?
+        private var activeWrite: (serial: Int, deadline: DispatchSourceTimer)? {
+            didSet { oldValue?.deadline.cancel() }
+        }
 
         init(handle: FileHandle, stallTimeout: TimeInterval,
              onFatalWrite: @escaping (Error) -> Void) {
@@ -493,6 +489,7 @@ public final class BridgeClient {
             lock.lock()
             let wasOpen = !invalidated
             invalidated = true
+            activeWrite = nil
             let discarded = jobs
             jobs.removeAll()
             queuedBytes = 0
@@ -520,28 +517,27 @@ public final class BridgeClient {
                     continue
                 }
                 lock.lock()
-                let cancelled = invalidated
-                let serial = nextWriteSerial
-                nextWriteSerial = nextWriteSerial == Int.max ? 1 : nextWriteSerial + 1
-                if !cancelled { activeWriteSerial = serial }
-                lock.unlock()
-                if cancelled {
+                guard !invalidated else {
+                    lock.unlock()
                     job.complete(Self.writeError("sidecar 会话已结束，排队帧未发送"))
                     continue
                 }
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + stallTimeout) { [weak self] in
+                let serial = nextWriteSerial
+                nextWriteSerial = nextWriteSerial == Int.max ? 1 : nextWriteSerial + 1
+                activeWrite = (serial, makeBridgeDeadline(after: stallTimeout, queue: .global(qos: .utility)) { [weak self] in
                     self?.expireWrite(serial: serial)
-                }
+                })
+                lock.unlock()
                 do {
                     try handle.write(contentsOf: job.data)
                     lock.lock()
-                    if activeWriteSerial == serial { activeWriteSerial = nil }
+                    if activeWrite?.serial == serial { activeWrite = nil }
                     let abandoned = invalidated
                     lock.unlock()
                     job.complete(abandoned ? Self.writeError("sidecar 会话已结束，写入结果不可用") : nil)
                 } catch {
                     lock.lock()
-                    if activeWriteSerial == serial { activeWriteSerial = nil }
+                    if activeWrite?.serial == serial { activeWrite = nil }
                     lock.unlock()
                     // write 可能已写出半帧。继续写后续 NDJSON 会让下一帧
                     // 接在残帧后面，故整条传输必须作废并重启 sidecar。
@@ -555,14 +551,14 @@ public final class BridgeClient {
 
         private func expireWrite(serial: Int) {
             lock.lock()
-            guard !invalidated, activeWriteSerial == serial else {
+            guard !invalidated, activeWrite?.serial == serial else {
                 lock.unlock()
                 return
             }
             // 已进入内核的 write 不能安全取消；先废弃排队帧，再终止本代
             // sidecar，使受阻写因读端关闭而返回。进程代际门在 onFatalWrite。
             invalidated = true
-            activeWriteSerial = nil
+            activeWrite = nil
             let discarded = jobs
             jobs.removeAll()
             queuedBytes = 0
@@ -630,21 +626,17 @@ public final class BridgeClient {
 
     // MARK: - 出站面（sidecar → Swift：edge 请求 / notify / ready）
 
-    /// sidecar→Swift 的 edge 请求出口。NOTIFY 类通道的宿主腿在 sidecar 侧
-    /// await sendEdge 的应答（sidecar-entry 对普通 / 交互 edge 分别设
-    /// 30s / 660s 期限）。本回调（管道读取线程）**必须调用 reply 恰好
-    /// 一次**：
-    ///   - reply(result, nil)      → 写 {"edgeId":N,"ok":true,"result":…}
-    ///     （result 为 nil 时 result 键写 JSON null）；
-    ///   - reply(result, error文案) → 写 {"edgeId":N,"ok":false,"error":…}。
-    /// reply 可延后/跨线程调用（edgeId 恰好一次由 sendEdgeReply 的守卫保证；
-    /// stop/重启后迟到应答按代际 loud 丢弃）。对未处理的方法请回落
-    /// defaultEdgeResponse(method:payload:)（自定义不应答 = 挂起，注释声明）。
-    /// 未设置（nil）时由 v1 默认应答策略兜底（defaultEdgeResponse——
-    /// 构造参数 defaultEdgeResponder=true 会在 init 时把默认应答器装进本属性）。
-    /// 线程契约同 onNotify：start() 之前赋值、之后只读。
+    /// Dispatch carries the same generation as reply, even if stop/start overtook frame decoding.
+    private var edgeResponder: ((String, AnyCodable?, Int?, @escaping (AnyCodable?, String?) -> Void) -> Void)?
+
+    /// 管道读取线程调用。自定义实现须恰好应答一次，可延后或跨线程应答。
+    /// reply(result, nil) 为成功，reply(nil, error) 为失败。未处理的方法可回落
+    /// defaultEdgeResponse。start() 之前赋值，之后只读。代际留在默认应答器内部。
     public var onEdgeRequest: ((_ method: String, _ payload: AnyCodable?,
-                                _ reply: @escaping (_ result: AnyCodable?, _ error: String?) -> Void) -> Void)?
+                                _ reply: @escaping (_ result: AnyCodable?, _ error: String?) -> Void) -> Void)? {
+        get { edgeResponder.map { run in { method, payload, reply in run(method, payload, nil, reply) } } }
+        set { edgeResponder = newValue.map { run in { method, payload, _, reply in run(method, payload, reply) } } }
+    }
 
     /// sidecar→Swift 的 notify 事件出口（单向帧，不期待应答；ready 之外的
     /// rendererPush 等）。线程契约同 onEdgeRequest（管道读取线程回调；
@@ -675,6 +667,14 @@ public final class BridgeClient {
         lock.lock()
         defer { lock.unlock() }
         return pending.count
+    }
+
+    /// Retain just the timer so tests can observe cancellation after settlement.
+    func deadlineCancellationForTesting(id: Int) -> (() -> Bool)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let timer = pending[id]?.deadline else { return nil }
+        return { timer.isCancelled }
     }
 
     /// 最近一次 sidecar 进程终止退出码（nil = 尚未观测到终止）。记录路径：
@@ -723,14 +723,14 @@ public final class BridgeClient {
     /// 自定义应答器想整体恢复默认时调用；构造参数 defaultEdgeResponder=true
     /// 时 init 已调用过）。线程：start() 之前调用（与 onNotify 同赋值契约）。
     public func setDefaultEdgeResponder() {
-        onEdgeRequest = { [weak self] method, payload, reply in
+        edgeResponder = { [weak self] method, payload, generation, reply in
             guard let self else { return }
             if let legs = self.edgeHostLegs, legs.canHandleAsync(method: method) {
-                // 异步宿主腿（通知调度等）——reply 恰一次由 sendEdgeReply
-                // 守卫；legs 内部错误一律 loud，绝不挂起。
-                legs.respondAsync(method: method, payload: payload, completion: { result, error in
-                    reply(result, error)
-                })
+                let owner = generation ?? self.lock.withLock { self.sessionGeneration }
+                legs.respondAsync(method: method, payload: payload, isCurrent: { [weak self] in
+                    guard let self else { return false }
+                    return self.lock.withLock { self.sessionGeneration == owner }
+                }, completion: reply)
                 return
             }
             let outcome = self.defaultEdgeResponse(method: method, payload: payload)
@@ -1519,20 +1519,13 @@ public final class BridgeClient {
         // sessionGeneration，并发 start() 会让旧 edgeId 的迟到应答以**新**代际
         // 通过 sendEdgeReply 守卫，写进新会话 stdin。测试接缝（generation nil）回落
         // 到**请求处理时**读取。
-        let replyGeneration: Int
-        if let generation {
-            replyGeneration = generation
-        } else {
-            lock.lock()
-            replyGeneration = sessionGeneration
-            lock.unlock()
-        }
+        let replyGeneration = generation ?? lock.withLock { sessionGeneration }
         let reply: (_ result: AnyCodable?, _ error: String?) -> Void = { [weak self] result, error in
             self?.sendEdgeReply(edgeId: edgeId, generation: replyGeneration,
                                 result: result, error: error)
         }
-        if let responder = onEdgeRequest {
-            responder(method, payload, reply)
+        if let responder = edgeResponder {
+            responder(method, payload, replyGeneration, reply)
         } else {
             let outcome = defaultEdgeResponse(method: method, payload: payload)
             reply(outcome.result, outcome.error)
@@ -1652,62 +1645,59 @@ public final class BridgeClient {
         return id
     }
 
-    /// 发起一次方法调用：编码帧 → 登记 continuation / 启动期限 → 有界入队
-    /// → 等响应。调用线程绝不直接写 stdin；默认期限 60s，页面可指定更长
-    /// 的交互操作期限。期限覆盖排队、管道写、sidecar 执行和响应读取。
-    /// 成功返回 AnyCodable（ok=true；result 为 JSON null 时给 .null）；
-    /// ok=false 抛 NSError(domain:"BridgeClient", code:1, userInfo 带 error
-    /// 文案)；本地失败（未运行 code 2 / 写失败 code 3 / 进程退出 code 4 /
-    /// 帧超限 FrameCodecError）对应抛出。可跨线程并发调用（内部锁保证 id
-    /// 唯一、写串行、pending 安全）。
+    /// 调用期限覆盖排队、管道写、sidecar 执行和响应读取。默认 60s。
     public func invoke(method: String, payload: AnyCodable? = nil,
                        timeout: TimeInterval? = nil) async throws -> AnyCodable {
-        // 先占 id 后编码：编码失败（超限等）仅烧号、不登记、不悬挂——id
-        // 单调语义不受影响。
-        let id = allocateID()
-        let data = try FrameCodec.encodeRequest(id: id, method: method, payload: payload)
-        return try await withCheckedThrowingContinuation { continuation in
-            // 登记先于入队：sidecar 只可能收到帧后应答；写器与登记在同一
-            // 锁段取出，stop 后旧写器会失效。所有终局路径以 pending 的移除
-            // 权决定谁 resume，超时与写失败 / sidecar 退出不会二次 resume。
-            var writer: OutboundWriter?
-            var requestGeneration: Int?
-            lock.lock()
-            if let currentWriter = outboundWriter,
-               let process = process, process.isRunning {
-                pending[id] = PendingEntry(continuation: continuation, generation: sessionGeneration)
-                requestGeneration = sessionGeneration
-                writer = currentWriter
+        try await withCheckedThrowingContinuation { continuation in
+            enqueueRequest(method: method, payload: payload, timeout: timeout) {
+                continuation.resume(with: $0)
             }
-            lock.unlock()
-            guard let writer, let requestGeneration else {
-                // 本地化：bridge.invokeFailed（invoke 失败随宿主腿回页面）。
-                continuation.resume(throwing: Self.makeError(
-                    code: Self.errorCodeNotRunning,
-                    message: NativeText.string(.bridgeInvokeFailed)))
-                return
-            }
+        }
+    }
 
-            let effectiveTimeout = timeout.map { max($0, 0.01) } ?? 60.0
-            DispatchQueue.global().asyncAfter(deadline: .now() + effectiveTimeout) { [weak self] in
-                self?.expirePending(id: id, generation: requestGeneration)
-            }
-            let enqueued = writer.enqueue(data: data, shouldWrite: { [weak self] in
-                guard let self else { return false }
-                self.lock.lock()
-                defer { self.lock.unlock() }
-                return self.pending[id]?.generation == requestGeneration
-                    && self.sessionGeneration == requestGeneration
-                    && self.process != nil
-            }, complete: { [weak self] error in
-                guard let error else { return }
-                self?.failPendingWrite(id: id, generation: requestGeneration, error: error)
-            })
-            if !enqueued {
-                failPendingWrite(id: id, generation: requestGeneration,
-                                 error: Self.makeError(code: Self.errorCodeWriteFailed,
-                                                       message: "sidecar 出站写队列已满或关闭"))
-            }
+    /// 仅供主窗顺序提交小型宿主事件。返回前登记并入队，不等管道写入或响应。
+    /// 失败可同步发生或来自后台线程，回调不能直接操作 UI。
+    func postHostEvent(method: String, payload: AnyCodable?, onFailure: @escaping (Error) -> Void) {
+        enqueueRequest(method: method, payload: payload, timeout: nil) {
+            if case .failure(let error) = $0 { onFailure(error) }
+        }
+    }
+
+    /// 编码失败只消耗 id。登记先于写入，所有终局路径按代际移除 pending 后才结算。
+    func enqueueRequest(method: String, payload: AnyCodable?, timeout: TimeInterval?,
+                        complete: @escaping BridgePendingRequest.Completion) {
+        let id = allocateID()
+        let data: Data
+        do { data = try FrameCodec.encodeRequest(id: id, method: method, payload: payload) }
+        catch { complete(.failure(error)); return }
+        lock.lock()
+        guard let writer = outboundWriter, process?.isRunning == true else {
+            lock.unlock()
+            complete(.failure(Self.makeError(code: Self.errorCodeNotRunning,
+                                              message: NativeText.string(.bridgeInvokeFailed))))
+            return
+        }
+
+        let requestGeneration = sessionGeneration
+        pending[id] = BridgePendingRequest(complete, generation: requestGeneration, timeout: timeout) { [weak self] in
+            self?.expirePending(id: id, generation: requestGeneration)
+        }
+        lock.unlock()
+        let enqueued = writer.enqueue(data: data, shouldWrite: { [weak self] in
+            guard let self else { return false }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.pending[id]?.generation == requestGeneration
+                && self.sessionGeneration == requestGeneration
+                && self.process != nil
+        }, complete: { [weak self] error in
+            guard let error else { return }
+            self?.failPendingWrite(id: id, generation: requestGeneration, error: error)
+        })
+        if !enqueued {
+            failPendingWrite(id: id, generation: requestGeneration,
+                             error: Self.makeError(code: Self.errorCodeWriteFailed,
+                                                   message: "sidecar 出站写队列已满或关闭"))
         }
     }
 
@@ -1715,79 +1705,63 @@ public final class BridgeClient {
         lock.lock()
         let entry = pending[id]
         let removed = entry?.generation == generation && sessionGeneration == generation
-            && process != nil ? pending.removeValue(forKey: id) : nil
+            && process != nil ? pending.removeValue(forKey: id)?.take() : nil
         lock.unlock()
-        removed?.continuation.resume(throwing: Self.makeError(
+        removed?(.failure(Self.makeError(
             code: Self.errorCodeWriteFailed,
             message: NativeText.format(.bridgeWriteFailed, Int32(id),
-                                       error.localizedDescription)))
+                                       error.localizedDescription))))
     }
 
-    /// A-side invoke deadline. The pending map is the single continuation
-    /// owner, so response, stop and expiry race safely through one removal.
     private func expirePending(id: Int, generation: Int) {
         lock.lock()
         let entry = pending[id]
-        let removed = entry?.generation == generation ? pending.removeValue(forKey: id) : nil
+        let removed = entry?.generation == generation ? pending.removeValue(forKey: id)?.take() : nil
         lock.unlock()
-        removed?.continuation.resume(throwing: Self.makeError(
-            code: Self.errorCodeTimedOut, message: "bridge invoke timed out"))
+        removed?(.failure(Self.makeError(
+            code: Self.errorCodeTimedOut, message: "bridge invoke timed out")))
     }
 
-    /// 响应分发：锁内取走 pending 条目（id 所有权转移），锁外 resume。
+    /// 响应分发：锁内取走 pending 条目（id 所有权转移），锁外结算。
     /// 未知/重复 id → loud（响应必须与未决请求一一配对，id 纪律）。
     private func deliverResponse(id: Int, ok: Bool, result: AnyCodable?, error: String?) {
-        var continuation: CheckedContinuation<AnyCodable, Error>?
         lock.lock()
-        continuation = pending.removeValue(forKey: id)?.continuation
+        let complete = pending.removeValue(forKey: id)?.take()
         lock.unlock()
-        guard let continuation else {
+        guard let complete else {
             log("收到未知/重复 id=\(id) 的响应帧（无对应未决请求），丢弃")
             return
         }
         if ok {
-            continuation.resume(returning: result ?? .null)
+            complete(.success(result ?? .null))
         } else {
-            // spec：ok=false → NSError，domain "BridgeClient"，code 1，
-            // userInfo 带 error 文案（error 缺省时给兜底文案——解码容忍层）。
-            // 本地化：bridge.responseWithoutError（sidecar 违约时壳自己的兜底文案）。
             let message = error ?? NativeText.string(.bridgeResponseWithoutError)
-            continuation.resume(throwing: Self.makeError(code: Self.errorCodeInvocationFailed,
-                                                         message: message))
+            complete(.failure(Self.makeError(code: Self.errorCodeInvocationFailed, message: message)))
         }
     }
 
-    /// 全部未决请求作废（进程退出 / stop）：锁内清空字典，锁外逐个 resume
-    /// throw（code 4）。与 deliverResponse 互斥，续体恰好一次由字典所有权保证。
-    /// `reason` 既是落盘日志片段、也是该 NSError 的 localizedDescription——调用方
-    /// 传 **NativeText 已本地化**的文案（日志尾注仍是壳内中文诊断）。
-    /// 代际分桶结算版本：判定、
-    /// 按代际取条目、排空在**同一次加锁**内完成。只结算 `generation`（nil = 全部）
-    /// 登记的条目——既不误杀新会话刚登记的 invoke，也不让旧会话自己的请求悬挂
-    /// （全局门跳过旧条目会把它永久留在 pending）。
-    /// 返回值 = 该代际是否仍是当前会话（调用方据此决定 onTerminated 等终局动作）。
+    /// stop / 退出按代际清空（nil = 全部）再以 code 4 结算。旧代请求也需结算，
+    /// 仅回调等终局动作由返回值决定。reason 同时用于日志和本地化错误文案。
     @discardableResult
     private func failAllPending(reason: String, ifGeneration generation: Int?) -> Bool {
-        var drained: [CheckedContinuation<AnyCodable, Error>] = []
+        var drained: [BridgePendingRequest.Completion] = []
         lock.lock()
         let isCurrent = generation == nil || sessionGeneration == generation
         if let generation {
             for (id, entry) in pending where entry.generation == generation {
                 if let removed = pending.removeValue(forKey: id) {
-                    drained.append(removed.continuation)
+                    drained.append(removed.take())
                 }
             }
         } else {
-            drained = pending.values.map(\.continuation)
+            drained = pending.values.map { $0.take() }
             pending.removeAll()
         }
         lock.unlock()
         guard !drained.isEmpty else { return isCurrent }
         log("\(reason)（\(drained.count) 个未决请求作废）")
         let error = Self.makeError(code: Self.errorCodePendingDropped, message: reason)
-        for continuation in drained {
-            continuation.resume(throwing: error)
-        }
+        for complete in drained { complete(.failure(error)) }
         return isCurrent
     }
 

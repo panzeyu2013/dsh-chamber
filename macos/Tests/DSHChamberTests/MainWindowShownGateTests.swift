@@ -140,8 +140,19 @@ final class MainWindowShownGateTests: XCTestCase {
                        "NSApplication.didBecomeActiveNotification"] {
             XCTAssertTrue(source.contains(anchor), "MainWindowController 必须保留观察者：\(anchor)")
         }
-        XCTAssertTrue(source.contains("name: NSApplication.didHideNotification, object: nil)"),
-                      "didHide 是应用级通知（object = NSApp）：object 传 window 会成死观察者")
+        for (notifications, object) in [
+            ("NSApplication.didHideNotification, NSApplication.didUnhideNotification", "nil"),
+            ("NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification", "window")
+        ] {
+            let registration = try XCTUnwrap(source.components(separatedBy: "for name in [\(notifications)] {").dropFirst().first)
+            let body = try XCTUnwrap(registration.components(separatedBy: "}").first)
+            XCTAssertTrue(body.contains("#selector(windowBackdropVisibilityDidChange(_:))"))
+            XCTAssertTrue(body.contains("name: name, object: \(object))"))
+        }
+        XCTAssertEqual(source.components(separatedBy: "name: NSWindow.didBecomeKeyNotification").count - 1, 1)
+        XCTAssertTrue(source.contains("restoreWindowVisibility(becameKey: true)"))
+        XCTAssertTrue(source.contains("if needsDisplaySample { logRefreshRateIfChanged() }"))
+        XCTAssertFalse(source.contains("windowDidRestoreToScreen"))
         XCTAssertTrue(source.contains("mainWindowShownGate.shouldEmit(windowVisible: visible)"),
                       "两条恢复腿必须经去重门放行")
         XCTAssertTrue(source.contains("mainWindowShownGate.windowDidLeaveScreen()"),

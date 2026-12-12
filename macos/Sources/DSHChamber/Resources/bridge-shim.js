@@ -1237,8 +1237,7 @@
   }
 
   var upstreamActiveOperation = 'check'
-  /** Chamber UpdateState -> upstream DesktopUpdatePresentation (verbatim port of
-   *  the Electron carrier mapping in preload.cts). */
+  /** Chamber UpdateState -> upstream DesktopUpdatePresentation. */
   function toUpstreamUpdatePresentation(state) {
     var version = state !== null && state !== undefined && state.latestVersion !== null && state.latestVersion !== undefined
       ? state.latestVersion : undefined
@@ -1264,6 +1263,11 @@
       case 'installing': return withVersion('installing')
       case 'error': {
         var failed = withVersion('error')
+        // Coalesced progress and a fresh document can both miss the operation.
+        // Older sidecars only supply the phase, so keep the observed fallback.
+        if (state.failedOperation === 'check' || state.failedOperation === 'download' || state.failedOperation === 'install') {
+          upstreamActiveOperation = state.failedOperation
+        }
         failed.failure = upstreamActiveOperation
         return failed
       }

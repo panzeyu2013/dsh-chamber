@@ -33,7 +33,7 @@ final class HostFactsDiffTests: XCTestCase {
     func testIdenticalRepeatYieldsNoPayload() {
         // 同键同值重复（如窗口反复成为 key / 重复 resign）：payload 为空 =
         // 无需推送；簿记不变。
-        var last = ["focused": true]
+        let last = ["focused": true]
         let (payload, merged) = MainWindowController.hostFactsDiff(
             last: last,
             changes: ["focused": true]

@@ -80,7 +80,7 @@ final class RendererRecoveryTests: XCTestCase {
         for missing in [nil, Double(-1)] as [Double?] {
             XCTAssertTrue(
                 RendererCrashAttribution.describe(secondsSinceLoad: missing, ordinal: 1)
-                    .contains("尚无完成的加载"),
+                    .contains("尚无完成的加载")
             )
         }
     }
