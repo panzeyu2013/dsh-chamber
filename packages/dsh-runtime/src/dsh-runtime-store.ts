@@ -16,6 +16,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  type Stats,
 } from 'node:fs'
 import { lstat as lstatP, readdir as readdirP } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -762,6 +763,10 @@ export function clearActivationJournal(baseDir: string): void {
   removeRuntimeFileNoFollow(baseDir, activationJournalPath(baseDir))
 }
 
+function isVersionTreeEntry(name: string, isDirectory: boolean): boolean {
+  return isDirectory && !name.startsWith('.') && EXACT_SEMVER.test(name)
+}
+
 export function listVersionTrees(baseDir: string): string[] {
   let entries
   try {
@@ -771,7 +776,7 @@ export function listVersionTrees(baseDir: string): string[] {
     throw error
   }
   return entries
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && EXACT_SEMVER.test(entry.name))
+    .filter((entry) => isVersionTreeEntry(entry.name, entry.isDirectory()))
     .map((entry) => entry.name)
     .sort()
 }
@@ -1592,26 +1597,7 @@ async function yieldToEventLoop(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
-async function chargeNodeAsync(
-  path: string,
-  target: AsyncWalkTarget,
-  rootMissingIsZero: boolean,
-  acc: AsyncDiskAcc,
-  opts: Required<Pick<RuntimeDiskWalkOptions, 'yieldEvery' | 'onVisited'>>,
-): Promise<void> {
-  let info
-  try {
-    info = await lstatP(path)
-  } catch (error) {
-    // 根级 ENOENT = 该根不存在；其余（含并发删除的嵌套 ENOENT）一律抛错——绝不静默计 0。
-    if (rootMissingIsZero && (error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw error
-  }
-  acc.visited += 1
-  if (acc.visited % opts.yieldEvery === 0) {
-    opts.onVisited?.(acc.visited)
-    await yieldToEventLoop()
-  }
+function chargeNode(info: Stats, target: AsyncWalkTarget, acc: AsyncDiskAcc): void {
   const key = `${info.dev}:${info.ino}`
   // 类别逐路径求和：每处出现都计；去重只作用于 unclassified/total identity 集。
   switch (target) {
@@ -1635,11 +1621,52 @@ async function chargeNodeAsync(
     acc.totalSeen.add(key)
     acc.totalBytes += info.size
   }
-  if (!info.isDirectory()) return
-  // readdir 竞态（lstat 与 readdir 之间目录消失）让错误直接向上传播：绝不静默计 0。
-  const names = await readdirP(path)
-  for (const name of names) {
-    await chargeNodeAsync(join(path, name), target, false, acc, opts)
+}
+
+// 整次遍历共享一个批窗口。始终等本批所有读取结束再返回错误或开启下一批。
+const DISK_READ_BATCH = 8
+
+async function readDiskNode(path: string, root: string) {
+  let info: Stats
+  try {
+    info = await lstatP(path)
+  } catch (error) {
+    // 仅顶层条目消失按 0 处理，嵌套缺失或 lstat 后的 readdir 失败均向上传播。
+    if (path === root && (error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  return { path, info, names: info.isDirectory() ? await readdirP(path) : null }
+}
+
+async function chargeTreeAsync(
+  root: string,
+  target: AsyncWalkTarget,
+  acc: AsyncDiskAcc,
+  opts: Required<RuntimeDiskWalkOptions>,
+): Promise<void> {
+  // 目录栈保留 readdir 原有的文件名数组，只给当批节点分配完整路径。
+  const stack = [{ path: '', names: [root], index: 0 }]
+  while (stack.length > 0) {
+    const batch = []
+    while (batch.length < DISK_READ_BATCH && stack.length > 0) {
+      const dir = stack[stack.length - 1]!
+      const name = dir.names[dir.index++]!
+      if (dir.index === dir.names.length) stack.pop()
+      batch.push(readDiskNode(dir.path === '' ? name : join(dir.path, name), root))
+    }
+    const results = await Promise.allSettled(batch)
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason
+      if (result.value === null) continue
+      const { path, info, names } = result.value
+      chargeNode(info, target, acc)
+      if (names !== null && names.length > 0) stack.push({ path, names, index: 0 })
+      acc.visited += 1
+      if (acc.visited % opts.yieldEvery === 0) {
+        opts.onVisited(acc.visited)
+        await yieldToEventLoop()
+      }
+    }
   }
 }
 
@@ -1647,10 +1674,10 @@ async function chargeNodeAsync(
  *  有序规则（声明序首个命中；无命中 = unclassified 残渣），新增类别只改这一处，
  *  杜绝「谓词认了而 switch 漏分类」的双份维护陷阱。 */
 const ENTRY_TARGET_RULES: ReadonlyArray<{
-  test: (name: string, isDirectory: boolean, treeSet: Set<string>) => boolean
+  test: (name: string, isDirectory: boolean) => boolean
   target: AsyncWalkTarget
 }> = [
-  { test: (name, isDirectory, treeSet) => treeSet.has(name) && isDirectory, target: 'versionTree' },
+  { test: isVersionTreeEntry, target: 'versionTree' },
   { test: (name, isDirectory) => isDirectory && name.startsWith('.work-'), target: 'work' },
   { test: (name, isDirectory) => isDirectory && name.endsWith('.failed'), target: 'failure' },
   { test: name => isRuntimePublishBackupName(name), target: 'failure' },
@@ -1668,9 +1695,9 @@ const ENTRY_TARGET_RULES: ReadonlyArray<{
 ]
 
 /** runtimeEntries 顶层条目 → 会计类别（规则表驱动的唯一分类来源）。 */
-function asyncTargetForEntry(name: string, isDirectory: boolean, treeSet: Set<string>): AsyncWalkTarget {
+function asyncTargetForEntry(name: string, isDirectory: boolean): AsyncWalkTarget {
   for (const rule of ENTRY_TARGET_RULES) {
-    if (rule.test(name, isDirectory, treeSet)) return rule.target
+    if (rule.test(name, isDirectory)) return rule.target
   }
   return 'unclassified'
 }
@@ -1683,12 +1710,11 @@ export async function runtimeDiskSummaryAsync(
 ): Promise<RuntimeDiskSummary> {
   const opts = {
     // yieldEvery ≤0 会让 visited % yieldEvery 恒为 NaN 而永不让渡（静默退化为阻塞遍历），钳制到 ≥1。
-    yieldEvery: Math.max(1, Math.floor(options.yieldEvery ?? 512)),
+    yieldEvery: Math.max(1, Math.floor(options.yieldEvery ?? 512) || 1),
     onVisited: options.onVisited ?? (() => undefined),
   }
   const runtime = runtimeDirPath(baseDir)
-  const trees = listVersionTrees(baseDir)
-  const treeSet = new Set(trees)
+  let versionTrees = 0
   const acc: AsyncDiskAcc = {
     versionTreeBytes: 0, storeBytes: 0, cacheBytes: 0, installHomeBytes: 0,
     xdgCacheBytes: 0, workBytes: 0, failureBytes: 0, snapshotBytes: 0,
@@ -1720,20 +1746,16 @@ export async function runtimeDiskSummaryAsync(
   }
   // 单遍主循环：runtimeEntries（readdir 顺序）→ restore 备份；根级缺失为 0，嵌套并发删除向上抛。
   for (const entry of runtimeEntries) {
-    await chargeNodeAsync(
-      join(runtime, entry.name),
-      asyncTargetForEntry(entry.name, entry.isDirectory, treeSet),
-      true,
-      acc,
-      opts,
-    )
+    const target = asyncTargetForEntry(entry.name, entry.isDirectory)
+    if (target === 'versionTree') versionTrees += 1
+    await chargeTreeAsync(join(runtime, entry.name), target, acc, opts)
   }
   for (const backup of restoreBackups) {
     // backup 已是绝对路径；path.join 对绝对第二参是拼接而非重定基，绝不能再次 join。
-    await chargeNodeAsync(backup, 'restoreBackup', true, acc, opts)
+    await chargeTreeAsync(backup, 'restoreBackup', acc, opts)
   }
   return {
-    versionTrees: trees.length,
+    versionTrees,
     versionTreeBytes: acc.versionTreeBytes,
     storeBytes: acc.storeBytes,
     cacheBytes: acc.cacheBytes,

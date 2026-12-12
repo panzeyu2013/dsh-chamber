@@ -204,3 +204,15 @@ test('maxReruns 钳制：0/负数/NaN 按 1（链仍至少跑首遍）', async (
     assert.equal(runs, 1)
   }
 })
+
+test('a compute that throws before returning a promise releases the chain for retries', async () => {
+  let calls = 0
+  const refresh = createCoalescedRefresher(() => {
+    if (++calls === 1) throw new Error('sync failure')
+    return Promise.resolve(calls)
+  })
+  const first = refresh()
+  assert.equal(refresh(), first)
+  await assert.rejects(first, /sync failure/)
+  assert.equal(await refresh(), 2)
+})

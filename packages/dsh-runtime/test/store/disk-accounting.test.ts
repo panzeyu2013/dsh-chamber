@@ -267,3 +267,18 @@ test('builtin activation intents accept the exact builtin-anchor sentinel (F4 sh
     targetVersion: 'builtin-anchor', manualRollback: false, intentKind: 'version-switch',
   }), /不安全/);
 });
+
+test('a nested entry disappearing between directory enumeration and its batch fails the walk', async t => {
+  const base = freshBase()
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const dir = path.join(base, 'dsh-runtime', '.pnpm-store')
+  mkdirSync(dir, { recursive: true })
+  for (let i = 0; i < 18; i++) writeFileSync(path.join(dir, String(i)), 'content')
+  await assert.rejects(runtimeDiskSummaryAsync(base, undefined, {
+    yieldEvery: 1,
+    onVisited(n) { if (n === 1) rmSync(path.join(dir, '10')) },
+  }), (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT')
+  const retry = await runtimeDiskSummaryAsync(base)
+  assert.equal(retry.totalBytes, retry.storeBytes)
+  assert.ok(retry.totalBytes > 0)
+})

@@ -20,7 +20,7 @@ paint/resource，buffered），boot/eval 每个 run 还执行 `Page.reload`（sw
 | `boot-measure.mjs` | 场景① 启动（骨架 → 内容）：`Page.reload` 冷启 ×N，记录长任务/CLS/区间 |
 | `switch-measure.mjs` | 场景② 跨来源切换 / 场景③ 连点 ×N（热切换面；口径见本文「指标口径」节）。**I9**：目标按 `[data-chamber-section]` + 行文本定位（可用 `--source-a/-workspace-a/-source-b/-workspace-b` 指定），`NOROW/HIDDEN/NOSECTION` 即退出 1；结果含 `paintSeen/paintAfterSettle`（"安静"≠"切到了"）。**I15**：`--require-switch` 为严格档——未在安静样本上绘制目标实例即失败 |
 | `eval-measure.mjs` | T6/H3 归因探针：每 run 新建 CDP 连接（导航竞态下旧 ws 会挂起）→ reload → 长任务 + JS 资源清单 |
-| `disk-walk-baseline.mjs` | T3 磁盘统计曲线：合成 .pnpm-store 形态 fixture（深层嵌套/符号链接/硬链接去重面）上同步 vs 异步实现描点（`--async` 切换测量目标） |
+| `disk-walk-baseline.mjs` | 在合成 .pnpm-store 目录树上测量异步磁盘统计的耗时和 CPU 时间。每个规模运行五次，`--packages` 可指定包数，保留旧参数 `--async` |
 | `measure-ui.mjs` | **稳态基线尺子**（2026 性能整改验收）：附加运行中实例，采 DOM 节点/挂载视图数/JS 堆基数 + 空闲 N 秒长任务 + 合成输入帧间隔 + 可选 5s CPU profile，输出固定 schema 基线 JSON 供 A/B 对照 |
 | `switch-frame-probe.mjs` | 切源帧判据采集：注入 `perf-marks` 标记 → 采样帧 → 用 `switchFrameVerdict` 判「无可见视图帧 / 平色 #fff 帧 / 主题不匹配进度面」三形态白帧（Leg A rAF + Leg B 屏幕录制 `--screencast`） |
 | `collect-boot.mjs` | Swift 单调时钟记录 `Process.run` 调用首尾、首次读到子进程管道字节、sidecar ready、`firstFrame`（文档提交）和 `pageReady`（首次成功通知握手）。Sidecar 各阶段按进程内时钟单独汇报。按重启前的日志字节偏移取样，跨一次轮转保留旧日志尾部。启动中 sidecar 重启或握手不完整的样本排除，整组没有有效样本时退出失败。工具按所选应用包的完整可执行路径重启，需要 `--yes`。等待优雅退出最多 15 秒，然后发送 SIGTERM。发送 SIGKILL 还需 `--force-quit`。`--self-test` 覆盖同名应用、解析、轮转和分位数。 |
@@ -49,8 +49,7 @@ node scripts/perf/switch-measure.mjs 2 --source-a 本地实例 --workspace-a Des
      --source-b test --workspace-b test --out scripts/perf/data/switch-xxx.json         # 显式指定 A/B（I9）
 node scripts/perf/switch-measure.mjs 2 --require-switch --out scripts/perf/data/switch-strict.json  # 严格档（I15）
 node scripts/perf/eval-measure.mjs 3 --out scripts/perf/data/eval-xxx.json          # H3 归因
-node scripts/perf/disk-walk-baseline.mjs            --out scripts/perf/data/disk-walk-before.json  # 同步（改造前）
-node scripts/perf/disk-walk-baseline.mjs --async    --out scripts/perf/data/disk-walk-after.json   # 异步（改造后）
+node scripts/perf/disk-walk-baseline.mjs --packages 2000,8000 --out scripts/perf/data/disk-walk-baseline.json
 node scripts/perf/measure-ui.mjs --idle 15 --clicks 5 --out scripts/perf/data/measure-ui-before.json  # 稳态基线（整改前）
 node scripts/perf/measure-ui.mjs --profile         --out scripts/perf/data/measure-ui-profile.json    # 附 5s CPU profile
 node scripts/perf/budget-check.mjs --baseline scripts/perf/data/measure-ui-before.json \

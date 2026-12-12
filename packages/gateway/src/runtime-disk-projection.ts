@@ -18,36 +18,37 @@ export interface RuntimeDiskProjection {
 export function createRuntimeDiskProjection(deps: { baseDir: string; dshHome: string }): RuntimeDiskProjection {
   const { baseDir, dshHome } = deps
   const DISK_CACHE_TTL_MS = 30_000
-  let diskCache: {
-    checkedAt: number
-    usage: RuntimeDiskSummary | null
-    error: string | null
-  } | null = null
-  // 磁盘统计走异步单遍遍历（按批让渡事件循环）+ 节流/单飞：TTL 缓存挡住认证的
-  // 3s UI 轮询，冷缓存与 force 路径经 createCoalescedRefresher 合并并发请求，
-  // 绝不串行叠加或冻结网关进程。非 force 冷缓存请求在链在途时静默 join
-  // （陈旧度 ≤ 在途一遍，不适用 TTL 保证）；force 安装闸口不 join、新鲜度不变。
-  const refreshDiskUsage = createCoalescedRefresher(() => runtimeDiskSummaryAsync(baseDir, dshHome))
+  type Result = { usage: RuntimeDiskSummary | null; error: string | null }
+  let diskCache: { checkedAt: number; result: Result } | null = null
+  let generation = 0
+  let readingGeneration = 0
+
+  // Each pass owns its start time and generation. A late reader can still receive
+  // its own result, but cannot put obsolete disk evidence back into the TTL cache.
+  const refresh = createCoalescedRefresher(async (): Promise<Result> => {
+    readingGeneration = generation
+    const checkedAt = Date.now()
+    let result: Result
+    try {
+      result = { usage: await runtimeDiskSummaryAsync(baseDir, dshHome), error: null }
+    } catch (error) {
+      result = { usage: null, error: sanitizeRouteError(error instanceof Error ? error.message : String(error)) }
+    }
+    if (readingGeneration === generation) diskCache = { checkedAt, result }
+    return result
+  })
+
   return {
     async projection(force = false) {
-      const now = Date.now()
-      if (!force && diskCache !== null && now - diskCache.checkedAt < DISK_CACHE_TTL_MS) {
-        return { usage: diskCache.usage, error: diskCache.error }
+      if (!force && diskCache && Date.now() - diskCache.checkedAt < DISK_CACHE_TTL_MS) {
+        return { ...diskCache.result }
       }
-      try {
-        // 非 force 静默 join；force 安装闸口不传选项，保持默认补跑语义。
-        const usage = await refreshDiskUsage(force ? undefined : { rerunOnJoin: false })
-        diskCache = { checkedAt: now, usage, error: null }
-      } catch (error) {
-        diskCache = {
-          checkedAt: now,
-          usage: null,
-          error: sanitizeRouteError(error instanceof Error ? error.message : String(error)),
-        }
-      }
-      return { usage: diskCache.usage, error: diskCache.error }
+      // Ordinary UI polls share a pass. A write gate or a newly invalidated
+      // generation asks for a fresh pass if it encounters an older one in flight.
+      return { ...await refresh({ rerunOnJoin: force || readingGeneration !== generation }) }
     },
     invalidate() {
+      generation += 1
       diskCache = null
     },
   }

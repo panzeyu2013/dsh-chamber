@@ -1,34 +1,25 @@
 #!/usr/bin/env node
 /**
- * 合成基线：同步磁盘统计遍历的耗时曲线（场景⑥主进程阻塞估算锚点）。
- *
- * 测量对象：dsh-runtime-store.ts 现有同步实现（runtimeDiskSummary /
- * measurePathBytes / measureDedupedBytes 全树 lstat+readdir 递归）。
- * 在合成目录树上跑（.pnpm-store 形态：深层嵌套 + 大量小文件 + 符号链接），
- * 按条目数描点（中位数/最大，≥5 次）。同脚本复测即得前后对照
- * （--async 变体切换到 runtimeDiskSummaryAsync 测量目标）。
- *
- * 用法：node scripts/perf/disk-walk-baseline.mjs [--async] [--out scripts/perf/data/disk-walk-baseline.json]
- * 不加新依赖：node 24 类型擦除直跑 TS。
+ * 合成 .pnpm-store 目录树，测量当前 runtimeDiskSummaryAsync 的五次遍历。
+ * node scripts/perf/disk-walk-baseline.mjs [--packages 2000,8000] [--out PATH]
  */
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, linkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { runtimeDiskSummary, runtimeDiskSummaryAsync } from '../../packages/dsh-runtime/src/dsh-runtime-store.ts'
+import { parseArgs } from 'node:util'
+import { runtimeDiskSummaryAsync } from '../../packages/dsh-runtime/src/dsh-runtime-store.ts'
 
-const useAsync = process.argv.includes('--async')
-const measure = useAsync ? runtimeDiskSummaryAsync : runtimeDiskSummary
-const outFlag = process.argv.indexOf('--out')
-const outPath = outFlag >= 0 ? process.argv[outFlag + 1] : 'scripts/perf/data/disk-walk-baseline.json'
+const { values } = parseArgs({ options: {
+  async: { type: 'boolean' }, // 兼容旧命令，现行实现统一异步遍历。
+  out: { type: 'string', default: 'scripts/perf/data/disk-walk-baseline.json' },
+  packages: { type: 'string', default: '2000,8000,32000,100000' },
+} })
+const outPath = values.out
+const sizes = values.packages.split(',').map(Number)
+if (sizes.some(n => !Number.isSafeInteger(n) || n <= 0)) throw new Error('--packages expects positive integer counts')
 
-/**
- * 真实布局（desktop owner：<userData>/runtime 下版本树 + .pnpm-store +
- * .pnpm-cache + snapshots；<userData>/state/dsh-home 为 dshHome）。
- * $storePkgs 个 store 包；每包：package.json + index.js + 内部 .bin 符号链接
- * （.pnpm-store 形态）。版本树每 $storePkgs/8 个包以硬链接复用 store 文件
- * （真实 pnpm 链接面，专打 measureDedupedBytes 的 (dev,ino) 去重路径）。
- */
+/** 每八个包复用一个硬链接到版本树，覆盖跨目录的设备号与 inode 去重。 */
 function buildTree(root, storePkgs) {
   const runtime = join(root, 'dsh-runtime')
   const store = join(runtime, '.pnpm-store')
@@ -44,10 +35,7 @@ function buildTree(root, storePkgs) {
     mkdirSync(join(store, `pkg-${i}@1.0.0`, 'node_modules', '.bin'), { recursive: true })
     symlinkSync(js, join(store, `pkg-${i}@1.0.0`, 'node_modules', '.bin', `pkg-${i}`))
     if (i % 8 === 0) {
-      const vpkg = join(version, 'node_modules', '.pnpm', `pkg-${i}@1.0.0`, 'node_modules', `pkg-${i}`)
-      mkdirSync(join(vpkg, '..'), { recursive: true })
-      // 硬链接复用 store 实体（dedupe 面）— 目录内以真实文件链入
-      const vdir = join(version, 'node_modules', '.pnpm', `pkg-${i}@1.0.0`, 'node_modules', `pkg-${i}`, '..', `pkg-${i}`)
+      const vdir = join(version, 'node_modules', '.pnpm', `pkg-${i}@1.0.0`, 'node_modules', `pkg-${i}`)
       mkdirSync(vdir, { recursive: true })
       linkSync(js, join(vdir, 'index.js'))
       writeFileSync(join(vdir, 'index.mjs'), 'y'.repeat(512))
@@ -62,26 +50,31 @@ function buildTree(root, storePkgs) {
 }
 
 const points = []
-for (const n of [2000, 8000, 32000, 100000]) {
+for (const n of sizes) {
   console.error('building point n=' + n)
   const root = mkdtempSync(join(tmpdir(), 'dsh-disk-walk-'))
   try {
     buildTree(root, n)
     const runs = []
     for (let i = 0; i < 5; i++) {
+      const cpu = process.cpuUsage()
       const t0 = performance.now()
-      const result = await measure(root)
-      runs.push({ ms: performance.now() - t0, totalBytes: result.totalBytes })
+      const result = await runtimeDiskSummaryAsync(root)
+      const elapsed = process.cpuUsage(cpu)
+      runs.push({ ms: performance.now() - t0, cpuMs: (elapsed.user + elapsed.system) / 1000, totalBytes: result.totalBytes })
     }
     runs.sort((a, b) => a.ms - b.ms)
-    const entries = n * 4 + (n / 8) * 2
-    points.push({ approxEntries: entries, runsMs: runs.map(r => +r.ms.toFixed(1)), medianMs: +runs[2].ms.toFixed(1), maxMs: +runs[4].ms.toFixed(1), totalBytes: runs[0].totalBytes })
+    if (runs.some(r => r.totalBytes !== runs[0].totalBytes)) throw new Error('disk accounting varied on a fixed tree')
+    // 每包四目录、两文件、一条符号链接，每八包多三目录和两文件。另有八个固定节点。
+    const entries = n * 7 + Math.ceil(n / 8) * 5 + 8
+    points.push({ packages: n, approxEntries: entries, runsCpuMs: runs.map(r => +r.cpuMs.toFixed(1)),
+      runsMs: runs.map(r => +r.ms.toFixed(1)), medianMs: +runs[2].ms.toFixed(1), maxMs: +runs[4].ms.toFixed(1), totalBytes: runs[0].totalBytes })
     console.log(`entries≈${entries.toLocaleString()}: median ${points.at(-1).medianMs}ms max ${points.at(-1).maxMs}ms bytes=${runs[0].totalBytes}`)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 }
 
-mkdirSync(new URL('.', new URL(`file://${process.cwd()}/${outPath}`)).pathname, { recursive: true })
-writeFileSync(outPath, JSON.stringify({ impl: useAsync ? 'async' : 'sync', at: new Date().toISOString(), env: { node: process.version, platform: process.platform, arch: process.arch }, points }, null, 2))
+mkdirSync(dirname(outPath), { recursive: true })
+writeFileSync(outPath, JSON.stringify({ impl: 'async', at: new Date().toISOString(), env: { node: process.version, platform: process.platform, arch: process.arch }, points }, null, 2))
 console.log(`written: ${outPath}`)

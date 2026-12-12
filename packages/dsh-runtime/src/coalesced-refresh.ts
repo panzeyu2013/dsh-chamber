@@ -38,12 +38,15 @@ export function createCoalescedRefresher<T>(
   let arrivedDuringRun = false
   let reruns = 0
 
+  // compute 可能在返回 Promise 之前同步抛错。先统一为拒绝的 Promise，
+  // 让 runLoop 的 finally 总在 chain 完成赋值后清空它。
+  const invoke = async (): Promise<T> => compute()
   const runLoop = async (): Promise<T> => {
     try {
       let last: T
       do {
         arrivedDuringRun = false
-        last = await compute()
+        last = await invoke()
         reruns += 1
         // 运行期间有请求到达 → 补跑一遍（终态一次），让加入者拿到最新状态；
         // 补跑封顶防到达率驱动的无限循环。

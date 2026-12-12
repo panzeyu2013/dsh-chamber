@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createGatewayRuntimeManager } from '../../src/runtime-manager.ts'
+import { createRuntimeDiskProjection } from '../../src/runtime-disk-projection.ts'
 import { recordRuntimeFailure, writeCurrentPointer } from '@dsh-chamber/dsh-runtime'
 import {
   silentLogger,
@@ -272,4 +273,20 @@ test('select→apply semantics: apply without a selection rejects; rollback reje
   } finally {
     rmSync(stateDir, { recursive: true, force: true })
   }
+})
+
+test('invalidating disk evidence while a read is in flight prevents stale TTL publication', async t => {
+  const baseDir = mkdtempSync(join(tmpdir(), 'gw-disk-projection-'))
+  t.after(() => rmSync(baseDir, { recursive: true, force: true }))
+  const disk = createRuntimeDiskProjection({ baseDir, dshHome: join(baseDir, 'dsh-home') })
+  const runtime = join(baseDir, 'dsh-runtime')
+  mkdirSync(runtime)
+  const before = disk.projection()
+  disk.invalidate()
+  assert.equal((await before).usage?.totalBytes, 0)
+  writeFileSync(join(runtime, 'residue'), Buffer.alloc(4096))
+  assert.equal((await disk.projection()).usage?.totalBytes, 4096)
+  writeFileSync(join(runtime, 'residue'), Buffer.alloc(8192))
+  assert.equal((await disk.projection()).usage?.totalBytes, 4096, 'ordinary polls share the TTL')
+  assert.equal((await disk.projection(true)).usage?.totalBytes, 8192, 'a write gate bypasses the TTL')
 })
