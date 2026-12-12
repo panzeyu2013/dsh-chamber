@@ -10,6 +10,17 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.20] - 2026-12-12
+
+### Changed
+
+- **Spend less time waiting for local dsh to become ready.** The Mac app starts the local service while creating the window and can reuse compiled modules on subsequent launches. First launch sets the default language directly and preserves any existing language preference.
+- **Reduce plugin startup work.** Each compatibility check reuses package manifests and startup skips a redundant reload when configuration is unchanged. MCP, plugin management and web conversion now load some dependencies on first use.
+
+### Fixed
+
+- **Keep the current selection when switching servers.** Late responses from a previous source no longer override the new selection while multiple sources load. Combining duplicate list refreshes reduces the wait when switching workspaces and sessions.
+
 ## [0.4.6-beta.19] - 2026-12-12
 
 ### Added
