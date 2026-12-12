@@ -365,6 +365,30 @@ test('listDiagnostics: no records → lastSpawn null, count 0', async t => {
  * readLogTail direct unit checks
  * ------------------------------------------------------------------ */
 
+test('readLogTail distinguishes an exact line boundary from a tail containing no whole line', async t => {
+  const path = join(tempDir(t), 'tail.log')
+  const padding = 'x'.repeat(4 * 1024 * 1024)
+  const last = 'z'.repeat(256 * 1024 - 1)
+  writeFileSync(path, padding + '\n' + last + '\n')
+  const aligned = await readLogTail(path, { limit: 1, offset: 0 })
+  assert.equal(aligned.lines[0]?.line.length, last.length)
+  assert.equal(aligned.truncated, false)
+  for (const suffix of ['', '\n']) {
+    writeFileSync(path, padding + last + suffix)
+    assert.deepEqual(await readLogTail(path, { limit: 1, offset: 0 }), { lines: [], truncated: true })
+  }
+})
+
+test('readLogTail preserves UTF-8 and physical offsets through blank lines, CRLF and unterminated tails', async t => {
+  const path = join(tempDir(t), 'tail.log')
+  for (const suffix of ['', '\n']) {
+    writeFileSync(path, '早\r\n中\n\n晚' + suffix)
+    const result = await readLogTail(path, { limit: 2, offset: 1 })
+    assert.deepEqual(result.lines.map(row => row.line), ['中'])
+    assert.deepEqual((await readLogTail(path, { limit: 2, offset: 4 })).lines, [])
+  }
+})
+
 test('readLogTail drops the partial first line of a cut window', async t => {
   const dir = tempDir(t)
   const path = join(dir, 'tail.log')

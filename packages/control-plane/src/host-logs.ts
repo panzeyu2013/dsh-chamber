@@ -34,7 +34,7 @@ export const DEFAULT_LIMIT = 200
 /** Hard cap on limit (clamped, never errors). */
 export const MAX_LIMIT = 1000
 
-/** Bytes read from the file tail on the first pass. */
+/** Tail window, plus one byte of lookbehind for line alignment. */
 const TAIL_READ_BYTES = 256 * 1024
 
 /** Files at or below this size may be read whole when the tail window is too small. */
@@ -649,6 +649,32 @@ function parseLogLine(raw: string): LogLine | null {
   return { ts: null, stream: null, line }
 }
 
+/** Scan physical lines backwards. Only decode the requested page. A byte of
+ * lookbehind distinguishes a line exactly on the boundary from a cut one. */
+async function tailPage(fd: FileHandle, size: number, window: number, limit: number, offset: number) {
+  const start = Math.max(0, size - window - 1)
+  const bytes = Buffer.allocUnsafe(size - start)
+  for (let filled = 0; filled < bytes.length;) {
+    const { bytesRead } = await fd.read(bytes, filled, bytes.length - filled, start + filled)
+    if (bytesRead === 0) throw new Error('host log truncated during read')
+    filled += bytesRead
+  }
+  const lines: string[] = []
+  let end = bytes.length
+  if (bytes[end - 1] === 10) end--
+  // A file ending in LF has no extra empty line. Interior blank lines still
+  // count toward offset/limit, as they did before parsing JSONL.
+  const floor = size > window ? 0 : -1
+  for (let i = end - 1; i >= floor; i--) {
+    if (i >= 0 && bytes[i] !== 10) continue
+    if (offset > 0) offset--
+    else lines.push(bytes.toString('utf8', i + 1, end))
+    if (lines.length === limit) break
+    end = i
+  }
+  return { lines: lines.reverse(), truncated: size > window && lines.length < limit }
+}
+
 /**
  * Read the last `limit` log lines (plus `offset` skipped from the newest end), oldest
  * first. Truncation-safe: only the file tail is read unless the file is small enough to
@@ -681,34 +707,10 @@ export async function readLogTail(path: string, { limit, offset }: { limit: numb
       }
       return { lines: [], truncated: false }
     }
-    const needed = limit + offset
-    let text
-    if (info.size <= TAIL_READ_BYTES) {
-      // The whole file fits the window: read it all, nothing is partial.
-      const buffer = Buffer.alloc(info.size)
-      const { bytesRead } = await fd.read(buffer, 0, info.size, 0)
-      text = buffer.subarray(0, bytesRead).toString('utf8')
-    } else {
-      // The tail window's first line is a mid-line fragment — drop it (never return partial lines).
-      const buffer = Buffer.alloc(TAIL_READ_BYTES)
-      const { bytesRead } = await fd.read(buffer, 0, TAIL_READ_BYTES, info.size - TAIL_READ_BYTES)
-      text = buffer.subarray(0, bytesRead).toString('utf8')
-      const firstBreak = text.indexOf('\n')
-      text = firstBreak === -1 ? '' : text.slice(firstBreak + 1)
-      if (text.split('\n').filter(line => line !== '').length < needed && info.size <= MAX_WHOLE_READ_BYTES) {
-        // The window is too small but the file is cheap to read whole — do it for a complete answer.
-        const whole = Buffer.alloc(info.size)
-        const { bytesRead: wholeRead } = await fd.read(whole, 0, info.size, 0)
-        text = whole.subarray(0, wholeRead).toString('utf8')
-      }
+    let page = await tailPage(fd, info.size, TAIL_READ_BYTES, limit, offset)
+    if (page.truncated && info.size <= MAX_WHOLE_READ_BYTES) {
+      page = await tailPage(fd, info.size, info.size, limit, offset)
     }
-    let lines = text.split('\n')
-    if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-    const truncated = text !== '' && lines.length < needed && info.size > MAX_WHOLE_READ_BYTES
-    if (lines.length > needed) lines = lines.slice(lines.length - needed)
-    // offset: drop the newest `offset` lines; offset >= available skips EVERYTHING
-    // (never "return all lines").
-    if (offset > 0) lines = lines.length > offset ? lines.slice(0, lines.length - offset) : []
     const after = assertSafeLeaf(path, await fd.stat())
     await inspectExpectedLeaf(path, opened.identity)
     await verifyDirectory(parent)
@@ -717,7 +719,7 @@ export async function readLogTail(path: string, { limit, offset }: { limit: numb
     if (!samePrivateIdentity(opened.identity, after.identity) || after.stat.size < info.size) {
       throw new Error(`host log leaf changed during read: ${path}`)
     }
-    return { lines: lines.map(parseLogLine).filter((entry): entry is LogLine => entry !== null), truncated }
+    return { lines: page.lines.map(parseLogLine).filter((entry): entry is LogLine => entry !== null), truncated: page.truncated }
   } finally {
     try {
       await fd?.close()

@@ -40,3 +40,25 @@ test('empty snapshots are safe and become the next baseline', () => {
   const previous = followNewLines([line(at(0), 'old')], []).nextKeys
   assert.deepEqual(followNewLines(undefined, previous), { newLines: [], nextKeys: [] })
 })
+
+test('a rotated window of repeated raw lines preserves only a genuine suffix-prefix match', () => {
+  const a = { ts: null, stream: null, line: 'x'.repeat(512) }
+  const b = { ...a, line: 'boundary' }
+  const repeated = Array.from({ length: 1000 }, () => a)
+  const replaced = followNewLines([...repeated.slice(1), b], []).nextKeys
+  assert.deepEqual(followNewLines(repeated, replaced).newLines, repeated)
+  const shifted = followNewLines([b, a, b, a, b, a], []).nextKeys
+  assert.deepEqual(followNewLines([a, b, a, b, a, a], shifted).newLines, [a])
+})
+
+test('overlap matches exhaustive suffix search for short windows with repeated lines', () => {
+  const windows = Array.from({ length: 63 }, (_, i) => (i + 1).toString(2).slice(1).split('').map(bit => line(at(0), bit)))
+  for (const before of windows) {
+    const keys = followNewLines(before, []).nextKeys
+    for (const after of windows) {
+      let n = Math.min(before.length, after.length)
+      while (n > 0 && !before.slice(-n).every((row, i) => row.line === after[i].line)) n--
+      assert.deepEqual(followNewLines(after, keys).newLines, after.slice(n))
+    }
+  }
+})
