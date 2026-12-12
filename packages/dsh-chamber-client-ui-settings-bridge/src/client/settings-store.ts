@@ -22,16 +22,14 @@ import type { ChamberSettings, ChamberSettingsStatus, SettingsSurface } from '..
 import { createBridgeHydration } from './bridge-hydration.ts'
 
 // ---- optimistic save overlay ----
-/** In-flight patches, merged IN ORDER over the authoritative snapshot. A patch is
- *  removed when its save FAILS; settled successes stay until the NEWEST save
- *  settles (its result contains every earlier applied patch — see saveSeq). */
+/** Patches not yet covered by a successful host reply, in request order. */
 let optimisticPatches: Array<{ seq: number; patch: Partial<ChamberSettings> }> = []
 /** Cached merged snapshot: getSettingsStatus must return a STABLE reference between
  *  notifies (useSyncExternalStore compares results), so it rebuilds only on change. */
 let optimisticStatus: ChamberSettingsStatus | null = null
-/** Monotonic save sequence: only the LATEST save's settle clears the overlay list
- *  and replaces the snapshot; an older save's result never flashes an intermediate value. */
+/** A completed save covers all older writes serialized by the same sidecar. */
 let saveSeq = 0
+let sidecar = 0
 
 /** Deep-merge a partial patch over a settings object (notifications, sessionTodo and
  *  debug are nested blocks — a partial patch must never drop sibling keys). */
@@ -74,16 +72,24 @@ const hydration = createBridgeHydration<ChamberSettingsStatus, SettingsSurface>(
   surface: () => (typeof window !== 'undefined' ? window.dshChamber?.settings ?? null : null),
   onChanged: (api, listener) => api.onChanged(listener),
   query: (api) => api.get(),
-  // The authoritative value may arrive while an optimistic overlay is in flight (the
-  // main process pushes BEFORE the invoke reply) — rebuild the merged snapshot so the
-  // overlay stays visible; runs on pushes AND on the pre-push query result, exactly
-  // like the twin file's two acceptance paths.
-  onPush: () => recomputeOptimistic(),
-  onQuery: () => recomputeOptimistic(),
+  // Pushes, hydration and successful writes update the base of remaining patches.
+  onPush: recomputeOptimistic,
+  onQuery: recomputeOptimistic,
   // Slow re-probe chain (bridge absent or a one-shot get() failure): while subscribers
   // wait, keep probing with a capped backoff instead of stranding the section disabled.
   slowReProbe: true,
 })
+
+if (typeof window !== 'undefined') {
+  window.addEventListener?.('dsh-chamber:sidecar-ready', () => {
+    // Only the replacement can confirm what was persisted. Never replay a
+    // pending mutation or overlay its intent on the replacement's snapshot.
+    sidecar++
+    optimisticPatches = []
+    optimisticStatus = null
+    hydration.invalidate()
+  })
+}
 
 // Start hydration as soon as the module loads (the bundle loads before the
 // preload bridge resolves; the retry chain covers the gap).
@@ -108,11 +114,12 @@ export function subscribeSettings(listener: () => void): () => void {
  * success; a failed patch is dropped from the overlay (the control snaps back), and
  * ONLY that patch: an older in-flight save may already have succeeded, so clearing the
  * whole list on a newer failure would strand the UI on a value the host has changed.
- * Only the LATEST save's SUCCESS clears the overlay list and replaces the snapshot.
+ * Successful replies leave newer patches visible until their own writes settle.
  */
 export async function applySettingsPatch(
   patch: Partial<ChamberSettings>,
 ): Promise<{ ok: true; status: ChamberSettingsStatus } | { ok: false; error: string; code?: string }> {
+  const owner = sidecar
   const seq = ++saveSeq
   optimisticPatches = [...optimisticPatches, { seq, patch }]
   recomputeOptimistic()
@@ -124,6 +131,7 @@ export async function applySettingsPatch(
   }
   try {
     const result = await api.set(patch)
+    if (owner !== sidecar) return { ok: false, error: 'ipc_not_ready' }
     if ('error' in result) {
       // 失败：无论新旧，只丢**这一条** overlay。旧写法在「最新一次失败」时清空全表，
       // 会连更早那条**已经成功**的在飞补丁一起清掉——它的结果不会再回写，外部 push
@@ -131,19 +139,17 @@ export async function applySettingsPatch(
       dropOptimistic(seq)
       return { ok: false, error: result.error, code: result.code }
     }
-    if (seq !== saveSeq) {
-      // An OLDER save settling successfully: its authoritative value already landed via the push
-      // (the newest save's settle replaces the snapshot) — keep the patch, no flash.
-      return { ok: true, status: getSettingsStatus() as ChamberSettingsStatus }
+    // A later success already contains this write. Never roll it back.
+    if (!optimisticPatches.some(entry => entry.seq === seq)) {
+      return { ok: true, status: getSettingsStatus() ?? result }
     }
-    // The NEWEST save settles successfully: every earlier in-flight patch was applied in
-    // order, so the result is final — clear the overlay list and take the authoritative value.
-    optimisticPatches = []
-    recomputeOptimistic()
+    // Remove the confirmed prefix even if the newest write failed. Keeping
+    // a settled patch here would mask every subsequent push for its fields.
+    optimisticPatches = optimisticPatches.filter(entry => entry.seq > seq)
     hydration.replace(result)
-    return { ok: true, status: result }
+    return { ok: true, status: getSettingsStatus() ?? result }
   } catch (error) {
-    dropOptimistic(seq)
+    if (owner === sidecar) dropOptimistic(seq)
     return { ok: false, error: String(error) }
   }
 }

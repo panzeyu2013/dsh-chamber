@@ -121,6 +121,79 @@ test('a late bridge still hydrates through the retry chain while subscribers wai
   }
 })
 
+test('sidecar replacement shares one fresh settings query, keeps the listener and retires old reads', async (t) => {
+  const surface = fakeSurface()
+  const reads: Array<(state: ChamberSettingsStatus) => void> = []
+  let push!: (state: ChamberSettingsStatus) => void
+  let attachments = 0
+  surface.get = () => new Promise(resolve => reads.push(resolve))
+  surface.onChanged = listener => { attachments++; push = listener; return () => {} }
+  const target = Object.assign(new EventTarget(), { dshChamber: { settings: surface } })
+  ;(globalThis as Record<string, unknown>).window = target
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const store = await freshStore()
+  const ready = () => target.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+  const first = store.subscribeSettings(() => {})
+  const second = store.subscribeSettings(() => {})
+  target.dispatchEvent(new Event('focus'))
+  target.dispatchEvent(new Event('dsh-chamber:shell-visibility'))
+  assert.equal(reads.length, 1)
+  ready()
+  assert.equal(reads.length, 2)
+  reads[0]!(statusWith())
+  await Promise.resolve()
+  assert.equal(store.getSettingsStatus(), null)
+  const pushed = statusWith({ keepAwake: true })
+  push(pushed)
+  reads[1]!(statusWith())
+  await Promise.resolve()
+  assert.equal(store.getSettingsStatus(), pushed)
+  first()
+  second()
+  ready()
+  assert.equal(store.getSettingsStatus(), null)
+  assert.equal(reads.length, 2, 'wait for a subscriber')
+  const stop = store.subscribeSettings(() => {})
+  assert.equal(reads.length, 3)
+  reads[2]!(statusWith())
+  await hydrate(store)
+  assert.equal(attachments, 1)
+  stop()
+})
+
+test('old optimistic saves cannot cover replacement settings or settle a new save', async (t) => {
+  const surface = fakeSurface()
+  const replies: Array<(value: ChamberSettingsStatus | { error: string }) => void> = []
+  surface.set = () => new Promise(resolve => replies.push(resolve))
+  const target = Object.assign(new EventTarget(), { dshChamber: { settings: surface } })
+  ;(globalThis as Record<string, unknown>).window = target
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const store = await freshStore()
+  const stop = store.subscribeSettings(() => {})
+  t.after(stop)
+  await hydrate(store)
+  const older = store.applySettingsPatch({ keepAwake: true })
+  const latest = store.applySettingsPatch({ debug: { enabled: true } })
+  assert.equal(store.getSettingsStatus()?.settings.keepAwake, true)
+  target.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+  assert.equal(store.getSettingsStatus(), null)
+  await hydrate(store)
+  assert.equal(store.getSettingsStatus()?.settings.keepAwake, false)
+  assert.equal(store.getSettingsStatus()?.settings.debug.enabled, false)
+  const current = store.applySettingsPatch({ launchAtLogin: true })
+  const snapshot = store.getSettingsStatus()
+  assert.equal(snapshot?.settings.launchAtLogin, true)
+  replies[1]!(statusWith({ debug: { enabled: true } }))
+  replies[0]!({ error: 'ipc_not_ready' })
+  assert.equal((await latest).ok, false, 'the old success confirms nothing on the new sidecar')
+  assert.equal((await older).ok, false)
+  assert.equal(store.getSettingsStatus(), snapshot, 'late replies leave the new overlay intact')
+  const confirmed = statusWith({ launchAtLogin: true })
+  replies[2]!(confirmed)
+  assert.equal((await current).ok, true)
+  assert.equal(store.getSettingsStatus(), confirmed)
+})
+
 test('a pending save overlays the snapshot optimistically (no flash window)', async () => {
   ;(globalThis as Record<string, unknown>).window = { dshChamber: { settings: fakeSurface({ setDelayMs: 60 }) } }
   const store = await freshStore()
@@ -281,4 +354,120 @@ test('an older save settling late never flashes over a newer optimistic overlay'
   } finally {
     delete (globalThis as Record<string, unknown>).window
   }
+})
+
+test('rejected settings reads cannot poll an unmounted panel or lose a later push', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const surface = fakeSurface()
+  let reads = 0
+  let attachments = 0
+  let push: ((state: ChamberSettingsStatus) => void) | undefined
+  surface.get = async () => { reads++; throw new Error('ipc_not_ready') }
+  surface.onChanged = listener => {
+    attachments++
+    push = listener
+    return () => { push = undefined }
+  }
+  ;(globalThis as Record<string, unknown>).window = { dshChamber: { settings: surface } }
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const store = await freshStore()
+  const stop = store.subscribeSettings(() => {})
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await tick(0)
+  await tick(100)
+  assert.equal(reads, 2, 'retry while mounted')
+  stop()
+  for (let i = 0; i < 4; i++) await tick(2_000)
+  assert.equal(reads, 2, 'no retry after the final subscriber leaves')
+  assert.equal(attachments, 1)
+  const resume = store.subscribeSettings(() => {})
+  await tick(0)
+  assert.equal(reads, 3, 'remount immediately retries')
+  const recovered = statusWith({ keepAwake: true })
+  push?.(recovered)
+  await tick(2_000)
+  assert.equal(store.getSettingsStatus(), recovered)
+  assert.equal(reads, 3, 'an authoritative push cancels the pending retry')
+  assert.equal(attachments, 1)
+  resume()
+})
+
+test('an older successful save and a newer failure leave no overlay covering later pushes', async (t) => {
+  const replies: Array<(value: ChamberSettingsStatus | { error: string }) => void> = []
+  const surface = fakeSurface()
+  let push!: (state: ChamberSettingsStatus) => void
+  surface.onChanged = listener => { push = listener; return () => {} }
+  surface.set = () => new Promise(resolve => replies.push(resolve))
+  ;(globalThis as Record<string, unknown>).window = { dshChamber: { settings: surface } }
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const store = await freshStore()
+  await hydrate(store)
+  for (const successFirst of [true, false]) {
+    const first = store.applySettingsPatch({ keepAwake: true })
+    const second = store.applySettingsPatch({ debug: { enabled: true } })
+    const success = replies.shift()!
+    const failure = replies.shift()!
+    const confirmed = statusWith({ keepAwake: true })
+    push(confirmed)
+    if (successFirst) {
+      success(confirmed)
+      await first
+      assert.equal(store.getSettingsStatus()?.settings.debug.enabled, true)
+    }
+    failure({ error: 'persist failed' })
+    assert.equal((await second).ok, false)
+    if (!successFirst) success(confirmed)
+    assert.equal((await first).ok, true)
+    assert.equal(store.getSettingsStatus()?.settings.keepAwake, true)
+    assert.equal(store.getSettingsStatus()?.settings.debug.enabled, false)
+    const latest = statusWith()
+    push(latest)
+    assert.equal(store.getSettingsStatus(), latest, 'no completed patch can mask future facts')
+  }
+})
+
+test('startup retries a transient failure once, without polling until a settings consumer arrives', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const surface = fakeSurface()
+  let reads = 0
+  surface.get = async () => { reads++; throw new Error('ipc_not_ready') }
+  ;(globalThis as Record<string, unknown>).window = { dshChamber: { settings: surface } }
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const store = await freshStore()
+  const tick = async () => {
+    t.mock.timers.tick(2_000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await tick()
+  await tick()
+  await tick()
+  assert.equal(reads, 2)
+  const stop = store.subscribeSettings(() => {})
+  assert.equal(reads, 3)
+  stop()
+  await tick()
+  await tick()
+  assert.equal(reads, 3, 'late query failure after unmount cannot start another chain')
+})
+
+test('a stale acknowledgement after a newer success never replaces its result or repeats the save', async (t) => {
+  const surface = fakeSurface()
+  const replies: Array<(result: ChamberSettingsStatus) => void> = []
+  surface.set = () => new Promise(resolve => replies.push(resolve))
+  ;(globalThis as Record<string, unknown>).window = { dshChamber: { settings: surface } }
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const store = await freshStore()
+  await hydrate(store)
+  const first = store.applySettingsPatch({ keepAwake: true })
+  const second = store.applySettingsPatch({ keepAwake: false })
+  const latest = statusWith({ keepAwake: false })
+  replies[1]!(latest)
+  await second
+  replies[0]!(statusWith({ keepAwake: true }))
+  await first
+  assert.equal(store.getSettingsStatus(), latest)
+  assert.equal(replies.length, 2)
 })

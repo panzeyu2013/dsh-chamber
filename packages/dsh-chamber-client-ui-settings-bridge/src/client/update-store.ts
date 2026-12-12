@@ -8,18 +8,20 @@
  * bridge-hydration.ts (the twin settings-store.ts runs the same).
  *
  * Store-specific: getUpdateState() is PURE — getSnapshot runs during render, so
- * hydration comes from subscribeUpdateState (commit phase) and module load only. No slow
- * re-probe chain: after the fast chain exhausts or a one-shot state() failure the store
- * stays quiet — its PERMANENT push listener keeps hydrating and the next subscriber
- * re-arms. A push always wins over a stale query snapshot. Discovery is single-source:
+ * hydration runs at module load and subscription. A replacement sidecar triggers
+ * a new read only with active subscribers. No slow re-probe chain: after a one-shot
+ * state() failure the permanent push listener stays active and the next subscriber
+ * retries the read. A push always wins over a stale query. Discovery is single-source:
  * the flavor routes the「检查更新」invoke inside the shell and the page renders pushed
  * phases only; checkInFlight's module single-flight keeps N-ctx shells from a second edge.
  */
 import type { UpdateState, UpdateSurface } from '../ambient/update-bridge.d.ts'
 import { createBridgeHydration } from './bridge-hydration.ts'
 
-/** Module-wide download in-flight guard (N-ctx shells share one download). */
-let downloadInFlight = false
+// The Swift bridge survives a sidecar restart. Attempt identity also separates
+// retries within one sidecar when a failure push beats an old invoke reply.
+let sidecar = 0
+let downloadInFlight: { sidecar: number } | null = null
 
 /** Module-wide check in-flight guard (N-ctx shells share one check).
  *
@@ -38,7 +40,7 @@ let checkInFlight = false
  * (updater.restartAndInstall, also never reset on success) is the backstop for the
  * whole quit window, so this gate only prevents pointless duplicate invokes from
  * multiple shells. Failure/refusal paths reset here so the user can retry. */
-let restartInFlight = false
+let restartInFlight: { sidecar: number; installing: boolean } | null = null
 
 /** 已接受的重启最长「武装」时间：超过它仍未退出 ⇒ 安装没有真正开始（全屏未退、退出被取消、
  *  Sparkle 静默失败……），必须释放门与 busy，让用户能重试。没有它时 {ok:true} 会把
@@ -69,8 +71,8 @@ function armRestartExpiry(): void {
     restartArmTimer = null
     // Sparkle 已进入 installing（正在替换 bundle）：此时放开会让用户重试并触发第二次安装。
     // 继续武装，等下一轮；真正的失败仍由推送（restartFailureText / phase 离开）释放。
-    if (hydration.snapshot()?.phase === 'installing') { armRestartExpiry(); return }
-    restartInFlight = false
+    if (restartInFlight?.installing) { armRestartExpiry(); return }
+    restartInFlight = null
     for (const listener of armExpiryListeners) {
       try { listener() } catch { /* listener boundary */ }
     }
@@ -90,41 +92,37 @@ function withInvokeTimeout<T>(promise: Promise<T>): Promise<T | null> {
   })
 }
 
+/** Normal query results cannot disarm an action. After a sidecar replacement
+ * the authoritative query may carry a failure whose old push was retired.
+ * A plain downloaded state or the restart event alone is never proof. */
+function observeUpdate(state: UpdateState, pushed: boolean): void {
+  if (restartInFlight && (pushed || restartInFlight.sidecar !== sidecar)) {
+    restartInFlight.installing = state.phase === 'installing'
+    if (state.restartFailureText !== undefined || state.phase === 'error' || state.phase === 'up-to-date') {
+      restartInFlight = null
+      clearRestartArmTimer()
+    }
+  }
+  if (downloadInFlight && (pushed || downloadInFlight.sidecar !== sidecar) && state.failureKind === 'download-network') {
+    downloadInFlight = null
+  }
+}
+
 const hydration = createBridgeHydration<UpdateState, UpdateSurface>({
   surface: () => (typeof window !== 'undefined' ? window.dshChamber?.update ?? null : null),
   onChanged: (api, listener) => api.onChanged(listener),
   query: (api) => api.state(),
-  onPush: (state) => {
-    // Restart recovery rule: the module restart single-flight mirrors main and is
-    // deliberately NOT reset on an armed ok:true — but a push proving the restart
-    // FAILED must release it, or every later click would be silently refused until an
-    // app reload. Failure proof = the pushed state carries restartFailureText (main
-    // keeps phase `downloaded`), or the phase left {downloaded, downloading} toward
-    // 'error'/'up-to-date' (belt — normally unreachable while armed). A plain
-    // downloaded push keeps the armed-forever-quit semantics (held until the quit).
-    if (state.restartFailureText !== undefined
-      || state.phase === 'error' || state.phase === 'up-to-date') {
-      restartInFlight = false
-      clearRestartArmTimer()
-    }
-    // Download-stall recovery: main's watchdog releases its own single-flight and accepts a
-    // retry at the CURRENT revision, but this module gate otherwise clears only in the pending
-    // call's finally — without this release the「更新」retry can never reach the bridge and the
-    // page shows the misleading state-changed refusal. download-network is the failure kind the
-    // watchdog publishes for a stalled download.
-    if (state.failureKind === 'download-network') downloadInFlight = false
-  },
-  onQuery: () => {
-    // No extra shaping: a query result that wins the push-wins race is the
-    // authoritative snapshot as-is (the release rule above is push-only — only a
-    // PUSH can prove a restart failed).
-  },
-  // 保持设计值 false：这里不靠慢探针兜底——Swift shim 已与 preload 同序（只有 info
-  // 成功才暴露 dshChamber），「surface 存在但 query 恒 reject」的形态不会出现。慢探针
-  // 本身的收敛性加固（成功才重置背退 + 无订阅者即停）供 settings-store 等消费面使用。
+  onPush: state => observeUpdate(state, true),
+  onQuery: state => observeUpdate(state, false),
   slowReProbe: false,
 })
 
+if (typeof window !== 'undefined') {
+  window.addEventListener?.('dsh-chamber:sidecar-ready', () => {
+    sidecar++
+    hydration.invalidate()
+  })
+}
 hydration.hydrate()
 
 /** Stable snapshot (null = bridge absent / not hydrated yet). PURE — no side effects. */
@@ -158,7 +156,8 @@ export async function requestUpdateCheck(): Promise<{ ok: true } | { ok: false; 
  *  refuses a stale answer (design 11 §4) instead of downloading a newer unconfirmed target. */
 export async function requestUpdateDownload(revision: number): Promise<{ ok: true } | { ok: false; error: string }> {
   if (downloadInFlight) return { ok: false, error: 'download already in progress' }
-  downloadInFlight = true
+  const owner = { sidecar }
+  downloadInFlight = owner
   try {
     const api = hydration.surface()
     if (api === null) return { ok: false, error: 'update bridge unavailable' }
@@ -168,7 +167,7 @@ export async function requestUpdateDownload(revision: number): Promise<{ ok: tru
   } catch (error) {
     return { ok: false, error: String(error) }
   } finally {
-    downloadInFlight = false
+    if (downloadInFlight === owner) downloadInFlight = null
   }
 }
 
@@ -183,25 +182,27 @@ export async function requestUpdateDownload(revision: number): Promise<{ ok: tru
  */
 export async function requestUpdateRestart(revision: number): Promise<{ ok: true } | { ok: false; error: string }> {
   if (restartInFlight) return { ok: false, error: 'restart already in progress' }
-  restartInFlight = true
+  const owner = { sidecar, installing: false }
+  restartInFlight = owner
   try {
     const api = hydration.surface()
     if (api === null) {
-      restartInFlight = false
+      restartInFlight = null
       return { ok: false, error: 'update bridge unavailable' }
     }
     const result = await withInvokeTimeout(api.restartAndInstall(revision))
     if (result === null) {
-      restartInFlight = false
+      if (restartInFlight === owner) restartInFlight = null
       return { ok: false, error: 'restart request timed out: the shell did not answer' }
     }
-    if (!result.ok) restartInFlight = false
+    if (restartInFlight !== owner) return result
+    if (!result.ok) restartInFlight = null
     // {ok:true} = armed. Keep the gate for the quit window, but not forever: an arm whose
     // app never exits must release the gate and the row so the user can retry.
     else armRestartExpiry()
     return result
   } catch (error) {
-    restartInFlight = false
+    if (restartInFlight === owner) restartInFlight = null
     return { ok: false, error: String(error) }
   }
 }

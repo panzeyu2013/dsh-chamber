@@ -472,3 +472,122 @@ test('a late restart ok after the invoke timeout neither arms the expiry nor re-
   } finally { cleanup() }
 })
 
+function installRestartableSurface(surface: UpdateSurface) {
+  const target = Object.assign(new EventTarget(), { dshChamber: { update: surface } })
+  ;(globalThis as Record<string, unknown>).window = target
+  return {
+    ready: () => target.dispatchEvent(new Event('dsh-chamber:sidecar-ready')),
+    cleanup: () => { delete (globalThis as Record<string, unknown>).window },
+  }
+}
+
+test('a replacement sidecar invalidates an old query, respects a racing push and reuses the listener', async () => {
+  const { surface, push } = fakeUpdateSurface()
+  let attachments = 0
+  const attach = surface.onChanged
+  surface.onChanged = cb => { attachments++; return attach(cb) }
+  const replies: Array<(state: UpdateState) => void> = []
+  surface.state = () => new Promise(resolve => replies.push(resolve))
+  const { ready, cleanup } = installRestartableSurface(surface)
+  const store = await freshStore()
+  try {
+    const first = store.subscribeUpdateState(() => {})
+    const second = store.subscribeUpdateState(() => {})
+    assert.equal(replies.length, 1)
+    ready()
+    assert.equal(replies.length, 2)
+    replies[0]!(downloadedState({ phase: 'error', revision: 98 }))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(store.getUpdateState(), null, 'late reply from retired sidecar')
+    push(downloadedState({ phase: 'available', revision: 2 }))
+    replies[1]!(downloadedState({ phase: 'checking' }))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(store.getUpdateState()?.phase, 'available')
+    first()
+    second()
+    ready()
+    assert.equal(store.getUpdateState(), null, 'old revision cannot be confirmed after restart')
+    assert.equal(replies.length, 2, 'no outstanding read with no consumers')
+    const unsubscribe = store.subscribeUpdateState(() => {})
+    assert.equal(replies.length, 3)
+    replies[2]!(downloadedState())
+    await waitHydrated(store)
+    assert.equal(store.getUpdateState()?.phase, 'downloaded')
+    assert.equal(attachments, 1)
+    unsubscribe()
+  } finally { cleanup() }
+})
+
+test('a rejected update query retries on the next subscription without reattaching', async () => {
+  const { surface } = fakeUpdateSurface()
+  let calls = 0
+  let attachments = 0
+  const attach = surface.onChanged
+  surface.onChanged = cb => { attachments++; return attach(cb) }
+  surface.state = async () => {
+    if (++calls === 1) throw new Error('ipc_not_ready')
+    return downloadedState()
+  }
+  const cleanup = installUpdateSurface(surface)
+  const store = await freshStore()
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls, 1)
+    const unsubscribe = store.subscribeUpdateState(() => {})
+    assert.equal(calls, 2)
+    await waitHydrated(store)
+    assert.equal(attachments, 1)
+    unsubscribe()
+  } finally { cleanup() }
+})
+
+test('only explicit recovery from the replacement can disarm an accepted restart', async () => {
+  const { surface } = fakeUpdateSurface()
+  const { ready, cleanup } = installRestartableSurface(surface)
+  const store = await freshStore()
+  try {
+    const unsubscribe = store.subscribeUpdateState(() => {})
+    await waitHydrated(store)
+    assert.equal((await store.requestUpdateRestart(1)).ok, true)
+    surface.state = async () => downloadedState({ phase: 'installing' })
+    ready()
+    await waitHydrated(store)
+    assert.equal(store.getUpdateState()?.phase, 'installing')
+    assert.equal((await store.requestUpdateRestart(1)).ok, false)
+    surface.state = async () => downloadedState({ restartFailureText: 'install failed' })
+    ready()
+    await waitHydrated(store)
+    assert.equal((await store.requestUpdateRestart(1)).ok, true)
+    assert.equal(surface.restartCalls, 2)
+    unsubscribe()
+  } finally { cleanup() }
+})
+
+test('a retired action finishing late cannot unlock the next download or restart', async () => {
+  for (const action of ['download', 'restartAndInstall'] as const) {
+    const { surface, push } = fakeUpdateSurface()
+    let calls = 0
+    const replies: Array<() => void> = []
+    surface[action] = async () => {
+      if (++calls > 2) return { ok: true }
+      await new Promise<void>(resolve => replies.push(resolve))
+      return { ok: false, error: 'superseded' }
+    }
+    const cleanup = installUpdateSurface(surface)
+    const store = await freshStore()
+    try {
+      await waitHydrated(store)
+      const run = action === 'download' ? store.requestUpdateDownload : store.requestUpdateRestart
+      const prior = run(1)
+      push(downloadedState({ phase: 'error', revision: 2, failureKind: 'download-network' }))
+      const current = run(2)
+      replies[0]!()
+      await prior
+      const duplicate = await run(2)
+      replies[1]!()
+      await current
+      assert.equal(duplicate.ok, false, action)
+      assert.equal(calls, 2)
+    } finally { cleanup() }
+  }
+})

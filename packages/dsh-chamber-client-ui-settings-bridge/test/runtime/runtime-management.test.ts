@@ -515,6 +515,45 @@ test('runtime store ignores hydration that resolves after its subscriber unmount
   assert.deepEqual(harness.counts(), { subscriptions: 1, unsubscriptions: 1 })
 })
 
+test('only a sidecar replacement retires the runtime selection and rechecks the local start gate', async (t) => {
+  const reads: Array<(state: RuntimeState) => void> = []
+  const harness = surfaceHarness(Promise.resolve(runtimeState('idle')), () => new Promise(resolve => reads.push(resolve)))
+  const target = Object.assign(new EventTarget(), { dshChamber: { runtime: harness.surface } })
+  ;(globalThis as Record<string, unknown>).window = target
+  t.after(() => { delete (globalThis as Record<string, unknown>).window })
+  const path = '../../../dsh-chamber-client-core/src/runtime-management.ts'
+  const store: typeof import('../../../dsh-chamber-client-core/src/runtime-management.ts') = await import(`${path}?replacement`)
+  const ready = () => target.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+  const snapshots: Array<RuntimePhase | undefined> = []
+  const first = store.subscribeRuntimeState(() => snapshots.push(store.getRuntimeState()?.phase))
+  const second = store.subscribeRuntimeState(() => {})
+  reads[0]!(runtimeState('idle'))
+  await Promise.resolve()
+  target.dispatchEvent(new Event('focus'))
+  target.dispatchEvent(new Event('dsh-chamber:shell-visibility'))
+  assert.equal(reads.length, 1)
+  ready()
+  assert.equal(store.getRuntimeState(), null)
+  assert.equal(runtimeBlocksLocalStart(store.getRuntimeState(), true), true)
+  assert.equal(reads.length, 2)
+  ready()
+  assert.equal(reads.length, 3)
+  reads[1]!(runtimeState('idle'))
+  await Promise.resolve()
+  assert.equal(store.getRuntimeState(), null, 'a retired read cannot reopen local start')
+  harness.push(runtimeState('applying'))
+  reads[2]!(runtimeState('idle'))
+  await Promise.resolve()
+  assert.equal(store.getRuntimeState()?.phase, 'applying', 'the new push wins over its own hydration')
+  assert.deepEqual(snapshots, ['idle', undefined, 'applying'])
+  assert.deepEqual(harness.counts(), { subscriptions: 1, unsubscriptions: 0 })
+  first()
+  second()
+  ready()
+  assert.equal(reads.length, 3, 'no read without a consumer')
+  assert.deepEqual(harness.counts(), { subscriptions: 1, unsubscriptions: 1 })
+})
+
 test('runtime store tears down and retries after a transient hydration failure', async () => {
   const scheduled: Array<() => void> = []
   let stateCalls = 0
@@ -548,6 +587,28 @@ test('runtime store tears down and retries after a transient hydration failure',
   assert.equal(harness.counts().unsubscriptions, 2)
 })
 
+test('sidecar readiness cancels a failed attachment retry and probes the replacement immediately', async () => {
+  const harness = surfaceHarness(Promise.resolve(runtimeState('applying')))
+  let available = false
+  const timers = new Set<() => void>()
+  const store = new RuntimeStateStore({
+    resolveSurface: () => available ? harness.surface : null,
+    schedule: callback => {
+      timers.add(callback)
+      return callback as unknown as ReturnType<typeof setTimeout>
+    },
+    cancel: timer => { timers.delete(timer as unknown as () => void) },
+  })
+  const stop = store.subscribe(() => {})
+  assert.equal(timers.size, 1)
+  available = true
+  store.invalidate()
+  assert.equal(timers.size, 0)
+  await Promise.resolve()
+  assert.equal(store.getSnapshot()?.phase, 'applying')
+  assert.deepEqual(harness.counts(), { subscriptions: 1, unsubscriptions: 0 })
+  stop()
+})
 
 // ── Gateway/local action-gate parity (design 18 §3.6/§9.3) ───────────────────
 // The two runtime shapes gate the SAME action vocabulary from different authorities

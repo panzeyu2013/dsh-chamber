@@ -141,9 +141,16 @@ export interface HeadlessUpdateControllerDeps {
   random?: () => number
 }
 
+/** 页面可能跳过被遮挡期间的进度。错误快照自身携带已知的失败操作。 */
+interface HeadlessUpdateState extends UpdateState {
+  failedOperation?: 'check' | 'download' | 'install'
+}
+
 /** headless 控制器的附加停表面：stop() 清除 start() 排定的静默定时器（sidecar 退出
  *  路径调用）；Electron 版无此成员——那边定时器随进程退出消亡。 */
 export interface HeadlessUpdateController extends UpdateController {
+  state(): HeadlessUpdateState
+  subscribe(listener: (state: HeadlessUpdateState) => void): () => void
   stop(): void
   /** 原生（Sparkle）阶段入站投影（冻结接口）——见实现注释。 */
   applyNativePhase(input: NativeUpdatePhaseInput): void
@@ -170,7 +177,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
   if (journalDir.problem !== null) deps.logger.warn('[updater-headless] ' + journalDir.problem + '（更新取证关闭）')
   const journal = createUpdateJournal({ dir: journalDir.dir, version: deps.version, logger: deps.logger })
   const random = deps.random ?? Math.random
-  const listeners = new Set<(state: UpdateState) => void>()
+  const listeners = new Set<(state: HeadlessUpdateState) => void>()
   let checking = false
 
   /** 原生安装触发的等待上限：壳不回包时不能把 IPC 与页面单飞门一起挂住。 */
@@ -192,7 +199,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     try { deps.logger.warn('[updater-headless] 拒绝更新动作：' + reason) } catch { /* logging boundary */ }
     return { ok: false, error: reason }
   }
-  let state: UpdateState = {
+  let state: HeadlessUpdateState = {
     phase: 'idle',
     currentVersion: deps.version,
     latestVersion: null,
@@ -241,7 +248,14 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
   function setState(patch: Partial<UpdateState>): void {
     // Stale-answer guard source of truth (mirrors updater.ts): every push advances the
     // revision; assigned after the spread so a caller-supplied value can never rewind it.
+    const previous = state.phase
     state = { ...state, ...patch, revision: state.revision + 1 }
+    // Keep the attribution across repeated errors and channel-only pushes.
+    // A transition out of the error phase retires it for the next operation.
+    if (state.phase !== 'error') delete state.failedOperation
+    else if (previous === 'checking') state.failedOperation = 'check'
+    else if (previous === 'downloading') state.failedOperation = 'download'
+    else if (previous === 'installing') state.failedOperation = 'install'
     journal?.record(state)
     for (const listener of listeners) {
       // 推送腿（宿主 subscribe 回调）抛错绝不能反噬控制器：既不能让 checking 卡死，

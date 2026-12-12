@@ -615,38 +615,48 @@ export class RuntimeStateStore {
   readonly subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener)
     // A later subscriber also re-arms an expired retry chain.
-    if (this.unsubscribeBridge === null && this.retryTimer === null) this.tryAttach(0)
+    if (this.unsubscribeBridge === null && this.retryTimer === null) this.hydrate(0)
     return () => {
       this.listeners.delete(listener)
       if (this.listeners.size === 0) this.detach()
     }
   }
 
-  private publish(state: RuntimeState): void {
+  /** The push listener belongs to the document. A sidecar replacement
+   * retires the query and closes the local start gate until a fresh fact. */
+  invalidate(): void {
+    if (this.listeners.size === 0) return
+    this.revision += 1
+    this.clearRetry()
+    if (this.current !== null) this.publish(null)
+    this.hydrate(0)
+  }
+
+  private publish(state: RuntimeState | null): void {
     this.current = state
     for (const listener of this.listeners) listener()
   }
 
-  private tryAttach(attempt: number): void {
-    if (this.listeners.size === 0 || this.unsubscribeBridge !== null || this.retryTimer !== null) return
+  private hydrate(attempt: number): void {
+    if (this.listeners.size === 0 || this.retryTimer !== null) return
     const surface = this.options.resolveSurface()
     if (surface === null) {
       this.scheduleAttach(attempt)
       return
     }
 
-    const epoch = ++this.epoch
+    const epoch = this.epoch
     const hydrationRevision = this.revision
     let initialState: Promise<RuntimeState>
     try {
-      this.unsubscribeBridge = surface.onChanged((state) => {
+      this.unsubscribeBridge ??= surface.onChanged((state) => {
         if (epoch !== this.epoch || this.listeners.size === 0) return
         this.revision += 1
         this.publish(state)
       })
       initialState = surface.state()
     } catch {
-      this.retryFailedAttachment(epoch, attempt)
+      if (this.revision === hydrationRevision) this.retryFailedAttachment(epoch, attempt)
       return
     }
     void initialState.then((state) => {
@@ -679,16 +689,20 @@ export class RuntimeStateStore {
     if (attempt >= this.retryAttempts || this.listeners.size === 0 || this.retryTimer !== null) return
     this.retryTimer = this.schedule(() => {
       this.retryTimer = null
-      this.tryAttach(attempt + 1)
+      this.hydrate(attempt + 1)
     }, this.retryDelayMs)
   }
 
-  private detach(): void {
-    this.epoch += 1
+  private clearRetry(): void {
     if (this.retryTimer !== null) {
       this.cancel(this.retryTimer)
       this.retryTimer = null
     }
+  }
+
+  private detach(): void {
+    this.epoch += 1
+    this.clearRetry()
     const unsubscribe = this.unsubscribeBridge
     this.unsubscribeBridge = null
     try {
@@ -704,10 +718,17 @@ export class RuntimeStateStore {
 }
 
 export function currentRuntimeSurface(): RuntimeSurface | null {
-  return typeof window !== 'undefined' ? window.dshChamber?.runtime ?? null : null
+  if (typeof window === 'undefined') return null
+  // This leaf also compiles outside the renderer's global Window declaration.
+  const bridgeWindow = window as { dshChamber?: { runtime?: RuntimeSurface } }
+  return bridgeWindow.dshChamber?.runtime ?? null
 }
 
 const pageRuntimeStore = new RuntimeStateStore({ resolveSurface: currentRuntimeSurface })
+
+if (typeof window !== 'undefined') {
+  window.addEventListener?.('dsh-chamber:sidecar-ready', () => pageRuntimeStore.invalidate())
+}
 
 export const getRuntimeState = pageRuntimeStore.getSnapshot
 export const subscribeRuntimeState = pageRuntimeStore.subscribe
