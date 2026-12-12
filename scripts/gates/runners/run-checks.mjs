@@ -13,8 +13,8 @@
  * commands. The runner spawns them directly.
  *
  * Each package manifest resolves once. Repository gates and package files
- * share a bounded pool. On macOS up to three slots run Swift XCTest, followed
- * by the directory-lock test and renderer verification after both lanes settle.
+ * share a bounded pool. On macOS up to three slots run Swift XCTest and return
+ * to the pool when it ends. The directory lock and renderer run after both lanes settle.
  * Release packaging runs through the explicit macOS packaging suite.
  *
  * Usage:
@@ -24,6 +24,7 @@
  *   node scripts/gates/runners/run-checks.mjs <mode> --jobs 8   # shared Node and Swift budget
  *                                                       # (env: DSH_TEST_JOBS)
  *   node scripts/gates/runners/run-checks.mjs <mode> --fresh  # rebuild the renderer
+ *   node scripts/gates/runners/run-checks.mjs <mode> --profile # save timings under .tmp/check-profiles
  *   node scripts/gates/runners/run-checks.mjs tests --remote-state  # emit the CI acceptance matrix
  *   node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4
  *
@@ -41,7 +42,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { delimiter, dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -436,17 +437,19 @@ export function roundRobinSchedule(entries) {
   return schedule
 }
 
-/** Start marked integration files early, without changing transcript order. */
-export function checkSchedule(gateCount, files) {
+/** Start marked integration files and the long vendor type proof early. */
+export function checkSchedule(gateCount, files, earlyGate = -1) {
   const fileOrder = roundRobinSchedule(files)
   fileOrder.sort((a, b) => Number(files[b].startEarly === true) - Number(files[a].startEarly === true))
+  const gateOrder = Array.from({ length: gateCount }, (_, index) => index)
+  if (earlyGate > 0) gateOrder.unshift(...gateOrder.splice(earlyGate, 1))
   const schedule = []
   let gate = 0
   for (let index = 0; index < fileOrder.length; index += 1) {
-    if (gate < gateCount && index % 3 === 0) schedule.push(gate++)
+    if (gate < gateCount && index % 3 === 0) schedule.push(gateOrder[gate++])
     schedule.push(gateCount + fileOrder[index])
   }
-  while (gate < gateCount) schedule.push(gate++)
+  while (gate < gateCount) schedule.push(gateOrder[gate++])
   return schedule
 }
 
@@ -504,6 +507,12 @@ export async function runMode(mode, options = {}) {
     if (remoteState) log('  - Remote-state acceptance matrix')
     return { failed: [], ran: 0 }
   }
+  const profile = options.profile
+  const runStartedAt = performance.now()
+  const recordPhase = (name, start, details) => {
+    profile?.phases.push({ name, startMs: Math.round(start - runStartedAt),
+      ms: Math.round(performance.now() - start), ...details })
+  }
   // The pool width is validated before any repository work: a bogus
   // --jobs/DSH_TEST_JOBS must not run half a gate before failing.
   let jobs
@@ -520,12 +529,14 @@ export async function runMode(mode, options = {}) {
   // Artifact pre-step: tests/typecheck/full build what is missing, static only
   // reports. Must stay after the --list early return (listing runs nothing).
   if (ARTIFACT_MODES.has(mode)) {
+    const startedAt = performance.now()
     const ensure = options.ensureArtifacts ?? ensureArtifacts
     const verdict = ensure({
       build: mode !== 'static',
       groups: mode === 'tests' ? TEST_ARTIFACT_GROUPS : undefined,
       log,
     })
+    recordPhase('ensure-artifacts', startedAt, { built: verdict.built === true })
     if (!verdict.ok) {
       log(`run-checks: ${mode} 需要构建期产物且缺失 ${verdict.missing.length} 个——先跑 pnpm run build:artifacts`
         + (mode === 'static' && verdict.built === false ? '（static 只读，不自动构建）' : ''))
@@ -572,6 +583,7 @@ export async function runMode(mode, options = {}) {
     && !PACKAGE_TEST_STEPS.has(step) && step !== 'test:swift')
   const nativeJobs = hasSwiftTests && jobs >= 4 ? Math.min(3, Math.floor(jobs / 2)) : 0
   const poolJobs = jobs - nativeJobs
+  if (profile !== undefined) Object.assign(profile, { jobs, nativeJobs })
 
   const capture = (invocation, stepJobs) => {
     const childOptions = {
@@ -602,15 +614,18 @@ export async function runMode(mode, options = {}) {
   const runOrderedSteps = async (selected) => {
     for (const step of selected) {
       if (failed.length > 0 && !keepGoing) break
+      const startedAt = performance.now()
       if (step === WEB_DIST_REBUILD_COMMAND && options.fresh !== true && !process.env.CI) {
         const renderer = (options.inspectRenderer ?? inspectWebDist)()
         if (renderer.status === 'fresh') {
           log(`\n=== ${step} ===\n[renderer] reused verified inputs and outputs (${renderer.detail})`)
+          recordPhase(step, startedAt, { reused: true })
           ran += 1
           continue
         }
       }
       reportOrderedSteps([await captureStep(step, jobs)])
+      recordPhase(step, startedAt)
     }
   }
 
@@ -618,26 +633,29 @@ export async function runMode(mode, options = {}) {
   const runNativeTests = async () => {
     // `swift test list` uses the same release build plan as `swift test` and
     // leaves both the test bundle and its executable ready for read-only use.
-    const startedAt = Date.now()
+    const startedAt = performance.now()
     const discovery = await capture({
       command: 'swift',
       args: [...swiftTestArgs(undefined, nativeJobs), 'list'],
       env: swiftTestEnvironment(stepEnv),
     }, nativeJobs)
-    const discoveredAt = Date.now()
-    if (timing) process.stderr.write('[timing] swiftDiscoveryMs=' + String(discoveredAt - startedAt)
+    const discoveredAt = performance.now()
+    recordPhase('swift-discovery', startedAt)
+    if (timing) process.stderr.write('[timing] swiftDiscoveryMs=' + String(Math.round(discoveredAt - startedAt))
       + ' jobs=' + String(nativeJobs) + '\n')
     if (!shouldRunNativeTests()) return null
     if (discovery.status !== 0 || discovery.error != null) return { step: 'test:swift', result: discovery }
     const result = await runPreparedSwiftTests(
       discovery.stdout ?? '', nativeJobs, invocation => capture(invocation, 1), shouldRunNativeTests,
     )
+    recordPhase('swift-tests', discoveredAt)
     if (result === null) return null
-    if (timing) process.stderr.write('[timing] swiftPreparedMs=' + String(Date.now() - discoveredAt)
+    if (timing) process.stderr.write('[timing] swiftPreparedMs=' + String(Math.round(performance.now() - discoveredAt))
       + ' jobs=' + String(nativeJobs) + '\n')
     return { step: 'test:swift', result }
   }
   const nativeTests = nativeJobs > 0 && failed.length === 0 ? runNativeTests() : null
+  const additionalJobs = nativeTests?.then(() => nativeJobs, () => nativeJobs)
 
   let files = []
   if (packageSteps.length > 0) {
@@ -655,14 +673,15 @@ export async function runMode(mode, options = {}) {
       const result = await handle.promise
       return { ...result, requireDump: true }
     })
-    const resolveStartedAt = Date.now()
+    const resolveStartedAt = performance.now()
     const plan = await resolvePackageTestPlan(packageSteps, {
       launch,
       concurrency: Math.min(poolJobs, 8),
       keepGoing,
     })
+    recordPhase('package-plan', resolveStartedAt, { steps: plan.resolved, files: plan.entries.length })
     if (timing) {
-      process.stderr.write('[timing] resolveMs=' + String(Date.now() - resolveStartedAt)
+      process.stderr.write('[timing] resolveMs=' + String(Math.round(performance.now() - resolveStartedAt))
         + ' steps=' + String(plan.resolved) + ' items=' + String(plan.entries.length) + '\n')
     }
     ran += plan.resolved
@@ -678,8 +697,13 @@ export async function runMode(mode, options = {}) {
       log(`[plan] skipped after a resolve failure: ${plan.skipped.join(', ')}`)
     }
   }
+  const poolLimit = files.length === 0 ? Math.min(poolJobs, 6) : poolJobs
+  // Leave three slots for package integration files when the type graphs
+  // overlap, or two slots for other gates in a typecheck-only run.
+  const parallelVendorCheck = poolLimit >= (files.length === 0 ? 4 : 5) && availableParallelism() >= 6
   const gates = gateSteps.map(step => {
     const invocation = stepCommand(step)
+    const slots = step === 'typecheck:vendor' && parallelVendorCheck ? 2 : 1
     return {
       file: step,
       label: stepInvocation(step, pnpm).display,
@@ -687,21 +711,26 @@ export async function runMode(mode, options = {}) {
       command: invocation.command,
       args: invocation.args,
       cwd: invocation.cwd ?? REPO_ROOT,
-      env: { ...stepEnv, DSH_TEST_JOBS: '1' },
+      slots,
+      env: { ...stepEnv, DSH_TEST_JOBS: String(slots) },
       rawStatus: true,
     }
   })
   if (gates.length + files.length > 0) {
+    const startedAt = performance.now()
     const pool = await runEntries([...gates, ...files], {
-      jobs: files.length === 0 ? Math.min(poolJobs, 6) : poolJobs,
+      jobs: poolLimit,
+      additionalJobs,
       keepGoing,
       log,
       writeStdout,
       writeStderr,
       runner: options.runner,
-      schedule: checkSchedule(gates.length, files),
+      schedule: checkSchedule(gates.length, files, gateSteps.indexOf('typecheck:vendor')),
       collectResults: remoteState,
+      reportTiming: profile === undefined ? undefined : timing => { profile.pool = timing },
     })
+    recordPhase('file-pool', startedAt)
     ran += gates.length
     recordFailures(pool)
     if (remoteState && (failed.length === 0 || keepGoing)) {
@@ -742,7 +771,7 @@ async function main() {
     if (shard === null) console.error('run-checks: --shard requires an index/total value, such as 1/4')
     else if (jobs.error !== undefined) console.error('run-checks: ' + jobs.error)
     else console.error(`run-checks: expected one of ${Object.keys(MODES).join(', ')}`)
-    console.error('  node scripts/gates/runners/run-checks.mjs <mode> [--list] [--continue] [--jobs N] [--fresh]')
+    console.error('  node scripts/gates/runners/run-checks.mjs <mode> [--list] [--continue] [--jobs N] [--fresh] [--profile]')
     console.error('  tests accepts [--remote-state] [--shard I/N] for Linux package coverage')
     console.error('  DSH_TEST_JOBS=N is equivalent to --jobs N for the shared Node and Swift budget')
     process.exit(2)
@@ -752,14 +781,24 @@ async function main() {
     process.exitCode = await superviseTestEntry()
     return
   }
+  const profile = !list && argv.includes('--profile') ? { mode, phases: [] } : undefined
+  const startedAt = performance.now()
   const { failed, ran } = await runMode(mode, {
     list,
+    profile,
     keepGoing: process.argv.includes('--continue'),
     fresh: process.argv.includes('--fresh'),
     remoteState: argv.includes('--remote-state'),
     shard,
     ...(jobs.jobs === undefined ? {} : { jobs: jobs.jobs }),
   })
+  if (profile !== undefined) {
+    const directory = resolve(REPO_ROOT, '.tmp/check-profiles')
+    const file = resolve(directory, `${mode}-${Date.now()}-${process.pid}.json`)
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(file, JSON.stringify({ ...profile, totalMs: Math.round(performance.now() - startedAt), ran, failed }, null, 2) + '\n')
+    console.log('[profile] ' + relative(REPO_ROOT, file))
+  }
   if (failed.length > 0) {
     console.error(`\nrun-checks ${mode}: ${failed.length} of ${ran} step(s) failed: ${failed.join(', ')}`)
     process.exitCode = 1

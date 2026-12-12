@@ -313,6 +313,7 @@ test('whole gates interleave with package files and every entry runs once', () =
   assert.deepEqual(checkSchedule(3, files), [0, 3, 5, 4, 1, 6, 2])
   assert.deepEqual(checkSchedule(3, []), [0, 1, 2])
   assert.deepEqual(checkSchedule(1, [files[0], files[1], { ...files[2], startEarly: true }]), [0, 3, 1, 2])
+  assert.deepEqual(checkSchedule(3, files, 2), [2, 3, 5, 4, 0, 6, 1])
 })
 test('native preparation overlaps package checks and a failing XCTest blocks renderer verification', { timeout: 5_000 }, async t => {
   const calls = []
@@ -324,9 +325,11 @@ test('native preparation overlaps package checks and a failing XCTest blocks ren
   mkdirSync(join(binDir, 'DSHChamberTests.xctest'))
   let beginPackageChecks
   const packageChecks = new Promise(resolve => { beginPackageChecks = resolve })
+  const profile = { phases: [] }
   const run = runMode('tests', {
     platform: 'darwin',
     jobs: 6,
+    profile,
     log: () => {},
     ensureArtifacts: () => ({ ok: true }),
     spawn: (command, args, { env }) => {
@@ -350,6 +353,9 @@ test('native preparation overlaps package checks and a failing XCTest blocks ren
   assert.equal(calls.filter(call => call.args[0] === 'xctest').length, 1)
   assert.equal(calls.filter(call => call.args.at(-1) === 'list').length, 1)
   assert.equal(calls.some(call => call.args.includes('build:renderer')), false)
+  assert.equal(profile.jobs, 6)
+  assert.ok(profile.phases.some(phase => phase.name === 'swift-discovery'))
+  assert.ok(profile.phases.some(phase => phase.name === 'file-pool'))
 })
 
 test('a failed gate suppresses XCTest dispatch after an in-flight discovery', { timeout: 5_000 }, async () => {
@@ -367,7 +373,10 @@ test('a failed gate suppresses XCTest dispatch after an in-flight discovery', { 
     writeStderr() {},
     ensureArtifacts: () => ({ ok: true }),
     launchStep: async () => success,
-    runner: () => ({ promise: Promise.resolve({ ...success, status: 1 }), kill() {} }),
+    runner: entry => ({
+      promise: Promise.resolve(entry.file === firstGate ? { ...success, status: 1 } : success),
+      kill() {},
+    }),
     spawn(command, args) {
       if (command === 'swift') {
         swiftCalls.push(args.at(-1))

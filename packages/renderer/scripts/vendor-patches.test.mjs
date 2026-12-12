@@ -4389,7 +4389,7 @@ test('the patched staged history planner type-checks with TypeScript', (context)
   ], { cwd: work, stdio: 'pipe' })
 })
 
-test('vendor compiler diagnostics include an unpatched consumer of a changed export', t => {
+test('vendor compiler diagnostics include an unpatched consumer of a changed export', async t => {
   const root = mkdtempSync(join(tmpdir(), 'vendor-diagnostic-consumer-'))
   const config = join(root, 'tsconfig.json')
   const entry = join(root, 'entry.ts')
@@ -4409,17 +4409,17 @@ test('vendor compiler diagnostics include an unpatched consumer of a changed exp
     },
   })
   try {
-    const before = collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [producer])
+    const before = await collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [producer])
     assert.deepEqual(before.diagnostics, [])
     transformed = true
-    const after = collectVendorDiagnostics(compiler.updateSnapshot({ fileChanges: { changed: [producer] } }), config, [producer])
+    const after = await collectVendorDiagnostics(compiler.updateSnapshot({ fileChanges: { changed: [producer] } }), config, [producer])
     assert.deepEqual(after.diagnostics.map(({ code, fileName }) => [code, fileName]), [[2362, consumer]])
   } finally {
     compiler.close()
   }
 })
 
-test('vendor type paths check the same ThemePresenter source that Vite bundles', t => {
+test('vendor type paths check the same ThemePresenter source that Vite bundles', async t => {
   const root = mkdtempSync(join(tmpdir(), 'vendor-layout-type-consumer-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const config = join(root, 'tsconfig.json')
@@ -4437,7 +4437,7 @@ test('vendor type paths check the same ThemePresenter source that Vite bundles',
   }))
   const compiler = new API({ cwd: root })
   try {
-    const result = collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [presenter])
+    const result = await collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [presenter])
     const errors = result.diagnostics.filter(item => item.fileName === consumer)
     assert.deepEqual(errors.map(item => item.code), [2345])
     assert.match(errors[0].text, /ThemeSnapshot/u)

@@ -19,6 +19,7 @@ import { CHILD_LINE_MAX_CHARS } from '../../bounded-lines.ts'
 import { configureSshPasswordStore, probeChamberHostLive, purgeSshAuth, setSshPassword, sshProvider, VERIFY_UP_TIMEOUT_MS, verifyDshEndpoint } from '../../ssh-provider.ts'
 import type { TransportInstanceInput, TransportInstanceSpec, TransportKind, TransportProvider, TransportVerifyResult } from '../../transport-provider.ts'
 import { GATEWAY_VERIFY_BUDGET_MS, gatewayProvider } from '../../gateway-provider.ts'
+import { TransportConnectionAdmission } from '../../transport-connection-admission.ts'
 import { reconnectStaleTransports } from '../../transport-reconnect.ts'
 import { identityAnswerBody, identityMethodFor, identityPathFor } from '../support/host-identity-generation.ts'
 import { silentLogger, FakeChild, fakeEnvProvider, makeManager, tempDir, sleep, waitFor, readyThenDrop, EXEC_INSTANCE, type StatusWithNoUrlLeak, type ManagerHarness } from '../support/transport-manager-harness.ts'
@@ -58,6 +59,29 @@ async function readyManager(t: TestContext, overrides: Parameters<typeof makeMan
   harness.manager.connect('s1')
   await waitFor(() => harness.manager.status('s1')!.phase === 'ready')
   return harness
+}
+
+async function readyWithMockTimers(t: TestContext, overrides: Parameters<typeof makeManager>[1] = {}) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+  const advance = async (milliseconds: number): Promise<void> => {
+    t.mock.timers.tick(milliseconds)
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  const connectionAdmission = new TransportConnectionAdmission({
+    clock: {
+      now: () => Date.now(),
+      schedule(delay, fire) {
+        const timer = setTimeout(fire, delay)
+        return () => clearTimeout(timer)
+      },
+    },
+  })
+  const harness = makeManager(t, { ...overrides, connectionAdmission })
+  harness.setProbe(true)
+  harness.manager.connect('s1')
+  await advance(0)
+  assert.equal(harness.manager.status('s1')?.phase, 'ready')
+  return { ...harness, advance }
 }
 
 /** Exhaust the fast burst: every pre-ready exit until the terminal error. */
@@ -844,22 +868,17 @@ test('reconnect backoff lower bound (random → 0) is applied and logged', async
   }
 })
 test('the jittered delay is applied to the reconnect timer, not only logged', async t => {
-  const { children, spawnCalls, spawnTimes, setProbe } = await readyManager(t, { options: { retryBaseMs: 1000, retryMaxMs: 4000 }, random: () => 0.5 })
+  const { children, spawnCalls, spawnTimes, setProbe, advance } = await readyWithMockTimers(t, {
+    options: { retryBaseMs: 1000, retryMaxMs: 4000 }, random: () => 0.5,
+  })
   setProbe(false)
   const exitAt = Date.now()
-  // Reference timer with the same jittered delay, started before the exit:
-  // a CI stall inflates BOTH timers equally, so the reconnect gap must track
-  // the reference — a raw 1000ms backoff would lag it by ~250ms no matter
-  // how the loop is stalled (an absolute <990ms cap flaked under pauses).
-  let refDelta = 0
-  const refTimer = setTimeout(() => { refDelta = Date.now() - exitAt }, 750)
   children[0].simulateExit(0)
-  await waitFor(() => spawnCalls.length === 2, 3000, 'jittered reconnect spawn')
-  clearTimeout(refTimer)
-  const gap = spawnTimes[1] - exitAt
-  assert.ok(refDelta > 0, 'the 750ms reference timer fired before the reconnect spawn')
-  assert.ok(gap >= 700, `reconnect fires no earlier than the jittered delay: ${gap}ms`)
-  assert.ok(gap <= refDelta + 50, `reconnect fires with the jittered delay, not the raw backoff (gap ${gap}ms vs reference ${refDelta}ms)`)
+  await advance(749)
+  assert.equal(spawnCalls.length, 1, 'the reconnect waits the full jittered window')
+  await advance(1)
+  assert.equal(spawnCalls.length, 2, 'the reconnect fires at the jittered deadline')
+  assert.equal(spawnTimes[1] - exitAt, 750)
 })
 test("a replaced tunnel's late stderr can never poison the fresh attempt", async t => {
   const harness = makeManager(t)
@@ -1721,7 +1740,7 @@ test('a composite verify budget keeps a slow-but-reachable probe out of the netw
 
 test('a second down restarts the whole confirmation window instead of inheriting the first', async (t) => {
   let mode: 'network' | 'server' | 'ok' = 'ok'
-  const { manager, spawnCalls } = await readyOn(t, 's1', {
+  const { manager, spawnCalls, advance } = await readyWithMockTimers(t, {
     options: {
       readyVerifyIntervalMs: 60_000,
       readyVerifyMinIntervalMs: 0,
@@ -1742,23 +1761,27 @@ test('a second down restarts the whole confirmation window instead of inheriting
   const spawnedAtReady = spawnCalls.length
   mode = 'network'
   manager.reverify('s1')
-  await waitFor(() => manager.status('s1')!.link?.state === 'down', 3_000, 'first down')
-  // Let the FIRST window partially elapse: with the old "early return" the second
-  // down inherited the remaining ~200ms, so the reconnect would arrive almost at
-  // once and this test would fail.
-  await sleep(400)
+  await advance(0)
+  await advance(10)
+  assert.equal(manager.status('s1')!.link?.state, 'down')
+  await advance(400)
   // A reachable answer moves the link back to suspect; the first window must die.
   mode = 'server'
   manager.reverify('s1')
-  await waitFor(() => manager.status('s1')!.link?.state === 'suspect', 3_000, 'reachable failure clears down')
+  await advance(0)
+  assert.equal(manager.status('s1')!.link?.state, 'suspect')
   mode = 'network'
   manager.reverify('s1')
-  await waitFor(() => manager.status('s1')!.link?.state === 'down', 3_000, 'second down')
-  const downAt = Date.now()
-  await waitFor(() => manager.status('s1')!.phase !== 'ready', 3_000, 'reconnect after the grace')
-  const elapsed = Date.now() - downAt
-  assert.ok(elapsed >= 450, `the second down must get its own window (waited ${String(elapsed)}ms of 600ms)`)
-  await waitFor(() => spawnCalls.length > spawnedAtReady, 3_000, 'the grace expiry hands the tunnel to the reconnect')
+  await advance(0)
+  await advance(10)
+  assert.equal(manager.status('s1')!.link?.state, 'down')
+  await advance(599)
+  assert.equal(manager.status('s1')!.phase, 'ready', 'the replacement window lasts a full 600ms')
+  assert.equal(spawnCalls.length, spawnedAtReady)
+  await advance(1)
+  assert.equal(manager.status('s1')!.phase, 'degraded', 'the grace expiry hands the tunnel to the reconnect')
+  await advance(40)
+  assert.equal(spawnCalls.length, spawnedAtReady + 1)
 })
 
 test('probe failures during our own bulk upload never count toward down', async (t) => {
@@ -2069,7 +2092,7 @@ test('disconnect cancels an in-flight ready-state probe', async t => {
 
 test('the heartbeat uses the tight watch cadence after a ready edge, then relaxes', async t => {
   let probes = 0
-  await readyOn(t, 's1', {
+  const { advance } = await readyWithMockTimers(t, {
     // No explicit readyVerifyIntervalMs: the production two-tier default applies
     // (300ms stable here, 40ms inside a 200ms watch window — both small enough to
     // observe, far enough apart to tell apart).
@@ -2088,26 +2111,16 @@ test('the heartbeat uses the tight watch cadence after a ready edge, then relaxe
     verifyProbe: async () => { probes += 1; return { ok: true } },
   })
   const atReady = probes
-  // DISCRIMINATOR for the watch tier: inside the 200ms window a 40ms cadence fires
-  // ~4 times, while the 300ms stable cadence fires 0–1 times. Asserting only "≥2
-  // eventually" would also pass with the watch tier deleted (the stable beat would
-  // supply the two probes), which is exactly the fake-green shape the probes rule out.
-  await sleep(180)
-  const inWindow = probes - atReady
-  assert.ok(inWindow >= 3, `the watch tier sampled ${String(inWindow)}x inside its 200ms window (a deleted watch tier yields 0-1)`)
-  await sleep(80)
-  // The gap to the NEXT probe is what tells the tiers apart: the watch tier would
-  // fire in ~40ms, the stable tier in ~270-330ms (300ms ± 10% jitter).
-  const afterWindow = probes
-  await waitFor(() => probes > afterWindow, 1_000, 'the first stable beat after the window')
-  const firstStableAt = Date.now()
-  const atFirstStable = probes
-  // The NEXT interval is a whole stable beat: ~270-330ms (300ms ± 10% jitter). The
-  // watch tier would fire in ~40ms, a 1s+ cadence would exceed the upper bound.
-  await waitFor(() => probes > atFirstStable, 1_000, 'the second stable beat')
-  const stableGapMs = Date.now() - firstStableAt
-  assert.ok(stableGapMs >= 180, `the stable beat is not a watch-tier 40ms re-probe (${String(stableGapMs)}ms)`)
-  assert.ok(stableGapMs <= 700, `the stable beat is ~300ms, not a longer cadence (${String(stableGapMs)}ms)`)
+  for (let beat = 1; beat <= 5; beat += 1) {
+    await advance(39)
+    assert.equal(probes, atReady + beat - 1)
+    await advance(1)
+    assert.equal(probes, atReady + beat)
+  }
+  await advance(299)
+  assert.equal(probes, atReady + 5, 'the watch window ended at 200ms')
+  await advance(1)
+  assert.equal(probes, atReady + 6, 'the next probe follows the 300ms stable cadence')
 })
 
 
