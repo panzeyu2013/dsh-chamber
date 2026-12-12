@@ -704,19 +704,19 @@ async function spawnAttempt({
     child.kill('SIGKILL')
     throw new Error(`dsh spawn on port ${port} produced no pid`)
   }
-  // Line-buffered forward path: the readiness line may split across stdio chunks —
-  // redaction must see the COMPLETE line, never per-chunk fragments.
-  let forwardLineTail = ''
+  // Only a newline on the same pipe completes a line. An interleaved stderr
+  // diagnostic must never flush a partial stdout token past redaction (or vice versa).
+  const forwardLineTail = { stdout: '', stderr: '' }
   // Bounded, redacted stderr digest: a failed attempt must name what the child printed.
   let stderrDigest = ''
   const forwardChildOutput = (chunk: Buffer, stream: 'stdout' | 'stderr') => {
     // RAW bytes, never trimmed: the trailing newline must survive so line splitting
     // works; the scanner has the same raw-bytes rule.
     const text = chunk.toString('utf8')
-    const segments = (forwardLineTail + text).split('\n')
+    const segments = (forwardLineTail[stream] + text).split('\n')
     // Bound the incomplete-line tail so a child that never emits newlines cannot grow
     // the buffer without limit.
-    forwardLineTail = (segments.pop() ?? '').slice(-MAX_CHILD_OUTPUT_CHUNK_BYTES)
+    forwardLineTail[stream] = (segments.pop() ?? '').slice(-MAX_CHILD_OUTPUT_CHUNK_BYTES)
     for (const segment of segments) {
       const safeLine = redactChildOutputLine(segment)
       log(safeLine)

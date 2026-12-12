@@ -985,26 +985,42 @@ test('spawnDsh: the launch token never reaches the control-plane log or host-log
       stateDir, dshHome: join(stateDir, 'home'), dshWorkspacePath, signal: controller.signal, authBootstrapWaitMs: ANSWERING_AUTH_BOOTSTRAP_MS,
       logger: { log(line) { logged.push(String(line)) }, warn() {}, error() {} },
     })
+    // Drive the real listeners in a fixed order. Separate pipe writes from a
+    // child can coalesce or arrive in either order depending on the OS.
+    const { stdout, stderr } = spawned.child
+    assert.ok(stdout && stderr)
+    stdout.emit('data', Buffer.from('out ?to'))
+    stderr.emit('data', Buffer.from('diagnostic\nerr &token='))
+    stdout.emit('data', Buffer.from('ken=launch-secret\n'))
+    stderr.emit('data', Buffer.from('launch-secret\nend of replay\n'))
     const logLines = logged.join('\n')
     // The token VALUE must never reach the log (the redacted marker
     // `token=***` legitimately contains the key name, never the value).
     assert.equal(logLines.includes('launch-secret'), false, 'the token value must not reach the control-plane log')
     assert.equal(/token=[^\s]*launch-secret/.test(logLines), false)
-    assert.equal(logLines.includes('***'), true, 'the redacted form is visible')
+    assert.ok(logLines.includes('out ?token=***'))
+    assert.ok(logLines.includes('err &token=***'))
     // host-logs JSONL: same guarantee on the persisted ring. The lane is an ASYNC
     // queued writer (host-logs.ts), so the file and its lines appear only after a
-    // drain: waiting for the readiness line is the flush witness, and it also removes
+    // drain: waiting for the last replay line is the flush witness, and it also removes
     // the vacuous pass that reading an empty file would give.
     const hostLogDir = join(stateDir, 'host-logs')
     const ringFiles = () => (existsSync(hostLogDir) ? readdirSync(hostLogDir).filter(f => f.endsWith('.log')) : [])
     await waitFor(() => {
       const files = ringFiles()
-      return files.length > 0 && readFileSync(join(hostLogDir, files[0]), 'utf8').includes('dsh web:')
-    }, 10_000, 'the readiness line in the host-log ring')
+      return files.length > 0 && readFileSync(join(hostLogDir, files[0]), 'utf8').includes('end of replay')
+    }, 10_000, 'all interleaved lines in the host-log ring')
     const persisted = readFileSync(join(hostLogDir, ringFiles()[0]), 'utf8')
     assert.equal(persisted.includes('launch-secret'), false)
     assert.equal(/token=[^\s]*launch-secret/.test(persisted), false)
-    assert.equal(persisted.includes('***'), true, 'the persisted ring carries the redacted form')
+    const entries = persisted.trimEnd().split('\n').map(line => JSON.parse(line))
+    assert.ok(entries.some(e => e.line.startsWith('dsh web:') && e.line.includes('token=***')))
+    assert.deepEqual(entries.slice(-4).map(e => [e.stream, e.line]), [
+      ['stderr', 'diagnostic'],
+      ['stdout', 'out ?token=***'],
+      ['stderr', 'err &token=***'],
+      ['stderr', 'end of replay'],
+    ])
     await reapSpawned(spawned)
   } finally {
     controller.abort()
