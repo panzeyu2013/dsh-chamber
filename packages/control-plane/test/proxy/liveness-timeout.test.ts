@@ -104,6 +104,58 @@ test('http: unfinished downstream response close aborts upstream and clears time
   assert.equal(response.status, null, 'a cleared timeout must not write after the client disconnected')
 })
 
+test('http: cancellation and body timeout each retire both request and response callbacks', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const contentType of ['application/json', 'text/event-stream']) {
+    for (const expired of [false, true]) {
+      const origin = Object.assign(new EventEmitter(), {
+        statusCode: 200, headers: { 'content-type': contentType }, destroy() {},
+      })
+      const fn: any = () => {
+        const request = new EventEmitter()
+        return Object.assign(request, { end() { request.emit('response', origin) } })
+      }
+      const proxy = proxyFor(fn, { upstreamTimeoutMs: 100, sseIdleTimeoutMs: 100 })
+      proxy.registerTransport('dsh:hold', 'http://127.0.0.1:9')
+      let probes = 0
+      proxy.onUpstreamFailure(() => { probes++ })
+      const res = fakeResponse()
+      await proxy.handleHttp(fakeRequest('/api/i/dsh-hold/api/test'), res)
+      origin.emit('data', Buffer.from('partial'))
+      if (expired) t.mock.timers.tick(100)
+      else res.destroy()
+      // Node reports a torn response on IncomingMessage even if our own
+      // cancellation caused it. A delayed data event must not restart idle.
+      origin.emit('error', new Error('aborted'))
+      origin.emit('data', Buffer.from('late'))
+      t.mock.timers.tick(200)
+      assert.equal(proxy.getDiagnostics().failures, expired ? 1 : 0)
+      assert.equal(probes, expired ? 1 : 0)
+      assert.equal(proxy.getDiagnostics().activeHttpRequests, 0)
+      assert.equal(res.body, 'partial')
+      proxy.closeAllStreams()
+    }
+  }
+})
+
+test('http: a response racing cancellation cannot write new headers or arm a body timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const request = Object.assign(new EventEmitter(), { end() {} })
+  const proxy = proxyFor((() => request) as any, { upstreamTimeoutMs: 100 })
+  const res = fakeResponse()
+  await proxy.handleHttp(fakeRequest('/api/i/local/api/test'), res)
+  res.destroy()
+  let discarded = false
+  const late = Object.assign(new EventEmitter(), {
+    statusCode: 200, headers: {}, destroy() { discarded = true },
+  })
+  request.emit('response', late)
+  t.mock.timers.tick(200)
+  assert.equal(discarded, true)
+  assert.equal(res.status, null)
+  assert.equal(proxy.getDiagnostics().failures, 0)
+})
+
 test('http: concurrent request budget rejects excess work before opening another upstream', async () => {
   const upstream = fakeHttpRequest(() => undefined)
   const proxy = proxyFor(upstream.fn, { maxConcurrentHttpRequests: 1, upstreamTimeoutMs: 30 })

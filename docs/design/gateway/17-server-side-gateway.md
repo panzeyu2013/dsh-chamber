@@ -308,19 +308,22 @@ schema、字段、示例与原子写/迁移规则以 [03 §2.2](../control-plane
 
 ### 9.2 Provider 结构
 ```
-ssh-tunnel.ts       共享：隧道 argv、askpass、systemd exec、stderr 分类/脱敏
-endpoint-verify.ts  dsh：session/canOpenWorkspacePath 统一身份（零参 boolean Remote；老树 404 → legacy session/list 签名回退）；gateway：认证后 runtime status identity
+ssh-provider.ts      SSH 隧道、systemd exec、dsh 身份探针与隧道内的 Gateway 身份验证
+gateway-provider.ts  Gateway 直连与身份验证
 providers: { ssh: sshTransport, http: httpTransport }    // 按 transport 注册
 ```
 探针认证矩阵（verifyUp 按 `spec.kind` 决定是否带认证）：
 
 | kind | transport | verifyUp |
 |---|---|---|
-| dsh | ssh | 隧道端点 session/canOpenWorkspacePath（固定小体积 boolean，64 KiB cap；404 → signature 回退 legacy session/list，识别为 "check or upgrade"），无认证头 |
-| dsh | http | 直连端点 session/canOpenWorkspacePath，无认证头（用户自建穿透；dsh×http 组合已禁用，表行保留为契约记录） |
+| dsh | ssh | 经隧道调用 `desktopFiles/canOpen`，仅 HTTP 404 时再试旧布尔方法。任一方法返回 HTTP 200 和有效布尔信封即可就绪，无认证头 |
+| dsh | http | 该组合已禁用 |
 | gateway | ssh | `GET /chamber/runtime/status` + 精确 `kind:'dsh-chamber-gateway-runtime'`，可选 0..2 认证头 |
 | gateway | http | 同上（直连 http(s)）；托管 dsh blocked/down 时 gateway 仍可 serviceable |
-Gateway 身份判据不依赖 managed dsh 的会话面：runtime controller 不随 dsh ready detach，故 blocked/applying/restart 窗口仍可注册反代、打开恢复动作； dsh 目标仍用统一身份握手（`session/canOpenWorkspacePath`，与本地就绪同契约），两层健康不得混为一个 ready 位。
+
+dsh 目标的[布尔探针协议](../runtime/02-host-management-deployment.md#32-就绪探测与端口占用判定tcp-统一身份探针)与本地就绪相同。区别在于远端验证失败后的处理。[verifyDshEndpoint](../../../packages/desktop/ssh-provider.ts) 把 HTTP 401 归为认证拒绝，把 408、425、429 和 5xx 归为可重试的服务端错误。需要区分旧版 dsh 和其他服务时，`probeDshSignature` 复核布尔方法，两者均为 404 才请求 `session/list`。此时有效的列表签名只提供「检查或升级远端 dsh」提示，连接仍未就绪。
+
+Gateway 身份独立于托管 dsh 的会话面。运行时控制器在托管 dsh 处于 blocked、applying 或重启期间仍可响应，桌面可以注册反代并使用恢复动作。
 
 **gateway 密码会话 ownership**：`gateway-session.ts` 的 key 由三部分构成：scheme （http/https）、可选的 remote `Host` authority（隧道覆盖；direct 无覆盖，host/端口由 scope 摘要绑定）、稳定的 connection-target scope。scope = connection id
 + 目标摘要（SSH：transport/host/user/sshPort/remotePort；direct：http transport/host/remotePort），刻意不含易变的 tunnel localPort，网络 baseUrl 也不在键里；故**同一目标重连换 localPort 复用同一会话**，不同 direct id 即使同 origin 也不共享 Cookie，同一 localPort/远端 loopback authority 被不同 SSH 主机或 id 复用也不串会话，同 id retarget 进入新 scope。authority 只负责路由，不代表 ownership：SSH 固定为远端真实监听 `127.0.0.1:<remotePort>`，`spec.host` 只是 SSH destination（可为 ssh-config alias/DNS 名），绝不能触发 gateway Host policy 421。只有 scope、 authority 或 scheme 变化才重新登录；scope invalidation 覆盖该连接目标的全部历史 localPort/origin。
@@ -435,6 +438,18 @@ gateway 自己的控制面复用 control-plane 管理面（dispatch 在 dsh 代�
 
 **接口摘要**：`GET /chamber/session-state`（快照 + `protocol` / `features` / `cursor`）、 `GET /chamber/session-state/stream`（SSE 增量，单调 `id`，`Last-Event-ID` 续传或快照兜底）。 **已退役（跨端读回执）**：`POST /chamber/session-state/read` 与 `/read-all`（每客户端读标记与源级读水位地板）连同 `session-state.read`/`session-state.read-all` 能力位与快照 `read` 字段整体删除——完成未读对齐上游后它们没有消费者；`PROTOCOL_VERSION` 保持 1。旧 desktop（v0.4.0-beta.1）再发这两个 POST 得到 fail-closed 的 404（`not_found`）并静默忽略，无非崩溃/无重试风暴；退役能力不进 `SESSION_STATE_FEATURES` 词汇表（`session-state-routes.test.ts` 断言退役路由不被 claim 与现行能力集——7 条 feature、含可选 `session-state.goal`）。**Rejected alternatives**：保留冻结 route-table 夹具与旧端矩阵——旧端无法从本仓重建，夹具的活路由/键集断言与现有单源测试重复，退役回执路由已无消费者（2026-11 维护裁决，移除该支撑件）。
 
+[观察者](../../../packages/gateway/src/session-state/observer.ts)只接纳当前宿主、当前连接周期里的结果。实时流就绪、宿主切换或停止观察会取消在途轮询，迟到的成功与失败都丢弃。[会话 mux](../../../packages/control-plane/src/session-mux.ts) 把在途 `session/list`、排队事件、补拉请求及 `session/follow` 都绑定到发起请求的 socket。断线或主动换代会取消请求并清空旧队列，旧请求的收尾不能释放新请求的位置。换代取消的读尾保持未知，下一份完整基线若仍确认同一条停止边沿，观察者可重新读尾。
+
+WebSocket 升级和 `$events` 就绪分别计时，默认各 5 秒。任一阶段超时都使当代连接降级并进入重连。就绪后的静默计时器随有效活动刷新。只从 `open` 开始计时，会漏掉已经接受 TCP 连接却迟迟不返回 HTTP 101 的对端。
+
+审批与问答的 `$events/result` 仅在宽限结束且有其他下游客户端时委派 `next`。同一交付同时只允许一次请求，失败保留待处理状态，后续触发最多再试一次。取消或断线后，即使宿主重用同一事件 id，旧回执也不能清除重新投递的审批。
+
+[会话状态流](../../../packages/gateway/src/session-state/sse.ts)有连接时共用一个存储订阅和一个 20 秒保活定时器。每个实时增量只编码一次，先给所有在线流按游标顺序入队，再分别发送。写入过程中同步触发的新增量留在队列中，写入返回 false 后仅由该流的 `drain` 事件恢复发送。开流缓冲与发送队列每条流合计至多 32 帧，溢出只关闭该流。续传游标已是最新时立即发不带 `id` 的保活注释，释放响应头，后续仍从下一条增量开始。最后一条流关闭时退订并停表。
+
+[客户端会话事实](../../../packages/renderer/src/session-facts-source.ts)在同一连接代内共用一次在途快照读取。增量游标应逐批加一。发现跳号时保留旧行并标为过期，等待快照覆盖缺口。其后连续帧最多暂存 32 条且原文总计不超过 262144 个 UTF-16 码元。再次跳号或超限则提高快照须覆盖的游标，旧帧与重复帧不能降低它。快照与仍适用的增量合并后一次发布。损坏帧或 `resync` 到达时，尚在排队的读可复用，已发出的读结束后按退避合并补读。兼容且覆盖缺口的流整量能取消旧读，协议超前或已停用的整量不能。换代时清除旧读与暂存。
+
+[状态存储](../../../packages/gateway/src/session-state/store.ts)把一秒内的更新合并写盘。显式冲刷同时消费本次快照覆盖的延迟写入，含容量淘汰触发的写入。关停与已有写入重叠时先等已有写入完成，再冲刷其间新增的修改。
+
 **P2a 增量面：goal 事实（design 19 §3.2.1）**
 
 - **`session/list` 白名单扩 goal**：`session-mux.ts` 从每行 `projections.values.goal` 只取 `goalId/revision/phase/updatedAt`（嵌套形 `{ goal: { id, revision, phase }, updatedAt }`，`id` 映射为 `goalId`）； `objective`/`blockedReason`/`maxGoalRounds`/`roundsStarted` 与其余投影键（title/cwd/todos/inbox…）在**解析处**即被丢弃，绝不进 observer/持久文档/wire。三值：键缺席或形状不符 = 字段缺席（unknown，绝不臆造「无 goal」）；`null` = 宿主明确无 goal；对象 = 当前 goal。`session/list` 依旧不激活 agent（只读 unary，冷会话可见）。
@@ -455,7 +470,14 @@ gateway 自己的控制面复用 control-plane 管理面（dispatch 在 dsh 代�
 
 完成分类由每次 true→false 边沿持有的读尾身份结算：新一轮 running、新提示水位或移除会撤销旧身份，迟到的 `session/follow` 不得写回。`session/list.updatedAt` 在当前宿主是最近用户提示时间；`false→false` 且水位前进时，旧完成事实必须撤销，但没有可信运行轮次证据便保持未知。读尾失败只给出 `reconstructed` 时刻（observer 域，不作完成证据），不可触发原生完成通知；同一边沿在后续可信基线继续读尾，直到分类或被新活动取代。
 
-**Rejected alternatives**：用 `updatedAt` 的前进直接补出完成会混淆用户停止与完成；让读尾失败保留 `observed` 会把未知结果当完成通知；迟到读尾只检查当前 `running=false` 会把上一轮结果写进另一轮已停的会话。
+**Rejected alternatives**
+
+- 仅用游标增大来恢复可用状态，可能漏掉缺帧中的删除或完成。每条增量都另发快照请求又会挤占慢链路，持续丢弃快照之后的新帧也会让活跃来源追不上。
+- 只看当前 `running=false` 或 `updatedAt` 前进，会把上一轮结果或用户停止误报成新完成。把读尾失败标成 `observed` 也会误发通知。
+- 只按事件 id 匹配回执会让上一条连接的迟到成功清除当前待处理审批。仅按 HTTP 成功清除还会把宿主明确拒绝当作已委派。
+- 仅取消网络请求，仍允许旧队列、补拉或结果进入新连接，会覆盖更新的完整基线。把换代取消读作同代读尾失败还会凭空产生未读。
+- 所有连接共用一个发送队列会让慢客户端拖住其他连接。逐条流重新编码同一份增量又使编码开销随连接数增长。
+- 关停只等待已有写入，会漏掉取得快照后到达的更改。
 
 ## 11. Git worktree：服务器侧范围外
 服务器侧 Git worktree saga（server 侧 `workspace.list`/`workspace.create`/ `session.create` 补偿与删除 lease、两次 live check 的 TOCTOU 压缩等）已随编排面剥离整体删除，**不得回流**。Git worktree 由 **design 08 的实例内插件**承担——侧边栏经同一通道触达本地/托管 dsh（托管 dsh 的宿主包由种子机制注入），其安全契约、删除竞态与实机验收见 design 08 与 `docs/checklists/`。

@@ -20,7 +20,7 @@ import { Transform } from 'node:stream'
 import type { Duplex } from 'node:stream'
 import type { Logger } from './types.ts'
 import { startWsHeartbeat } from './ws-heartbeat.ts'
-import { ControlFrameScanner, encodeCloseFrame, secWebSocketAccept } from './ws-frames.ts'
+import { ControlFrameScanner, encodeCloseFrame, PongScanner, secWebSocketAccept } from './ws-frames.ts'
 
 /** Request body cap (aligned with the upstream 300MiB request cap / 200MiB image admission). */
 export const MAX_REQUEST_BODY_BYTES = 300 * 1024 * 1024
@@ -880,28 +880,16 @@ export function rejectUpgrade(socket: ProxySocket, status: number, code: string,
 }
 
 /**
- * One-shot upstream silence guard: fires when the upstream produced no socket
- * activity for upstreamTimeoutMs — covering "headers never arrive" and (re-armed
- * after headers) "body idles" for non-SSE responses. SSE/WebSocket streams never
- * re-arm, so their lifetime is unbounded; the returned clear is idempotent.
+ * One timer per upstream phase. A non-SSE body refreshes its idle window
+ * on each chunk. Long-lived SSE and WebSocket streams own separate liveness.
  */
-function armUpstreamTimeout(deps: ProxyForwardDeps, counters: ProxyForwardCounters, logger: Logger, onTimeout: () => void): () => void {
+function armUpstreamTimeout(deps: ProxyForwardDeps, counters: ProxyForwardCounters, logger: Logger, onTimeout: () => void): NodeJS.Timeout {
   const { id, logPrefix, upstreamTimeoutMs } = deps
-  let handle: ReturnType<typeof setTimeout> | null = null
-  let fired = false
-  handle = setTimeout(() => {
-    if (fired) return
-    fired = true
+  return setTimeout(() => {
     counters.failures += 1
     logger.log(`${logPrefix}: upstream ${id} request timed out (${upstreamTimeoutMs}ms)`)
     onTimeout()
   }, upstreamTimeoutMs)
-  return () => {
-    if (handle !== null) {
-      clearTimeout(handle)
-      handle = null
-    }
-  }
 }
 
 /**
@@ -1080,13 +1068,19 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     res.removeListener('close', onClientClose)
     transportSignal?.removeEventListener('abort', onClientClose)
   }
-  const onClientClose = () => {
-    if (responseEnded) return
+  // Cancellation can report errors on both ClientRequest and IncomingMessage.
+  // Retire the whole exchange before destroying either leg or running callbacks.
+  const retireRequest = (): boolean => {
+    if (responseEnded) return false
+    responseEnded = true
     cleanupClientListeners()
     clearTimeoutGuards()
     stopBodySource()
-    controller.abort()
     releaseRequest()
+    return true
+  }
+  const onClientClose = () => {
+    if (retireRequest()) controller.abort()
   }
   // IncomingMessage 'close' also fires after successful parsing.
   req.on('aborted', onClientClose)
@@ -1097,10 +1091,8 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     return
   }
   const timeoutAbort = (): void => {
-    cleanupClientListeners()
-    stopBodySource()
+    if (!retireRequest()) return
     controller.abort()
-    releaseRequest()
     // A proxy timeout means no answer arrived: link-level evidence, not a host verdict.
     deps.onUpstreamFailure?.()
     if (!res.headersSent) {
@@ -1139,28 +1131,23 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
   let timersSettled = false
   let headersArmed = false
   let clearUploadTimer = (): void => {}
-  let clearUpstreamTimeout = (): void => {}
+  let upstreamTimer: NodeJS.Timeout | undefined
   /** Streaming transfer windows; assigned by the streaming block below (a no-op
    *  for the buffered path). Declared here because clearTimeoutGuards — which
    *  every terminal path calls — must be able to drop them. */
   let clearStreamTimers = (): void => {}
-  /** Optional SSE idle window; no-op unless the owner opts in. */
-  let clearSseIdle = (): void => {}
-  let touchSseIdle = (): void => {}
-  let sseIdleExpired = false
   const armHeadersTimeout = (): void => {
     if (timersSettled || headersArmed) return
     headersArmed = true
     clearUploadTimer()
-    clearUpstreamTimeout = armUpstreamTimeout(timeoutDeps, counters, logger, upstreamTimeout)
+    upstreamTimer = armUpstreamTimeout(timeoutDeps, counters, logger, upstreamTimeout)
   }
   clearTimeoutGuards = (): void => {
     timersSettled = true
     clearUploadTimer()
-    clearUpstreamTimeout()
+    clearTimeout(upstreamTimer)
+    upstreamTimer = undefined
     clearStreamTimers()
-    clearSseIdle()
-    clearUpstreamTimeout = (): void => {}
   }
   // A downstream response can finish via an error path (e.g. transport revoke)
   // without an upstream response: do not leave the upstream deadline armed.
@@ -1179,23 +1166,18 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     }, uploadBudgetMs)
     uploadTimer.unref?.()
     const uploadIdleMs = deps.uploadIdleTimeoutMs ?? UPLOAD_IDLE_TIMEOUT_MS
-    let uploadIdleTimer: ReturnType<typeof setTimeout> | null = null
-    const armUploadIdle = (): void => {
-      if (timersSettled || headersArmed) return
-      if (uploadIdleTimer !== null) clearTimeout(uploadIdleTimer)
-      uploadIdleTimer = setTimeout(() => {
-        counters.failures += 1
-        logger.log(`${deps.logPrefix}: upstream ${deps.id} upload idle for ${uploadIdleMs}ms`)
-        timeoutAbort()
-      }, uploadIdleMs)
-      uploadIdleTimer.unref?.()
+    const uploadIdleTimer = setTimeout(() => {
+      counters.failures += 1
+      logger.log(`${deps.logPrefix}: upstream ${deps.id} upload idle for ${uploadIdleMs}ms`)
+      timeoutAbort()
+    }, uploadIdleMs)
+    uploadIdleTimer.unref?.()
+    touchUpload = () => {
+      if (!timersSettled && !headersArmed) uploadIdleTimer.refresh()
     }
-    touchUpload = armUploadIdle
-    armUploadIdle()
     clearUploadTimer = (): void => {
       clearTimeout(uploadTimer)
-      if (uploadIdleTimer !== null) clearTimeout(uploadIdleTimer)
-      uploadIdleTimer = null
+      clearTimeout(uploadIdleTimer)
       clearUploadTimer = (): void => {}
     }
   } else if (!requestHasBody) {
@@ -1272,12 +1254,10 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     clearTimeoutGuards()
   })
   upstream.on('error', upstreamError => {
-    stopBodySource()
-    clearTimeoutGuards()
-    cleanupClientListeners()
+    // An early HTTP answer owns its body, even if the upload side failed.
+    if (upstreamAnswered || !retireRequest()) return
     const abort = (upstreamError as Error & { name?: string }).name === 'AbortError' || controller.signal.aborted
-    releaseRequest()
-    if (abort || upstreamAnswered) return
+    if (abort) return
     counters.failures += 1
     // No HTTP answer at all: the only signal that can beat the 60s heartbeat.
     deps.onUpstreamFailure?.()
@@ -1293,6 +1273,11 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     destroyClientLeg()
   })
   upstream.on('response', upstreamRes => {
+    if (responseEnded || upstreamAnswered) {
+      upstreamRes.on('error', () => {})
+      upstreamRes.destroy()
+      return
+    }
     clearTimeoutGuards()
     upstreamAnswered = true
     endBodyTransfer()
@@ -1309,11 +1294,9 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     const declaredLength = upstreamRes.headers['content-length']
     const declaredBytes = typeof declaredLength === 'string' ? Number(declaredLength) : NaN
     if (!isSse && method.toUpperCase() !== 'HEAD' && Number.isFinite(declaredBytes) && declaredBytes > MAX_RESPONSE_BODY_BYTES) {
+      retireRequest()
       upstreamRes.destroy()
       try { upstream.destroy() } catch { /* fake/synthetic request */ }
-      stopBodySource()
-      cleanupClientListeners()
-      releaseRequest()
       counters.failures += 1
       // The request body may already be fully sent: the host could have applied the
       // mutation before answering an unservable response. Mark it like every other
@@ -1371,29 +1354,18 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     if (!htmlInjectable) res.writeHead(responseStatus, responseHeaders)
     // Headers are out (or held back only for a small htmlInjectable body): a
     // stalled non-SSE body gets the same explicit teardown (destroy after headers).
-    if (!isSse) clearUpstreamTimeout = armUpstreamTimeout(timeoutDeps, counters, logger, upstreamTimeout)
+    if (!isSse) upstreamTimer = armUpstreamTimeout(timeoutDeps, counters, logger, upstreamTimeout)
     const sseIdleMs = deps.sseIdleTimeoutMs ?? 0
     if (isSse && sseIdleMs > 0) {
-      let sseTimer: ReturnType<typeof setTimeout> | null = null
-      const armSseIdle = (): void => {
-        if (sseTimer !== null) clearTimeout(sseTimer)
-        sseTimer = setTimeout(() => {
-          sseTimer = null
-          if (sseIdleExpired) return
-          sseIdleExpired = true
-          counters.failures += 1
-          logger.log(`${deps.logPrefix}: upstream ${deps.id} SSE idle for ${sseIdleMs}ms`)
-          clearTimeoutGuards()
-          deps.onUpstreamFailure?.()
-          try { upstreamRes.destroy() } catch { /* already gone */ }
-          try { res.destroy() } catch { /* already gone */ }
-          releaseRequest()
-        }, sseIdleMs)
-        sseTimer.unref?.()
-      }
-      clearSseIdle = (): void => { if (sseTimer !== null) { clearTimeout(sseTimer); sseTimer = null } }
-      touchSseIdle = armSseIdle
-      armSseIdle()
+      upstreamTimer = setTimeout(() => {
+        if (!retireRequest()) return
+        counters.failures += 1
+        logger.log(`${deps.logPrefix}: upstream ${deps.id} SSE idle for ${sseIdleMs}ms`)
+        deps.onUpstreamFailure?.()
+        try { upstreamRes.destroy() } catch { /* already gone */ }
+        try { res.destroy() } catch { /* already gone */ }
+      }, sseIdleMs)
+      upstreamTimer.unref?.()
     }
     let received = 0
     // Buffered htmlInjectable body ([] = accumulating, null = flushed or never
@@ -1410,26 +1382,20 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     const writeChunk = (chunk: Buffer): void => {
       if (!res.write(chunk)) {
         upstreamRes.pause()
-        void waitForDrain(res).then(() => upstreamRes.resume())
+        void waitForDrain(res).then(() => { if (!responseEnded) upstreamRes.resume() })
       }
     }
     upstreamRes.on('data', (chunk: Buffer) => {
-      if (isSse) touchSseIdle()
-      // Idle timeout, not a total-duration deadline: every chunk starts a fresh window.
-      if (!isSse) {
-        clearUpstreamTimeout()
-        clearUpstreamTimeout = armUpstreamTimeout(timeoutDeps, counters, logger, upstreamTimeout)
-      }
+      if (responseEnded) return
+      upstreamTimer?.refresh()
       received += chunk.length
       // Fresh downlink bytes: the owner's busy window (see onResponseProgress).
       deps.onResponseProgress?.(chunk.length)
       if (!isSse && received > MAX_RESPONSE_BODY_BYTES) {
         // Explicit overflow: abort the upstream stream, never a silent truncation.
+        retireRequest()
         upstreamRes.destroy()
-        stopBodySource()
-        cleanupClientListeners()
         controller.abort()
-        releaseRequest()
         counters.failures += 1
         if (!res.headersSent) writeError(res, 413, 'body_too_large', 'upstream response exceeds the 300MiB cap', logger)
         else res.destroy()
@@ -1452,12 +1418,8 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
       writeChunk(chunk)
     })
     upstreamRes.on('error', () => {
-      clearTimeoutGuards()
-      stopBodySource()
-      if (sseIdleExpired) { releaseRequest(); return }
+      if (!retireRequest()) return
       if (earlyStreamingResponse) { try { upstream.destroy() } catch { /* already gone */ } }
-      cleanupClientListeners()
-      releaseRequest()
       counters.failures += 1
       // A response that dies MID-BODY (RST after the headers) is the classic
       // half-open signature and arrives on the IncomingMessage, never on the
@@ -1472,12 +1434,8 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     // response (same teardown family as the upgrade splice).
     res.on('error', onClientClose)
     upstreamRes.on('end', () => {
-      clearTimeoutGuards()
-      stopBodySource()
+      if (!retireRequest()) return
       if (earlyStreamingResponse) { try { upstream.destroy() } catch { /* already gone */ } }
-      releaseRequest()
-      responseEnded = true
-      cleanupClientListeners()
       if (htmlChunks === null) {
         res.end()
         return
@@ -1549,18 +1507,14 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
       answer: { status: number; code: string; message: string } | null,
       options: { destroyClient?: boolean; upstreamFailure?: boolean } = {},
     ): void => {
-      if (streamSettled) return
+      if (streamSettled || !retireRequest()) return
       counters.failures += 1
       logger.log(`${deps.logPrefix}: upstream ${deps.id} ${answer === null ? 'streaming body ended' : answer.message}`)
-      settleStream()
-      cleanupClientListeners()
       if (answer !== null) {
         if (!res.headersSent) writeError(res, answer.status, answer.code, answer.message, logger)
         else res.destroy()
       }
       controller.abort()
-      releaseRequest()
-      endBodyTransfer()
       if (options.upstreamFailure === true) deps.onUpstreamFailure?.()
       // The client leg is still producing bytes for a dead destination: release it
       // only after the classified answer is queued (a destroy first would replace
@@ -1719,40 +1673,9 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
   if (headers.origin !== undefined) headers.origin = `${target.protocol}//${authority ?? target.host}`
   const controller = new AbortController()
   const upgradeStartedAt = Date.now()
-  const onClientClose = () => {
-    // A downstream leg that went away during the upstream handshake left NO trace:
-    // the abort path is deliberately silent, so a mux reconnect whose first
-    // attempt never reached the host was indistinguishable from a never-requested
-    // connection. Only a close BEFORE any terminal branch (timeout / non-101 /
-    // upstream error) logs; counters stay untouched (a downstream abandon, not an
-    // upstream failure). ATTRIBUTION: "downstream" means THIS socket closed — the
-    // control plane's own transport revocation also destroys it, so do not read
-    // the line alone as a client-initiated reconnect.
-    const premature = !controller.signal.aborted
-    controller.abort()
-    releaseHandshake()
-    if (premature) {
-      try {
-        logger.log(`${deps.logPrefix}: WebSocket upgrade ${deps.id} abandoned (downstream close before upstream handshake, ${String(Date.now() - upgradeStartedAt)}ms)`)
-      } catch { /* logging must never break teardown */ }
-    }
-  }
-  // The downstream socket, not IncomingMessage 'close', owns handshake liveness.
-  // Node removes its own error listener before emit('upgrade'); without this
-  // entry-level guard a peer RST anywhere before the 101/401 write is an
-  // uncaughtException in the desktop main/sidecar process (R4 A-M4).
+  // Node detaches its socket error listener on upgrade. Install ours before
+  // creating the upstream, even if request construction throws synchronously.
   socket.on('error', () => {})
-  socket.on('close', onClientClose)
-  // The handshake must complete within upstreamTimeoutMs; after the 101 the socket
-  // is spliced and the timeout cleared (a live WebSocket is long-lived).
-  const clearUpgradeTimeout = armUpstreamTimeout(deps, counters, logger, () => {
-    controller.abort()
-    releaseHandshake()
-    // A handshake that never got an answer is link-level evidence, same as a
-    // stalled HTTP response (the failure-driven probe seam).
-    deps.onUpstreamFailure?.()
-    rejectUpgrade(socket, 504, 'upstream_timeout', 'upstream WebSocket upgrade timed out', logger)
-  })
   // S23: pinned gateway targets gate the handshake connection (see forwardHttp).
   const tlsSpkiPin = target.protocol === 'https:' ? tls?.spkiPin : undefined
   const upstream = request(target, {
@@ -1762,6 +1685,35 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
     ...(socketPath === undefined ? {} : { socketPath }),
     ...upstreamAgentOption(deps, target, tlsSpkiPin !== undefined),
   })
+  let pending = true
+  const finishHandshake = (): boolean => {
+    if (!pending) return false
+    pending = false
+    clearTimeout(upgradeTimeout)
+    socket.removeListener('end', onClientClose)
+    socket.removeListener('close', onClientClose)
+    releaseHandshake()
+    return true
+  }
+  const onClientClose = (): void => {
+    if (!finishHandshake()) return
+    controller.abort()
+    socket.destroy()
+    // Revocation also closes this socket. Neither cause is upstream evidence.
+    try {
+      logger.log(`${deps.logPrefix}: WebSocket upgrade ${deps.id} abandoned (downstream close before upstream handshake, ${String(Date.now() - upgradeStartedAt)}ms)`)
+    } catch { /* logging must never break teardown */ }
+  }
+  const upgradeTimeout = armUpstreamTimeout(deps, counters, logger, () => {
+    if (!finishHandshake()) return
+    controller.abort()
+    deps.onUpstreamFailure?.()
+    rejectUpgrade(socket, 504, 'upstream_timeout', 'upstream WebSocket upgrade timed out', logger)
+  })
+  // An upgraded HTTP server socket allows half-open TCP. A peer FIN during a
+  // stalled handshake emits 'end' without 'close' until we close our own leg.
+  socket.on('end', onClientClose)
+  socket.on('close', onClientClose)
   let requestDispatched = false
   const dispatchRequest = (): void => {
     if (requestDispatched || controller.signal.aborted || upstream.destroyed) return
@@ -1775,11 +1727,7 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
     }
   }
   upstream.on('error', upstreamError => {
-    clearUpgradeTimeout()
-    releaseHandshake()
-    socket.removeListener('close', onClientClose)
-    const abort = (upstreamError as Error & { name?: string }).name === 'AbortError' || controller.signal.aborted
-    if (abort) return
+    if (!finishHandshake()) return
     counters.failures += 1
     deps.onUpstreamFailure?.()
     logger.log(`${deps.logPrefix}: upstream ${deps.id} upgrade failed: ${String(upstreamError)}`)
@@ -1792,14 +1740,13 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
   // RST would be an unhandled socket 'error'. Drain-and-destroy the reply and
   // reject the client upgrade explicitly.
   upstream.on('response', (upstreamRes: IncomingMessage) => {
-    clearUpgradeTimeout()
-    releaseHandshake()
+    const current = finishHandshake()
+    upstreamRes.on('error', () => {})
+    upstreamRes.destroy()
+    if (!current) return
     counters.failures += 1
     const status = upstreamRes.statusCode ?? 0
     logger.log(`${deps.logPrefix}: upstream ${deps.id} upgrade answered non-101 (${String(status)}); rejecting`)
-    upstreamRes.on('error', () => {})
-    upstreamRes.destroy()
-    socket.removeListener('close', onClientClose)
     // A browser WebSocket never exposes the HTTP status of a failed upgrade.
     // For auth rejections, complete the local handshake and close with a
     // machine-readable close code so the client can say "re-login" instead of
@@ -1823,9 +1770,10 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
     // would latch the stream in liveStreams. Bound the whole body (plan §4.6).
     let tearDown: (cause: string) => void = () => {}
     try {
-    clearUpgradeTimeout()
-    releaseHandshake()
-    socket.removeListener('close', onClientClose)
+    if (!finishHandshake()) {
+      upstreamSocket.destroy()
+      return
+    }
     counters.activeStreams += 1
     const stream: ProxyLiveStream = {
       downstream: socket,
@@ -1845,9 +1793,8 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
     // it lived. Cause strings are stable and greppable: "upstream close" = the dsh
     // host / tunnel dropped the socket, "browser close" = the page's socket went
     // away, "heartbeat lost" = this proxy's browser-leg watchdog.
-    const downstreamScanner = new ControlFrameScanner()
+    const downstreamScanner = new PongScanner()
     const upstreamScanner = new ControlFrameScanner()
-    let downstreamClose: number | undefined
     let upstreamClose: number | undefined
     tearDown = (cause: string) => {
       if (tornDown) return
@@ -1856,6 +1803,7 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
       // and wrapped: only this statement can throw, and an escaping exception from a
       // socket 'close'/'error' handler would leave the stream latched forever.
       const lifetimeMs = Date.now() - openedAt
+      const downstreamClose = downstreamScanner.close
       try {
         logger.log(`${deps.logPrefix}: WebSocket stream ${deps.id} closed (${cause}, ${String(lifetimeMs)}ms)`)
         if (downstreamClose !== undefined || upstreamClose !== undefined) {
@@ -1898,8 +1846,7 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
     }
     // Client head bytes (RFC 6455 pipelining) flow upstream only after it accepted the upgrade.
     if (head.length > 0) {
-      const hit = downstreamScanner.push(head)
-      if (hit.close !== undefined) downstreamClose = hit.close
+      downstreamScanner.push(head)
       upstreamSocket.write(head)
     }
     // OS-level TCP keepalive for the upstream leg of a direct-http target, armed
@@ -1918,18 +1865,14 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
       if (hit.close !== undefined) upstreamClose = hit.close
       deps.onResponseProgress?.(chunk.length)
     })
-    // The browser leg's close frame is the attribution the proxy historically
-    // dropped; the heartbeat's pong scanner is separate (it only needs pongs).
-    socket.on('data', (chunk: Buffer) => {
-      const hit = downstreamScanner.push(chunk)
-      if (hit.close !== undefined) downstreamClose = hit.close
-    })
     upstreamSocket.pipe(socket as never)
     socket.pipe(upstreamSocket as never)
     // Start the liveness heartbeat after the splice is wired; downstream-only (the
     // upstream leg's liveness belongs to SSH keepalive / socket events).
     heartbeat = startWsHeartbeat({
       downstream: socket,
+      scanner: downstreamScanner,
+      canPing: () => upstreamScanner.atFrameBoundary && upstreamClose === undefined && downstreamScanner.close === undefined,
       intervalMs: deps.wsPingIntervalMs,
       missesBeforeTeardown: deps.wsPingMissesBeforeTeardown,
       onDead: () => {

@@ -208,6 +208,7 @@ export function openRemoteMuxSocket(baseUrl: string, options: MuxSocketOpenOptio
   const emitClose = (code: number, reason: string) => {
     if (state === 'closed') return
     state = 'closed'
+    signal.removeEventListener('abort', onAbort)
     clearHandshakeTimer()
     for (const listener of [...closeListeners]) listener({ code, reason })
   }
@@ -427,7 +428,7 @@ export interface SessionMuxStatus {
   baselineOk: boolean
   lastBaselineAt: number | null
   heldWaterfalls: number
-  /** The socket opened but no ready frame arrived inside the handshake window ⇒ degrade to poll. */
+  /** Socket or event handshake timed out, or the event stream failed. */
   eventsDegraded: boolean
   /** Fixed-string/error-code diagnostic only; never a payload. */
   lastError: string | null
@@ -482,7 +483,7 @@ export interface SessionMuxDeps {
   baselineTimeoutMs?: number
   /** One-shot follow deadline. */
   followTimeoutMs?: number
-  /** Ready-frame deadline after socket open (default 5s, protocol constant). */
+  /** Independent limits for socket opening and the subsequent ready frame (default 5s each). */
   handshakeTimeoutMs?: number
   /** When set, event silence beyond this triggers onSilence + a full resubscribe/re-baseline. */
   silenceTimeoutMs?: number
@@ -562,9 +563,8 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
   let handshakeTimer: ReturnType<typeof setTimeout> | null = null
   let silenceTimer: ReturnType<typeof setTimeout> | null = null
   let backoffAttempt = 0
-  let baselineInFlight: Promise<void> | null = null
-  let reconcileQueued = false
-  let baselineQueue: string[] = []
+  // The replay buffer and coalesced refresh belong to one in-flight list.
+  let baseline: { queue: unknown[]; refresh: boolean } | null = null
   const heldWaterfalls = new Map<string, HeldWaterfall>()
   const follows = new Map<string, PendingFollow>()
   let followSeq = 0
@@ -609,15 +609,18 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     }, delay)
     reconnectTimer.unref?.()
   }
-  const dropSocket = (code: number, reason: string): void => {
+  const dropSocket = (code?: number, reason?: string): void => {
     const current = socket
+    const controller = abort
     socket = null
     socketBaseUrl = null
+    abort = null
     generation += 1
-    clearTimer(handshakeTimer)
-    handshakeTimer = null
-    clearTimer(silenceTimer)
-    silenceTimer = null
+    if (baseline !== null) baseline.queue.length = 0
+    baseline = null
+    handshakeTimer = clearTimer(handshakeTimer)
+    silenceTimer = clearTimer(silenceTimer)
+    for (const streamId of follows.keys()) settleFollow(streamId, null)
     // The dropped socket owns its held waterfalls: the host removes this client
     // from the deliveries when the socket closes, so a hold must never survive
     // the drop. Release HERE, before close() can run the listeners: the onClose
@@ -629,9 +632,10 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     // its stale clientId.
     releaseHeldWaterfalls()
     setStatus({ state: 'connecting', ready: false, clientId: null })
-    if (current !== null) {
+    if (current !== null && code !== undefined) {
       try { current.close(code, reason) } catch { /* best-effort */ }
     }
+    controller?.abort()
   }
   const connect = (): void => {
     if (stopped || !started) return
@@ -652,20 +656,28 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     const opened = openSocket(baseUrl, { cookie, signal: abort.signal })
     socket = opened
     socketBaseUrl = baseUrl
+    // The peer may accept TCP without completing the upgrade. Own both
+    // phases here, including injected adapters and a pending ws import.
+    const awaitHandshake = (phase: 'socket' | 'events'): void => {
+      if (handshakeTimeoutMs <= 0) return
+      handshakeTimer = clearTimer(handshakeTimer)
+      handshakeTimer = setTimeout(() => {
+        if (connectGeneration !== generation || stopped || status.ready) return
+        status.eventsDegraded = true
+        setStatus({ lastError: phase + '-handshake-timeout' })
+        warn(phase === 'socket'
+          ? 'session-mux: socket upgrade did not complete inside the handshake window; degrading'
+          : 'session-mux: $events ready frame did not arrive inside the handshake window; degrading')
+        dropSocket(1000, 'handshake-timeout')
+        armReconnect()
+      }, handshakeTimeoutMs)
+      handshakeTimer.unref?.()
+    }
+    awaitHandshake('socket')
     opened.onOpen(() => {
       if (connectGeneration !== generation || stopped) return
+      awaitHandshake('events')
       sendFrame({ type: 'open', streamId: EVENTS_STREAM_ID, endpoint: REMOTE_EVENT_STREAM_ENDPOINT, payload: REMOTE_EVENT_STREAM_PAYLOAD })
-      if (handshakeTimeoutMs > 0) {
-        handshakeTimer = setTimeout(() => {
-          if (connectGeneration !== generation || stopped || status.ready) return
-          status.eventsDegraded = true
-          setStatus({ lastError: 'events-handshake-timeout' })
-          warn('session-mux: $events ready frame did not arrive inside the handshake window; degrading')
-          dropSocket(1000, 'handshake-timeout')
-          armReconnect()
-        }, handshakeTimeoutMs)
-        handshakeTimer.unref?.()
-      }
     })
     opened.onMessage((text) => {
       if (connectGeneration !== generation || stopped) return
@@ -677,17 +689,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     })
     opened.onClose(() => {
       if (connectGeneration !== generation || stopped) return
-      status.ready = false
-      status.clientId = null
-      clearTimer(silenceTimer)
-      silenceTimer = null
-      clearTimer(handshakeTimer)
-      handshakeTimer = null
-      socket = null
-      socketBaseUrl = null
-      generation += 1
-      releaseHeldWaterfalls()
-      setStatus({ state: 'connecting' })
+      dropSocket()
       armReconnect()
     })
   }
@@ -703,14 +705,14 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     }
     if (frame.type === 'item') {
       if (frame.streamId === EVENTS_STREAM_ID) {
-        if (baselineInFlight !== null) {
-          if (baselineQueue.length >= MAX_QUEUED_EVENTS_FRAMES) {
-            baselineQueue = []
-            reconcileQueued = true
+        if (baseline !== null) {
+          if (baseline.queue.length >= MAX_QUEUED_EVENTS_FRAMES) {
+            baseline.queue.length = 0
+            baseline.refresh = true
             warn('session-mux: baseline frame queue overflowed; re-baselining')
             return
           }
-          baselineQueue.push(text)
+          baseline.queue.push(frame.value)
           return
         }
         handleEventItem(frame.value)
@@ -748,6 +750,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     touchEvent()
     if (frame.type === 'ready') {
       if (status.ready) return
+      handshakeTimer = clearTimer(handshakeTimer)
       backoffAttempt = 0
       setStatus({
         state: 'live',
@@ -757,7 +760,6 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
         lastEventAt: now(),
         eventsDegraded: false,
       })
-      armSilenceTimer()
       tryDelegateHeld()
       reconcile('connect')
       return
@@ -834,12 +836,31 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     heldWaterfalls.set(eventId, held)
     status.heldWaterfalls = heldWaterfalls.size
     if (kind !== null) deps.onPending?.(agentId, kind, eventId, at)
-    held.timer = setTimeout(() => {
-      held.timer = null
-      tryDelegateHeld()
-    }, graceMs)
-    held.timer.unref?.()
+    // The sweep owns the single grace timer, including the zero-grace case.
     tryDelegateHeld()
+    emitStatus()
+  }
+  const delegateHeld = async (held: HeldWaterfall, clientId: string): Promise<void> => {
+    held.delegated = true
+    held.attempts += 1
+    try {
+      const response = await call(socketBaseUrl ?? deps.getBaseUrl() ?? '', REMOTE_EVENT_RESULT_ENDPOINT,
+        buildEventResultNextPayload(clientId, held.eventId),
+        { signal: abort?.signal, timeoutMs: baselineTimeoutMs })
+      if (!response.result.ok) throw new Error('host rejected delegation')
+    } catch (error) {
+      if (heldWaterfalls.get(held.eventId) !== held) return
+      held.delegated = false
+      warn(`session-mux: waterfall delegation failed (${errorMessage(error)})`)
+      emitStatus()
+      return
+    }
+    // A new delivery can reuse this id after cancellation or reconnect.
+    if (heldWaterfalls.get(held.eventId) !== held) return
+    clearTimer(held.timer)
+    heldWaterfalls.delete(held.eventId)
+    if (held.kind !== null) deps.onCancel?.(held.eventId, now())
+    status.heldWaterfalls = heldWaterfalls.size
     emitStatus()
   }
   const tryDelegateHeld = (): void => {
@@ -863,26 +884,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
       }
       // HARD RULE: never answer unless another downstream mux client is attached AND the grace window elapsed.
       if (!deps.otherMuxClientsAttached()) continue
-      held.attempts += 1
-      void call(socketBaseUrl ?? deps.getBaseUrl() ?? '', REMOTE_EVENT_RESULT_ENDPOINT,
-        buildEventResultNextPayload(status.clientId, held.eventId),
-        { timeoutMs: baselineTimeoutMs })
-        .then(() => {
-          // Answering settles the host-side waterfall: the host removes this client from the
-          // delivery set, so no cancel ever arrives and the entry would stay here forever -
-          // scanned by every later emit while its pending mirror stays alive. Release it
-          // exactly as a real cancel would (the host handler is a get/delete, so a later
-          // real cancel stays harmless).
-          clearTimer(held.timer)
-          heldWaterfalls.delete(held.eventId)
-          if (held.kind !== null) deps.onCancel?.(held.eventId, now())
-          status.heldWaterfalls = heldWaterfalls.size
-          emitStatus()
-        })
-        .catch((error: unknown) => {
-          warn(`session-mux: waterfall delegation failed (${errorMessage(error)})`)
-          emitStatus()
-        })
+      void delegateHeld(held, status.clientId)
     }
   }
   /** Drop every held waterfall without settling anything (socket death, stop). The host
@@ -905,9 +907,11 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
     armSilenceTimer()
   }
   const armSilenceTimer = (): void => {
-    clearTimer(silenceTimer)
-    silenceTimer = null
     if (silenceTimeoutMs === undefined || silenceTimeoutMs <= 0 || stopped) return
+    if (silenceTimer !== null) {
+      silenceTimer.refresh()
+      return
+    }
     silenceTimer = setTimeout(() => {
       silenceTimer = null
       if (stopped || !status.ready) return
@@ -920,15 +924,17 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
   }
   const reconcile = (reason: MuxReconcileReason): void => {
     if (stopped || !started) return
-    if (baselineInFlight !== null) {
-      reconcileQueued = true
+    if (baseline !== null) {
+      baseline.refresh = true
       return
     }
     const baseUrl = deps.getBaseUrl()
     if (baseUrl === null) return
     const baselineGeneration = generation
     const signal = abort?.signal
-    baselineInFlight = (async () => {
+    const flight = { queue: [] as unknown[], refresh: false }
+    baseline = flight
+    void (async () => {
       try {
         const response = await call(baseUrl, 'session/list', SESSION_LIST_PAYLOAD, {
           signal,
@@ -942,25 +948,22 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
         const items = parseSessionListBaselineItems(response.result.value)
         if (items === null) throw new Error('session/list returned a malformed baseline')
         deps.onBaseline?.(items, { at: now(), reason })
+        if (baseline !== flight) return
         setStatus({ baselineOk: true, lastBaselineAt: now(), baselines: status.baselines + 1 })
       } catch (error) {
         if (baselineGeneration !== generation) return
         status.baselineOk = false
         setStatus({ lastError: `session/list failed (${errorMessage(error)})` })
-        deps.onBaselineError?.(error, now())
+        if (baseline === flight) deps.onBaselineError?.(error, now())
       }
     })().finally(() => {
-      baselineInFlight = null
-      const queued = baselineQueue
-      baselineQueue = []
-      for (const text of queued) {
-        const frame = parseMuxServerFrame(text)
-        if (frame !== null && frame.type === 'item' && frame.streamId === EVENTS_STREAM_ID) handleEventItem(frame.value)
+      if (baseline !== flight) return
+      baseline = null
+      for (const value of flight.queue) {
+        if (baselineGeneration !== generation) return
+        handleEventItem(value)
       }
-      if (reconcileQueued) {
-        reconcileQueued = false
-        reconcile('coalesced')
-      }
+      if (flight.refresh && baselineGeneration === generation) reconcile('coalesced')
     }).catch(() => {
       // Caller-owned callbacks must never poison the reconcile chain; the failure was already surfaced.
     })
@@ -1044,12 +1047,7 @@ export function createSessionMux(deps: SessionMuxDeps): SessionMux {
       stopped = true
       started = false
       reconnectTimer = clearTimer(reconnectTimer)
-      handshakeTimer = clearTimer(handshakeTimer)
-      silenceTimer = clearTimer(silenceTimer)
-      releaseHeldWaterfalls()
-      for (const streamId of [...follows.keys()]) settleFollow(streamId, null)
       dropSocket(1000, 'stop')
-      abort = null
       setStatus({ state: 'stopped', ready: false, clientId: null, heldWaterfalls: 0 })
     },
     kick(reason: MuxKickReason): void {

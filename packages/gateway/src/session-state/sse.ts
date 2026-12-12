@@ -1,53 +1,68 @@
-/**
- * /chamber/session-state SSE surface: the bounded per-stream backpressure queue,
- * keepalive comments that never carry an id, close on response teardown, the stream
- * cap and the idempotent closeAllStreams. Split out of session-state.ts (B3-1); the
- * factory and its three limits are the whole module.
- */
 import {
   SESSION_STATE_PATH, SESSION_STATE_STREAM_PATH,
-  type ApiRequest, type ApiResponse, type SessionStateDelta, type SessionStateMode,
-  type SessionStateSnapshot,
+  type ApiRequest, type ApiResponse, type SessionStateDelta, type SessionStateSnapshot,
 } from '@dsh-chamber/control-plane'
 import { jsonResponse } from '../http-utils.ts'
 import type { ChamberSessionState, ChamberSessionStateDeps } from '../session-state-types.ts'
 
-/** Concurrent SSE streams per surface. */
 export const MAX_SSE_STREAMS = 32
-/** Queued frames for one backpressured SSE stream. */
 export const MAX_SSE_PENDING_FRAMES = 32
-/** SSE keepalive cadence. */
 export const SSE_KEEPALIVE_MS = 20_000
-/**
- * The /chamber/session-state surface, mirroring the control-plane SSE discipline:
- * a bounded per-stream backpressure queue, keepalive comments that never carry an
- * id, close on response teardown, a 32-stream cap and an idempotent closeAllStreams.
- * The SSE id is the store cursor: a satisfiable Last-Event-ID resumes from the ring,
- * anything else (expired, ahead, forged) falls back to a snapshot.
- */
+const KEEPALIVE = ': keepalive\n\n'
+
+interface Subscriber {
+  enqueue(cursor: number, frame: string): void
+  flush(): void
+  ping(): void
+}
+
+function deltaFrame(delta: SessionStateDelta): string {
+  return 'id: ' + delta.cursor + '\nevent: delta\ndata: ' + JSON.stringify(delta) + '\n\n'
+}
+
 export function createChamberSessionState(deps: ChamberSessionStateDeps): ChamberSessionState {
-  const enabled = deps.enabled
   const maxStreams = deps.maxStreams ?? MAX_SSE_STREAMS
   const keepaliveMs = deps.keepaliveMs ?? SSE_KEEPALIVE_MS
-  const activeStreams = new Set<() => void>()
-  let streamCount = 0
+  const activeStreams = new Map<() => void, Subscriber>()
+  let keepalive: ReturnType<typeof setInterval> | null = null
+  let release: (() => void) | null = null
 
-  function mode(): SessionStateMode {
-    return deps.observer.status().mode
+  // Encode each live delta once. A slow stream retains references in its own bounded queue.
+  function attach(close: () => void, subscriber: Subscriber): void {
+    activeStreams.set(close, subscriber)
+    if (activeStreams.size > 1) return
+    release = deps.store.subscribe(delta => {
+      const frame = deltaFrame(delta)
+      // write() can re-enter the store. Queue for everyone before any write or close.
+      const streams = [...activeStreams.values()]
+      for (const stream of streams) stream.enqueue(delta.cursor, frame)
+      for (const stream of streams) stream.flush()
+    })
+    keepalive = setInterval(() => {
+      for (const stream of activeStreams.values()) stream.ping()
+    }, keepaliveMs)
+    keepalive.unref?.()
+  }
+
+  function detach(close: () => void): void {
+    if (!activeStreams.delete(close) || activeStreams.size > 0) return
+    if (keepalive !== null) clearInterval(keepalive)
+    keepalive = null
+    const unsubscribe = release
+    release = null
+    try { unsubscribe?.() } catch { /* subscriber cleanup is isolated */ }
   }
 
   function snapshot(): SessionStateSnapshot {
-    const base = deps.store.snapshotFor(mode(), deps.observer.hostInfo())
     const observer = deps.observer.status()
+    const base = deps.store.snapshotFor(observer.mode, deps.observer.hostInfo())
     const storeStatus = deps.store.status()
-    // 只读自诊断骑在描述符的加法字段上：丢帧/重连/follow 失败可见，不必从沉默推断。
     return {
       ...base,
       diagnostics: {
         eventsReceived: observer.eventsReceived,
         lastEventAt: observer.lastEventAt ?? 0,
-        // S4/T2：listComplete 闩锁的唯一来源是 store 的完整基线计数——observer 的
-        // muxBaselines 只覆盖 sse 档 reconcile，poll 档（无 ready 帧）永远为 0。
+        // Only the store counts both poll and mux baselines.
         baselines: storeStatus.baselines,
         reconnects: observer.reconnects,
         followReads: observer.followReads,
@@ -72,123 +87,105 @@ export function createChamberSessionState(deps: ChamberSessionStateDeps): Chambe
   }
 
   function openStream(req: ApiRequest, res: ApiResponse): boolean {
-    if (streamCount >= maxStreams) {
-      res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      res.end(JSON.stringify({ error: 'resource_exhausted', code: 'resource_exhausted' }))
-      return true
+    if (activeStreams.size >= maxStreams) {
+      return jsonResponse(res, 503, { error: 'resource_exhausted', code: 'resource_exhausted' })
     }
     const lastEventId = parseLastEventId(req)
-    streamCount += 1
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-store',
       connection: 'keep-alive',
-      ...((res as ApiResponse & { _corsHeaders?: Record<string, string> })._corsHeaders ?? {}),
+      ...res._corsHeaders,
     })
     let tornDown = false
-    let backpressured = false
-    let keepalive: ReturnType<typeof setInterval> | null = null
-    let release: (() => void) | null = null
-    let live = false
+    let writing = false
     let overflow = false
-    const buffered: SessionStateDelta[] = []
+    let backpressured = false
+    let live = false
+    const buffered: Array<{ cursor: number; frame: string }> = []
     const pendingFrames: string[] = []
+    const full = () => pendingFrames.length + buffered.length >= MAX_SSE_PENDING_FRAMES
     const teardown = (): void => {
       if (tornDown) return
       tornDown = true
-      streamCount = Math.max(0, streamCount - 1)
-      activeStreams.delete(teardown)
-      if (keepalive !== null) clearInterval(keepalive)
+      detach(teardown)
       pendingFrames.length = 0
       buffered.length = 0
-      res.removeListener('drain', flushPending)
-      const unsubscribe = release
-      release = null
-      try {
-        unsubscribe?.()
-      } catch { /* subscriber cleanup is isolated */ }
-      try {
-        res.end()
-      } catch { /* already gone */ }
+      res.removeListener('drain', onDrain)
+      res.removeListener('close', teardown)
+      res.removeListener('finish', teardown)
+      try { if (!res.writableEnded) res.end() } catch { /* already gone */ }
     }
-    const writeFrame = (frame: string): void => {
-      if (tornDown) return
-      if (backpressured) {
-        if (pendingFrames.length >= MAX_SSE_PENDING_FRAMES) teardown()
-        else pendingFrames.push(frame)
-        return
-      }
+    function onDrain(): void {
+      backpressured = false
+      flush()
+    }
+    function flush(): void {
+      if (overflow) return teardown()
+      if (tornDown || writing || backpressured) return
+      writing = true
       try {
-        // Node accepted this frame even when write() returns false; pause only
-        // subsequent frames until drain.
-        if (!res.write(frame)) {
-          backpressured = true
-          res.once('drain', flushPending)
+        while (pendingFrames.length > 0) {
+          // Node accepts the current frame even on false. Only drain can resume.
+          if (!res.write(pendingFrames.shift()!) && !tornDown) {
+            backpressured = true
+            res.once('drain', onDrain)
+            break
+          }
         }
       } catch {
         teardown()
+      } finally {
+        writing = false
       }
     }
-    function flushPending(): void {
-      if (tornDown) return
-      backpressured = false
-      while (!tornDown && !backpressured && pendingFrames.length > 0) {
-        const frame = pendingFrames.shift()
-        if (frame === undefined) break
-        writeFrame(frame)
-      }
+    function writeFrame(frame: string): void {
+      if (full()) return teardown()
+      pendingFrames.push(frame)
+      flush()
     }
-    const frameFor = (delta: SessionStateDelta): string =>
-      'id: ' + delta.cursor + '\nevent: delta\ndata: ' + JSON.stringify(delta) + '\n\n'
-    const snapshotFrame = (body: SessionStateSnapshot): string =>
-      'id: ' + body.cursor + '\nevent: snapshot\ndata: ' + JSON.stringify(body) + '\n\n'
-    // Subscribe BEFORE the snapshot/replay so no delta can fall between the two; newer buffered deltas flush after. The flush is defensive: this synchronous block has no yield point, so `buffered` is normally empty (the cursor guard also dedupes replay overlap).
-    release = deps.store.subscribe(delta => {
-      if (live) {
-        writeFrame(frameFor(delta))
-        return
+    // Subscribe before snapshot/replay. Synchronous writes can re-enter the store.
+    res.once('close', teardown)
+    res.once('finish', teardown)
+    try {
+      attach(teardown, {
+        enqueue(cursor, frame) {
+          if (full()) overflow = true
+          else if (live) pendingFrames.push(frame)
+          else buffered.push({ cursor, frame })
+        },
+        flush,
+        ping() {
+          if (live && !backpressured && !writing) writeFrame(KEEPALIVE)
+        },
+      })
+      const replay = lastEventId === null ? null : deps.store.replayFrom(lastEventId)
+      let deliveredCursor = lastEventId ?? -1
+      if (replay === null) {
+        const body = snapshot()
+        writeFrame('id: ' + body.cursor + '\nevent: snapshot\ndata: ' + JSON.stringify(body) + '\n\n')
+        deliveredCursor = body.cursor
+      } else {
+        // At the current cursor Node would otherwise withhold headers until the next heartbeat.
+        if (replay.length === 0) writeFrame(KEEPALIVE)
+        for (const delta of replay) {
+          if (tornDown) return true
+          writeFrame(deltaFrame(delta))
+          deliveredCursor = delta.cursor
+        }
       }
-      if (buffered.length >= MAX_SSE_PENDING_FRAMES) {
-        overflow = true
-        return
-      }
-      buffered.push(delta)
-    })
-    // Node 16+: the request close event fires once the body is consumed, so detect disconnects on the response leg.
-    res.on('close', () => { if (!res.writableEnded) teardown() })
-    let deliveredCursor = -1
-    const replay = lastEventId === null ? null : deps.store.replayFrom(lastEventId)
-    if (replay !== null) {
-      for (const delta of replay) {
-        writeFrame(frameFor(delta))
+      for (const delta of buffered) {
+        if (delta.cursor <= deliveredCursor) continue
+        pendingFrames.push(delta.frame)
         deliveredCursor = delta.cursor
       }
-      // replay !== null implies lastEventId !== null; this guard only keeps the narrowing local.
-      if (deliveredCursor < 0 && lastEventId !== null) deliveredCursor = lastEventId
-    } else {
-      const body = snapshot()
-      writeFrame(snapshotFrame(body))
-      deliveredCursor = body.cursor
-    }
-    if (overflow) {
+      buffered.length = 0
+      live = true
+      flush()
+    } catch (error) {
       teardown()
-      return true
+      throw error
     }
-    for (const delta of buffered) {
-      if (delta.cursor > deliveredCursor) {
-        writeFrame(frameFor(delta))
-        deliveredCursor = delta.cursor
-      }
-    }
-    buffered.length = 0
-    live = true
-    if (tornDown) return true
-    keepalive = setInterval(() => {
-      // Keepalives carry no state and must not consume the bounded queue while real frames wait for drain.
-      if (!tornDown && !backpressured) writeFrame(': keepalive\n\n')
-    }, keepaliveMs)
-    keepalive.unref?.()
-    activeStreams.add(teardown)
     return true
   }
 
@@ -197,7 +194,7 @@ export function createChamberSessionState(deps: ChamberSessionStateDeps): Chambe
   }
 
   async function handle(req: ApiRequest, res: ApiResponse, pathname: string): Promise<boolean> {
-    if (!enabled) {
+    if (!deps.enabled) {
       // The desktop distinguishes 404 (no surface) from 503 session_state_disabled (this exact body).
       return jsonResponse(res, 503, { error: 'session_state_disabled', code: 'session_state_disabled' })
     }
@@ -215,7 +212,7 @@ export function createChamberSessionState(deps: ChamberSessionStateDeps): Chambe
   return {
     handle,
     closeAllStreams(): void {
-      for (const teardown of [...activeStreams]) teardown()
+      for (const teardown of [...activeStreams.keys()]) teardown()
     },
   }
 }

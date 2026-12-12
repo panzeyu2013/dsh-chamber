@@ -121,19 +121,19 @@
     },
     {
       "path": "packages/gateway/src/session-state/sse.ts",
-      "lines": 221,
+      "lines": 218,
       "target": 120,
       "note": "SSE/routes surface split out of gateway session-state.ts. One factory: bounded per-stream queue, keepalive, stream cap, Last-Event-ID resume. Target = the factory plus its limits; growth must be review-justified."
     },
     {
       "path": "packages/gateway/src/session-state/observer.ts",
-      "lines": 312,
+      "lines": 302,
       "target": 200,
       "note": "Mux→store observer split out of gateway session-state.ts: baseline/edge/pending mutations, one bounded follow per completion edge, host gate refresh, and the four cadence limits it owns. Target = the factory plus its limits."
     },
     {
       "path": "packages/gateway/src/session-state/store.ts",
-      "lines": 812,
+      "lines": 807,
       "target": 790,
       "note": "Persisted session-state store: the delta ring, persistence/debounce, corrupt-aside recovery and the eight apply* methods. Row/document codecs live in store-codec.ts and store-document.ts; subagent evidence math lives in subagent-evidence.ts. The remaining body shares rows/ring/deltaSessions/pendingEdges, so the next cut needs a shared mutable context object. +13 (799 -> 812, review-justified; target 790 = next cut after the shared-context refactor): a legacy present:false subagent row flipped visible by an activity/pending/cancel frame OR by an already-stopped status frame now recomputes the parent evidence in the same tick (same rule as the running transitions), so the fail-closed lineage bit cannot be stale for a completion arriving in that window; the four call sites carry the wasPresent guard plus the stale-watermark delta commit, and the duplicated identity-boundary comment on applyAdded is dropped (-1, already counted)."
     },
@@ -289,7 +289,7 @@
     },
     {
       "path": "packages/control-plane/src/proxy-forward.ts",
-      "lines": 1950,
+      "lines": 1893,
       "target": 1963,
       "note": "FROZEN, no adjudicated target (design 27 §6.17 recorded it as not yet ratcheted): shared reverse-proxy core for the instance and gateway legs — one request/body/upgrade/stream state machine with the header whitelists, counters and pending-upgrade leases. Design 26 §8 rejected merging it with the page-channel adapter; no extraction seam is adjudicated, so the row locks growth only."
     },

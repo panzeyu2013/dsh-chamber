@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { DEFAULT_DSH_START_PORT } from '../../src/spawn-dsh.ts'
 import { encodeCloseFrame } from '../../src/ws-frames.ts'
+import { pongFrame } from '../support/utils.ts'
 import {
   fakeHttpRequest,
   fakeRequest,
@@ -213,6 +214,79 @@ function fakeUpgradeRequest(upstreamHead: Buffer = Buffer.alloc(0)) {
   }
   return { fn, get upstreamSocket() { return captured } }
 }
+
+test('upgrade splice: a heartbeat never splits the 101 head, extended header or payload of a slow frame', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  // A fragmented message starts in the 101 packet. The continuation and
+  // another partial frame later share one chunk. TCP segmentation is arbitrary.
+  const first = Buffer.alloc(10 + 65_537, 0x41)
+  first[0] = 0x01
+  first[1] = 127
+  first.writeBigUInt64BE(65_537n, 2)
+  const factory = fakeUpgradeRequest(first.subarray(0, 1))
+  const proxy = proxyFor(factory.fn, { wsPingIntervalMs: 30_000 })
+  const down = fakeSocket()
+  await proxy.handleUpgrade(fakeRequest('/api/i/local/api/remote.mux'), down, Buffer.alloc(0))
+  const up = factory.upstreamSocket
+  assert.ok(up !== null)
+  up.on('data', chunk => down.write(chunk)) // stand in for the fake socket's no-op pipe
+  const tick = () => t.mock.timers.tick(30_000)
+  const wire = () => Buffer.concat(down.writtenBuffers.slice(1)) // strip only the HTTP 101
+  assert.deepEqual(wire(), first.subarray(0, 1))
+  for (const chunk of [first.subarray(1, 7), first.subarray(7, 120)]) {
+    up.emit('data', chunk)
+    tick()
+    assert.equal(down.closed, false)
+  }
+  up.emit('data', first.subarray(120))
+  assert.deepEqual(wire(), first)
+  tick()
+  const ping = down.writtenBuffers.at(-1)!
+  assert.equal(ping[0], 0x89, 'between fragments a control frame is legal')
+  ;(down as unknown as EventEmitter).emit('data', pongFrame(ping.subarray(2), true))
+  const tail = Buffer.from([0x80, 1, 0x42, 0x81, 2, 0x43, 0x44])
+  up.emit('data', tail.subarray(0, -1))
+  tick()
+  tick()
+  assert.equal(down.closed, false, 'no missing pong can be charged while a ping was deferred')
+  up.emit('data', tail.subarray(-1))
+  assert.deepEqual(wire(), Buffer.concat([first, ping, tail]))
+  tick()
+  assert.equal(down.writtenBuffers.at(-1)![0], 0x89, 'resume at the next safe tick')
+  tick()
+  assert.equal(down.closed, true, 'a real lost pong must still tear down the splice')
+})
+
+test('upgrade splice: a masked frame split in the client head does not hide subsequent pongs', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const proxy = proxyFor(fakeUpgradeRequest().fn, { wsPingIntervalMs: 30_000 })
+  const down = fakeSocket()
+  const frame = Buffer.from([0x81, 0x81, 1, 2, 3, 4, 0x41 ^ 1])
+  await proxy.handleUpgrade(fakeRequest('/api/i/local/api/remote.mux'), down, frame.subarray(0, 6))
+  const pong = pongFrame(down.writtenBuffers.at(-1)!.subarray(2), true)
+  ;(down as unknown as EventEmitter).emit('data', Buffer.concat([frame.subarray(6), pong]))
+  t.mock.timers.tick(30_000)
+  assert.equal(down.closed, false)
+  proxy.closeAllStreams()
+})
+
+test('upgrade: downstream FIN cancels the timer and discards a late 101 even if upstream ignores abort', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const request = Object.assign(new EventEmitter(), { end() {} })
+  const proxy = proxyFor((() => request) as any, { upstreamTimeoutMs: 1_000 })
+  const down = fakeSocket()
+  await proxy.handleUpgrade(fakeRequest('/api/i/local/api/remote.mux'), down, Buffer.alloc(0))
+  ;(down as unknown as EventEmitter).emit('end')
+  assert.equal(proxy.getDiagnostics().pendingUpgrades, 0)
+  assert.equal(down.closed, true)
+  t.mock.timers.tick(2_000)
+  const late = fakeSocket()
+  request.emit('upgrade', { statusCode: 101, headers: {} }, late, Buffer.alloc(0))
+  assert.equal(late.closed, true)
+  assert.equal(down.written, '')
+  assert.equal(proxy.getDiagnostics().activeStreams, 0)
+  assert.equal(proxy.getDiagnostics().failures, 0)
+})
 
 test('upgrade splice: an error on the upstream end tears both down exactly once', async () => {
   const factory = fakeUpgradeRequest()

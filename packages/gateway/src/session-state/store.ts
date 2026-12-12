@@ -56,8 +56,6 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
   // Observer epoch id; a fresh one per process (gap reconstruction input).
   const epoch = randomUUID()
 
-  /** Persisted projection of one row: the goal fact is written without its
-   *  process-local `activation` (and without any unknown field). */
   const sessionStateDir = join(deps.stateDir, SESSION_STATE_DIR_NAME)
   const filePath = join(sessionStateDir, SESSION_STATE_FILE_NAME)
   ensurePrivateDirectoryNoFollow(sessionStateDir, SESSION_STATE_DIR_MODE)
@@ -127,21 +125,11 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
   let revision = 0
   let persistTimer: ReturnType<typeof setTimeout> | null = null
   let flushing: Promise<void> | null = null
-
+  let dirty = false
 
   function warn(message: string): void {
     deps.logger.warn('gateway session-state: ' + message)
   }
-
-
-
-  /**
-   * Validate one persisted goal fact. A persisted `activation` is deliberately
-   * IGNORED: activation is a process-local value, so a restart must clear it
-   * back to unknown (never adopt a stale edge from disk). Unknown extra fields
-   * are dropped by construction (whitelist), matching the wire projector.
-   */
-
 
   let jsonStore: JsonStore | null = null
   try {
@@ -204,6 +192,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
 
   function markDirty(): void {
     if (persistBlocked) return
+    dirty = true
     if (persistTimer !== null) return
     persistTimer = setTimeout(() => {
       persistTimer = null
@@ -237,8 +226,18 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     commitDelta()
   }
 
+  function cancelScheduledFlush(): void {
+    if (persistTimer !== null) clearTimeout(persistTimer)
+    persistTimer = null
+  }
+
   async function flush(): Promise<void> {
-    if (flushing !== null) return flushing
+    // A shutdown flush may arrive after another pass took its snapshot.
+    // Join that write, then persist any changes made since it started.
+    while (flushing !== null) {
+      await flushing
+      if (!dirty) return
+    }
     const run = (async () => {
       try {
         // The row cap is an in-memory invariant, NOT a persistence concern: it
@@ -249,6 +248,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
         // evidence left.
         enforceLimits()
         if (persistBlocked) return
+        dirty = false
         revision += 1
         doc.schemaVersion = SESSION_STATE_SCHEMA_VERSION
         doc.revision = revision
@@ -260,7 +260,10 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
         doc.dropped = { ...dropped }
         if (jsonStore !== null) await jsonStore.persist(doc)
         persistedAt = now()
+        // A successful explicit flush covers the scheduled write, including eviction.
+        if (!dirty) cancelScheduledFlush()
       } catch (error) {
+        dirty = true
         // Never fatal: the in-memory state stays authoritative until the next
         // successful flush, and the failure is loud.
         warn('snapshot persist failed: ' + (error instanceof Error ? error.message : String(error)))
@@ -799,14 +802,6 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
 
     flush,
 
-    dispose(): void {
-      if (persistTimer !== null) {
-        clearTimeout(persistTimer)
-        persistTimer = null
-      }
-    },
+    dispose: cancelScheduledFlush,
   }
 }
-
-
-

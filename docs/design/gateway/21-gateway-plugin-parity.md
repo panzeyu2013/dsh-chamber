@@ -227,6 +227,8 @@ P(instance) = B₀ ∪ S ∪ F
 - **打包与产物面**：`packages/desktop/dist/web/**` 由 packaging closure 与产物新鲜度守卫覆盖；`dist/host-*-package/**` 是 Electron 冻结腿的打包副本（sidecar 读 `packages/dsh-chamber-seed-*` 现役目录，[electron-frozen](../../progress/electron-frozen.md) §2），默认档按冻结归档 loud SKIP、`--include-electron` 严格档才比对；`scripts/gates/checks/compiled-sidecar-smoke.mjs` 以编译 sidecar 启动应答打印 `SMOKE PASS`（冒烟门）；`pnpm-workspace.yaml` 的 `allowBuilds` 只约束依赖构建脚本、不扩到 chamber workspace 包。
 - **产物新鲜度守卫覆盖面**。`control-plane` 在同一文件系统的临时目录编译并验证自包含、构建输入闭包及输出摘要，成功后将 bundle 与清单一起发布。候选失败时保留上一版。摘要涵盖锁文件、实际纳入的 `ws` 源码、TypeScript 及 esbuild 工具字节。常规测试在临时目录实建并验证标记、自包含与摘要。sidecar 在写盘前按当前输入验证正式产物并保存验证过的字节。Swift `.app` 对默认 Web 产物及指向它的符号链接验证摘要，独立 Web 目录检查入口与 scoper。需要读取的装配输入放在待替换的 `.app` 外。
 - `verify-artifact-freshness.mjs --require-compare` 在发布构建后执行，复建并比较 renderer 生成源码与 Gateway bundle，核对 Web 构建清单。`--include-electron` 显式启用 Electron 归档前置校验，归档冒烟由 `verify-electron-artifacts.mjs` 执行。seed 四组和 `dsh-runtime` 依据编译结果的字节决定是否发布，独立 C8 验证可复现性。 [产物登记](../../../scripts/gates/checks/artifact-freshness-registry.mjs) · [锁步门待办](../../progress/TODO.md)
+- `typert` 的新鲜度比对通过生成器的 `--scratch` 在独立临时目录运行。比对 C4 清单、双向路径差集和同名文件字节。正式树缺失时明确跳过，有产物却无法复验时检查失败。
+- **Rejected alternatives（生成目录）**。备份后原地重建会让并发检查共用备份路径，且中断时可能留下不完整的正式树。校验器只回收自己的临时目录。
 - **Rejected alternatives（产物复用）**。先清空正式目录会让失败的候选覆盖上一份可用产物。mtime 容差和未覆盖的锁文件会把旧 control-plane 当作新产物。五个中间产物在既有 esbuild 闭包内比较字节，避免维护一份可能漏依赖的缓存键。
 - **gateway 拒绝码→本地化文案映射未做**（已知偏差，见 §7）：范围是现行读面错误码；预置未用键待归口接线或删除（§6.6）。
 - **受保护名的只读行覆盖**：`packages/gateway/test/chamber-surface/chamber-installed.test.ts`（受保护名仍分类为 protected/只读）+ ssh 侧既有链路单测，见 §6.11 矩阵。

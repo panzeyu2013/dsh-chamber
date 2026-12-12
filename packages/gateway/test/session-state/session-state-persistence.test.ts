@@ -426,3 +426,32 @@ test('a restart preserves the durable goal fact but clears the process-local act
   assert.deepEqual(after.goal, { goalId: 'g1', revision: 2, phase: 'active', updatedAt: 5 })
   assert.equal(after.goal?.activation, undefined)
 })
+
+test('a shutdown flush includes changes made after another flush captured its snapshot', async t => {
+  const stateDir = scratch(t)
+  const store = createSessionStateStore({ stateDir, logger: silentLogger })
+  t.after(() => store.dispose())
+  store.applyBaseline([baselineItem('s', false, 1)], { at: 1 })
+  const first = store.flush()
+  store.applyActivity('s', 2, 2)
+  await Promise.all([first, store.flush()])
+  const persisted = JSON.parse(readFileSync(stateFile(stateDir), 'utf8'))
+  assert.equal(persisted.sessions[0].updatedAt, 2)
+  assert.equal(persisted.cursor, store.status().cursor)
+})
+
+test('explicit persistence also consumes debounce work scheduled by a row-cap eviction', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stateDir = scratch(t)
+  const store = createSessionStateStore({ stateDir, logger: silentLogger })
+  t.after(() => store.dispose())
+  store.applyBaseline(Array.from({ length: MAX_SESSIONS + 1 }, (_, id) => baselineItem(String(id), false)), { at: 1 })
+  await store.flush()
+  const revision = () => JSON.parse(readFileSync(stateFile(stateDir), 'utf8')).revision
+  assert.equal(revision(), 1)
+  t.mock.timers.tick(2_000)
+  assert.equal(revision(), 1, 'the snapshot already includes the eviction')
+  store.applyActivity('1', 2, 2)
+  t.mock.timers.tick(2_000)
+  assert.equal(revision(), 2, 'later changes still schedule persistence')
+})

@@ -6,9 +6,9 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { createServer, get, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo } from 'node:net'
 import { createServer as createHttpsServer } from 'node:https'
 import { createHash, X509Certificate } from 'node:crypto'
 import { createInstanceProxy } from '../../src/instance-proxy.ts'
@@ -32,7 +32,7 @@ import {
 // ---------------------------------------------------------------------------
 
 /** Boot a real proxy instance + real upstream, returns their ports. */
-function bootRealProxy(): Promise<{ proxyPort: number; upstreamPort: number; upstream: ReturnType<typeof createServer>; server: ReturnType<typeof createServer> }> {
+function bootRealProxy(): Promise<{ proxy: ReturnType<typeof createInstanceProxy>; proxyPort: number; upstreamPort: number; upstream: ReturnType<typeof createServer>; server: ReturnType<typeof createServer> }> {
   return new Promise((resolve) => {
     const upstream = createServer((req, res) => {
       res.setHeader('content-type', 'text/plain')
@@ -50,7 +50,7 @@ function bootRealProxy(): Promise<{ proxyPort: number; upstreamPort: number; ups
       server = createServer((req, res) => { void proxy.handleHttp(req as any, res as any) })
       server.on('upgrade', (req, socket, head) => { void proxy.handleUpgrade(req as any, socket as any, head) })
       server.listen(0, '127.0.0.1', () => {
-        resolve({ proxyPort: (server!.address() as AddressInfo).port, upstreamPort, upstream, server: server! })
+        resolve({ proxy, proxyPort: (server!.address() as AddressInfo).port, upstreamPort, upstream, server: server! })
       })
     })
   })
@@ -160,6 +160,31 @@ test('real Node streams: WS upgrade handshake is not aborted by req close', asyn
     server!.close()
     upstream.close()
   }
+})
+
+test('real Node streams: a client FIN while awaiting 101 releases the upstream without waiting for timeout', async t => {
+  const { proxyPort, proxy, upstream, server } = await bootRealProxy()
+  const client = connect(proxyPort, '127.0.0.1')
+  t.after(() => {
+    client.destroy()
+    proxy.closeAllStreams()
+    server.close()
+    upstream.close()
+  })
+  const signal = AbortSignal.timeout(3_000)
+  const waiting = once(upstream, 'upgrade', { signal })
+  client.write('GET /api/i/local/api/remote.mux HTTP/1.1\r\nHost: localhost\r\n'
+    + 'Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n'
+    + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n')
+  const [, socket] = await waiting
+  t.after(() => { socket.destroy() })
+  assert.equal(proxy.getDiagnostics().pendingUpgrades, 1)
+  socket.resume()
+  const ended = once(socket, 'end', { signal })
+  client.end()
+  await ended
+  assert.equal(proxy.getDiagnostics().pendingUpgrades, 0)
+  assert.equal(proxy.getDiagnostics().failures, 0)
 })
 
 test('WS stream teardown logs the ending leg and lifetime (stability forensics)', async () => {

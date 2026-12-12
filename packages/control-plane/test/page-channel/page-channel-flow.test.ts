@@ -269,6 +269,66 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+test('the stats timer belongs to the first through last live socket and restarts after idle', t => {
+  const start = t.mock.method(globalThis, 'setInterval')
+  const stop = t.mock.method(globalThis, 'clearInterval')
+  const channel = createPageChannel({
+    logger: quietLogger, statsIntervalMs: 61_000, resolveTargetFor: () => null, subscribeHealthEvents: () => () => {},
+  })
+  t.after(() => channel.closeAll())
+  const statsTimers = () => start.mock.calls.filter(call => call.arguments[1] === 61_000)
+  const stopped = (id: unknown) => stop.mock.calls.some(call => call.arguments[0] === id)
+  assert.equal(statsTimers().length, 0)
+  const first = new TestPageSocket()
+  const second = new TestPageSocket()
+  channel.attachSocket(first as never)
+  channel.attachSocket(second as never)
+  assert.equal(statsTimers().length, 1)
+  const timer = statsTimers()[0].result
+  first.terminate()
+  assert.equal(stopped(timer), false)
+  second.terminate()
+  assert.equal(stopped(timer), true)
+  channel.attachSocket(new TestPageSocket() as never)
+  assert.equal(statsTimers().length, 2)
+  channel.closeAll()
+  assert.equal(stopped(statsTimers()[1].result), true)
+})
+
+test('HTTP admission sees fresh upstream counts on replacement, failed setup, revocation and close', t => {
+  const upstream = fakeSseUpstream()
+  const channel = createPageChannel({
+    logger: quietLogger, httpRequest: upstream.fn, subscribeHealthEvents: () => () => {},
+    resolveTargetFor: id => id === 'gateway-missing' ? null : { baseUrl: 'http://127.0.0.1:41000', connectionId: id },
+  })
+  t.after(() => channel.closeAll())
+  const check = (sockets: number, subscriptions: number, upstreams: number) => {
+    const snapshot = channel.stats()
+    assert.deepEqual(snapshot, { sockets, subscriptions, upstreams })
+    snapshot.upstreams = 999
+    assert.equal(channel.stats().upstreams, upstreams, 'callers cannot corrupt the admission count')
+  }
+  check(0, 0, 0)
+  const socket = new TestPageSocket()
+  channel.attachSocket(socket as never)
+  check(1, 0, 0)
+  const subscribe = (instanceId: string) => socket.client({ type: 'subscribe', id: 's', family: 'sessionFacts', instanceId })
+  subscribe('gateway-one')
+  check(1, 1, 1)
+  socket.client({ type: 'subscribe', id: 's', family: 'health' })
+  check(1, 1, 0)
+  subscribe('gateway-missing')
+  check(1, 0, 0)
+  subscribe('gateway-two')
+  check(1, 1, 1)
+  channel.revokeConnection('gateway-two')
+  check(1, 0, 0)
+  subscribe('gateway-three')
+  check(1, 1, 1)
+  socket.terminate()
+  check(0, 0, 0)
+})
+
 test('上游路由锁步：会话事实上游路径只认协议常量', () => {
   const root = fileURLToPath(new URL('../../../../', import.meta.url))
   const source = readFileSync(join(root, 'packages/control-plane/src/page-channel.ts'), 'utf8')
@@ -434,6 +494,32 @@ test('transport headers cannot override the SSE identity/host discipline (only a
   assert.equal(headers['accept-encoding'], undefined, 'a transport accept-encoding can never re-introduce compression')
   assert.equal(headers.authorization, 'Bearer transport-token', 'the sanctioned authorization still rides last')
   assert.equal(headers.cookie, 'gw=1', 'the sanctioned cookie still rides last')
+})
+
+test('SSE cap applies per event when the end of one snapshot and the next delta share a read', t => {
+  const upstream = fakeSseUpstream()
+  const channel = createPageChannel({
+    logger: quietLogger, httpRequest: upstream.fn, subscribeHealthEvents: () => () => {},
+    resolveTargetFor: () => ({ baseUrl: 'http://127.0.0.1:41000' }),
+  })
+  t.after(() => channel.closeAll())
+  const socket = new TestPageSocket()
+  channel.attachSocket(socket as never)
+  socket.client({ type: 'subscribe', id: 'large', family: 'sessionFacts', instanceId: 'gateway-slow' })
+  const response = upstream.calls[0].res
+  const data = 'x'.repeat(PAGE_CHANNEL_MAX_FRAME_CHARS - 512)
+  const delta = 'y'.repeat(2_048)
+  // 48 KiB reads, the last one includes the end of the first event and all
+  // of the second. Both individual serialized page frames are under the cap.
+  const burst = Buffer.from(`data: ${data}\r\n\r\ndata: ${delta}\r\n\r\n`)
+  const width = 48 * 1024
+  for (let i = 0; i < burst.length; i += width) response.emit('data', burst.subarray(i, i + width))
+  const items = socket.items('large')
+  assert.deepEqual(items.map(item => item.data?.length), [data.length, delta.length])
+  assert.equal(items[0].data, data)
+  assert.equal(items[1].data, delta)
+  assert.equal(response.paused, true)
+  assert.equal(response.destroyed, false)
 })
 
 test('an unterminated data line over the frame cap fails the subscription and destroys the upstream', async (t) => {
@@ -710,10 +796,7 @@ test('an SSE event split across chunks (payload + split CRLF) crosses verbatim e
   client.send({ type: 'subscribe', id: 'pg-split', family: 'sessionFacts', instanceId: 'gateway-split' })
   await client.waitForType('ready', 'pg-split')
 
-  // The scan cursor must resume from where the previous chunk stopped: chunks 1–3 carry no
-  // terminator until the CR at the very end of chunk 3, and chunk 4 starts with the LF that
-  // completes that CRLF. A cursor that re-scanned from 0 would still pass; a cursor that
-  // skipped bytes would drop or duplicate the payload.
+  // The CR at the end of chunk 3 and the LF at the start of chunk 4 form a single terminator.
   const payload = 'x'.repeat(40_000)
   const chunks = [
     `data: ${payload.slice(0, 12_000)}`,
@@ -726,6 +809,35 @@ test('an SSE event split across chunks (payload + split CRLF) crosses verbatim e
   const item = await client.waitForType('item', 'pg-split')
   assert.equal(item.data, payload, 'one event split over four chunks crosses verbatim (split CRLF included)')
   assert.equal(client.messages.filter(message => message.type === 'item').length, 1, 'no duplicate and no half event')
+})
+
+test('fragmented long lines, mixed line endings and split UTF-8 keep each subscription independent', t => {
+  const upstream = fakeSseUpstream()
+  const channel = createPageChannel({
+    logger: quietLogger, httpRequest: upstream.fn, subscribeHealthEvents: () => () => {},
+    resolveTargetFor: () => ({ baseUrl: 'http://127.0.0.1:41000' }),
+  })
+  t.after(() => channel.closeAll())
+  const socket = new TestPageSocket()
+  channel.attachSocket(socket as never)
+  for (const id of ['a', 'b']) socket.client({ type: 'subscribe', id, family: 'sessionFacts', instanceId: 'gateway-' + id })
+  const send = (index: number, chunk: Buffer) => upstream.calls[index].res.emit('data', chunk)
+  const payload = 'x'.repeat(3 * 1024 * 1024)
+  const first = Buffer.from('data: ' + payload)
+  for (let offset = 0; offset < first.length; offset += 8192) {
+    send(1, first.subarray(offset, offset + 8192))
+    if (offset === 65536) send(0, Buffer.from('data: quick\n\n'))
+  }
+  assert.equal(socket.items('a')[0].data, 'quick')
+  assert.equal(socket.items('b').length, 0)
+  for (const byte of Buffer.from('\r\ndata: 你好🌐\rdata: last\n\n')) {
+    send(1, Buffer.from([byte]))
+    send(1, Buffer.alloc(0))
+  }
+  assert.equal(socket.items('b').length, 1)
+  assert.equal(socket.items('b')[0].data, payload + '\n你好🌐\nlast')
+  assert.equal(upstream.calls[1].res.paused, true)
+  assert.equal(upstream.calls[0].res.paused, false)
 })
 
 test('noteDownlink feeds the same busy window as a proxy response body', async () => {

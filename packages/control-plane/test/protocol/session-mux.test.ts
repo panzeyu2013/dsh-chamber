@@ -180,11 +180,11 @@ function makeHarness(options: {
   let base = options.baseUrl === undefined ? 'http://127.0.0.1:17510' : options.baseUrl
   let attached = options.attached ?? false
 
-  const carrier: MuxUnaryCall = async (baseUrl, method, payload) => {
+  const carrier: MuxUnaryCall = async (baseUrl, method, payload, request) => {
     const record: RecordedCall = { baseUrl, method, payload }
     calls.push(record)
     if (method === REMOTE_EVENT_RESULT_ENDPOINT) results.push(record)
-    if (options.callImpl !== undefined) return await options.callImpl(baseUrl, method, payload)
+    if (options.callImpl !== undefined) return await options.callImpl(baseUrl, method, payload, request)
     return { result: { ok: true, value: { items: options.items ?? [] } } }
   }
 
@@ -386,6 +386,52 @@ test('start sends exactly one $events open frame, then a full baseline on ready'
   h.mux.stop()
 })
 
+for (const cause of ['stop', 'socket-close', 'events-end']) {
+  test(`baseline, replay queue and follows belong to one socket even if unary ignores abort (${cause})`, async t => {
+    const old = deferred<MuxUnaryResult>()
+    const fresh = deferred<MuxUnaryResult>()
+    const signals: Array<AbortSignal | undefined> = []
+    const h = makeHarness({
+      reconnectMinMs: 60_000, reconnectMaxMs: 60_000,
+      callImpl: async (_base, _method, _payload, opts) => {
+        signals.push(opts?.signal)
+        return signals.length === 1 ? old.promise : fresh.promise
+      },
+    })
+    t.after(() => h.mux.stop())
+    h.mux.start()
+    const first = h.sockets[0]
+    first.open()
+    first.deliver({ type: 'ready', clientId: 'old' })
+    first.deliver({ type: 'emit', event: 'api-session/status', args: ['old', true] })
+    first.deliver(waterfallFrame('stale'))
+    h.mux.kick('tick')
+    const tail = h.mux.followTurnEndOnce('old')
+    if (cause === 'socket-close') first.serverClose()
+    else if (cause === 'events-end') first.deliverFrame({ type: 'end', streamId: EVENTS_STREAM_ID })
+    else h.mux.stop()
+    assert.equal(signals[0]?.aborted, true)
+    assert.equal(await Promise.race([tail, Promise.resolve('still pending')]), null)
+    if (cause === 'stop') h.mux.start()
+    else h.mux.kick('host-ready')
+    const second = h.sockets[1]
+    second.open()
+    second.deliver({ type: 'ready', clientId: 'new' })
+    second.deliver({ type: 'emit', event: 'api-session/status', args: ['new', true] })
+    assert.equal(signals.length, 2, 'new baseline starts without waiting for old timeout')
+    old.resolve({ result: { ok: true, value: { items: [] } } })
+    await flush()
+    assert.deepEqual(h.order, [], 'old finally must not drain either queue')
+    assert.equal(signals.length, 2, 'coalesced kick died with its generation')
+    fresh.resolve({ result: { ok: true, value: { items: [] } } })
+    await flush()
+    assert.deepEqual(h.order, ['baseline', 'status'])
+    assert.deepEqual(h.statuses.map(e => e.sessionId), ['new'])
+    assert.deepEqual(h.pending, [])
+    assert.equal(signals[1]?.aborted, false)
+  })
+}
+
 test('frames arriving during the baseline are queued and applied after it (snapshot+replay)', async () => {
   const gate = deferred<MuxUnaryResult>()
   const h = makeHarness({
@@ -585,6 +631,53 @@ test('waterfall: a successful delegation releases the hold and its pending mirro
   assert.deepEqual(h.cancels, ['e1'], 'stop() must not release an already released hold twice')
 })
 
+test('waterfall: one pending delegation cannot answer twice or clear a replay on a new connection', async t => {
+  const old = deferred<MuxUnaryResult>()
+  const h = makeHarness({
+    attached: true, graceMs: 0,
+    callImpl: async (_base, method) => method === REMOTE_EVENT_RESULT_ENDPOINT
+      ? old.promise : { result: { ok: true, value: { items: [] } } },
+  })
+  t.after(() => h.mux.stop())
+  await startSession(h)
+  h.sockets[0].deliver(waterfallFrame())
+  h.sockets[0].deliver({ type: 'emit', event: 'api-session/status', args: ['s1', true] })
+  h.mux.kick('tick')
+  assert.equal(h.results.length, 1)
+  h.sockets[0].serverClose()
+  h.setAttached(false)
+  h.mux.kick('host-ready')
+  h.sockets[1].open()
+  h.sockets[1].deliver({ type: 'ready', clientId: 'client-2' })
+  h.sockets[1].deliver(waterfallFrame())
+  await flush()
+  old.resolve({ result: { ok: true, value: {} } })
+  await flush()
+  assert.deepEqual(h.cancels, ['e1'])
+  assert.equal(h.mux.status().heldWaterfalls, 1)
+})
+
+test('waterfall: a rejected result keeps pending and allows one bounded retry', async t => {
+  let clock = 10
+  const h = makeHarness({
+    attached: true, graceMs: 1_000, now: () => clock,
+    callImpl: async (_base, method) => method === REMOTE_EVENT_RESULT_ENDPOINT
+      ? { result: { ok: false, error: { code: 'unavailable' } } }
+      : { result: { ok: true, value: { items: [] } } },
+  })
+  t.after(() => h.mux.stop())
+  await startSession(h)
+  h.sockets[0].deliver(waterfallFrame())
+  clock += 1_000
+  for (let i = 0; i < 4; i++) {
+    h.mux.kick('tick')
+    await flush()
+  }
+  assert.equal(h.results.length, 2)
+  assert.deepEqual(h.cancels, [])
+  assert.equal(h.mux.status().heldWaterfalls, 1)
+})
+
 test('waterfall: user-questions/request maps to the question kind', async () => {
   const h = makeHarness({ attached: false })
   await startSession(h)
@@ -723,6 +816,29 @@ test('a ready frame resets the silence clock (activity is not silence)', async (
   }
   assert.deepEqual(h.silences, [])
   h.mux.stop()
+})
+
+test('a stalled socket upgrade releases its generation and a slow successor gets a full ready window', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = makeHarness({ handshakeTimeoutMs: 100, reconnectMinMs: 5, reconnectMaxMs: 5 })
+  t.after(() => h.mux.stop())
+  h.mux.start()
+  t.mock.timers.tick(100)
+  assert.equal(h.mux.status().lastError, 'socket-handshake-timeout')
+  assert.equal(h.mux.status().eventsDegraded, true)
+  assert.equal(h.sockets[0].closes.length, 1)
+  t.mock.timers.tick(5)
+  assert.equal(h.sockets.length, 2)
+  h.sockets[0].deliver({ type: 'ready', clientId: 'stale' })
+  assert.equal(h.mux.status().ready, false)
+  t.mock.timers.tick(95)
+  h.sockets[1].open()
+  t.mock.timers.tick(95)
+  assert.equal(h.sockets[1].closes.length, 0)
+  h.sockets[1].deliver({ type: 'ready', clientId: 'new' })
+  t.mock.timers.tick(500)
+  assert.equal(h.mux.status().clientId, 'new')
+  assert.equal(h.mux.status().reconnects, 1)
 })
 
 test('handshake timeout without a ready frame marks events degraded and reconnects', async () => {

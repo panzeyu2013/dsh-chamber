@@ -4,8 +4,8 @@
  *
  * The host mux already pings and terminates on two missed pongs; this is a
  * redundant fallback for the browser leg across OS sleep/wake, where it can go
- * half-open with no local 'error'/'close'. Each interval the proxy injects an
- * unmasked ping downstream; a passive scanner marks the leg alive from pongs
+ * half-open with no local 'error'/'close'. At frame boundaries the proxy sends
+ * an unmasked ping downstream; a passive scanner marks the leg alive from pongs
  * without consuming bytes, and after `missesBeforeTeardown` pong-less cycles
  * `onDead` fires for the caller to tear the splice down.
  *
@@ -25,6 +25,10 @@ export interface WsHeartbeatSocket {
 export interface WsHeartbeatOptions {
   /** The downstream (browser) socket; the proxy acts as the ws server. */
   downstream: WsHeartbeatSocket
+  /** Shared with close attribution and primed with any pipelined client bytes. */
+  scanner?: PongScanner
+  /** False while the byte splice is inside a server frame or closing. */
+  canPing?: () => boolean
   /** Ping cadence. */
   intervalMs: number
   /**
@@ -54,13 +58,14 @@ function defaultPingPayload(): Buffer {
 export function startWsHeartbeat(options: WsHeartbeatOptions): WsHeartbeatHandle {
   const { downstream, intervalMs, missesBeforeTeardown, onDead } = options
   const pingPayload = options.pingPayload ?? defaultPingPayload
-  const scanner = new PongScanner()
+  const scanner = options.scanner ?? new PongScanner()
   let pong = false
   let misses = 0
   let stopped = false
+  let outstanding = false
 
   const onData = (chunk: Buffer): void => {
-    if (scanner.push(chunk)) pong = true
+    if (scanner.push(chunk) && outstanding) pong = true
   }
   downstream.on('data', onData)
 
@@ -73,8 +78,6 @@ export function startWsHeartbeat(options: WsHeartbeatOptions): WsHeartbeatHandle
     downstream.removeListener('data', onData)
   }
 
-  let outstanding = false
-
   /** One cycle: account for the previous ping (if any), then send a fresh one. */
   const tick = (): void => {
     if (stopped) return
@@ -82,16 +85,20 @@ export function startWsHeartbeat(options: WsHeartbeatOptions): WsHeartbeatHandle
       if (pong) misses = 0
       else misses += 1
       pong = false
+      outstanding = false
     }
     if (misses >= missesBeforeTeardown) {
       onDead()
       stop() // self-cleanup: never leave an armed interval on a dead stream
       return
     }
+    // A timer may fire halfway through a frame. Keep checking on the usual
+    // cadence without counting a missing reply to a ping we never wrote.
+    if (options.canPing?.() === false) return
     const payload = pingPayload()
     try {
-      downstream.write(encodePingFrame(payload))
       outstanding = true
+      downstream.write(encodePingFrame(payload))
     } catch {
       onDead()
       stop()
@@ -100,8 +107,7 @@ export function startWsHeartbeat(options: WsHeartbeatOptions): WsHeartbeatHandle
 
   const timer: ReturnType<typeof setInterval> = setInterval(tick, intervalMs)
   timer.unref?.()
-  // First ping immediately so a healthy connection answers before the first
-  // interval check; misses only count after a ping has had a full cycle.
+  // First ping immediately if the 101 did not end in a partial frame.
   tick()
   return { stop }
 }

@@ -280,3 +280,125 @@ test('keepalive comments carry no id (heartbeats never advance a resume cursor)'
   assert.equal(res.body.includes('id: :'), false)
   assert.equal(sseEvents(res).length, 1, 'keepalives are comments, not events')
 })
+
+test('resuming at the current cursor sends an immediate comment, then exactly the next delta', async t => {
+  const harness = surfaceFor(t)
+  harness.store.applyBaseline([baselineItem('s', true)], { at: 10 })
+  const cursor = harness.store.status().cursor
+  const { res } = await openStream(harness, { 'last-event-id': String(cursor) })
+  assert.equal(res.body, ': keepalive\n\n')
+  harness.store.applyActivity('s', 2, 11)
+  assert.deepEqual(sseEvents(res).map(e => [e.event, e.id]), [['delta', cursor + 1]])
+})
+
+test('one store subscription and heartbeat serve all streams and release on the last close', async t => {
+  const harness = sessionSurfaceFor(t, { keepaliveMs: 20_000 })
+  const subscribe = t.mock.method(harness.store, 'subscribe')
+  const intervals = t.mock.method(globalThis, 'setInterval')
+  const clear = t.mock.method(globalThis, 'clearInterval')
+  const a = await openStream(harness)
+  const b = await openStream(harness)
+  assert.equal(subscribe.mock.callCount(), 1)
+  assert.equal(intervals.mock.callCount(), 1)
+  a.res.emit('close')
+  assert.equal(clear.mock.callCount(), 0)
+  harness.store.applyBaseline([baselineItem('s', false)], { at: 1 })
+  assert.equal(sseEvents(a.res).length, 1)
+  assert.equal(sseEvents(b.res).length, 2)
+  b.res.emit('finish')
+  b.res.emit('close')
+  assert.equal(clear.mock.callCount(), 1)
+  await openStream(harness)
+  assert.equal(subscribe.mock.callCount(), 2)
+  harness.surface.closeAllStreams()
+  assert.equal(clear.mock.callCount(), 2)
+})
+
+test('a blocked stream drains in order and can overflow without disturbing a healthy stream', async t => {
+  const harness = surfaceFor(t, { maxStreams: 2 })
+  harness.store.applyBaseline([baselineItem('s', false, 1)], { at: 1 })
+  const slow = (await openStream(harness)).res
+  const fast = (await openStream(harness)).res
+  const write = slow.write.bind(slow)
+  slow.write = frame => { write(frame); return false }
+  for (let i = 2; i <= 4; i++) harness.store.applyActivity('s', i, i)
+  assert.equal(sseEvents(slow).length, 2)
+  assert.equal(sseEvents(fast).length, 4)
+  slow.write = write
+  slow.emit('drain')
+  assert.deepEqual(sseEvents(slow), sseEvents(fast))
+  slow.write = frame => { write(frame); return false }
+  for (let i = 5; i <= 38; i++) harness.store.applyActivity('s', i, i)
+  assert.equal(slow.endCalls, 1)
+  assert.equal(slow.listenerCount('drain'), 0)
+  assert.equal(fast.endCalls, 0)
+  assert.equal(sseEvents(fast).length, 38)
+  assert.equal((await openStream(harness)).res.status, 200)
+})
+
+test('snapshot writes that reenter the store do not lose or duplicate a live delta', async t => {
+  const harness = surfaceFor(t)
+  harness.store.applyBaseline([baselineItem('s', false, 1)], { at: 1 })
+  const existing = (await openStream(harness)).res
+  const res = new FakeResponse()
+  const write = res.write.bind(res)
+  res.write = frame => {
+    if (res.chunks.length === 0) harness.store.applyActivity('s', 2, 2)
+    return write(frame)
+  }
+  const path = '/chamber/session-state/stream'
+  await harness.surface.handle(new FakeRequest('GET', path) as never, res as never, path)
+  assert.deepEqual(sseEvents(res).map(e => e.id), [1, 2])
+  assert.deepEqual(sseEvents(res), sseEvents(existing))
+})
+
+test('a synchronous write that publishes another delta cannot reorder either live stream', async t => {
+  for (const blocked of [false, true]) {
+    const harness = surfaceFor(t)
+    harness.store.applyBaseline([baselineItem('s', false, 1)], { at: 1 })
+    const a = (await openStream(harness)).res
+    const b = (await openStream(harness)).res
+    const ids = (res: FakeResponse) => sseEvents(res).map(e => e.id)
+    const write = a.write.bind(a)
+    a.write = frame => {
+      if (String(frame).startsWith('id: 2\n')) {
+        harness.store.applyActivity('s', 3, 3)
+        write(frame)
+        return !blocked
+      }
+      return write(frame)
+    }
+    harness.store.applyActivity('s', 2, 2)
+    assert.deepEqual(ids(b), [1, 2, 3])
+    assert.deepEqual(ids(a), blocked ? [1, 2] : [1, 2, 3])
+    assert.equal(a.listenerCount('drain'), blocked ? 1 : 0)
+    harness.store.applyActivity('s', 4, 4)
+    if (blocked) {
+      assert.deepEqual(ids(a), [1, 2])
+      a.emit('drain')
+    }
+    assert.deepEqual(ids(a), [1, 2, 3, 4])
+    assert.deepEqual(ids(b), ids(a))
+    assert.equal(a.listenerCount('drain'), 0)
+  }
+})
+
+test('a burst inside write uses only the per-stream queue limit', async t => {
+  const harness = surfaceFor(t)
+  harness.store.applyBaseline([baselineItem('s', false, 1)], { at: 1 })
+  const a = (await openStream(harness)).res
+  const b = (await openStream(harness)).res
+  const write = a.write.bind(a)
+  a.write = frame => {
+    write(frame)
+    if (String(frame).startsWith('id: 2\n')) {
+      for (let i = 3; i <= 35; i++) harness.store.applyActivity('s', i, i)
+    }
+    return false
+  }
+  harness.store.applyActivity('s', 2, 2)
+  assert.equal(a.endCalls, 1)
+  assert.equal(a.listenerCount('drain'), 0)
+  assert.deepEqual(sseEvents(a).map(e => e.id), [1, 2])
+  assert.deepEqual(sseEvents(b).map(e => e.id), Array.from({ length: 35 }, (_, i) => i + 1))
+})

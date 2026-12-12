@@ -39,9 +39,9 @@
  * unsubscribe、socket 关闭、控制面 stop() 都必须销毁该订阅的上游 request+response、
  * 摘掉监听器、退订原生生产者，绝不能把半条上游留给下一个订阅或下一次启动。
  *
- * 诊断消费面：stats()（只读计数）由本模块自己消费——每个 statsIntervalMs 一行
- * `page-channel: stats …`（无活动 socket 时静默）；closeAll() 在仍有活动 socket 时
- * 再留一行拆除前的现场。不新增 HTTP 端点（本工作包不引入第二个读面）。
+ * stats() 供代理准入与本模块的诊断日志共用。有页面连接时每个 statsIntervalMs
+ * 记录一行 `page-channel: stats …`，最后一个页面离开时停表。closeAll() 在仍有
+ * 活动 socket 时再留一行拆除前的现场。
  */
 
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
@@ -323,23 +323,22 @@ interface SseEvent {
 
 /**
  * 逐行增量解析 SSE 字节流（WHATWG EventSource 的最小子集）：以空行分帧，
- * `event:` 取事件名，多个 `data:` 用 \n 连接；注释行（`:` 开头）与 `id:`/`retry:`
+ * `event:` 取事件名，多个 `data:` 用 \n 连接。注释行产生保活 item，`id:`/`retry:`
  * 字段不产生 item。流结束时未以空行结束的尾块按规范丢弃（不合成半帧）。
  *
- * `maxChars` 是未成帧累积量的硬边界（buffer + 已收 data 行）：超过就抛错，由上层的
+ * `maxChars` 是单个事件未成帧累积量的硬边界（未完成行 + 本行新片段 + 已收 data 行）。超过就抛错，由上层的
  * onData 失败该订阅并销毁上游——没有这条边界，一个永不换行的畸形成员就能把控制面
  * 内存吃光，而 emitItem 的成帧检查要到 JSON.stringify 之后才会看见它。
  */
 function createSseParser(maxChars: number): { push(chunk: Buffer): SseEvent[]; end(): void } {
   const decoder = new StringDecoder('utf8')
-  let buffer = ''
+  let partialLine = ''
   let eventName = ''
   let dataLines: string[] = []
-  // 已累积的 data 行字符数（含行间 \n）：与 buffer 一起构成「尚未成帧的字节数」，
-  // 增量维护，避免每行重扫全部 data 行。
+  // 按字符增量维护 data 行和行间换行，避免每行重扫全部 data 行。
   let dataChars = 0
-  function assertWithinCap(): void {
-    if (buffer.length + dataChars > maxChars) {
+  function assertWithinCap(incomingChars = 0): void {
+    if (partialLine.length + incomingChars + dataChars > maxChars) {
       throw new Error(`upstream SSE event exceeds the ${String(maxChars)}-char frame cap`)
     }
   }
@@ -368,80 +367,42 @@ function createSseParser(maxChars: number): { push(chunk: Buffer): SseEvent[]; e
     else if (field === 'data') {
       dataLines.push(value)
       dataChars += value.length + 1
-      // 边界必须在这里判：一条没有换行的巨行只会在 buffer 里增长，而很多条完整的
-      // data 行只在 dataLines 里增长——两处都无界就等于让一个上游事件把通道内存
-      // 撑爆（emitItem 的成帧检查发生在 JSON.stringify 之后，晚了整整一倍）。
+      // 一条没有换行的长行会在 partialLine 里增长，多条完整的 data 行会在
+      // dataLines 里增长。两处都要先限长，防止超大事件进入 JSON.stringify。
       assertWithinCap()
     }
     return null
   }
-  // 上一行进终止符是块尾的 `\r`：下一块若以 `\n` 开头，那是同一个 CRLF 的后半，要吃掉。
+  // 只扫描当次解码的字符。跨块的长行在遇到终止符前只追加，不读回。
+  // 对拼接字符串反复 indexOf 会让 V8 在每块都复制此前整行。
+  const lineEnd = /\r\n?|\n/g
   let pendingCrLfTail = false
-  // 扫描游标：一条跨块的大事件（3 MB 单行）若每次 push 都从 0 重扫整个累积
-  // buffer，整体是 O(n²/chunk)——64 KiB 分块实测 90 ms、8 KiB 分块 757 ms，全部落在
-  // sidecar 主线程上。游标让每个字符只被看一次；任何一次 buffer 前移都要把游标归零
-  // （已消费的前缀不再属于后续扫描）。
-  let scanFrom = 0
-  /**
-   * 取下一整行，按 WHATWG 语义把 `\r\n` / `\r` / `\n` 都当行终止符。块尾的 `\r`
-   * **立即**当终止符（浏览器就是这样：能看见的数据先成行），若后继块以 `\n` 开头则
-   * 把它当同一 CRLF 的后半吃掉。等下一块才判会让「最后一行的 \r 之后再无数据」
-   * 这种流永远吐不出最后一行。返回 null 表示还没有完整的一行。
-   */
-  function takeLine(): string | null {
-    if (pendingCrLfTail) {
-      // 还没有新数据：标记必须留到下一块。同一轮 push 里 buffer 已经空时若把它清掉，
-      // 跨块的 CRLF 就会被当成两个终止符——事件名丢失、多行 data 被切成两条事件。
-      if (buffer.length === 0) return null
-      pendingCrLfTail = false
-      if (buffer.startsWith('\n')) {
-        buffer = buffer.slice(1)
-        scanFrom = 0
-      }
-    }
-    // 用 indexOf 找最近的行终止符而不是逐字符循环：V8 的 indexOf 走 SIMD 扫描，
-    // 3 MB 单行事件实测 14.6 → 6.4 ms（同一游标策略下）。两个字符各自 indexOf 后取
-    // 较小值，语义与「遇到第一个 \n 或 \r」完全一致。
-    const lineFeed = buffer.indexOf('\n', scanFrom)
-    const carriageReturn = buffer.indexOf('\r', scanFrom)
-    const index = lineFeed === -1 ? carriageReturn : carriageReturn === -1 ? lineFeed : Math.min(lineFeed, carriageReturn)
-    if (index === -1) {
-      // 没有终止符：已扫过的前缀没有可消费内容，下一块只扫新增部分。
-      scanFrom = buffer.length
-      return null
-    }
-    const line = buffer.slice(0, index)
-    if (buffer[index] === '\n') {
-      buffer = buffer.slice(index + 1)
-      scanFrom = 0
-      return line
-    }
-    if (index + 1 >= buffer.length) {
-      buffer = ''
-      scanFrom = 0
-      pendingCrLfTail = true
-      return line
-    }
-    buffer = buffer.slice(buffer[index + 1] === '\n' ? index + 2 : index + 1)
-    scanFrom = 0
-    return line
-  }
   return {
     push(chunk: Buffer): SseEvent[] {
-      buffer += decoder.write(chunk)
-      assertWithinCap()
+      const text = decoder.write(chunk)
+      if (text.length === 0) return []
+      // 裸 CR 立即成行。如果下一块开头是 LF，只吃掉这一半 CRLF。
+      let start = pendingCrLfTail && text[0] === '\n' ? 1 : 0
+      pendingCrLfTail = text.endsWith('\r')
+      lineEnd.lastIndex = start
       const events: SseEvent[] = []
-      let line = takeLine()
-      while (line !== null) {
+      for (let match = lineEnd.exec(text); match !== null; match = lineEnd.exec(text)) {
+        // 同一读取块可能合并上一条快照的尾部和下一条增量。按行检查，
+        // 空行结束事件后重新计数，避免把两个合规事件的大小加在一起。
+        assertWithinCap(match.index - start)
+        const line = partialLine + text.slice(start, match.index)
+        partialLine = ''
+        start = lineEnd.lastIndex
         const event = consumeLine(line)
         if (event !== null) events.push(event)
-        line = takeLine()
       }
+      assertWithinCap(text.length - start)
+      partialLine += text.slice(start)
       return events
     },
     end(): void {
-      // 只冲解码器尾巴；不完整的尾块没有空行定界，按 SSE 规范丢弃。
-      buffer += decoder.end()
+      // 丢弃未由空行定界的尾块。
+      decoder.end()
     },
   }
 }
@@ -475,6 +436,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
   const wsPingMissesBeforeTeardown = deps.wsPingMissesBeforeTeardown ?? WS_PING_MISSES_BEFORE_TEARDOWN
   const statsIntervalMs = deps.statsIntervalMs ?? PAGE_CHANNEL_STATS_INTERVAL_MS
   const liveSockets = new Set<PageSocketState>()
+  // 每个普通代理请求都读上游数量。仅在 socket 或订阅成员变化后重算，
+  // 仍由活动表决定准入，避免单独维护一套可能漂移的增减计数。
+  let cachedStats: PageChannelStats | undefined
   // maxPayload：客户端帧只有 subscribe/unsubscribe/ack（几十字节），用**客户端帧上限**
   // 做传输层边界；超过时 ws 直接以 1009 关闭，超大/畸形帧不进解析器（wire 的
   // parsePageChannelClientMessage 有同一判据，这里是它在传输层的对应物）。host→client
@@ -532,6 +496,7 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     sub.closed = true
     sub.pendingHealth = null
     sub.socketState.subscriptions.delete(sub.id)
+    cachedStats = undefined
     clearHeadersTimer(sub)
     const unsubscribe = sub.producerUnsubscribe
     sub.producerUnsubscribe = null
@@ -914,6 +879,7 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       disposeUpstream: null,
     }
     state.subscriptions.set(id, sub)
+    cachedStats = undefined
     logger.log('page-channel: subscribe ' + id + ' family=' + family
       + (instanceId === undefined ? '' : ' instanceId=' + instanceId))
     try {
@@ -967,7 +933,10 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     // 先摘集合再判 closed：宿主在 attach 注册监听器时**同步**派发 close 会先跑到这里，
     // 若这里因 closed 早退，随后 attach 再 add 就成了 closeAll 也删不掉的幽灵条目
     // （stats().sockets 永远虚高、socket 与订阅被永久持有）。
-    liveSockets.delete(state)
+    if (liveSockets.delete(state)) {
+      cachedStats = undefined
+      if (liveSockets.size === 0) stopStats()
+    }
     if (state.closed) return
     state.closed = true
     // 心跳定时器必须在这里停：它是唯一逃出订阅表的活动臂，漏停就是一条判死 socket
@@ -1044,6 +1013,8 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       return
     }
     liveSockets.add(state)
+    cachedStats = undefined
+    armStats()
   }
 
   /** 传输被替换/注销：失败该 connectionId 上的每条订阅并销毁其上游。
@@ -1064,6 +1035,7 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
 
   /** 只读计数（stats() 与诊断行共用同一实现：两个读面绝不能漂移）。 */
   function collectStats(): PageChannelStats {
+    if (cachedStats !== undefined) return cachedStats
     let subscriptions = 0
     let upstreams = 0
     for (const state of liveSockets) {
@@ -1072,7 +1044,8 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
         if (sub.family !== 'health') upstreams += 1
       }
     }
-    return { sockets: liveSockets.size, subscriptions, upstreams }
+    cachedStats = { sockets: liveSockets.size, subscriptions, upstreams }
+    return cachedStats
   }
 
   /** 一行诊断（sockets/subscriptions/upstreams）；日志绝不打断流（logger 已包 try/catch）。 */
@@ -1085,10 +1058,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     } catch { /* diagnostics must never break a socket or stop() */ }
   }
 
-  // 周期诊断：空闲（没有活动页面 socket）时不写 0/0/0——控制面可能在用户的桌面上跑几周，
-  // 每分钟一行零只会把真正的事件挤出日志。计时器 unref，绝不拖住进程退出。
+  // 首个页面连接才启动周期诊断。最后一个页面离开即停表，空闲时没有回调。
   let statsTimer: ReturnType<typeof setInterval> | null = null
-  const armStats = (): void => {
+  function armStats(): void {
     if (statsIntervalMs <= 0 || statsTimer !== null) return
     statsTimer = setInterval(() => {
       if (liveSockets.size === 0) return
@@ -1096,7 +1068,11 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     }, statsIntervalMs)
     statsTimer.unref?.()
   }
-  armStats()
+  function stopStats(): void {
+    if (statsTimer === null) return
+    clearInterval(statsTimer)
+    statsTimer = null
+  }
 
   return {
     /** 测试注入面：把一条**已经是 ws 形状**的 socket 直接挂进通道（生产路径只有
@@ -1108,7 +1084,6 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       try {
         wss.handleUpgrade(req as never, socket as never, head, (ws: WebSocket) => {
           attachSocket(ws)
-          armStats()
         })
       } catch (error) {
         logger.warn(`page-channel: upgrade failed: ${errorMessage(error)}`)
@@ -1121,14 +1096,11 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     revokeConnection,
 
     stats(): PageChannelStats {
-      return collectStats()
+      return { ...collectStats() }
     },
 
     closeAll(): void {
-      if (statsTimer !== null) {
-        clearInterval(statsTimer)
-        statsTimer = null
-      }
+      stopStats()
       // 拆除前的现场行（stop 时的消费面）：拆除之后计数立即归零，那一刻的
       // sockets/subscriptions/upstreams 只在这里留下证据。没有活动 socket 时不写。
       if (liveSockets.size > 0) logStats('shutdown stats')

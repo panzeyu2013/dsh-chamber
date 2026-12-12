@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createChamberSessionState, createSessionStateObserver, createSessionStateStore } from '../../src/session-state.ts'
+import type { MuxUnaryCall } from '@dsh-chamber/control-plane'
 import { FakeRequest, FakeResponse } from '../support/utils.ts'
 import {
   OPEN_EVENTS_FRAME,
@@ -51,6 +52,7 @@ function harnessFor(
     reconnectMinMs?: number
     reconnectMaxMs?: number
     items?: unknown[]
+    call?: MuxUnaryCall
   } = {},
 ): ObserverHarness {
   const realStart = Date.now()
@@ -69,7 +71,7 @@ function harnessFor(
     getHostState: () => 'ready',
     otherMuxClientsAttached: () => attached,
     openSocket: sockets.openSocket,
-    call: calls.call,
+    call: options.call ?? calls.call,
     now,
     silenceTimeoutMs: options.silenceTimeoutMs ?? 60_000,
     waterfallGraceMs: options.waterfallGraceMs,
@@ -697,4 +699,107 @@ test('a $events death withdraws the process-local activation and never resurrect
   await settle()
   row = harness.store.snapshotFor('sse', harness.observer.hostInfo()).sessions[0]
   assert.deepEqual(row.goal, { goalId: 'g1', revision: 1, phase: 'active', updatedAt: 5, activation: 'disarmed' })
+})
+
+function deferredPoll() {
+  type Result = Awaited<ReturnType<MuxUnaryCall>>
+  const pending: Array<{ signal?: AbortSignal; resolve(value: Result): void; reject(error: Error): void }> = []
+  const call: MuxUnaryCall = (_url, _method, _payload, options) =>
+    new Promise<Result>((resolve, reject) => { pending.push({ signal: options?.signal, resolve, reject }) })
+  const response = (id: string): Result => ({ result: { ok: true, value: { items: [baselineItem(id, false)] } } })
+  return { pending, call, response }
+}
+
+test('a poll superseded by a ready mux cannot overwrite a newer complete baseline or its host gate', async t => {
+  for (const rejectLate of [false, true]) {
+    const { call, pending, response } = deferredPoll()
+    const harness = harnessFor(t, { call })
+    harness.observer.start()
+    harness.observer.kick('host-ready')
+    harness.observer.kick('host-ready')
+    assert.equal(pending.length, 1, 'single poll for the same origin')
+    const socket = harness.sockets.sockets[0]
+    socket.emitOpen()
+    socket.emitItem('events', { type: 'ready', clientId: 'fresh' })
+    assert.equal(pending[0].signal?.aborted, true)
+    pending[1].resolve(response('fresh'))
+    await settle()
+    const cursor = harness.store.status().cursor
+    if (rejectLate) pending[0].reject(new Error('expired poll'))
+    else pending[0].resolve(response('stale'))
+    await settle()
+    assert.equal(harness.store.status().cursor, cursor)
+    assert.equal(harness.store.status().baselines, 1)
+    assert.equal(harness.store.host().serviceable, true)
+    assert.equal(harness.observer.status().degraded, false)
+    assert.deepEqual(harness.store.snapshotFor('sse', harness.store.host()).sessions.map(row => row.sessionId), ['fresh'])
+  }
+})
+
+test('poll cancellation on host replacement or stop leaves the new request in charge', async t => {
+  const { call, pending, response } = deferredPoll()
+  const harness = harnessFor(t, { call })
+  harness.observer.start()
+  harness.observer.kick('host-ready')
+  harness.setBase('http://127.0.0.1:2222')
+  harness.observer.kick('host-ready')
+  assert.equal(pending[0].signal?.aborted, true)
+  assert.equal(pending.length, 2)
+  pending[0].resolve(response('old'))
+  await settle()
+  harness.observer.kick('host-ready')
+  assert.equal(pending.length, 2, 'a late finally cannot clear the next single-flight slot')
+  harness.observer.stop()
+  assert.equal(pending[1].signal?.aborted, true)
+  harness.observer.start()
+  harness.observer.kick('host-ready')
+  pending[2].resolve(response('new'))
+  await settle()
+  pending[1].resolve(response('stopped'))
+  await settle()
+  assert.deepEqual(harness.store.snapshotFor('poll', harness.store.host()).sessions.map(row => row.sessionId), ['new'])
+  assert.equal(harness.store.status().baselines, 1)
+})
+
+test('stopping the observer during a follow keeps the old cancellation out of the next baseline', async t => {
+  const harness = harnessFor(t, { items: [baselineItem('s', true, 1)] })
+  await connect(harness)
+  const socket = harness.sockets.sockets[0]
+  socket.emitItem('events', { type: 'emit', event: 'api-session/status', args: ['s', false] })
+  assert.equal(followFrames(harness).length, 1)
+  harness.observer.stop()
+  await settle()
+  assert.equal(harness.store.status().turnEnds.unreadable, 0, 'cancelled reads carry no completion evidence')
+  assert.equal(harness.store.snapshotFor('poll', harness.store.host()).sessions[0].completedAt, null)
+  harness.setItems([baselineItem('s', false, 1)])
+  harness.observer.start()
+  const next = harness.sockets.sockets[1]
+  next.emitOpen()
+  next.emitItem('events', { type: 'ready', clientId: 'new' })
+  await settle()
+  assert.equal(followFrames(harness).length, 2, 'a confirmed stopped session can retry the edge')
+  next.emitEnd('follow-2')
+  await settle()
+  assert.equal(harness.store.status().turnEnds.unreadable, 1)
+})
+
+test('a socket closing during a follow does not turn the mux cancellation into unread', async t => {
+  const harness = harnessFor(t, { items: [baselineItem('s', true, 1)], reconnectMinMs: 60_000 })
+  await connect(harness)
+  const socket = harness.sockets.sockets[0]
+  socket.emitItem('events', { type: 'emit', event: 'api-session/status', args: ['s', false] })
+  assert.equal(followFrames(harness).length, 1)
+  socket.emitEnd('events')
+  await settle()
+  assert.equal(harness.observer.status().ready, false)
+  assert.equal(harness.observer.status().followFailures, 0)
+  assert.equal(harness.store.status().turnEnds.unreadable, 0)
+  assert.equal(harness.store.snapshotFor('poll', harness.store.host()).sessions[0].completedAt, null)
+  harness.setItems([baselineItem('s', false, 1)])
+  harness.observer.kick('host-ready')
+  const next = harness.sockets.sockets[1]
+  next.emitOpen()
+  next.emitItem('events', { type: 'ready', clientId: 'new' })
+  await settle()
+  assert.equal(followFrames(harness).length, 2)
 })

@@ -1,10 +1,3 @@
-/**
- * gateway session-state observer: binds one mux to one store. Every baseline/edge/
- * pending fact becomes a store mutation, every true->false edge gets exactly one
- * bounded follow read, and the host gate is refreshed on every mux status change
- * (host-down = unknown, never a fabricated completion). Split out of session-state.ts
- * (B3-2); the four cadence limits it owns live here and are re-exported by the facade.
- */
 import {
   DEFAULT_BASELINE_TIMEOUT_MS, DEFAULT_FOLLOW_TIMEOUT_MS, DEFAULT_MUX_RECONNECT_MAX_MS,
   DEFAULT_MUX_RECONNECT_MIN_MS, DEFAULT_WATERFALL_GRACE_MS, SESSION_LIST_MAX_RESPONSE_BYTES,
@@ -23,12 +16,6 @@ export const DEFAULT_RECONCILE_MS = 60_000
 /** Baseline cadence while the live event stream is unavailable (poll mode). */
 export const DEFAULT_POLL_MS = 15_000
 export const DEFAULT_TICK_MS = 5_000
-/**
- * Bind one mux to one store: every baseline/edge/pending fact becomes a store
- * mutation, every true->false edge gets exactly one follow read, and the host
- * gate is refreshed on every mux status change (host-down = unknown, never a
- * fabricated completion).
- */
 export function createSessionStateObserver(deps: SessionStateObserverDeps): SessionStateObserver {
   const store = deps.store
   const now = deps.now ?? (() => Date.now())
@@ -70,11 +57,19 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
   let kicking = false
   let ticker: ReturnType<typeof setInterval> | null = null
   let lastPollBaselineAt = 0
-  let pollInFlight: Promise<void> | null = null
+  let poll: { baseUrl: string; controller: AbortController } | null = null
+
+  function cancelPoll(): void {
+    const previous = poll
+    poll = null
+    previous?.controller.abort()
+  }
 
   function refreshHost(): void {
     const state: SessionStateHostState = started ? deps.getHostState() : 'stopped'
-    const serviceable = started && deps.getBaseUrl() !== null && (state === 'ready' || state === 'degraded')
+    const baseUrl = started ? deps.getBaseUrl() : null
+    const serviceable = baseUrl !== null && (state === 'ready' || state === 'degraded')
+    if (poll && (!serviceable || poll.baseUrl !== baseUrl)) cancelPoll()
     // Latch BEFORE the kick and never re-enter it: mux.kick may synchronously
     // emit a status change that re-enters refreshHost (publishes 'connecting'
     // before its socket exists), which would open a second socket.
@@ -91,24 +86,18 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
     }
   }
 
-  // Ready-edge latch: EITHER transition of `ready` is a $events generation
-  // boundary (false -> true: first ready, reconnect, R21 resubscribe; true ->
-  // false: socket death, host end/error, handshake timeout). Emit-type frames
-  // have no replay, so the process-local activation learned from them is not
-  // trustworthy across either edge.
+  // Both ready edges end the previous generation. A cancelled follow resolving
+  // null must not arm unread. A later baseline can retry the same edge.
+  let readingEdges = new Set<CompletionEdge>()
   let lastReady = false
   function refreshMode(): void {
     if (!started) return
     const status = mux.status()
-    // ANY ready transition opens a NEW $events generation (first ready,
-    // reconnect, R21 resubscribe) — and equally closes one (socket death,
-    // host end/error, handshake timeout). Emit-type frames have no replay, so
-    // the process-local activation learned from them is not trustworthy on
-    // EITHER side of the edge: on false -> true the gap invalidates it, and on
-    // true -> false the poll window that follows serves stale armed/disarmed
-    // values from the dead generation (suppressing/prematurely flushing the
-    // renderer's armed semantics). Withdraw on every transition.
-    if (status.ready !== lastReady) store.clearGoalActivations(now())
+    if (status.ready && poll) cancelPoll()
+    if (status.ready !== lastReady) {
+      readingEdges = new Set()
+      store.clearGoalActivations(now())
+    }
     lastReady = status.ready
     store.setMode(status.ready ? 'sse' : 'poll')
   }
@@ -127,35 +116,33 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
     for (const edge of edges) void probeCompletion(edge)
   }
 
-  /**
-   * Poll-mode baseline: the mux reconciles only on a ready $events frame, so while
-   * the event stream is unavailable the observer owns the unary session/list cadence.
-   * Edges are NOT classified here (see applyBaseline).
-   */
+  // The poll belongs to this host and this offline interval. A transport can still
+  // resolve after abort, so check ownership again on both success and failure.
   async function pollBaseline(): Promise<void> {
-    if (pollInFlight !== null) return pollInFlight
     const baseUrl = deps.getBaseUrl()
+    if (poll?.baseUrl === baseUrl) return
+    cancelPoll()
     if (baseUrl === null) return
     lastPollBaselineAt = now()
-    pollInFlight = (async () => {
-      try {
-        const response = await call(baseUrl, 'session/list', SESSION_LIST_PAYLOAD, {
-          timeoutMs: baselineTimeoutMs,
-          maxResponseBytes: SESSION_LIST_MAX_RESPONSE_BYTES,
-        })
-        if (response.result.ok !== true) {
-          throw new Error('session/list failed: ' + (response.result.error?.code ?? 'unknown'))
-        }
-        const items = parseSessionListBaselineItems(response.result.value)
-        if (items === null) throw new Error('session/list returned a malformed baseline')
-        applyBaseline(items, now(), false)
-      } catch (error) {
-        onBaselineError(error, now())
-      } finally {
-        pollInFlight = null
-      }
-    })()
-    return pollInFlight
+    const current = { baseUrl, controller: new AbortController() }
+    poll = current
+    const ownsPoll = () => poll === current && started && !mux.status().ready && deps.getBaseUrl() === baseUrl
+    try {
+      const response = await call(baseUrl, 'session/list', SESSION_LIST_PAYLOAD, {
+        signal: current.controller.signal,
+        timeoutMs: baselineTimeoutMs,
+        maxResponseBytes: SESSION_LIST_MAX_RESPONSE_BYTES,
+      })
+      if (!ownsPoll()) return
+      if (response.result.ok !== true) throw new Error('session/list failed: ' + (response.result.error?.code ?? 'unknown'))
+      const items = parseSessionListBaselineItems(response.result.value)
+      if (items === null) throw new Error('session/list returned a malformed baseline')
+      applyBaseline(items, now(), false)
+    } catch (error) {
+      if (ownsPoll()) onBaselineError(error)
+    } finally {
+      if (poll === current) poll = null
+    }
   }
 
   function onTick(): void {
@@ -166,12 +153,10 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
       if (now() - (muxStatus.lastBaselineAt ?? 0) >= reconcileMs) mux.kick('tick')
       return
     }
-    if (deps.getBaseUrl() === null) return
     if (now() - lastPollBaselineAt >= pollMs) void pollBaseline()
   }
 
-  function onBaselineError(error: unknown, at: number): void {
-    void at
+  function onBaselineError(error: unknown): void {
     degraded = true
     lastError = error instanceof Error ? error.message : String(error)
     store.setHost({ state: 'unknown', serviceable: false })
@@ -182,11 +167,10 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
     for (const edge of edges) void probeCompletion(edge)
   }
 
-  const readingEdges = new Set<CompletionEdge>()
-
   async function probeCompletion(edge: CompletionEdge): Promise<void> {
-    if (readingEdges.has(edge)) return
-    readingEdges.add(edge)
+    const owner = readingEdges
+    if (owner.has(edge)) return
+    owner.add(edge)
     followReads += 1
     let turnEnd: SessionTurnEnd | null = null
     try {
@@ -194,8 +178,9 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
     } catch {
       turnEnd = null
     } finally {
-      readingEdges.delete(edge)
+      owner.delete(edge)
     }
+    if (owner !== readingEdges) return
     const unreadable = turnEnd === null
     if (unreadable) {
       followFailures += 1
@@ -211,7 +196,7 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
     openSocket: deps.openSocket,
     otherMuxClientsAttached: deps.otherMuxClientsAttached,
     onBaseline: (items, info) => { applyBaseline(items, info.at, true) },
-    onBaselineError: (error, at) => { onBaselineError(error, at) },
+    onBaselineError,
     onStatus: (sessionId, running, at) => { onStatus(sessionId, running, at) },
     onActivity: (sessionId, updatedAt, at) => { store.applyActivity(sessionId, updatedAt, at) },
     onAdded: (item, at) => { store.applyAdded(item, at) },
@@ -266,7 +251,12 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
         return
       }
       started = false
+      cancelPoll()
+      lastPollBaselineAt = 0
+      readingEdges = new Set()
       mux.stop()
+      if (lastReady) store.clearGoalActivations(now())
+      lastReady = false
       for (const [eventId, sessionId] of pendingEvents) {
         pendingEvents.delete(eventId)
         store.clearPending(sessionId, now())
