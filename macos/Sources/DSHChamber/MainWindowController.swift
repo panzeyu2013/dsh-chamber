@@ -175,6 +175,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     private var externalBudget = ExternalOpenBudget()
 
     private var webView: WKWebView!
+    var hasInstalledWebView: Bool { webView != nil }
     /// 右栏浏览器 v3：原生 guest 宿主层 / 注册表 / 快捷键桥 / Swift-only browser 桥面
     /// （design 28 v3 §4/§5/§7；生成物通道名由 E1 与本文件常量锁步）。
     private var browserLayer: BrowserGuestLayerView?
@@ -297,7 +298,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     /// Called once on the main thread after the supervisor has started the bridge.
     func installWindow() {
-        guard webView == nil else { return }
+        guard !hasInstalledWebView else { return }
         setupWindow()
         // Programmatic windows do not always receive windowDidLoad.
         if let message = startupFailureMessage { return noteStartupFailure(message) }
@@ -2567,8 +2568,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 就绪只由 ready 帧开启；形状未识别的自定义 DSH_CHAMBER_SHELL_SIDECAR 自负 ready 协议。
     func noteSidecarReady(_ ready: Bool = true) {
         sidecarReady = ready
-        // If AppKit re-enters during construction, installWindow consumes this state.
-        guard webView != nil else { return }
+        guard hasInstalledWebView else { return }
         if !ready {
             artifactTransfer?.invalidateOfficePreview()
             sessionTodoMenu?.clear()

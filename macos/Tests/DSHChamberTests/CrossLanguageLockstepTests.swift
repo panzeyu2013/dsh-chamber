@@ -99,13 +99,17 @@ final class CrossLanguageLockstepTests: XCTestCase {
         }
         // 单源：500ms 崩溃延迟 / 15s 卡死延迟 / 60s 窗口 / ≤3 次。
         let coreText = try source("packages/desktop/shell-core.ts")
+        let declarations = Set(
+            coreText.split(whereSeparator: \.isNewline).map {
+                $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t;"))
+            })
         for anchor in [
-            "export const RENDERER_CRASH_RELOAD_DELAY_MS = 500;",
-            "export const RENDERER_HANG_RELOAD_DELAY_MS = 15_000;",
-            "export const RENDERER_RECOVERY_WINDOW_MS = 60_000;",
-            "export const RENDERER_RECOVERY_MAX_RELOADS = 3;",
+            "export const RENDERER_CRASH_RELOAD_DELAY_MS = 500",
+            "export const RENDERER_HANG_RELOAD_DELAY_MS = 15_000",
+            "export const RENDERER_RECOVERY_WINDOW_MS = 60_000",
+            "export const RENDERER_RECOVERY_MAX_RELOADS = 3",
         ] {
-            XCTAssertTrue(coreText.contains(anchor), "shell-core 应含渲染恢复源锚点：\(anchor)")
+            XCTAssertTrue(declarations.contains(anchor), "shell-core 应含渲染恢复源锚点：\(anchor)")
         }
         let policy = RendererRecoveryPolicy()
         XCTAssertEqual(policy.delay * 1000, 500, "崩溃重载延迟 500ms")

@@ -125,8 +125,7 @@ final class ShellOverscrollPolicyTests: XCTestCase {
     /// 确实走 3 参构造器、且从不显式传入任何 content world。命名/隔离世界里的脚本
     /// 看不见页面样式，显式传 world 会变成「装配了但不生效」——这条锁防的正是它。
     func testFactoryKeepsThePageWorldInitializerWithoutAnExplicitContentWorld() throws {
-        let code = try uncommentedSource("Sources/DSHChamber/ShellOverscrollPolicy.swift")
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        let code = try uncommentedSource("Sources/DSHChamber/ShellOverscrollPolicy.swift").joiningSwiftLines
         XCTAssertTrue(
             code.contains("WKUserScript(source:"),
             "策略必须经 WKUserScript 公开构造器注入")

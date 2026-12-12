@@ -28,11 +28,12 @@ final class StartupLoadRetryTests: XCTestCase {
         let controller = MainWindowController(
             cpURL: URL(string: "http://localhost:17599/")!, bridge: bridge, shimSource: "void 0")
         XCTAssertNotNil(bridge.onNotify)
-        XCTAssertFalse(controller.isWindowLoaded)
+        // init(window: nil) can already report isWindowLoaded on AppKit.
+        XCTAssertFalse(controller.hasInstalledWebView)
         controller.noteSidecarReady()
         controller.noteSidecarReady(false)
         controller.noteStartupFailure("startup failed")
-        XCTAssertFalse(controller.isWindowLoaded)
+        XCTAssertFalse(controller.hasInstalledWebView)
     }
 
     func testSidecarStartsAfterWiringAndBeforeWebKit() throws {
