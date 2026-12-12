@@ -77,32 +77,31 @@ export type GraphReturnDecision =
   | { kind: 'probe' }
   | { kind: 'reboot' }
 
+/** Time can only change a decision for a ready source with a clean,
+ * graphless boot. Other sources wait for new state, with no periodic work. */
+function graphReturnCandidate(
+  shell: GraphReturnShellFacts | undefined, phase: string | undefined, diagnostic: PluginGraphDiagnostic | undefined,
+): GraphReturnDecision['kind'] {
+  if (phase !== 'ready' || shell?.booted !== true || shell.error !== null
+    || shell.degraded !== null || shell.graphAnswered !== false) return 'none'
+  if (diagnostic?.state === 'ok') return 'reboot'
+  return diagnostic?.state === 'not-injected' || diagnostic?.state === 'graph-unreachable' ? 'probe' : 'none'
+}
+
+export function needsGraphReturnTimer(
+  { servers, shells, diagnostics }: Pick<GraphReturnPassFacts, 'servers' | 'shells' | 'diagnostics'>,
+): boolean {
+  return servers.some(({ id, phase }) => graphReturnCandidate(shells[id], phase, diagnostics[id]) !== 'none')
+}
+
 /** Decide the one graph-return action for one source (see the module header for the bounds). */
 export function decideGraphReturn(facts: GraphReturnFacts): GraphReturnDecision {
-  const { shell, diagnostic } = facts
-  // Only a settled CLEAN boot that ATTEMPTED the graph and got nothing: a degraded boot belongs
-  // to the degraded self-heal (one owner, isRetryableBootGap), and an answered boot armed its own
-  // subscriber. Absent `graphAnswered` (safe mode / module-system failure) is never in scope.
-  if (shell === undefined || shell.booted !== true || shell.error !== null
-    || shell.degraded !== null || shell.graphAnswered !== false) return { kind: 'none' }
-  // The graph answers now: re-boot at most once per retry window (a boot that
-  // itself gets budget-deferred writes no fresh diagnostic, so a per-record bound
-  // would latch the source graphless forever).
-  if (diagnostic?.state === 'ok') {
-    if (facts.phase !== 'ready') return { kind: 'none' }
-    return facts.reboot !== undefined
-      && facts.nowMs - facts.reboot.at < rebootRetryWindowMs(facts.reboot.attempts)
-      ? { kind: 'none' }
-      : { kind: 'reboot' }
-  }
-  // A channel-class record (`not-injected`, or a recheck that ran while the host was down and
-  // wrote `graph-unreachable`): ask again, at most once per interval.
-  const probeable = diagnostic?.state === 'not-injected' || diagnostic?.state === 'graph-unreachable'
-  if (probeable && facts.phase === 'ready'
-    && (facts.lastProbeAt === undefined || facts.nowMs - facts.lastProbeAt >= GRAPH_RETURN_PROBE_INTERVAL_MS)) {
-    return { kind: 'probe' }
-  }
-  return { kind: 'none' }
+  const kind = graphReturnCandidate(facts.shell, facts.phase, facts.diagnostic)
+  if (kind === 'reboot' && facts.reboot !== undefined
+    && facts.nowMs - facts.reboot.at < rebootRetryWindowMs(facts.reboot.attempts)) return { kind: 'none' }
+  if (kind === 'probe' && facts.lastProbeAt !== undefined
+    && facts.nowMs - facts.lastProbeAt < GRAPH_RETURN_PROBE_INTERVAL_MS) return { kind: 'none' }
+  return { kind }
 }
 
 /** One pass over every source: the App's inputs plus the two per-source marks. */

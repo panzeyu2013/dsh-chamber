@@ -15,7 +15,7 @@
  * subscribers are notified as pixels arrive. `local-catalog.ts` is the pure wire
  * parser; the transport is injected.
  */
-import type { OpenInApp } from '../shared/capabilities.ts'
+import { sameOpenInApps, type OpenInApp } from '../shared/capabilities.ts'
 import { createLocalCatalog, type LocalCatalogOptions } from './local-catalog.ts'
 
 export interface MachineCatalog {
@@ -91,6 +91,7 @@ export function createMachineCatalog(options: LocalCatalogOptions): MachineCatal
   let probing: Promise<void> | null = null
   const probeCatalog = (): Promise<void> => {
     probing ??= catalog.load().then((list) => {
+      if (sameOpenInApps(entries, list)) return
       entries = list
       emit()
       void prefetchIcons(list)

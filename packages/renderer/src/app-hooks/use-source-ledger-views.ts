@@ -30,12 +30,36 @@ export interface SourceLedgerViewDeps {
   dispatchLifecycle: LedgerLifecycleDispatch
 }
 
+// Every accepted dispatch, retirement or reincarnation publishes a new registry.
+// Read its identity lazily on each lookup, including writes between React renders.
+// Each view keeps its own weak keys so a retired generation can be collected.
+function projection<T extends object>(read: () => SourceRegistry, project: (registry: SourceRegistry) => T): () => T {
+  const snapshots = new WeakMap<SourceRegistry, T>()
+  return () => {
+    const registry = read()
+    let value = snapshots.get(registry)
+    if (value === undefined) {
+      value = project(registry)
+      snapshots.set(registry, value)
+    }
+    return value
+  }
+}
+
+function prewarmSet(options: Parameters<typeof createSetLedgerView>[0]): SetLedgerView {
+  const view = createSetLedgerView(options)
+  // The third argument to forEach is a snapshot callers can keep or mutate.
+  // The backing Set must remain private even if a callback casts away readonly.
+  view.forEach = callback => new Set(options.read()).forEach(callback)
+  return view
+}
+
 /** 空闲预热集（Set 视图）：读投影容器，add/delete 各成一条事件；迭代基于快照，边遍历边 delete 安全。 */
 export function useAutoPrewarmedView(deps: SourceLedgerViewDeps): { current: SetLedgerView } {
   const { readRegistry, dispatchLifecycle } = deps
   return useMemo(() => ({
-    current: createSetLedgerView({
-      read: () => projectAutoPrewarmed(readRegistry()),
+    current: prewarmSet({
+      read: projection(readRegistry, projectAutoPrewarmed),
       onAdd: (id) => dispatchLifecycle(id, { kind: 'prewarmStarted' }),
       onDelete: (id) => dispatchLifecycle(id, { kind: 'prewarmForgotten' }),
     }),
@@ -50,8 +74,8 @@ export function useAutoPrewarmedView(deps: SourceLedgerViewDeps): { current: Set
 export function usePrewarmSuppressedView(deps: SourceLedgerViewDeps): { current: SetLedgerView } {
   const { readRegistry, dispatchLifecycle } = deps
   return useMemo(() => ({
-    current: createSetLedgerView({
-      read: () => projectPrewarmSuppressed(readRegistry()),
+    current: prewarmSet({
+      read: projection(readRegistry, projectPrewarmSuppressed),
       onAdd: (id) => dispatchLifecycle(id, { kind: 'prewarmSuppressed' }),
       onDelete: (id) => dispatchLifecycle(id, { kind: 'prewarmSuppressionForgotten' }),
     }),
@@ -66,9 +90,10 @@ export function useHarvestStateView(deps: SourceLedgerViewDeps): { current: Reco
   const { readRegistry, dispatchLifecycle } = deps
   return useMemo(() => ({
     current: createHarvestView({
-      read: () => projectHarvest(readRegistry()),
-      // 每个写函数都构造整条记录，所以一次写入携带全部四个字段。
-      onWrite: (id, record) => dispatchLifecycle(id, { kind: 'harvestRecord', record }),
+      read: projection(readRegistry, projectHarvest),
+      // Each slot is replaced as a whole. Keep the caller's mutable record
+      // outside the immutable registry and its projected snapshots.
+      onWrite: (id, record) => dispatchLifecycle(id, { kind: 'harvestRecord', record: Object.freeze({ ...record }) }),
       onDelete: (id) => dispatchLifecycle(id, { kind: 'harvestCleared' }),
       // The initial value: an absent record reads as "nothing attempted yet".
       initial: () => ({ attempts: 0, mountedAt: 0, retryAt: 0, satisfied: false }),

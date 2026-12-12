@@ -73,10 +73,8 @@ test('a return re-arms the live observer cadence after five hidden minutes; a qu
 
 test('the foreground edge has ONE owner (visibility compensation) and the facts hook only registers', () => {
   // 恢复边沿的唯一实现：既有 use-visibility-compensation（它已经拥有 250ms 同轮去重）。
-  assert.match(COMPENSATION, /subscribeShellVisibility\(notePhaseEdge\)/,
-    'the compensation owner keeps the shell visibility subscription')
-  assert.match(COMPENSATION, /document\.addEventListener\('visibilitychange', notePhaseEdge\)/,
-    'the compensation owner keeps the page visibility subscription')
+  assert.match(COMPENSATION, /subscribeForegroundPhase\(visible => \{\s*if \(visible\) compensate\(\)/,
+    'the compensation owner follows unified shell and document visibility')
   assert.match(COMPENSATION, /reconcileFactsRef\.current\(\)/,
     'the compensation round must drain the registered facts/mux reconcile')
   // 事实 hook 不得自建第二套相位边沿（接线锁 shell-visibility.test.ts 同判据）。

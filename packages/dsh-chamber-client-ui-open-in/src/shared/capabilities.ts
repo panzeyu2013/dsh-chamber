@@ -13,6 +13,18 @@ export interface OpenInApp {
   remoteOnly?: true
 }
 
+/** Both pools present entries in order. An unknown snapshot differs from a known empty one. */
+export function sameOpenInApps(left: readonly OpenInApp[] | null, right: readonly OpenInApp[] | null): boolean {
+  if (left === right) return true
+  if (left === null || right === null || left.length !== right.length) return false
+  return left.every((entry, index) => {
+    const other = right[index]
+    return other !== undefined && entry.id === other.id && entry.displayKind === other.displayKind
+      && entry.available === other.available && entry.remoteCapable === other.remoteCapable
+      && entry.remoteOnly === other.remoteOnly
+  })
+}
+
 export interface OpenInSource {
   /** Chamber view id (`local` | `dsh-<id>` | `gateway-<id>` | legacy `ssh-<id>`). */
   sourceId: string

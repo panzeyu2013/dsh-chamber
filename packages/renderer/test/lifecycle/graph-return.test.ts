@@ -12,9 +12,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
+import { startForegroundInterval } from '../../src/background-phase.ts'
 import {
   GRAPH_RETURN_REBOOT_BACKOFF_MAX, GRAPH_RETURN_PROBE_INTERVAL_MS, GRAPH_RETURN_REBOOT_RETRY_MS,
-  decideGraphReturn, planGraphReturn, rebootRetryWindowMs,
+  decideGraphReturn, needsGraphReturnTimer, planGraphReturn, rebootRetryWindowMs,
   type GraphRebootMark, type GraphReturnFacts, type GraphReturnPassFacts,
 } from '../../src/graph-return.ts'
 import type { PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
@@ -201,6 +202,57 @@ test('the planner stamps a mark only in the branch that decides the action', () 
     'the acted mark records WHEN and how many consecutive attempts')
 })
 
+test('the graph timer runs only for sources whose action can become due without a state change', () => {
+  assert.equal(needsGraphReturnTimer(pass({ servers: [] })), false)
+  assert.equal(needsGraphReturnTimer(pass({ servers: [{ id: 'ssh-a', phase: 'connecting' }] })), false)
+  assert.equal(needsGraphReturnTimer(pass({ shells: { 'ssh-a': { ...graphless, graphAnswered: true } } })), false)
+  assert.equal(needsGraphReturnTimer(pass({ diagnostics: {} })), false)
+  assert.equal(needsGraphReturnTimer(pass({ diagnostics: { 'ssh-a': diagnostic('restart-required') } })), false)
+  for (const state of ['ok', 'not-injected', 'graph-unreachable'] as const) {
+    const input = pass({ diagnostics: { 'ssh-a': diagnostic(state) } })
+    const plan = planGraphReturn(input)
+    assert.equal(needsGraphReturnTimer(input), true)
+    const waiting = planGraphReturn({ ...input, probedAt: plan.probedAt, acted: plan.acted })
+    assert.equal(waiting.probes.length + waiting.reboots.length, 0)
+  }
+})
+
+test('short foreground periods eventually run the due probe with no extra initial or duplicate pass', t => {
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const clock = { setInterval: () => 1, clearInterval: () => {} }
+  for (const [key, value] of Object.entries({ document: doc, window: clock })) {
+    const initial = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => {
+      if (initial) Object.defineProperty(globalThis, key, initial)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  let nowMs = 0
+  let probedAt = new Map<string, number>()
+  const probes: number[] = []
+  const run = () => {
+    const plan = planGraphReturn(pass({ nowMs, probedAt }))
+    probedAt = plan.probedAt
+    if (plan.probes.length > 0) probes.push(nowMs)
+  }
+  let resumed = 0
+  run()
+  const stop = startForegroundInterval(run, GRAPH_RETURN_PROBE_INTERVAL_MS, { onResume: () => { resumed++; run() } })
+  try {
+    for (let i = 1; i <= 4; i++) {
+      doc.visibilityState = 'hidden'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      nowMs += 20_000
+      doc.visibilityState = 'visible'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      doc.dispatchEvent(new Event('visibilitychange'))
+    }
+  } finally { stop() }
+  assert.equal(resumed, 4)
+  assert.deepEqual(probes, [0, 60_000])
+})
+
 test('a pass re-boots at most the per-pass quota', () => {
   const ids = ['s1', 's2', 's3', 's4', 's5']
   const base = {
@@ -283,7 +335,8 @@ test('wiring lockstep: App delegates to the hook, the hook drives the planner an
   assert.match(hook, /setRetryTokens\(prev => \{/)
   assert.match(hook, /for \(const \{ id \} of plan\.reboots\) next\[id\] = \(next\[id\] \?\? 0\) \+ 1/)
   // The cadence is time-driven with the shared constant (the ssh restart does not flap the phase).
-  assert.match(hook, /setInterval\(graphReturnPass, GRAPH_RETURN_PROBE_INTERVAL_MS\)/)
+  assert.match(hook, /if \(!needsTimer\) return/)
+  assert.match(hook, /startForegroundInterval\(graphReturnPass, GRAPH_RETURN_PROBE_INTERVAL_MS, \{ onResume: graphReturnPass \}\)/)
   // The degraded feed delegates to the pure planner that owns the dispatch sequence.
   assert.match(hook, /planDegradedSelfHeal\(\{ servers, shellStates, dispatch: dispatchLifecycle \}\)/)
   // The self-heal effect is ONE-SHOT: it must be read from the dispatch that emits it. The

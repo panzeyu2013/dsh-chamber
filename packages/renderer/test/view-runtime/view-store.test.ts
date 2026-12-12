@@ -11,7 +11,139 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { createViewStore, scopeWarmHistoryOpening, type ViewSnapshot } from '../../src/host/view-store.ts'
-import { createSessionOpenPacer } from '../../src/session-open-pacer.ts'
+import { createSessionOpenGate, createSessionOpenPacer } from '../../src/session-open-pacer.ts'
+
+function replayFixture(local = false) {
+  const row = { running: false, retainedBy: { recentViews: 1, commandCatalog: 1, draft: 1 } as Record<string, number> }
+  const session = { openState: 'open' }
+  const status = new Map<string, object>()
+  const listeners = new Set<() => void>()
+  function observable<T>(snapshot: T) {
+    return {
+      getSnapshot: () => snapshot,
+      subscribe(fn: () => void) {
+        const listener = () => fn()
+        listeners.add(listener)
+        fn()
+        return () => listeners.delete(listener)
+      },
+    }
+  }
+  const sibling = { ...row, retainedBy: { ...row.retainedBy } }
+  const sessions = { list: observable({ byId: { s: row, sibling } }), binding: () => ({ session: observable(session) }) }
+  const services = new Map<string, unknown>([['sessions', sessions], ['uiSession.sessionStatus', observable(status)]])
+  const ctx = { reflect: services }
+  const request = { address: { kind: 'session', sessionId: 's' }, activate: true, assistantStream: true }
+  const controller = new AbortController()
+  const paced: string[] = []
+  const gate = createSessionOpenGate(ctx, 'source', local, id => { paced.push(id); return undefined })
+  const wait = () => gate.wait(controller.signal, request)
+  return { row, sibling, gate, paced, session, status, services, request, controller, wait, listeners, emit: () => listeners.forEach(fn => fn()) }
+}
+
+test('only cached idle replays wait, even during slash-command warmup, and promotion is scoped to one boot', async () => {
+  for (const promote of [
+    (f: ReturnType<typeof replayFixture>) => { f.row.retainedBy.mainView = 1 },
+    (f: ReturnType<typeof replayFixture>) => { f.row.running = true },
+    (f: ReturnType<typeof replayFixture>) => { f.status.set('s', { pendingInteraction: {} }) },
+    (f: ReturnType<typeof replayFixture>) => { f.status.set('s', { completionUnread: true }) },
+    (f: ReturnType<typeof replayFixture>) => { f.status.set('s', { running: true }) },
+  ]) {
+    const f = replayFixture()
+    const other = replayFixture()
+    const opening = f.wait()
+    const cancelled = other.wait()
+    assert.ok(opening instanceof Promise && cancelled instanceof Promise)
+    f.emit()
+    assert.equal(f.listeners.size, 2)
+    promote(f)
+    f.emit()
+    await opening
+    assert.equal(f.listeners.size, 0)
+    assert.equal(other.listeners.size, 2, 'same id on another source stays parked')
+    other.controller.abort()
+    await assert.rejects(cancelled, { name: 'AbortError' })
+    assert.equal(other.listeners.size, 0)
+  }
+})
+
+test('cold opens, ordinary passive reads, other consumers and missing contracts go straight to the ordinary pacer', () => {
+  const f = replayFixture()
+  f.session.openState = 'loading'
+  assert.equal(f.wait(), undefined)
+  f.session.openState = 'open'
+  f.request.activate = false
+  assert.equal(f.wait(), undefined)
+  f.request.activate = true
+  f.request.address.kind = 'subagent'
+  assert.equal(f.wait(), undefined)
+  f.request.address.kind = 'session'
+  f.row.retainedBy.sidebarView = 1
+  assert.equal(f.wait(), undefined)
+  delete f.row.retainedBy.sidebarView
+  f.services.delete('uiSession.sessionStatus')
+  assert.equal(f.wait(), undefined)
+  assert.equal(f.listeners.size, 0)
+})
+
+test('idle remote probes share the replay observers, never the replay lease or cancellation', async () => {
+  const f = replayFixture()
+  const live = new AbortController()
+  const replay = f.wait()
+  const probe = f.gate.waitForProbe(live.signal, { kind: 'session', sessionId: 'sibling' })
+  assert.ok(replay instanceof Promise && probe)
+  assert.equal(f.listeners.size, 2)
+  assert.deepEqual(f.paced, [])
+  f.row.retainedBy.mainView = 1
+  f.emit()
+  await replay
+  assert.deepEqual(f.paced, ['source'])
+  assert.equal(f.listeners.size, 2, 'a different cached session is still idle')
+  live.abort()
+  await assert.rejects(probe, { name: 'AbortError' })
+  assert.equal(f.listeners.size, 0)
+  assert.deepEqual(f.paced, ['source'])
+})
+
+test('only the watchdog waits for remote recent views, promotion drains without polling', async () => {
+  const f = replayFixture()
+  const probe = () => f.gate.waitForProbe(f.controller.signal, f.request.address)
+  const dormant = probe()
+  assert.ok(dormant)
+  f.status.set('s', { pendingInteraction: { kind: 'approval' } })
+  f.emit()
+  await dormant
+  assert.equal(probe(), undefined)
+  assert.equal(f.listeners.size, 0)
+  assert.deepEqual(f.paced, [])
+  f.status.clear()
+  f.row.retainedBy.mainView = 1
+  assert.equal(probe(), undefined)
+  delete f.row.retainedBy.mainView
+  f.session.openState = 'loading'
+  assert.equal(probe(), undefined)
+  f.session.openState = 'open'
+  f.request.address.kind = 'subagent'
+  assert.equal(probe(), undefined)
+  f.request.address.kind = 'session'
+  f.services.delete('uiSession.sessionStatus')
+  assert.equal(probe(), undefined)
+  const local = replayFixture(true)
+  assert.equal(local.gate.waitForProbe(local.controller.signal, local.request.address), undefined)
+  assert.equal(local.wait(), undefined)
+  assert.equal(local.listeners.size, 0)
+})
+
+test('partial demand registration failure releases its first subscription and continues the open', async () => {
+  const f = replayFixture()
+  f.services.set('uiSession.sessionStatus', {
+    getSnapshot: () => f.status,
+    subscribe() { throw new Error('retired') },
+  })
+  await f.wait()
+  assert.equal(f.listeners.size, 0)
+  assert.deepEqual(f.paced, ['source'])
+})
 
 function trackWarmHistory() {
   const store = createViewStore('local')

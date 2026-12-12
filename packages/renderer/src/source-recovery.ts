@@ -4,7 +4,7 @@ import { currentPageForeground, subscribePageForeground } from './page-attention
 import { sourceIdForInstance } from './transport-source.ts'
 import type { RemotesStore } from './host/remotes-store.ts'
 import type { ViewStore } from './host/view-store.ts'
-import type { DesktopSshSurface, SshStatusProjection } from './global.d.ts'
+import type { DesktopSshSurface, SshInstanceSpec, SshStatusProjection } from './global.d.ts'
 
 export type RefreshStatus = (id: string, source: string, read?: () => Promise<SshStatusProjection | null | void>) => Promise<'current' | 'roster-changed' | void>
 
@@ -12,7 +12,8 @@ export type RefreshStatus = (id: string, source: string, read?: () => Promise<Ss
  * existing demand. The sidecar and page controller retain their independent retry clocks. */
 export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ssh: DesktopSshSurface,
   refreshStatus: RefreshStatus, refreshRoster: () => Promise<boolean>): () => void {
-  let owners = new Map<string, string>()
+  let indexedRows: SshInstanceSpec[] | undefined
+  let bySource = new Map<string, SshInstanceSpec>()
   let selected: string | undefined
   let selectedOwner: string | undefined
   let displayed: string | undefined
@@ -20,7 +21,11 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
   let timer: ReturnType<typeof setTimeout> | undefined
   let backoff = 1000
   let disposed = false
-  const rowFor = (source: string) => remotes.getSnapshot().instances.find(row => sourceIdForInstance(row) === source)
+  const rowFor = (source: string) => {
+    const { instances } = remotes.getSnapshot()
+    // A view change can fire from an earlier roster subscriber, before project.
+    return instances === indexedRows ? bySource.get(source) : instances.find(row => sourceIdForInstance(row) === source)
+  }
   const retryable = (status?: SshStatusProjection): boolean => !status?.requiresUserAction && status?.phase !== 'idle'
   const wantsRead = (): boolean => {
     if (disposed || !currentPageForeground() || !selected) return false
@@ -79,19 +84,30 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
       }
     }
   }
-  const project = (): void => {
-    const snapshot = remotes.getSnapshot()
-    const next = new Map<string, string>()
-    for (const row of snapshot.instances) {
-      const source = sourceIdForInstance(row)
-      const status = snapshot.status[row.id]
-      next.set(source, row.sourceFingerprint)
-      const proof = [row.statusOwner, status?.link?.registrationEpoch ?? status?.link?.linkEpoch].join(':')
-      pageRecovery.setRoute(source, row.sourceFingerprint, !status ? 'unknown'
-        : !status.requiresUserAction && linkReady(status) ? 'ready' : 'blocked', proof)
+  const projectRoute = (source: string, row: SshInstanceSpec): void => {
+    const status = remotes.getSnapshot().status[row.id]
+    const proof = [row.statusOwner, status?.link?.registrationEpoch ?? status?.link?.linkEpoch].join(':')
+    pageRecovery.setRoute(source, row.sourceFingerprint, !status ? 'unknown'
+      : !status.requiresUserAction && linkReady(status) ? 'ready' : 'blocked', proof)
+  }
+  const project = (changed?: string): void => {
+    const { instances } = remotes.getSnapshot()
+    // Every push stays synchronous. A roster replacement or bulk edit must
+    // still reconcile removals, ownership changes and cleared statuses.
+    const row = changed && instances === indexedRows ? bySource.get(changed) : undefined
+    if (changed && row) {
+      projectRoute(changed, row)
+    } else {
+      const previous = bySource
+      if (instances !== indexedRows) {
+        bySource = new Map(instances.map(row => [sourceIdForInstance(row), row]))
+        indexedRows = instances
+      }
+      for (const [source, current] of bySource) projectRoute(source, current)
+      if (previous !== bySource) {
+        for (const [source, prior] of previous) if (!bySource.has(source)) pageRecovery.forget(source, prior.sourceFingerprint)
+      }
     }
-    for (const [source, fingerprint] of owners) if (!next.has(source)) pageRecovery.forget(source, fingerprint)
-    owners = next
     focus()
     scheduleRead()
   }

@@ -18,14 +18,14 @@
  * The dep arrays are the ones the effects had inside App (the containers and the setter are
  * App-owned/stable); nothing here is a second source of truth for either decision.
  */
-import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react'
 import {
   recheckPluginGraphDiagnostic,
   type ChamberServerAggregate,
   type PluginGraphDiagnostic,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import { GRAPH_RETURN_PROBE_INTERVAL_MS, planGraphReturn, type GraphRebootMark } from '../graph-return.ts'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { GRAPH_RETURN_PROBE_INTERVAL_MS, needsGraphReturnTimer, planGraphReturn, type GraphRebootMark } from '../graph-return.ts'
+import { shouldRunBackgroundPhase, startForegroundInterval } from '../background-phase.ts'
 import { planDegradedSelfHeal, type ShellRetryDispatch } from '../source-readiness.ts'
 import type { ShellState } from '../shell.ts'
 
@@ -69,7 +69,6 @@ export function useShellRetry(deps: ShellRetryDeps): void {
 
   const graphReturnPass = useCallback((): void => {
     // 前台相位门（design 14 §D1）：隐藏期不做每源 60s 的图返回探针（经 SSH 的 unary）。
-    // 不 clearInterval：恢复后由下一次状态变化或下一拍补，最坏延后一个 interval（≤60s）。
     if (typeof document !== 'undefined' && !shouldRunBackgroundPhase(document.visibilityState)) return
     const plan = planGraphReturn({
       servers: latestRef.current.servers,
@@ -99,8 +98,13 @@ export function useShellRetry(deps: ShellRetryDeps): void {
   // (2) Time-driven: the probe cadence, independent of unrelated state churn (the ssh restart
   //     keeps the phase `ready`, so nothing else would re-run this policy afterwards). The
   //     planner's interval gate keeps this to at most one unary per source per interval.
+  const needsTimer = useMemo(() => needsGraphReturnTimer({
+    servers, shells: shellStates, diagnostics: pluginDiagnostics,
+  }), [servers, shellStates, pluginDiagnostics])
   useEffect(() => {
-    const timer = setInterval(graphReturnPass, GRAPH_RETURN_PROBE_INTERVAL_MS)
-    return () => clearInterval(timer)
-  }, [graphReturnPass])
+    if (!needsTimer) return
+    // Short visible periods must not postpone an overdue probe indefinitely.
+    // Initial work belongs to the state effect above. Resume uses the same marks.
+    return startForegroundInterval(graphReturnPass, GRAPH_RETURN_PROBE_INTERVAL_MS, { onResume: graphReturnPass })
+  }, [graphReturnPass, needsTimer])
 }

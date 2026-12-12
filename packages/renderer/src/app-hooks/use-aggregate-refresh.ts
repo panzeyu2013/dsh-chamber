@@ -43,7 +43,7 @@ import { HttpBudgetUnscheduledError } from '@dsh-chamber/dsh-chamber-client-core
 import type { HealthResponse } from '../api.ts'
 import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { shouldRunBackgroundPhase, startForegroundInterval } from '../background-phase.ts'
 import { currentSessionFace, reconnectInstanceConnection } from '../shell.ts'
 import { errorMessage } from '../status.ts'
 import { partitionSourceReachability } from '../transport-source.ts'
@@ -579,11 +579,7 @@ export function useAggregateRefresh(deps: AggregateRefreshDeps): AggregateRefres
   // Cadence + 文档可见性门控：窗口隐藏（最小化/托盘）期跳过周期 unary 拉取与
   // reconnect 臂；恢复可见立即补偿一轮。回收但仍 ready 的源靠可见期的 30s 兜底检测任务完成。
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (!shouldRunBackgroundPhase(document.visibilityState)) return
-      runStalenessWatchdogRef.current()
-    }, AGGREGATE_FALLBACK_POLL_MS)
-    return () => { clearInterval(timer) }
+    return startForegroundInterval(() => runStalenessWatchdogRef.current(), AGGREGATE_FALLBACK_POLL_MS)
   }, [])
 
   return {

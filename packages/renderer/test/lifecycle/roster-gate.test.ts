@@ -8,6 +8,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRosterGate, rosterSettled } from '../../src/host/roster-gate.ts'
+import { startRosterAcquisition } from '../../src/app-hooks/use-roster-acquisition.ts'
+import { REMOTE_ROSTER_RETRY_MS } from '../../src/host/budgets.ts'
 import { appWiringFrame } from '../support/wiring-sources.ts'
 
 test('a fresh gate is unsettled; settle() marks the CURRENT generation', () => {
@@ -62,4 +64,48 @@ test('the App consumes the gate and keeps no state/ref mirror of it', () => {
   assert.match(app, /rosterGate\.isSettled\(\)/, 'replay decisions read the single source synchronously')
   assert.doesNotMatch(app, /remoteRosterSettledRef|rosterListenerReadyRef/, 'the mirrored refs must not come back')
   assert.doesNotMatch(app, /canReplayRosterIntents/, 'the two-authority helper must not come back')
+})
+
+test('one acquisition per committed roster cancels stale retries before effect cleanup', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const gate = createRosterGate()
+  let reads = 0
+  const read = async () => { reads++; return false }
+  const start = () => startRosterAcquisition(gate, gate.getSnapshot(), read)
+  assert.equal(start(), undefined)
+  gate.invalidate()
+  gate.setListenerReady(true)
+  const initial = gate.getSnapshot()
+  const stop = start()
+  assert.equal(reads, 1)
+  await Promise.resolve()
+  t.mock.timers.tick(REMOTE_ROSTER_RETRY_MS)
+  assert.equal(reads, 2, 'a failed read retries while still current')
+  await Promise.resolve()
+  gate.invalidate()
+  t.mock.timers.tick(REMOTE_ROSTER_RETRY_MS)
+  assert.equal(startRosterAcquisition(gate, initial, read), undefined)
+  assert.equal(reads, 2, 'an old timer or effect cannot supersede a fresh read')
+  stop?.()
+  const replacement = start()
+  gate.settle()
+  await Promise.resolve()
+  t.mock.timers.tick(REMOTE_ROSTER_RETRY_MS)
+  assert.equal(start(), undefined)
+  assert.equal(reads, 3)
+  replacement?.()
+  gate.invalidate()
+  start()?.()
+  await Promise.resolve()
+  t.mock.timers.tick(REMOTE_ROSTER_RETRY_MS)
+  assert.equal(reads, 4, 'unmount cancels a pending retry')
+})
+
+test('bridge subscribers only invalidate the roster, leaving reads to acquisition', () => {
+  const app = appWiringFrame().text
+  const listeners = app.slice(app.indexOf('const unsubscribeInstances = subscribeRosterBeforeRefresh('),
+    app.indexOf('rosterGate.setListenerReady(false)'))
+  assert.match(listeners, /retireSources\(remoteRetiredSourceIds\(retiredIds\)\)[\s\S]*?listener\(\)[\s\S]*?invalidateRemoteRoster,/)
+  assert.match(listeners, /addEventListener\('dsh-chamber:sidecar-ready', invalidateRemoteRoster\)/)
+  assert.doesNotMatch(listeners, /refreshRemotes/)
 })

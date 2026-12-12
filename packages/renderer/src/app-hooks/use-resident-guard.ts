@@ -4,7 +4,7 @@
  * One owner for: (a) per-shell last-active / last-input observations, (b) the page-level
  * resident snapshot published to the settings panel, (c) hard-cap release, (d) manual
  * release requests from the panel, and (e) the v1.1 memory-pressure valve (armed only
- * while more than one shell is mounted and the front phase is runnable; it probes the
+ * during multi-shell residency or pending prewarm recovery in a runnable phase; it probes the
  * host memory snapshot through settings.get and degrades to no-op when the platform
  * cannot answer).
  *
@@ -18,25 +18,23 @@
  * re-boot what the user (or the valve) just released.
  *
  * Performance budget: the steady state installs no timer (the pressure valve is the only
- * periodic task and exists only while >1 shell is mounted and the front phase is
+ * periodic task and requires multiple mounts or pending prewarm recovery with the front phase
  * runnable (page visible AND the shell window visible/unoccluded through the one upstream
  * gate shouldRunBackgroundPhase); DOM node counts
  * are collected ONLY while the settings panel is subscribed, and the snapshot is built at
  * most once per relevant React commit (one dedicated publish effect).
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
+import { monotonicNow } from '../monotonic-now.ts'
+import { startResidentPressureMonitor } from '../resident-pressure.ts'
 import { useInputActivity } from './use-input-activity.ts'
 import {
   residentBridge,
   type ResidentReleaseFact,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import {
-  classifyPressure,
-  pickHardCapRelease,
-  pickPressureReleases,
   RESIDENT_HARD_CAP,
-  type PressureDecision,
   type ReleaseContext,
 } from '../resident-policy.ts'
 import { buildResidentSnapshot } from '../resident-snapshot.ts'
@@ -58,7 +56,10 @@ export interface ResidentGuardDeps {
   readonly activeView: string
   readonly paintedView: string
   /** Live active/painted authority (viewStore.getSnapshot()); decisions must not use a stale mirror. */
-  readonly viewStore: { getSnapshot(): ResidentViewSnapshot }
+  readonly viewStore: {
+    getSnapshot(): ResidentViewSnapshot
+    subscribe(listener: () => void): () => void
+  }
   /** In-flight switch target (live ref). */
   readonly pendingView: { readonly current: string | null }
   /** Settings-panel target source while the panel is open (live ref). */
@@ -71,23 +72,9 @@ export interface ResidentGuardDeps {
   readonly labels: Readonly<Record<string, string>>
   /** The single disposal entry (App's reclaimView). */
   readonly reclaimView: (id: string, reason?: 'release' | 'harvest' | 'pressure') => void
+  readonly owners: SourceOwnershipRegistry
   readonly pressurePrewarmPending: boolean
   readonly resumePressurePrewarm: () => void
-}
-
-/** Switch-settle delay before an automatic release: never race a View Transition. */
-const AUTO_RELEASE_SETTLE_MS = 1_500
-/** Pressure sampling cadence while armed (front phase runnable + more than one mounted shell). */
-const PRESSURE_POLL_MS = 30_000
-/** Stagger between two automatic releases so teardown never lands in one long task. */
-const RELEASE_STAGGER_MS = 250
-/** Hard-cap retry cadence when a pass made no progress (all candidates protected / disposal refused). */
-const CAP_RETRY_MS = 10_000
-
-function monotonicNow(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now()
 }
 
 function isSettledShell(state: ResidentShellStateLike | undefined): boolean {
@@ -123,13 +110,11 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
   const depsRef = useRef(deps)
   depsRef.current = deps
   const lastActiveAtRef = useRef<Record<string, number>>({})
-  const lastSwitchAtRef = useRef(0)
   const everMountedRef = useRef<Set<string>>(new Set())
   const wasMountedRef = useRef<Set<string>>(new Set())
   const releasedRef = useRef<Set<string>>(new Set())
   const inFlightRef = useRef<Set<string>>(new Set())
   const lastReleaseRef = useRef<ResidentReleaseFact | undefined>(undefined)
-  const pressureRef = useRef<PressureDecision | null>(null)
   const [memoryAllowsLayout, setMemoryAllowsLayout] = useState(true)
 
   /** Last-input timestamps for mounted sources (budget: mounted only). */
@@ -214,17 +199,14 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
     return true
   }, [])
 
-  // Observe the painted shell for the LRU clock and the auto-release settle gate.
+  // Observe the painted shell for the LRU clock.
   useEffect(() => {
     const d = depsRef.current
     if (d.paintedView === '') return
     lastActiveAtRef.current[d.paintedView] = monotonicNow()
-    lastSwitchAtRef.current = monotonicNow()
   }, [deps.paintedView])
 
-  // Track mount/unmount, released history, input cleanup, and the hard-cap release chain.
-  // The chain re-arms while the mount count stays over the cap: a switch inside the settle
-  // window, a fully protected candidate set, or a disposal refusal must never wedge the cap.
+  // Track mount/unmount, released history and input cleanup.
   useEffect(() => {
     const d = depsRef.current
     for (const id of d.mountedViews) {
@@ -252,29 +234,7 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
     for (const id of Object.keys(lastActiveAtRef.current)) {
       if (!d.mountedViews.includes(id) && !Object.prototype.hasOwnProperty.call(d.labels, id)) delete lastActiveAtRef.current[id]
     }
-    if (d.mountedViews.length <= RESIDENT_HARD_CAP) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const arm = (delayMs: number): void => {
-      timer = setTimeout(() => {
-        const current = depsRef.current
-        if (current.mountedViews.length <= RESIDENT_HARD_CAP) return
-        if (monotonicNow() - lastSwitchAtRef.current < AUTO_RELEASE_SETTLE_MS) {
-          arm(AUTO_RELEASE_SETTLE_MS)
-          return
-        }
-        const candidate = pickHardCapRelease(buildContext())
-        if (candidate === null || !releaseSource(candidate, 'cap')) {
-          arm(CAP_RETRY_MS)
-          return
-        }
-        // Success removes the mount, which re-runs this effect (cleaning this timer) and arms
-        // the next pass after a fresh settle window; the arm below only covers a silent no-op.
-        arm(AUTO_RELEASE_SETTLE_MS)
-      }, delayMs)
-    }
-    arm(AUTO_RELEASE_SETTLE_MS)
-    return () => { if (timer !== undefined) clearTimeout(timer) }
-  }, [deps.mountedViews, deps.labels, deps.shellStates, deps.activeView, deps.paintedView, buildContext, releaseSource, clearInput])
+  }, [deps.mountedViews, deps.labels, clearInput])
 
   // Manual release requests from the settings panel (page-level command channel).
   useEffect(() => residentBridge.onReleaseRequest((sourceId) => { releaseSource(sourceId, 'manual') }), [releaseSource])
@@ -282,59 +242,31 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
   // Panel opened: republish now that DOM counts are worth collecting (the panel subscribes first).
   useEffect(() => residentBridge.onRefresh(() => { publish() }), [publish])
 
-  // v1.1 pressure valve: armed only while the front phase is runnable with more than one
-  // mounted shell (page visible + shell window visible/unoccluded; one upstream gate). The
-  // dependency is the boolean, not the count: 2→3 mounts must not rebuild the interval.
+  // Preserve one observation sequence across 2→3 mounts and pressure recovery.
+  const monitor = useRef<ReturnType<typeof startResidentPressureMonitor> | undefined>(undefined)
   const pressureArmed = deps.mountedViews.length > 1 || deps.pressurePrewarmPending
   useEffect(() => {
-    if (!pressureArmed) return
-    if (typeof document === 'undefined' || typeof window === 'undefined') return
-    let stopped = false
-    let sampling = false
-    let normalSamples = 0
-    const poll = async (): Promise<void> => {
-      if (stopped || sampling || !shouldRunBackgroundPhase(document.visibilityState)) return
-      if (depsRef.current.mountedViews.length <= 1 && !depsRef.current.pressurePrewarmPending) return
-      const settings = (window as unknown as { dshChamber?: { settings?: { get?: () => Promise<unknown> } } }).dshChamber?.settings
-      if (settings?.get === undefined) return
-      sampling = true
-      try {
-        const status = await settings.get() as { system?: { availableBytes?: unknown; totalBytes?: unknown } } | null
-        const available = status?.system?.availableBytes
-        const total = status?.system?.totalBytes
-        const freeRatio = typeof available === 'number' && typeof total === 'number' && total > 0 ? available / total : null
-        const decision = classifyPressure({ freeRatio, previous: pressureRef.current, now: monotonicNow() })
-        pressureRef.current = decision
-        // The front phase may have stopped while the snapshot was in flight (document
-        // hidden, or the shell window occluded/ordered out): a hidden window must not
-        // start tearing shells down.
-        if (stopped || !shouldRunBackgroundPhase(document.visibilityState)) return
-        setMemoryAllowsLayout(decision.band === 'normal' && decision.pendingBand === undefined)
-        if (freeRatio !== null && Number.isFinite(freeRatio) && freeRatio >= 0.15) {
-          normalSamples += 1
-          if (normalSamples >= 2) depsRef.current.resumePressurePrewarm()
-        } else normalSamples = 0
-        if (decision.band === 'normal') return
-        const releases = pickPressureReleases(buildContext(), decision.band)
-        releases.forEach((id, index) => {
-          setTimeout(() => {
-            // 错峰窗内可能已隐藏/遮挡：相位门在真正拆壳前再判一次（隐藏窗口不得拆壳）。
-            if (!stopped && shouldRunBackgroundPhase(document.visibilityState)) releaseSource(id, 'pressure')
-          }, index * RELEASE_STAGGER_MS)
-        })
-      } catch { /* unavailable snapshot: stay on the hard-cap path only */ }
-      finally { sampling = false }
-    }
-    void poll()
-    const timer = setInterval(() => { void poll() }, PRESSURE_POLL_MS)
-    const onVisibility = (): void => { if (shouldRunBackgroundPhase(document.visibilityState)) void poll() }
-    document.addEventListener('visibilitychange', onVisibility)
+    if (!pressureArmed || typeof document === 'undefined' || typeof window === 'undefined') return
+    const settings = window.dshChamber?.settings
+    monitor.current = startResidentPressureMonitor({
+      now: monotonicNow,
+      owners: deps.owners,
+      armed: () => depsRef.current.mountedViews.length > 1 || depsRef.current.pressurePrewarmPending,
+      viewStore: deps.viewStore,
+      overCap: () => depsRef.current.mountedViews.length > RESIDENT_HARD_CAP,
+      releaseCap: id => releaseSource(id, 'cap'),
+      ...(settings?.get ? { read: async () => (await settings.get())?.system } : {}),
+      context: buildContext,
+      release: id => { releaseSource(id, 'pressure') },
+      allowLayout: setMemoryAllowsLayout,
+      resumePrewarm: () => depsRef.current.resumePressurePrewarm(),
+    })
     return () => {
-      stopped = true
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
+      monitor.current?.stop()
+      monitor.current = undefined
     }
-  }, [pressureArmed, buildContext, releaseSource])
+  }, [pressureArmed, deps.owners, deps.viewStore, buildContext, releaseSource])
+  useEffect(() => { monitor.current?.refreshCap() }, [deps.mountedViews])
 
   // ONE publish per relevant commit: mount/label/shell-state/active/painted changes all land here.
   // (Keeping a single effect avoids the former two-publish-per-state-change duplicate projection.)

@@ -10,9 +10,24 @@
 
 import { createListenerSet, linkEpochOf, linkReady, retainTransportStatuses } from '@dsh-chamber/dsh-chamber-client-core'
 import type { SshInstanceSpec, SshStatusProjection } from '../global.d.ts'
-import { statusWriteAccepted } from '../transport-source.ts'
+import { sourceIdForTransport, statusWriteAccepted } from '../transport-source.ts'
 
 type IncomingStatus = Omit<Parameters<typeof statusWriteAccepted>[0], 'instances' | 'previous'>
+
+// Roster reads cross the bridge as fresh JSON objects. Keep the array that
+// owns the gateway probes when every row, including optional fields and
+// transport ownership, is unchanged. A new nested value fails open to a write.
+function sameRoster(previous: SshInstanceSpec[], next: SshInstanceSpec[]): boolean {
+  if (previous === next) return true
+  return previous.length === next.length && next.every((row, index) => {
+    const prior = previous[index]
+    if (row === prior) return true
+    if (!prior) return false
+    const keys = Object.keys(row) as (keyof SshInstanceSpec)[]
+    return keys.length === Object.keys(prior).length
+      && keys.every(key => Object.hasOwn(prior, key) && row[key] === prior[key])
+  })
+}
 
 /** A successful per-source proof. A suspect route may still forward traffic. */
 export function transportRecovered(previous: SshStatusProjection | undefined, current: SshStatusProjection | undefined): boolean {
@@ -29,7 +44,8 @@ export interface RemotesSnapshot {
 }
 
 export interface RemotesStore {
-  subscribe(listener: () => void): () => void
+  /** A single accepted status identifies its source. Omission invalidates the whole snapshot. */
+  subscribe(listener: (source?: string) => void): () => void
   getSnapshot(): RemotesSnapshot
   setInstances(next: SshInstanceSpec[], sampled?: Record<string, SshStatusProjection | null>): void
   setStatus(update: (prev: Record<string, SshStatusProjection>) => Record<string, SshStatusProjection>): void
@@ -39,25 +55,27 @@ export interface RemotesStore {
 
 export function createRemotesStore(seed?: Partial<RemotesSnapshot>): RemotesStore {
   let snapshot: RemotesSnapshot = { instances: seed?.instances ?? [], status: seed?.status ?? {} }
-  const listeners = createListenerSet()
-  const emit = (next: Partial<RemotesSnapshot>): void => {
+  const listeners = createListenerSet<[source?: string]>()
+  const emit = (next: Partial<RemotesSnapshot>, source?: string): void => {
     const merged = { ...snapshot, ...next }
     if (merged.instances === snapshot.instances && merged.status === snapshot.status) return
     snapshot = merged
-    listeners.notify()
+    listeners.notify(source)
   }
   return {
     subscribe: listeners.subscribe,
     getSnapshot: () => snapshot,
     setInstances(next, sampled) {
-      emit({ instances: next, status: retainTransportStatuses(next, snapshot.status, sampled) })
+      const instances = sameRoster(snapshot.instances, next) ? snapshot.instances : next
+      // A newer observation may accompany an otherwise identical roster.
+      emit({ instances, status: retainTransportStatuses(instances, snapshot.status, sampled) })
     },
     setStatus(update) { emit({ status: update(snapshot.status) }) },
     receiveStatus(input) {
       const { id, projection } = input
       const previous = Object.hasOwn(snapshot.status, id) ? snapshot.status[id] : undefined
       if (projection === null || !statusWriteAccepted({ ...input, previous, instances: snapshot.instances })) return false
-      emit({ status: { ...snapshot.status, [id]: projection } })
+      emit({ status: { ...snapshot.status, [id]: projection } }, sourceIdForTransport(projection.kind, id))
       return true
     },
   }

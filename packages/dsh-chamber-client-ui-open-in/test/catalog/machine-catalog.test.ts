@@ -84,8 +84,13 @@ test('machine catalog: one boot probe, one icon fetch per id, never re-requested
   assert.equal(machine.iconUrl('finder'), 'data:image/png;base64,FINDER')
   assert.equal(machine.iconUrl('vscode'), null, 'a host with no artwork caches the absence')
 
+  let notices = 0
+  machine.subscribe(() => { notices += 1 })
+  const snapshot = machine.entries()
   await machine.refresh()
   assert.equal(w.calls.apps, 2, 'refresh re-probes the catalog')
+  assert.equal(machine.entries(), snapshot)
+  assert.equal(notices, 0, 'unchanged ids and icons do not invalidate every source')
   assert.deepEqual([...w.calls.icons].sort(), ['finder', 'vscode'],
     'a refresh must not re-request icons the boot cache already answered')
 })

@@ -15,6 +15,7 @@ export function installPhaseAttribute(target: Document): () => void {
   const root = target.documentElement
   const scoped = typeof target.getAnimations === 'function'
   const paused = new Set<Element>()
+  let sweep: IterableIterator<Element> | undefined
   let previousBackground: boolean | undefined
   const pause = (owner: Element): void => {
     if (!owner.isConnected || owner.ownerDocument !== target || paused.has(owner)) return
@@ -32,14 +33,20 @@ export function installPhaseAttribute(target: Document): () => void {
   const onAnimationStart = (event: AnimationEvent): void => {
     const owner = rememberInstanceMotion(event)
     if (!scoped || !previousBackground || owner === null) return
-    for (const previous of paused) {
-      if (previous.isConnected) continue
-      previous.removeAttribute(PAUSED_ANIMATION_ATTRIBUTE)
-      paused.delete(previous)
+    // At most one owner joins per start. Inspect two so detached nodes are
+    // revisited even during a sustained burst, without rescanning the set.
+    sweep ??= paused.values()
+    for (let i = 0; i < 2; i++) {
+      const previous = sweep.next()
+      if (previous.done) { sweep = undefined; break }
+      if (previous.value.isConnected) continue
+      previous.value.removeAttribute(PAUSED_ANIMATION_ATTRIBUTE)
+      paused.delete(previous.value)
     }
     pause(owner)
   }
   const resume = (): void => {
+    sweep = undefined
     for (const owner of paused) owner.removeAttribute(PAUSED_ANIMATION_ATTRIBUTE)
     paused.clear()
   }

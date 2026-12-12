@@ -7,6 +7,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { createElement, useState } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { usePressurePrewarmRecovery } from '../../src/app-hooks/use-prewarm-queue.ts'
+import { SourceOwnershipRegistry } from '../../src/deep-link-activation.ts'
 
 function read(relative: string): string {
   return readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
@@ -36,4 +40,33 @@ test('panel wiring: opening the panel requests one refreshed snapshot', () => {
   assert.match(PANEL, /residentBridge\.requestRefresh\(/)
   assert.match(PANEL, /generalResidentSettingsTarget/, 'the settings-panel target row shows a hint instead of a release action')
   assert.match(PANEL, /setInterval\(/, 'the panel keeps one display-only clock for live hidden durations')
+})
+
+test('retiring the last pressure release disarms recovery without affecting a replacement', () => {
+  const owners = { current: new SourceOwnershipRegistry(['a', 'b']) }
+  const suppressed = { current: new Set<string>() }
+  const pending: boolean[] = []
+  function Hook() {
+    const [step, advance] = useState(0)
+    const recovery = usePressurePrewarmRecovery(owners, suppressed)
+    pending.push(recovery.pressurePrewarmPending)
+    if (step === 0) {
+      for (const id of ['a', 'b']) {
+        recovery.recordPressureRelease(id, true)
+        suppressed.current.add(id)
+      }
+    } else if (step === 1) {
+      owners.current.retire(['a'])
+      suppressed.current.delete('a')
+    } else if (step === 2) {
+      owners.current.activate('b', 'replacement')
+    } else if (step === 3) {
+      recovery.resumePressurePrewarm()
+    } else return null
+    advance(step + 1)
+    return null
+  }
+  renderToStaticMarkup(createElement(Hook))
+  assert.deepEqual(pending, [false, true, true, false, false])
+  assert.deepEqual([...suppressed.current], ['b'], 'the new owner keeps its suppression')
 })

@@ -17,6 +17,9 @@
 import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { getSidebarScrollAnchor, observeSidebarScrollAnchor, restoreSidebarScroll, type SidebarScrollAnchor } from '../../src/sidebar-scroll-sync.ts'
+import {
+  currentShellVisibility, installShellVisibilityListener, SHELL_VISIBILITY_EVENT, type ShellVisibilityEventTarget,
+} from '../../src/shell-visibility.ts'
 
 const INSTANCE_VIEW_SELECTOR = '.instance-view'
 const SCROLL_CONTAINER_SELECTOR = '[data-chamber-sidebar-scroll]'
@@ -509,6 +512,41 @@ test('warm sidebar sampling reads once in a size delivery and reuses the last sn
   assert.equal(observations, 3)
   deliver!([{ target: container }])
   assert.equal(reads, 3)
+})
+
+test('activation alone keeps the measured anchor, an occlusion recaptures once on reveal', (t) => {
+  const { fakeDocument } = installFakeDom(t)
+  const shell = new EventTarget()
+  const previous = currentShellVisibility()
+  const detach = installShellVisibilityListener(shell as unknown as ShellVisibilityEventTarget)
+  t.after(() => {
+    shell.dispatchEvent(new CustomEvent(SHELL_VISIBILITY_EVENT, { detail: previous }))
+    detach()
+  })
+  const emit = (active: boolean, occluded = false): void => {
+    shell.dispatchEvent(new CustomEvent(SHELL_VISIBILITY_EVENT, { detail: { visible: true, occluded, active } }))
+    mock.timers.tick(FRAME_MS * 2)
+  }
+  emit(true)
+  const container = makeContainer([makeRow('a', -10)], true)
+  let measurements = 0
+  container.getBoundingClientRect = () => { measurements++; return { top: 0, bottom: 400 } }
+  container.scrollTop = 120
+  views.push(makeView('x', container))
+  observePaintedSidebar(t)
+  assert.equal(measurements, 1)
+  emit(false)
+  emit(true)
+  assert.equal(measurements, 1)
+  emit(false, true)
+  container.rows = [makeRow('b', -5)]
+  emit(true, true)
+  assert.equal(measurements, 1)
+  emit(true)
+  fakeDocument.dispatchEvent(new Event('visibilitychange'))
+  emit(true)
+  assert.equal(measurements, 2)
+  assert.deepEqual(getSidebarScrollAnchor('x'), { id: 'b', offset: -5, scrollTop: 120 })
 })
 
 test('deep capture uses the row hit at the viewport edge without a prefix geometry scan', (t) => {

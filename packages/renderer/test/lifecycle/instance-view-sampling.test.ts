@@ -10,7 +10,9 @@
  *  ② hidden 分支先于任何健康读取 / ladder 推进 / setState，只清 streak/rebound refs；
  *     可见期逻辑不变（mount 与每拍照常采样）。
  */
-import { test } from 'node:test'
+import { afterEach, test } from 'node:test'
+import { startForegroundInterval } from '../../src/background-phase.ts'
+import { installShellVisibilityListener } from '../../src/shell-visibility.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
@@ -45,7 +47,13 @@ function scopedRun(scope: Record<string, unknown>): (() => void) | undefined {
   return run(proxy)
 }
 
+const cleanups: Array<() => void> = []
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()?.()
+})
+
 interface SeatOptions {
+  readonly hidden?: boolean
   readonly active?: boolean
   readonly settled?: boolean
   /** null = 当前没有在呈会话。 */
@@ -59,7 +67,7 @@ function mountSampler(options: SeatOptions = {}) {
   const clearedIntervals: unknown[] = []
   const listeners = new Map<string, Array<() => void>>()
   const documentStub = {
-    visibilityState: 'visible' as string,
+    visibilityState: options.hidden ? 'hidden' : 'visible',
     addEventListener: (type: string, handler: () => void): void => {
       listeners.set(type, [...(listeners.get(type) ?? []), handler])
     },
@@ -73,12 +81,30 @@ function mountSampler(options: SeatOptions = {}) {
     inputBlock: { current: { sessionId: 's1', start: 12 } as unknown },
     resync: { current: 13 as unknown },
   }
-  // 统一前台相位门（背景相位 = 页面隐藏 ∧ 壳窗口遮挡/不在屏，design 14 §D1）：
-  // 桩保持与真实实现同形——页面可见但壳不可见时也必须判为背景相位。
-  let shellVisible = true
+  // Execute the shipped phase subscription and interval, including the case
+  // where only the shell emits and the document remains visible throughout.
+  if (options.active !== false && options.settled !== false && options.sessionId !== null) {
+    const clock = {
+      setInterval: (handler: () => void, delay: number) => intervals.push({ delay, handler }),
+      clearInterval: (handle: unknown) => clearedIntervals.push(handle),
+    }
+    for (const [name, value] of Object.entries({ document: documentStub, window: clock })) {
+      const old = Object.getOwnPropertyDescriptor(globalThis, name)
+      Object.defineProperty(globalThis, name, { configurable: true, value })
+      cleanups.push(() => {
+        if (old) Object.defineProperty(globalThis, name, old)
+        else Reflect.deleteProperty(globalThis, name)
+      })
+    }
+  }
+  let emit: (event: { detail?: unknown }) => void = () => {}
+  const detach = installShellVisibilityListener({
+    addEventListener: (_, fn) => { emit = fn },
+    removeEventListener: () => { emit = () => {} },
+  })
+  cleanups.push(() => { emit({}); detach() })
   const cleanup = scopedRun({
-    document: documentStub,
-    shouldRunBackgroundPhase: (state: string): boolean => shellVisible && state === 'visible',
+    startForegroundInterval,
     active: options.active ?? true,
     shell: { booted: options.settled ?? true, error: undefined },
     currentSessionId: options.sessionId === null ? undefined : (options.sessionId ?? 's1'),
@@ -99,12 +125,8 @@ function mountSampler(options: SeatOptions = {}) {
     scheduleStallRef: refs.schedule,
     inputBlockStallRef: refs.inputBlock,
     resyncDispatchedForRef: refs.resync,
-    setInterval: (handler: () => void, delay: number) => {
-      intervals.push({ delay, handler })
-      return intervals.length
-    },
-    clearInterval: (handle: unknown) => { clearedIntervals.push(handle) },
   })
+  cleanups.push(() => cleanup?.())
   return {
     refs,
     intervals,
@@ -114,7 +136,7 @@ function mountSampler(options: SeatOptions = {}) {
     tick: (): void => { for (const interval of intervals) interval.handler() },
     setVisible: (visible: boolean): void => { documentStub.visibilityState = visible ? 'visible' : 'hidden' },
     /** 只翻转壳事实（document.visibilityState 保持 visible）——Swift 腿的真实隐藏形态。 */
-    setShellVisible: (visible: boolean): void => { shellVisible = visible },
+    setShellVisible: (visible: boolean, active = true): void => { emit({ detail: { visible: true, occluded: !visible, active } }) },
     fireVisibility: (): void => {
       for (const handler of listeners.get('visibilitychange') ?? []) handler()
     },
@@ -163,13 +185,20 @@ test('an occluded shell (page still visible) re-anchors and reads nothing', () =
   // would report the whole gap as an open stall on the first visible sample.
   seated.refs.sessionOpenHealth.current = { sessionId: 's1', state: 'loading', since: 0, now: 0 }
   seated.setShellVisible(false)
+  assert.equal(seated.refs.schedule.current, null, 'the shell edge alone drops the streak before any tick')
+  assert.deepEqual(seated.clearedIntervals(), [1], 'occlusion disarms the timer')
   seated.tick()
   assert.equal(seated.reads(), readsAtMount, 'an occluded tick performs no health read')
   assert.equal(seated.refs.schedule.current, null, 'the occluded tick re-anchors the streaks')
   assert.equal(seated.refs.sessionOpenHealth.current, null, 'the occluded tick drops the open-health ledger')
   seated.setShellVisible(true)
+  assert.equal(seated.reads(), readsAtMount + 1, 'the shell edge alone samples immediately')
+  seated.setShellVisible(true, false)
+  seated.setShellVisible(true, true)
+  assert.equal(seated.reads(), readsAtMount + 1, 'activation alone does not resample')
+  assert.equal(seated.intervals.length, 2)
   seated.tick()
-  assert.equal(seated.reads(), readsAtMount + 1, 'the next tick samples again once the shell is visible')
+  assert.equal(seated.reads(), readsAtMount + 2, 'queued callbacks of the old timer cannot run on resume')
   seated.dispose()
 })
 
@@ -206,4 +235,31 @@ test('hidden re-anchors before any health read, ladder advance or setState', () 
   seated.tick()
   assert.equal(seated.reads(), readsAtMount + 2, 'the visible 1 Hz cadence is unchanged')
   seated.dispose()
+})
+
+test('initial hide, overlapping page/shell gaps and disposal do not leak ticks or resume twice', () => {
+  const seat = mountSampler({ hidden: true })
+  assert.equal(seat.reads(), 0)
+  assert.equal(seat.refs.schedule.current, null)
+  assert.equal(seat.intervals.length, 0)
+  seat.setShellVisible(false)
+  seat.setVisible(true)
+  seat.fireVisibility()
+  assert.equal(seat.intervals.length, 0, 'the shell still occludes the page')
+  seat.setShellVisible(true)
+  seat.fireVisibility()
+  assert.equal(seat.reads(), 1)
+  assert.equal(seat.intervals.length, 1)
+  seat.setVisible(false)
+  seat.fireVisibility()
+  seat.setShellVisible(false)
+  assert.deepEqual(seat.clearedIntervals(), [1])
+  seat.dispose()
+  seat.setVisible(true)
+  seat.fireVisibility()
+  seat.setShellVisible(true)
+  seat.tick()
+  assert.equal(seat.reads(), 1)
+  assert.equal(seat.intervals.length, 1)
+  assert.equal(seat.listenerCount('visibilitychange'), 0)
 })

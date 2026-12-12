@@ -16,9 +16,8 @@
  * resume edge (P2-2).
  */
 import { useEffect } from 'react'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { shouldRunBackgroundPhase, subscribeForegroundPhase } from '../background-phase.ts'
 import { afterNextPaint } from '../frame-coalescer.ts'
-import { subscribeShellVisibility } from '../shell-visibility.ts'
 
 /** 同一恢复边沿可能同时到达页面 visibilitychange 与宿主事件；一轮补偿只跑一次。 */
 const COMPENSATION_DEDUPE_MS = 250
@@ -45,9 +44,6 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
     let cancelPaint: (() => void) | undefined
     let generation = 0
     let lastCompensationAt = Number.NEGATIVE_INFINITY
-    // 相位边沿记忆：mount 时的相位即基准；只有相位 false→true 才开启新一轮补偿
-    // （壳事件同时承载 active，应用激活变化不得重跑补偿轮）。
-    let lastPhase = shouldRunBackgroundPhase(document.visibilityState)
     const cancelCompensation = (): void => {
       generation += 1
       cancelPaint?.()
@@ -90,23 +86,13 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
         }, MAINTENANCE_DELAY_MS)
       })
     }
-    // 两源共用同一段相位边沿判定（谓词统一在 background-phase；不在这里读 detail 或
-    // 另开第二前台门）：只有相位 false→true 才补偿一轮。壳可见性（orderOut / 最小化 /
-    // Cmd+H / 遮挡 / 另一 Space）不产生页面 visibilitychange，两源必须走同一函数。
-    const notePhaseEdge = (): void => {
-      const phase = shouldRunBackgroundPhase(document.visibilityState)
-      if (phase && !lastPhase) compensate()
-      if (!phase && lastPhase) {
-        cancelCompensation()
-      }
-      lastPhase = phase
-    }
-    const unsubscribeShell = subscribeShellVisibility(notePhaseEdge)
-    document.addEventListener('visibilitychange', notePhaseEdge)
+    const unsubscribe = subscribeForegroundPhase(visible => {
+      if (visible) compensate()
+      else cancelCompensation()
+    })
     return () => {
+      unsubscribe()
       cancelCompensation()
-      unsubscribeShell()
-      document.removeEventListener('visibilitychange', notePhaseEdge)
     }
   }, [])
 }

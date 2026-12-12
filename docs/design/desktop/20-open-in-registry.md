@@ -36,7 +36,8 @@
 
 - `SSH_CONNECTION=127.0.0.1 0 127.0.0.1 0` 回到唯一原有的目的：目录选择交互 pin（[02-host-management-deployment.md](../runtime/02-host-management-deployment.md) §3.1/§3.9、[05-connection-manager.md](../control-plane/05-connection-manager.md) §4）。本文不新增/不删除任何 spawn env 或 CLI 参数；cordis overlay 只新增 chamber seed 行（§6.2）与官方 open-in 宿主行的 `disabled`。
 - **官方宿主行由 local-host-seeding 在 seed 生效时以 overlay `disabled` 停用**（`OFFICIAL_OPEN_IN_DISABLE`，`packages/control-plane/src/host-graph-seed.ts`；触发条件 = chamber open-in host 包真的被 seed 进本地 profile，见 `local-host-seeding.ts`）——官方 webServer 路由虽无调用者，仍会挂载成第二个 live wire authority；disabled 行骑同一条 `--patch` overlay（在任何 bundle / 用户层之后合成），用户层重新启用也会被覆盖。**官方客户端行加载**（D2）：文件级席位（右栏文档 open/reveal、deliverables 文件动作）生效；header 席位已在当前 pin 由上游移除；session 级统一菜单由 `session-open-with` 的 context-menu session 子菜单提供、文件菜单读关联应用缓存（`cachedApplications`）——**N-ctx 下这些官方贡献是否真的 inert 属推断（未证实）**：旧的「document-relative 路由 → SPA 回退」理由只对已不存在的 header 探针成立，故 `chamber-covered.ts` 不登记为 page-own；目录打开入口仍是 chamber `open-in`（同座、同 order、异 id，允许并存）。
-- **右键菜单里的官方 open-in 面：文件分支真能落地，workspace 分支 inert**——covered 的 `ui-context-menu` 带来官方的 `ui-open-in-app` 菜单贡献：文件/图片分支走 `remote.session`（`canOpenWorkspacePath` / `workspacePathApplications` / `openWorkspacePath`，`open-path.ts`），本壳的 `remote` 使用该 entry 绑定的代理前缀，故在 N-ctx 里真能落到实例宿主——与 chamber 自有入口同能力、异 id、允许并存；app 图标是宿主给的 `data:image/(png|svg+xml);base64` 串（`NativeFileApplication.icon`），与控制面 `img-src 'self' data: blob:` 相容。真正 inert 的只有 workspace 分支：它经 `open-in-app/apps` 的 document-relative 读取（`controller.ts` 的 `directories.load()`），在壳里恒落控制面 SPA origin ⇒ 恒 disabled。producer 表面锁定在 `packages/renderer/test/lifecycle/vendor-file-route-base-contract.test.ts` 的 `context-menus.tsx: src=@1` 普查行（新增 producer 即红）；该行锁的是 token 普查，不锁 URL 相对性。
+- **官方文件菜单**。实例客户端通过 `remote.workspaceFiles.stat` 解析文件的宿主绝对路径，再用 `remote.desktopFiles.canOpen`、`applications`、`open` 判断桌面能力、查询关联应用、打开或定位文件。它们经当前来源的代理前缀访问对应宿主。这里的 `canOpen() === false` 禁用原生动作，作为[身份探针](../runtime/02-host-management-deployment.md#32-就绪探测与端口占用判定tcp-统一身份探针)时却是有效响应。应用图标来自 `NativeFileApplication.icon`，现有 `img-src 'self' data: blob:` 允许其数据 URL。工作区定位仍通过 `directories.load()` 读取文档相对路径 `open-in-app/apps`，在多实例壳中无法取得应用列表，入口禁用。
+- **保存后的定位**。文件保存到用户的 Mac 后，菜单反馈优先用 `dshDesktop.fileActions.reveal` 定位保存回执中的本机路径，即使文件来自远端会话。没有该桥的页面沿用上游 `remote.desktopFiles.open` 的 `reveal` 动作。
 
 ## 3. 形态与分层
 
@@ -81,10 +82,15 @@ dsh-chamber:open-in-apps () → { apps: [{id, displayKind, remoteCapable, availa
 
 Swift 的 SSH 文件入口先通过所属会话的 `workspaceFiles.stat` 解析真实绝对路径，再用同一份来源指纹交给桌面注册表。桌面侧在交接前复核来源代际、SSH 传输、路径形状和应用可用性。VS Code Stable 的既有工作目录调用保留意图队列；显式文件目标和 Insiders 调用只交给操作系统。Insiders 的 main 条目标记为 `remoteOnly`，因此本地目录继续使用实例内的本机目录。
 
+[主进程应用列表](../../../packages/dsh-chamber-client-ui-open-in/src/shared/coordinator.ts)由同一页面的各来源共享。订阅时复用首次读取，页面重新获得焦点时复查，已有请求或重试在途就共用该次结果。显式打开菜单可以发起新读取，旧结果失效。主进程列表和本地应用目录各自比较有序的应用能力字段，仅在内容变化时发布。目录图标和用户选择保留各自的变更通知。
+
+**被否方案（焦点刷新）**。每个来源挂载都强制刷新会覆盖同一页面已在途的探测。永久复用首次结果又会漏掉用户切走期间安装或移除的应用。
+
 ## 5. 客户端插件（`@dsh-chamber/dsh-chamber-client-ui-open-in`）
 
 - **来源解析**：只接受精确 `local`、`dsh-<id>`、`gateway-<id>` 或迁移期 legacy `ssh-<id>`，显式拒绝 `ssh-local`/`dsh-local`/`gateway-local`、空/越界/非法字符，且 ctx 的 `chamberTransport` 须匹配 `local|ssh|http` 契约（`src/client/index.ts`）。
 - **视图模型**（`shared/open-in-view-model.ts`）：`{source, 机器池, main}` 三输入合一——同 id 冲突时**可用的 main 项胜出**（保留 `vscodeOpenInNewWindow`、来源代 proof 与深链 intent 推送），main 不可用时机器条目兜底（已装应用不隐藏）。机器池每个来源读同一份页级目录（§4.2），能否使用由来源决定：非本地来源只留 main 池声明 `remoteCapable` 的条目（`source-not-local` / `app-not-remote-capable` 两条既有抑制），本地来源过滤标记 `remoteOnly` 的 main 条目。
+- **订阅快照**。每个来源的按钮通过 `useSyncExternalStore` 订阅该来源的视图模型。应用、图标或选择变化才使快照失效。本地实例目录在来源挂载时仍可重读，覆盖实例晚于页面就绪的情况。
 - **门控三进**（任一不满足 → 渲染 null）：① 桥就绪且过滤后可用集非空；② 本 header 的 `sessionId` 能解析出目录：优先会话 effective `workingDirectory`（checkout-aware，经 `useSessions` 标准 kit 注入），回退其 workspace 根；③ hooks 无条件先执行（`open-in-gates.ts`）。
 - **交互**：可用集 ≥1 → 官方那条分体按钮（主图标按钮 + chevron + **官方 `ui-primitives` `Menu`**）：`autoFocus` 焦点转移、方向键/Home/End 导航、`compact` 行（官方默认 34px → `compact` 24px/11px，随 design 06 §7 的「菜单密度 = primitives `compact` 档」全仓口径）、`selection="fill"` 填充、项 `icon` 真图标（`OpenInButton.tsx#OpenInButton`；props 面与 pin 的 `Menu.tsx`/`Tooltip.tsx` 对齐见 `types/vendor-modules.d.ts` open-in 段）。呈现规格逐条等于官方 open-in 分体按钮（对照 [16-vscode-deeplink.md](./16-vscode-deeplink.md) §6.1 与 `OpenInButton.module.css`、`IconChevronDownOutlineRegular`）。提示用同一 pin 的设计系统 `Tooltip`（不用原生 `title`）；chevron 带 `aria-haspopup="menu"` / `aria-expanded`，每次打开重探目录（bespoke `onOpening` 语义搬到 trigger，`OpenInButton.tsx#OpenInButton` 内的 owner 守卫）。菜单用官方 `ui-primitives` `Menu` 的 `portal` 本仓未传（其余能力已用上）——已登记的呈现偏差。**插件内唯一的菜单逻辑是 N-ctx 归属** `instance-view-guard.ts`：打开期间观察 trigger 祖先链，`.instance-view` 带 `instance-hidden`/`instance-pending`/`hidden`/`aria-hidden` 或断开即关闭菜单——隐藏视图的残留打开态不得随视图复活，击键不得落到隐藏视图。
 - **失败呈现**：拉起失败原因随 error 装饰**就地可见**——按钮可访问名切成「打开失败」，`Tooltip` 显示「{openFailed}{原因}」（域载体 error 或传输层异常消息），随 error 装饰 2 s 后清除。

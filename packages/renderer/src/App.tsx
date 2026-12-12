@@ -61,6 +61,7 @@ import type { SessionFactsSource } from './session-facts-source.ts'
 // probe 判定 → 侧栏档位：无快照即缺席 = 未知。
 import { pruneSourceList, pruneSourceRecord } from './source-registry.ts'
 import { LOCAL_INSTANCE_ID } from './local-instance.ts'
+import { bindDeliveryReadiness } from './delivery-readiness.ts'
 import {classifyRosterGatedSource, deliveryMatchesCurrentSource, enqueueBoundedRosterIntent, SerialIntentRunner, SourceOwnershipRegistry, subscribeRosterBeforeRefresh, type SourceOwnershipToken} from './deep-link-activation.ts'
 import { useAppRegistry } from './app-hooks/use-app-registry.ts'
 import { useConnectionRecovery } from './app-hooks/use-connection-recovery.ts'
@@ -896,11 +897,8 @@ export default function App() {
         live: liveServerIdsRef.current, ownerHeld: true,
       })
     })
-    // 注册表变更推送：设置页增/删/改实例即时重拉 roster（自动连接新 id、回收已删视图），不等 30s 轮询。
-    const refreshAuthoritativeRoster = (): void => {
-      invalidateRemoteRoster()
-      void refreshRemotes()
-    }
+    // Invalidate synchronously. The gate's acquisition effect owns the first
+    // read and bounded retries for each generation, including sidecar swaps.
     // Listener-before-snapshot closes the bridge-hydration lost-update window: a registry mutation
     // cannot land between a successful initial instances_get and the onInstancesChanged subscription.
     const unsubscribeInstances = subscribeRosterBeforeRefresh(
@@ -910,7 +908,7 @@ export default function App() {
         retireSources(remoteRetiredSourceIds(retiredIds))
         listener()
       }),
-      refreshAuthoritativeRoster,
+      invalidateRemoteRoster,
     )
     rosterGate.setListenerReady(true)
     // Remote controllers re-read the network gate on wake. Only an offline wait needs
@@ -955,45 +953,14 @@ export default function App() {
       }
       void enqueueNotificationOpen(open, 'live')
     })
-    // Listener-before-ready mirrors the deep-link contract: a transient sender-fence/navigation race
-    // must not leave main's click queue held forever, so retry on a small bounded budget and fail loud.
-    let notificationReadyCancelled = false
-    let notificationReadyAttempts = 0
-    let notificationReadyRetryTimer: ReturnType<typeof setTimeout> | null = null
-    const signalNotificationReady = (): void => {
-      if (notifications?.ready === undefined) return
-      notificationReadyAttempts += 1
-      void Promise.resolve()
-        .then(() => notifications.ready())
-        .then((ready) => {
-          if (ready !== true) throw new Error('notifications ready returned false')
-        })
-        .catch((error: unknown) => {
-          if (notificationReadyCancelled) return
-          if (notificationReadyAttempts >= LISTENER_READY_RETRY_LIMIT) {
-            console.error('[notifications] readiness handshake exhausted its retry budget:', error)
-            return
-          }
-          notificationReadyRetryTimer = setTimeout(signalNotificationReady, LISTENER_READY_RETRY_MS)
-        })
-    }
-    if (unsubscribeNotifications !== undefined) {
-      signalNotificationReady()
-    }
-    const onSidecarReady = (): void => {
-      notificationReadyAttempts = 0
-      if (notificationReadyRetryTimer !== null) clearTimeout(notificationReadyRetryTimer)
-      notificationReadyRetryTimer = null
-      if (unsubscribeNotifications !== undefined) signalNotificationReady()
-      invalidateRemoteRoster()
-      void refreshRemotesRef.current()
-    }
-    window.addEventListener('dsh-chamber:sidecar-ready', onSidecarReady)
+    const stopNotificationReady = unsubscribeNotifications && notifications?.ready
+      ? bindDeliveryReadiness(window, 'notifications', () => notifications.ready())
+      : undefined
+    window.addEventListener('dsh-chamber:sidecar-ready', invalidateRemoteRoster)
     return () => {
-      window.removeEventListener('dsh-chamber:sidecar-ready', onSidecarReady)
+      window.removeEventListener('dsh-chamber:sidecar-ready', invalidateRemoteRoster)
       rosterGate.setListenerReady(false)
-      notificationReadyCancelled = true
-      if (notificationReadyRetryTimer !== null) clearTimeout(notificationReadyRetryTimer)
+      stopNotificationReady?.()
       unsubscribe()
       unsubscribeInstances()
       unsubscribeResume?.()
@@ -1007,7 +974,6 @@ export default function App() {
     sshBridgeReady,
     acknowledgeNotificationOpen,
     invalidateRemoteRoster,
-    refreshRemotes,
     reportNotificationAckFailure,
   ])
 
@@ -1169,7 +1135,7 @@ export default function App() {
     viewBootStartedAtRef, MAX_PREWARMED_REMOTE_VIEWS, sourceLifecyclesRef,
   })
   const { memoryAllowsLayout } = useResidentGuard({
-    mountedViews, activeView, paintedView, viewStore,
+    mountedViews, activeView, paintedView, viewStore, owners: sourceLifecyclesRef.current,
     pendingView: pendingViewRef, settingsTarget: settingsTargetRef,
     shellStates, localId: LOCAL_INSTANCE_ID, autoPrewarmed: autoPrewarmedRef.current,
     labels: serverLabels, reclaimView, pressurePrewarmPending, resumePressurePrewarm,
@@ -1279,7 +1245,7 @@ export default function App() {
     settingsTargetRef, snapshotAtRef, mountedSources, sourceLifecyclesRef,
     watchdogAggregatesRef, setAggregates, setHostFacts,
     setMountedViews, setPluginDiagnostics,
-    setUnverified, sshBridgeReady, LISTENER_READY_RETRY_MS, LISTENER_READY_RETRY_LIMIT,
+    setUnverified, sshBridgeReady,
     // goal-aware v5：观测状态/落盘出口 + 页代判定（reconcile 迁移件）。
     completionObservationRef, persistCompletionLedger,
     bootToken: notificationsBoot.boot.token, bootVerdict: notificationsBoot.boot.verdict,

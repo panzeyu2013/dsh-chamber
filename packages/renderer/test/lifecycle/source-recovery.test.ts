@@ -172,3 +172,56 @@ test('local snapshots repair missed removal/owner notifications and an empty foc
     assert.equal(remotes.getSnapshot().status.a, undefined)
   } finally { Reflect.deleteProperty(globalThis, 'window') }
 })
+
+test('a status burst follows each changed route once and keeps intermediate losses, transfers and retirements', t => {
+  Object.assign(globalThis, { window: new EventTarget() })
+  const rows = ['a', 'b', 'c'].map(id => ({
+    id, kind: 'dsh', transport: 'ssh', statusOwner: id, sourceFingerprint: 'fp-' + id,
+  } as SshInstanceSpec))
+  const remotes = createRemotesStore({ instances: rows })
+  const live = new Set(rows.map(row => 'dsh-' + row.id))
+  const push = (id: string, revision: number, phase: SshStatusProjection['phase']) =>
+    remotes.receiveStatus({
+      id, live, ownerHeld: true,
+      projection: { kind: 'dsh', transport: 'ssh', phase, order: { owner: id, revision },
+        link: { linkEpoch: 1, state: 'healthy', registrationEpoch: revision } } as SshStatusProjection,
+    })
+  const route = t.mock.method(pageRecovery, 'setRoute')
+  const forget = t.mock.method(pageRecovery, 'forget')
+  const view = createViewStore('local')
+  const unwatch = remotes.subscribe(() => {
+    // A roster subscriber may select a replacement before recovery indexes it.
+    if (remotes.getSnapshot().instances.length === 1) view.select('dsh-a')
+  })
+  const hints: unknown[][] = []
+  const ssh = { recoveryHint: async (...args: unknown[]) => { hints.push(args) } } as DesktopSshSurface
+  const stop = observeSourceRecovery(view, remotes, ssh, async () => {}, async () => true)
+  try {
+    assert.deepEqual(route.mock.calls.map(call => call.arguments[0]), [...live])
+    route.mock.resetCalls()
+    for (const row of rows) assert.equal(push(row.id, 1, 'ready'), true)
+    assert.equal(push('a', 2, 'error'), true)
+    assert.equal(push('a', 3, 'ready'), true)
+    assert.equal(push('a', 2, 'error'), false)
+    assert.deepEqual(route.mock.calls.map(call => call.arguments), [
+      ['dsh-a', 'fp-a', 'ready', 'a:1'], ['dsh-b', 'fp-b', 'ready', 'b:1'],
+      ['dsh-c', 'fp-c', 'ready', 'c:1'], ['dsh-a', 'fp-a', 'blocked', 'a:2'],
+      ['dsh-a', 'fp-a', 'ready', 'a:3'],
+    ])
+    route.mock.resetCalls()
+    remotes.setStatus(() => ({}))
+    assert.deepEqual(route.mock.calls.map(call => call.arguments[2]), ['unknown', 'unknown', 'unknown'])
+    const replacement = { ...rows[0]!, statusOwner: 'new', sourceFingerprint: 'new-fp' }
+    remotes.setInstances([replacement])
+    assert.deepEqual(hints.slice(1), [['a', 'selection', 'new']], 'never hint the previous transport owner')
+    assert.equal(push('a', 99, 'ready'), false)
+    assert.deepEqual(route.mock.calls.at(-1)?.arguments, ['dsh-a', 'new-fp', 'unknown', 'new:'])
+    assert.deepEqual(forget.mock.calls.map(call => call.arguments), [['dsh-b', 'fp-b'], ['dsh-c', 'fp-c']])
+    remotes.setInstances([])
+    assert.deepEqual(forget.mock.calls.at(-1)?.arguments, ['dsh-a', 'new-fp'])
+  } finally {
+    unwatch(); stop()
+    for (const source of live) pageRecovery.forget(source)
+    Reflect.deleteProperty(globalThis, 'window')
+  }
+})

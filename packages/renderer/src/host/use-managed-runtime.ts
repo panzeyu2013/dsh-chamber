@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchManagedRuntimeState } from '@dsh-chamber/dsh-chamber-client-core'
 import { withoutRemovedSourceKeys } from '../aggregate-refresh.ts'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { shouldRunBackgroundPhase, startForegroundInterval } from '../background-phase.ts'
 import { sourceIdForInstance } from '../transport-source.ts'
 import type { SshInstanceSpec } from '../global.d.ts'
 import { MANAGED_RUNTIME_POLL_MS, MANAGED_RUNTIME_PROBE_TIMEOUT_MS } from './budgets.ts'
@@ -90,12 +90,12 @@ export function useManagedRuntime(remoteInstances: SshInstanceSpec[]): ManagedRu
     }
     void probe()
     probeManagedRuntimeRef.current = probe
-    const timer = setInterval(() => { void probe() }, MANAGED_RUNTIME_POLL_MS)
+    const stopPolling = startForegroundInterval(() => { void probe() }, MANAGED_RUNTIME_POLL_MS)
     return () => {
       cancelled = true
       controller.abort()
       probeManagedRuntimeRef.current = async () => undefined
-      clearInterval(timer)
+      stopPolling()
     }
   }, [remoteInstances])
   const retireManagedRuntime = useCallback((removed: ReadonlySet<string>): void => {

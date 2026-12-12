@@ -63,11 +63,28 @@ export function usePressurePrewarmRecovery(
   }, [owners])
   const resumePressurePrewarm = useCallback((): void => {
     if (released.current.size === 0) return
+    let restored = false
     for (const [id, owner] of released.current) {
-      if (owners.current?.owns(owner) === true) suppressed.current.delete(id)
+      if (owners.current?.owns(owner) && suppressed.current.delete(id)) restored = true
     }
     released.current.clear()
-    setPressureRevision(previous => previous + 1)
+    if (restored) setPressureRevision(previous => previous + 1)
   }, [owners, suppressed])
-  return { recordPressureRelease, resumePressurePrewarm, pressureRevision, pressurePrewarmPending: released.current.size > 0 }
+
+  // A retired source may never mount again. Stop polling on this render, then
+  // prune only the retired tokens after commit, preserving any new release
+  // recorded under the same id in the meantime.
+  let retired: SourceOwnershipToken[] | undefined
+  let pressurePrewarmPending = false
+  for (const owner of released.current.values()) {
+    if (owners.current?.owns(owner)) pressurePrewarmPending = true
+    else (retired ??= []).push(owner)
+  }
+  useEffect(() => {
+    if (!retired) return
+    for (const owner of retired) {
+      if (released.current.get(owner.sourceId) === owner) released.current.delete(owner.sourceId)
+    }
+  }, [retired])
+  return { recordPressureRelease, resumePressurePrewarm, pressureRevision, pressurePrewarmPending }
 }

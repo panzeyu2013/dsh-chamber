@@ -14,8 +14,7 @@
  */
 
 import { afterNextPaint } from './frame-coalescer.ts'
-import { shouldRunBackgroundPhase } from './background-phase.ts'
-import { subscribeShellVisibility } from './shell-visibility.ts'
+import { shouldRunBackgroundPhase, subscribeForegroundPhase } from './background-phase.ts'
 
 export interface SidebarScrollAnchor {
   /** `data-chamber-row` of the topmost visible row; null = fallback to scrollTop. */
@@ -241,22 +240,21 @@ export function observeSidebarScrollAnchor(instanceId: string): () => void {
     updateMutationTargets()
     if (scrollTop > 0) schedule()
   }
-  const onVisibility = (): void => {
+  bind(findScrollContainer(instanceId))
+  document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+  // Scroll, row and size observers cover live changes even in an inactive
+  // window. Only a genuinely hidden interval can leave a gap to remeasure.
+  const unsubscribe = subscribeForegroundPhase(foreground => {
     updateMutationTargets()
-    if (visible()) schedule()
+    if (foreground) schedule()
     else {
       stopSample()
       resize?.disconnect()
     }
-  }
-  bind(findScrollContainer(instanceId))
-  document.addEventListener('scroll', onScroll, { capture: true, passive: true })
-  document.addEventListener('visibilitychange', onVisibility)
-  const unsubscribe = subscribeShellVisibility(onVisibility)
+  })
   return () => {
     bind(null)
     document.removeEventListener('scroll', onScroll, true)
-    document.removeEventListener('visibilitychange', onVisibility)
     unsubscribe()
   }
 }

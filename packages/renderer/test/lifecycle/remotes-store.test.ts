@@ -146,14 +146,72 @@ test('the App and the bridge hook keep ONE remotes store, not ref mirrors', () =
   }
 })
 
-test('one roster notification installs rows with statuses, retaining pushes newer than the sample', () => {
+test('a roster installs rows with statuses atomically and a stale sample leaves the newer snapshot untouched', () => {
   const store = createRemotesStore()
   const row = { ...spec('a'), statusOwner: 'owner' }
   const status = { ...projection('ready'), order: { owner: 'owner', revision: 3 } }
   const seen: unknown[] = []
   store.subscribe(() => { seen.push(store.getSnapshot().status.a) })
   store.setInstances([row], { a: status })
+  const installed = store.getSnapshot()
   store.setInstances([row], { a: { ...projection('error'), order: { owner: 'owner', revision: 2 } } })
+  assert.equal(store.getSnapshot(), installed)
+  assert.equal(store.getSnapshot().status.a, status)
   store.setInstances([{ ...row, statusOwner: 'replacement' }], { a: status })
-  assert.deepEqual(seen, [status, status, undefined])
+  assert.deepEqual(seen, [status, undefined])
+})
+
+test('resume reads preserve the gateway probe owner across fresh copies and newer status samples', () => {
+  const row: SshInstanceSpec = { ...spec('g'), kind: 'gateway', statusOwner: 'owner' }
+  const status: SshStatusProjection = { ...projection('ready'), kind: 'gateway', order: { owner: 'owner', revision: 1 } }
+  const store = createRemotesStore()
+  store.setInstances([row, spec('b')], { g: status })
+  const initial = store.getSnapshot()
+  const seen: unknown[] = []
+  store.subscribe(() => { seen.push(store.getSnapshot()) })
+  const fresh = () => structuredClone(initial.instances)
+  store.setInstances(fresh(), { g: structuredClone(status) })
+  assert.equal(store.getSnapshot(), initial)
+  assert.deepEqual(seen, [])
+  const newer = { ...status, order: { owner: 'owner', revision: 2 } }
+  store.setInstances(fresh(), { g: newer })
+  assert.equal(store.getSnapshot().instances, initial.instances)
+  assert.equal(store.getSnapshot().status.g, newer)
+  assert.equal(seen.length, 1)
+
+  for (const rows of [
+    fresh().reverse(), fresh(), [{ ...row, label: 'renamed' }, spec('b')],
+    [{ ...row, label: 'renamed', tokenSet: true }, spec('b')],
+    [{ ...row, label: 'renamed', passwordSet: true }, spec('b')],
+    [{ ...row, label: 'renamed', passwordSet: true, sourceFingerprint: 'replacement' }, spec('b')],
+    [row], [],
+  ]) {
+    const prior = store.getSnapshot()
+    store.setInstances(rows)
+    assert.notEqual(store.getSnapshot(), prior)
+    assert.deepEqual(store.getSnapshot().instances, rows)
+  }
+  assert.deepEqual(store.getSnapshot().status, {})
+})
+
+test('an accepted single status identifies its source, bulk writes never narrow a notification', () => {
+  const row = { ...spec('a'), statusOwner: 'owner' }
+  const remotes = createRemotesStore({ instances: [row] })
+  const changes: Array<string | undefined> = []
+  const stop = remotes.subscribe(source => { changes.push(source) })
+  const push = {
+    id: row.id, live: new Set(['dsh-a']), ownerHeld: true,
+    projection: { ...projection('ready'), order: { owner: 'owner', revision: 1 } },
+  }
+  assert.equal(remotes.receiveStatus(push), true)
+  assert.equal(remotes.receiveStatus(push), false)
+  remotes.setStatus(() => ({}))
+  remotes.setInstances([{ ...row, kind: 'gateway' }])
+  assert.equal(remotes.receiveStatus(push), false)
+  assert.equal(remotes.receiveStatus({
+    ...push, live: new Set(['gateway-a']), projection: { ...push.projection, kind: 'gateway' },
+  }), true)
+  stop()
+  remotes.setInstances([])
+  assert.deepEqual(changes, ['dsh-a', undefined, undefined, 'gateway-a'])
 })

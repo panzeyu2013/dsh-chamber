@@ -9,7 +9,7 @@
  * button never renders on uncertainty.
  */
 
-import { parseOpenInApps, type OpenInApp } from './capabilities.ts'
+import { parseOpenInApps, sameOpenInApps, type OpenInApp } from './capabilities.ts'
 
 export type { OpenInApp, OpenInSource } from './capabilities.ts'
 
@@ -31,9 +31,8 @@ export type Translate = (key: string, params?: Record<string, unknown>) => strin
 
 let apps: OpenInApp[] | null = null
 let appsPromise: Promise<OpenInApp[] | null> | null = null
-/** Probe epoch: refreshApps() bumps it so a superseded in-flight probe can never
- *  overwrite the newer result. */
-let probeEpoch = 0
+/** Only the current flight may publish results or release the focus gate. */
+let activeProbe: symbol | undefined
 const listeners = new Set<() => void>()
 export const OPEN_IN_APP_PROBE_RETRY_LIMIT = 3
 export const OPEN_IN_APP_PROBE_RETRY_MS = 500
@@ -47,8 +46,17 @@ function waitForProbeRetry(delayMs: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, delayMs))
 }
 
-function emit(): void {
-  for (const listener of [...listeners]) listener()
+function publish(next: OpenInApp[] | null): OpenInApp[] | null {
+  if (sameOpenInApps(apps, next)) return apps
+  apps = next
+  for (const listener of [...listeners]) {
+    try {
+      listener()
+    } catch {
+      // A broken subscriber cannot trigger another IPC attempt or starve other sources.
+    }
+  }
+  return apps
 }
 
 /** Current app list; null = not yet probed. The button renders only on a non-empty filtered list. */
@@ -67,45 +75,36 @@ export function getApps(options: OpenInAppProbeOptions = {}): Promise<OpenInApp[
   const bridge = (window as unknown as OpenInBridgeSurface).dshChamber?.openIn
   if (bridge === undefined) {
     // Bridge not hydrated yet: keep the unknown state and allow a retry.
-    const changed = apps !== null
-    apps = null
-    if (changed) emit()
-    return Promise.resolve(null)
+    return Promise.resolve(publish(null))
   }
+  const ticket = Symbol()
+  activeProbe = ticket
   appsPromise = (async () => {
-    const epoch = probeEpoch
     const wait = options.wait ?? waitForProbeRetry
     for (let attempt = 1; attempt <= OPEN_IN_APP_PROBE_RETRY_LIMIT; attempt += 1) {
       try {
         const result = await bridge.apps()
-        if (epoch !== probeEpoch) return apps // superseded by a refresh — newer flight owns the write
-        apps = parseOpenInApps(result)
-        emit()
-        return apps
+        if (activeProbe !== ticket) return apps
+        return publish(parseOpenInApps(result))
       } catch {
-        if (epoch !== probeEpoch) return apps
+        if (activeProbe !== ticket) return apps
         if (attempt < OPEN_IN_APP_PROBE_RETRY_LIMIT) {
           await wait(OPEN_IN_APP_PROBE_RETRY_MS)
-          if (epoch !== probeEpoch) return apps
-          continue
+          if (activeProbe !== ticket) return apps
         }
-        // Exhaustion stays fail-closed and memoized until refreshApps(), so
-        // staggered N-ctx mounts cannot start repeated waves.
-        apps = null
       }
     }
-    emit()
-    return apps
-  })()
+    // Exhaustion stays memoized so staggered mounts cannot start retry waves.
+    return publish(null)
+  })().finally(() => {
+    if (activeProbe === ticket) activeProbe = undefined
+  })
   return appsPromise
 }
 
-/** Force a fresh probe bypassing the memo (menu-open/window-focus refresh): a
- *  mid-session install/uninstall becomes visible without a page reload, and the
- *  bumped epoch stops an older in-flight probe from overwriting. A real probe
- *  failure still clears the list to null (fail-closed, memoized). */
+/** Opening the menu explicitly requests a fresh snapshot, even during a probe. */
 export function refreshApps(): Promise<OpenInApp[] | null> {
-  probeEpoch += 1
+  activeProbe = undefined
   appsPromise = null
   return getApps()
 }
@@ -119,14 +118,16 @@ export function bridgePlatform(): string | null {
 export function subscribeOpenIn(listener: () => void): () => void {
   listeners.add(listener)
   if (listeners.size === 1) window.addEventListener('focus', refreshAppsOnFocus)
+  // Every source can be the first after bridge hydration. Settled and pending
+  // probes are shared across all mounts, including late sources.
+  void getApps()
   return () => {
     listeners.delete(listener)
     if (listeners.size === 0) window.removeEventListener('focus', refreshAppsOnFocus)
   }
 }
 
-/** One page-level focus signal covers every N-ctx consumer and catches apps
- *  installed or removed while Chamber was in the background. */
+/** Focus revalidates settled data. An existing read (including retries) suffices. */
 function refreshAppsOnFocus(): void {
-  void refreshApps()
+  if (activeProbe === undefined) void refreshApps()
 }

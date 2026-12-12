@@ -102,6 +102,26 @@ test('hide finds CSS owners once, pauses later starts and resumes without a fres
   assert.equal(spare.attributes.has(paused), false, 'dispose removes the background listener')
 })
 
+test('a burst of background animations cleans up detached owners with linear work', () => {
+  const doc = Object.assign(documentFixture('hidden'), { getAnimations: () => [] })
+  const stop = installPhaseAttribute(doc as unknown as Document)
+  let reads = 0
+  const nodes = Array.from({ length: 512 }, () => {
+    const node = element(doc)
+    Object.defineProperty(node, 'isConnected', { configurable: true, get() { reads++; return true } })
+    return node
+  })
+  const start = (owner: typeof nodes[number]) => fireMotion(doc, 'animationstart', owner)
+  try {
+    for (const node of nodes) start(node)
+    assert.ok(nodes.every(node => node.attributes.has(paused)))
+    assert.ok(reads <= nodes.length * 4, `unexpected full scans: ${reads} connection reads`)
+    for (const node of nodes) Object.defineProperty(node, 'isConnected', { value: false })
+    for (let i = 0; i < nodes.length * 2; i++) start(element(doc))
+    assert.ok(nodes.every(node => !node.attributes.has(paused)), 'retired owners are released while still hidden')
+  } finally { stop() }
+})
+
 test('only CSS motion owners in instance shells are marked for the hidden instance rule', () => {
   const doc = documentFixture('visible')
   const overlay = element(doc)

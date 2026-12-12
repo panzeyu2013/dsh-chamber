@@ -202,7 +202,7 @@ test('the App arms an absolute cap for the in-flight background mount', () => {
 test('the managed-runtime probe keeps its foreground cadence and single-flight seam', () => {
   // 探针是托管停机可见性的整个数据源：删掉轮询/可见性门控会让托管停机重新变成不可见，
   // 而其余门全绿。
-  assert.match(runtimeHookSource, /setInterval\(\(\) => \{ void probe\(\) \}, MANAGED_RUNTIME_POLL_MS\)/,
+  assert.match(runtimeHookSource, /startForegroundInterval\(\(\) => \{ void probe\(\) \}, MANAGED_RUNTIME_POLL_MS\)/,
     'the probe must run on the documented foreground cadence')
   assert.match(runtimeHookSource, /probeManagedRuntimeRef\.current = probe/,
     'the compensation path must be able to await the current probe')

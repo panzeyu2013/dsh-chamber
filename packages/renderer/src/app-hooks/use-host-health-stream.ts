@@ -9,7 +9,7 @@
 import { useEffect } from 'react'
 import { api, type HealthResponse } from '../api.ts'
 import { CONNECTIONS_POLL_MS } from '../host/budgets.ts'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { startForegroundInterval } from '../background-phase.ts'
 
 export interface HostHealthStreamInputs {
   refreshHealth: () => Promise<unknown>
@@ -57,28 +57,19 @@ export function useHostHealthStream(inputs: HostHealthStreamInputs): void {
       void refreshHealth()
     }
 
-    // 连接行低频刷新（label/dshPort 极少变化）；隐藏期跳过，恢复可见时由上方 visibility effect 立即补偿一轮。
-    const connectionsTimer = setInterval(() => {
+    // Connection rows and the registry share a cadence and resume pass.
+    // Only the registry waits for the desktop push listener handshake.
+    const stopPolling = startForegroundInterval(() => {
       if (cancelled) return
-      if (!shouldRunBackgroundPhase(document.visibilityState)) return
       void refreshConnections()
-    }, CONNECTIONS_POLL_MS)
-
-    // 注册表低频轮询（与连接行同节奏）：兜底主进程 save/delete 的 instances_changed 推送之外的注册表
-    // 变化；隧道状态本身走 onStatusChanged 推送，不依赖此轮询。隐藏期跳过与恢复补偿同连接行轮询。
-    const remotesTimer = setInterval(() => {
-      if (cancelled) return
-      if (!rosterGate.isListenerReady()) return
-      if (!shouldRunBackgroundPhase(document.visibilityState)) return
-      void refreshRemotes()
+      if (rosterGate.isListenerReady()) void refreshRemotes()
     }, CONNECTIONS_POLL_MS)
 
     window.addEventListener('beforeunload', disposeAllShells)
 
     return () => {
       cancelled = true
-      clearInterval(connectionsTimer)
-      clearInterval(remotesTimer)
+      stopPolling()
       healthEvents.close()
       window.removeEventListener('beforeunload', disposeAllShells)
     }

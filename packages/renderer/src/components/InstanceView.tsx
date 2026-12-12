@@ -14,7 +14,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { clearHostPathScope, publishHostPathScope } from '../host-path-scope.ts'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
+import { startForegroundInterval } from '../background-phase.ts'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { createListenerSet, dismissVisibleRowCard } from '@dsh-chamber/dsh-chamber-client-core'
 import {
@@ -258,8 +258,6 @@ export default function InstanceView({
       return
     }
     // Hidden-gap re-anchor: the streak/rebound clocks the delivery ladder reads.
-    // One helper so the sampler's hidden tick and the visibilitychange listener
-    // cannot drift apart.
     const reanchorAfterHiddenGap = (): void => {
       scheduleStallRef.current = null
       inputBlockStallRef.current = null
@@ -271,18 +269,6 @@ export default function InstanceView({
       sessionOpenHealthRef.current = null
     }
     const sample = (): void => {
-      // Hidden is a gap like a seat switch: evidence sampled before an arbitrary
-      // hidden period is not usable after resume, or the first visible sample can
-      // fire reboot/reload on pre-gap streaks. Re-anchor instead of freezing.
-      // The gate is FIRST: a sample that already read health, advanced the open
-      // ledger or wrote state is not a gap any more.
-      // 统一前台相位门（页面可见 ∧ 壳窗口可见未遮挡，design 14 §D1）：
-      // Swift 腿遮挡时 document.visibilityState 仍为 visible，单读页面状态会让本门失效。
-      // 隐藏期只清三处 re-anchor 引用，不读健康/不推 ladder/不 setState；间隔保留（不 clear）。
-      if (typeof document !== 'undefined' && !shouldRunBackgroundPhase(document.visibilityState)) {
-        reanchorAfterHiddenGap()
-        return
-      }
       const observed = readInstanceSessionStreamHealth(instanceId, currentSessionId)
       const at = monotonicNow()
       const health = advanceSessionOpenHealth(sessionOpenHealthRef.current, currentSessionId, observed, at)
@@ -411,21 +397,12 @@ export default function InstanceView({
         if (shouldReloadDocument(documentReloadBudgetStorage(), Date.now())) window.location.reload()
       }
     }
-    // A hidden document throttles timers and freezes rAF, but the 1 Hz sampler
-    // keeps ticking: the listener re-anchors IMMEDIATELY on hide (a tick that lands
-    // first must not decide anything either) and samples once on resume, so the
-    // first visible sample is a fresh reading rather than a pre-gap conclusion.
-    const onVisibilityChange = (): void => {
-      if (!shouldRunBackgroundPhase(document.visibilityState)) { reanchorAfterHiddenGap(); return }
-      sample()
-    }
-    sample()
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    const timer = setInterval(sample, 1_000)
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      clearInterval(timer)
-    }
+    // An occluded WKWebView can still report a visible document. Stop on
+    // either edge and drop pre-gap evidence before the first fresh sample.
+    return startForegroundInterval(sample, 1_000, {
+      onVisible: sample,
+      onHidden: reanchorAfterHiddenGap,
+    })
   }, [active, shell.booted, shell.error, currentSessionId, currentSessionKnownBlank, instanceId])
 
   useEffect(() => {
@@ -481,11 +458,11 @@ export default function InstanceView({
   // 已等待时长：只在未 settle 且 boot 已发起时走秒（用户才能判断慢还是死）。
   useEffect(() => {
     if (isSettledShellState(shell) || bootDeferred === true) return
-    const timer = setInterval(() => {
+    const updateElapsed = (): void => {
       const startedAt = bootStartedAtRef.current
       if (startedAt !== null) setWaitedMs(Date.now() - startedAt)
-    }, 1000)
-    return () => { clearInterval(timer) }
+    }
+    return startForegroundInterval(updateElapsed, 1_000, { onVisible: updateElapsed })
   }, [shell.booted, shell.error, bootDeferred, retryToken])
 
   const settled = isSettledShellState(shell)

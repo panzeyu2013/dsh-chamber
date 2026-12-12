@@ -43,9 +43,11 @@ interface TransportStatusProjection { /* existing fields */ link?: TransportLink
 
 **已连接隧道的短时恢复窗口**。连接从 ready 掉线后记录 90 秒窗口。快速重试耗尽且窗口仍有效时保留单个 12 秒基准的带抖动后台重试。窗口过期回到 60 秒基准。系统唤醒触发错峰即时重试，保留原窗口的截止时间。手动连接开始新一轮，手动断开撤销待发尝试，鉴权与主机密钥失败沿用用户处理路径。拒绝对所有冷连失败持续高频重试，因为长时间离线和配置错误会积累 SSH 进程启动开销。 [重试调度](../../../packages/desktop/transport-manager.ts)
 
-Swift 的 `desktopSsh.rosterSnapshot()` 在 sidecar 的一次同步读取中返回注册表健康位、来源指纹和每行的有序传输状态。页面一次发布行与状态，到达较晚的快照保留已经收到的较新推送。损坏或不完整的名单仍按原有规则保护已确认来源。缺少快照能力的桥使用原来的健康、名单及按行读取接口。[快照投影](../../../packages/desktop/registry-projection.ts) · [快照提交](../../../packages/renderer/src/app-hooks/use-roster-commit.ts)
+Swift 的 `desktopSsh.rosterSnapshot()` 在 sidecar 的一次同步读取中返回注册表健康位、来源指纹和每行的有序传输状态。订阅就绪、名单变更与 sidecar 换代先同步作废旧代，再由同一处按代读取并有界重试。旧代的定时器不得抢占新代请求。订阅回调若同时主动拉取，首份结果会被随后的读取丢弃。页面一次发布行与状态，到达较晚的快照保留已经收到的较新推送。行顺序及每行自身字段完全相同时保留名单引用，仍处理状态和初始化完成信号。只比较来源 ID 会漏掉同名替换，每次新建名单又会导致 React 取消并重发尚未完成的网关探测。损坏或不完整的名单仍按原有规则保护已确认来源。缺少快照能力的桥使用原来的健康、名单及按行读取接口。[快照投影](../../../packages/desktop/registry-projection.ts) · [快照提交](../../../packages/renderer/src/app-hooks/use-roster-commit.ts)
 
 注册表中的 `statusOwner` 标识 sidecar 内的一次来源状态生命周期。状态推送与快照读取均携带同一 owner 和单调 revision。页面只接受当前注册行上更高版本的快照，sidecar 重启或同 id 重建后重新对齐注册表。选中来源恢复注意力时，先按需核查该源。页面仍在等待期间以递增间隔补读本机快照，失去注意力或来源切换会停止原来源的补读。传输要求人工处理时停止自动恢复；已呈现的端点认证拒绝按 §3.6 低频读取本机注册状态。当前来源切回时可提前既有尝试，在 20 秒交互窗口内使用同一个重试时钟，以 1–2 秒抖动上限重新探测。切换来源会撤销加速。单独合并短时间内重复的关注提示和网络恢复提示；后者可越过一次已经失败的关注提示。另一个已连接过的来源恢复时仅可推动当前来源一次，仍由当前来源验证自己的端点。复核与提前重试都校验来源归属、手动断开和修复凭据的意图。[状态接收](../../../packages/renderer/src/host/remotes-store.ts)
+
+**浏览器网络提示的适用范围**。[连接插件](../../../packages/dsh-client-connection/src/client/index.ts) 读取各来源的 `chamberTransport`。本机实例将上游的 `recovery.followBrowserNetwork` 固定为 `false`，断网时仍可首连和重连。托管远端由 `chamberRecovery` 提供来源状态与握手准入，浏览器 `online` 可提示 sidecar 复验，`offline` 不撤销已建立的连接。其余 Web 连接按宿主同步配置决定是否监听浏览器网络事件，默认开启。初始离线时，开启监听的客户端等到网络恢复才开始连接。配置默认值见 [恢复策略](../../../packages/dsh-client-connection/src/recovery-config.ts)。
 
 页面连接由每个来源的连接控制器维护，跨来源只共享握手名额。可转发的路由才进入实际拨号，选中来源优先，另一个名额允许后台推进。切换来源时，已开始的握手仍有机会在其期限内完成。每个远端壳在实际拨号与同代认证期间共享一个名额，独立的后台事实观察器也须排队并占用自己的后台名额。认证事件流就绪或握手失败、撤销、超时后释放对应资源，已建立的连接可以长期存活。与 sidecar 的建连与复验队列分别约束两个进程中实际占用的资源。[页面握手准入](../../../packages/dsh-chamber-client-core/src/page-recovery.ts)
 
@@ -83,16 +85,19 @@ flowchart LR
 
 ### 3.2 探测策略（LINK_POLICY）
 
-- **探针期限**取 provider 声明的 `verifyUpBudgetMs`（复合流程：gateway 口令 login 10s→probe 5s→401→relogin 10s→reprobe 5s，最坏 30s，声明 35s），未声明时回落 `probeTimeoutMs`（5s，单次身份交换）；期限是 dead-man 兜底，不是预算——把可跑完的复合探针按 5s 判失败会把「慢但可达」记成网络失败。connect 期的 verifyUp 用同一预算。
-- 一次网络失败（timeout/DNS/TCP/TLS）→ `suspect`，2s 后重探，不杀链（探针单飞：超时的探针要走完自己的期限才排下一次，所以「超时 + 2s」才是真实间隔，最大 ≈7s）；401 只有在 provider 能自愈时才走 `auth`；不可自愈的 401 由 provider 标 terminal，manager 先走 failTerminal——它结束传输，但不会伪装成链路死亡。
+- **直连握手**。有身份验证器的直连来源在建连名额内直接发起验证，由同一次请求承担 DNS、TCP 和身份交换。Gateway 仍须通过配置的 TLS、认证和运行时身份检查。SSH 先轮询本地监听器，缺少验证器的直连来源保留端口检测。[建连流程](../../../packages/desktop/transport-manager.ts)
+- **SSH 身份探针**。HTTP 200 后响应体中断时，[请求载体](../../../packages/control-plane/src/rpc-envelope.ts)立即报告网络失败，静默请求仍受总期限约束。两种布尔方法都返回 404 后，[诊断探针](../../../packages/desktop/ssh-provider.ts)复用这两次回答，只补查一次旧版列表。列表签名仅供升级提示和终态慢重探使用，不能授予就绪状态。
+- **探针期限**。已就绪的复验采用 provider 声明的 `verifyUpBudgetMs`，缺省取 `probeTimeoutMs`（5s）。Gateway 口令登录 10s、身份探针 5s、401 后重登 10s、重验 5s，合计最坏 30s，声明 35s。建连期的外层期限取 20s 与声明预算加 5s 的较大值。各请求仍由自身期限约束。
+- 一次网络失败（timeout/DNS/TCP/TLS）→ `suspect`。等本次探针结束后再间隔 2s 重探，单次 5s 静默请求的两次派发相隔约 7s。不可自愈的 401 由 provider 标记为终态，结束传输且不累计网络失败。
 - 连续第二次 → `down`；`nextProbeDelayMs=null`（down 分支自己排 2s 探针）。
-- 5xx/408/425/429 → `server`（可达、繁忙），401 → `auth`（可达，provider 自行 re-auth 一次），都不计入网络失败；两者把 link 置 `suspect`（0 streak），复探按表值 `reachableProbeIntervalMs`=10s（不是 2s：可达失败重试更密只会加压）。
+- 5xx/408/425/429 → `server`（可达、繁忙），可自愈的 401 → `auth`。两者把链路置为 `suspect`，清零连续网络失败次数，按 `reachableProbeIntervalMs`=10s 复探。[Gateway 登录](../../../packages/desktop/gateway-session.ts)和运行时身份探针共享可达失败分类。登录 429 仍执行限流退避，503 保留过载提示。登录凭据拒绝和证书固定失败仍为终态，另有有效凭据时沿用联合验证规则。
 - 403/404/身份不匹配/协议错误 → `protocol` terminal（manager 直接 failTerminal，不经过 reducer）；成功显式清空 streak。
 - **代理流量与断链判定**。请求体达到 256 KiB 时，控制面在出站写入阶段和随后普通响应头等待期内标记链路繁忙，默认响应头期限为 45 秒。收到响应头、失败、取消或超时即撤销标记。长 RPC 使用独立的 30 分钟响应头期限，其繁忙标记在本地写入结束时撤销。下行 HTTP、WS 或 page-channel SSE 在最近 2 秒内交付过字节时也算繁忙。繁忙期间探针的网络失败只记录，2 秒后重探。被否方案是以 Node 的 `finish` 结束普通上传的标记，因为 SSH 转发仍可积压已经离开本地写入队列的字节。SSH 的业务帧和探针仍共享同一条 TCP。
 - **化身代数**：每次注册递增该连接的化身代数，请求在派发时捕获代数：同 id 替换后旧化身的迟到 chunk/失败回调不得给新化身记 busy 或触发复探。
 - **失败驱动复探**：一次真实转发的传输级失败（socket 错误/代理超时/握手不完成/响应体停流，即「没有完整 HTTP 应答」）会让控制面通知 desktop（`onTransportUpstreamFailure` → 按 `transport-identity.ts` 把 connectionId 还原成 raw id → `notifyLinkFailure`），manager 立刻做一次强制探针——这是心跳之外唯一的「现在就有证据」路径。约束：只在 link 仍 `healthy` 时触发（suspect/down 已有自己的节奏）、本连接正在大上传时不触发、与在途探针互斥、每实例至少间隔 `failureProbeMinIntervalMs`（2s，一次请求风暴算一个事件）；完整的 HTTP 应答（任何状态码）与客户端 abort 都不是链路证据。
 - **命名空间**：控制面的 transport 面**一律用 connectionId**（`dsh:<raw>`，与 unregister/health 同一命名空间），raw id（manager/registry 的 `<raw>`）与 connectionId 的换算只允许走 `packages/desktop/transport-identity.ts`（sourceId `dsh-<raw>` 归渲染器的 `transport-source.ts`，desktop 不需要）——两侧自洽但命名空间错配会让 seam 静默 no-op。
 - **心跳两级**：稳定链路 30s（旧值 60s 会让「零业务流量」的半开盲窗长达 ≈62s；30s 是成本与盲窗的折中，每实例每半分钟一次小 RPC）；**ready 边沿或任何健康迁移后的 120s 观察窗内收紧到 10s**（刚重连/刚抖过的路径最容易掉 NAT 状态），两档都带 ±10% jitter。显式注入 `readyVerifyIntervalMs` 时固定单档（测试确定性 seam）。
+- [身份复验](../../../packages/desktop/transport-link-loop.ts) 成功后，从本次响应完成时重新安排下一次心跳。按需复验与周期心跳遵循相同规则。前台请求复用近期健康结果时保留原定时器。网络切换发生在探针派发之后时，仍允许在该探针结束后复验新路径。
 - **探针可取消**：探针超时或传输断开、改绑时，`verifyUp(spec, endpoint, signal?)` 的信号取消直连和 SSH 上的身份探针，也会取消本次 Gateway 初次登录或重登。已取消的登录结果失去缓存与退避写权限，见 [Gateway 设计](../gateway/17-server-side-gateway.md) §9.3。
 - Swift 页面随选择变化通知 sidecar 当前来源，浏览器 online 通过一次桥调用送达。系统唤醒和 online 先提交当前来源，再提交其余合格项。实际建连按 §3.1.1 放行，已就绪端点的复验单独错峰。健康心跳在稳定期 30s、观察窗 10s 的基础上加 ±10% 抖动。
 - **down 确认窗**：连续两次网络失败进入 down 后保留 `downGraceMs`（默认 **30s**，覆盖设计目标里的 10–30s 黑洞）ready 确认窗：窗内新请求/新订阅快速失败，已建立的页面订阅与在途请求继续；**每次进入 down 都重开窗口**（down→可达失败→down 不得继承旧截止点）；窗内继续按 suspect 节奏探针，恢复即取消 grace；窗满仍 down 才交给 reconnect。到期时若有在途探针，最多顺延到「窗口 + 该 provider 的探针预算」这个硬截止点。
@@ -100,6 +105,8 @@ flowchart LR
 - **终态可自愈**：`verifyUp` 可带 provider 显式 `terminalRetryable`（仅「远端 dsh 版本/身份不匹配」的升级窗口）；manager 只认该位，**不用 `failureKind`/`userActionKind` 猜**——gateway 403 与 dsh 404 同为 `protocol`，gateway 口令拒绝也是 `protocol+terminal`，按 protocol 挂探会向确定性拒绝重发凭据。命中时落 error + `requiresUserAction`，按 5m→15m→45m→60m 上限慢重探；复探期 `phase=connecting` 但修复位保持（连接页提示不闪断），瞬时失败恢复红态并继续，成功 ready 清红。凭据/配置拒绝永不设位。
 - **就绪窗口一次性延展**：到 ready 期限时 child 仍存活且无 auth/hostkey 失败 → 再延一个窗口（默认等长、可注入）；`ConnectTimeout` 已覆盖建连/banner/初始 KEX，本项只救 post-KEX 认证与转发建立；延展只一次。ProxyCommand 到首 banner 仍受 `ConnectTimeout` 约束（`ProxyUseFdpass` 例外）；DNS/配置求值等不受它约束的挂起会吃一次延展。
 - **慢探去同步**：慢重探在当前基准上加 ±20% 抖动，日志写实际值；端口分配失败的慢探同表。
+
+**被否方案**。直连前再做一次短 TCP 探测会重复解析和拨号，慢 DNS 还会在发起身份交换前耗尽所有尝试。放宽通用端口超时也会拖慢隧道监听故障的判定。对已经中断的应答继续等到静默期限，或重复查询已明确缺失的布尔方法，都会消耗有限的恢复时间。
 
 ### 3.3 代理 health
 
@@ -223,6 +230,10 @@ Swift 托管远端把持久来源指纹放入本机代理路径 `/api/i/<id>/_so
 验收观察应用调用外部动作的时间，覆盖整批来源到期、快速失败归还名额、异步准备同时完成、休眠后定时器补发、手动请求与换选、撤销与同名换源。分别核对最小启动间隔、在途峰值、当前优先和后台最长等待。原生窗口验收在一次长时间隐藏后模拟双来源断线及恢复，记录同一轮的滚动帧、当前对话可操作耗时与后台来源进展。
 
 ## 8. Rejected alternatives
+
+- 按需复验成功后保留旧心跳，会在同一健康窗口内向刚应答的端点重复发请求。每次复用缓存都顺延心跳，又会让频繁切换来源掩盖链路故障。下一次采样以实际完成的身份复验为准。
+
+- 为本机连接单设一套载体参数会让浏览器监听条件分散在两个入口。使用上游的 `followBrowserNetwork` 就能表达本机策略。该开关无法提供每个远端的路由健康、授权状态和握手名额，托管远端仍由页面按来源调度。
 
 - 仅在批次入口为每个来源安排定时器会让独立重试和延迟回调重新汇聚。将整个握手串行执行又会让慢来源阻塞用户当前会话。统一限制外部动作的启动速率，同时允许有限的在途重叠。
 

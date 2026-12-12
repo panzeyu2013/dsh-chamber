@@ -34,6 +34,7 @@ import type { OpenInBridgeSurface, Translate } from '../shared/coordinator.ts'
 /** The page-wide desktop main-process pool (the coordinator's shared probe). */
 export interface OpenInMainPool {
   get(): readonly OpenInApp[] | null
+  /** Joining the page pool starts or reuses its initial read. */
   subscribe(listener: () => void): () => void
   refresh(): Promise<unknown>
 }
@@ -83,8 +84,11 @@ export interface OpenInSourceAdapter {
 export function createOpenInSourceAdapter(deps: OpenInSourceAdapterDeps): OpenInSourceAdapter {
   const machine = deps.machineCatalog ?? null
 
+  // One stable external-store snapshot per source until a pool, icon or choice changes.
+  let model: OpenInViewModel | undefined
   const listeners = new Set<() => void>()
   const emit = (): void => {
+    model = undefined
     for (const listener of [...listeners]) listener()
   }
 
@@ -98,11 +102,11 @@ export function createOpenInSourceAdapter(deps: OpenInSourceAdapterDeps): OpenIn
   const unsubscribeMain = deps.mainPool.subscribe(emit)
   const unsubscribeChoice = deps.choice.subscribe(emit)
   const unsubscribeMachine = machine === null ? null : machine.subscribe(emit)
-  // Initial probe: the main pool’s single-flight probe may already be warm;
-  // the machine catalog’s is shared by every entry and coalesced there.
-  void refresh()
+  // The local host may have become ready since the page catalog's first read.
+  // Only the menu also forces a fresh desktop probe.
+  void machine?.refresh()
 
-  const getViewModel = (): OpenInViewModel => buildOpenInViewModel({
+  const getViewModel = (): OpenInViewModel => model ??= buildOpenInViewModel({
     source: deps.source,
     localEntries: machine === null ? null : machine.entries(),
     mainEntries: deps.mainPool.get(),

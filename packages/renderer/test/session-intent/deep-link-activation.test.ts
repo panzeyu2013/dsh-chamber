@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { bindDeliveryReadiness } from '../../src/delivery-readiness.ts'
+import { LISTENER_READY_RETRY_LIMIT, LISTENER_READY_RETRY_MS } from '../../src/host/budgets.ts'
 import {
   acknowledgeRendererDelivery,
   authoritativeSourceRetirements,
@@ -365,8 +367,8 @@ test('App wires bounded listener-before-ready retry for deep-link and notificati
     'utf8',
   )
   const source = app + '\n' + bridge + '\n' + replay
-  assert.match(source, /setTimeout\(signalNotificationReady, LISTENER_READY_RETRY_MS\)/)
-  assert.match(source, /setTimeout\(signalReady, LISTENER_READY_RETRY_MS\)/)
+  assert.match(app, /const unsubscribeNotifications = notifications\?\.onOpen[\s\S]*bindDeliveryReadiness\(window, 'notifications', \(\) => notifications\.ready\(\)\)[\s\S]*stopNotificationReady\?\.\(\)/)
+  assert.match(bridge, /const unsubscribe = deepLink\.onIntent[\s\S]*bindDeliveryReadiness\(window, 'deep-link', \(\) => deepLink\.ready\(\)\)[\s\S]*stopDeepLinkReady\(\)/)
   assert.match(source, /subscribeRosterBeforeRefresh/)
   assert.match(source, /enqueueNotificationOpen\(open, 'live'\)/)
   assert.match(source, /enqueueNotificationOpen\(open, 'held'\)/)
@@ -375,12 +377,10 @@ test('App wires bounded listener-before-ready retry for deep-link and notificati
   assert.match(source, /deliveryMatchesCurrentSource\(/)
   assert.match(source, /ignored stale deep-link source proof/)
   assert.match(source, /ignored stale source proof/)
-  assert.match(source, /notifications\] readiness handshake exhausted its retry budget/)
-  assert.match(source, /deep-link readiness handshake exhausted its retry budget/)
   assert.doesNotMatch(source, /notifications\?\.ready\?\.\(\)\.catch\(\(\) => \{\}\)/)
   const deepLinkListener = bridge.slice(
     bridge.indexOf('const unsubscribe = deepLink.onIntent'),
-    bridge.indexOf('// Listener-before-ready is the ordering contract'),
+    bridge.indexOf('const stopDeepLinkReady ='),
   )
   assert.ok(
     deepLinkListener.indexOf('ignored stale deep-link source proof before routing')
@@ -410,4 +410,62 @@ test('App wires bounded listener-before-ready retry for deep-link and notificati
       < commit.indexOf("sinks.activateSource(LOCAL_INSTANCE_ID, 'local')"),
     'snapshot fingerprint retirement must happen before replacement activation',
   )
+})
+
+
+test('both delivery listeners re-arm on replacement and discard stale failures, timers and queued calls', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const target = new EventTarget()
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve))
+  const restart = () => target.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+  const names = ['notifications', 'deep-link'] as const
+  const calls: string[] = []
+  let rejectOld!: (reason: unknown) => void
+  let attempt = 0
+  const stops = names.map(channel => bindDeliveryReadiness(target, channel, () => {
+    calls.push(channel)
+    if (channel === 'notifications' && ++attempt === 1) return new Promise((_resolve, reject) => { rejectOld = reject })
+    if (channel === 'deep-link' && calls.length === 2) return Promise.resolve(false)
+    return Promise.resolve(true)
+  }))
+  await flush()
+  assert.deepEqual(calls, [...names])
+  restart()
+  await flush()
+  rejectOld(new Error('ipc_not_ready'))
+  await flush()
+  t.mock.timers.tick(LISTENER_READY_RETRY_MS)
+  await flush()
+  assert.deepEqual(calls, [...names, ...names])
+  restart()
+  for (const stop of stops) stop()
+  restart()
+  await flush()
+  assert.equal(calls.length, 4)
+})
+
+test('each sidecar has a bounded ready retry budget, exhausted listeners can recover on restart', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const errors = t.mock.method(console, 'error', () => {})
+  const target = new EventTarget()
+  let attempts = 0
+  const stop = bindDeliveryReadiness(target, 'deep-link', () => {
+    if (++attempts === 1) throw new Error('sync failure')
+    return Promise.resolve(attempts > LISTENER_READY_RETRY_LIMIT)
+  })
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve))
+  await flush()
+  for (let i = 0; i < LISTENER_READY_RETRY_LIMIT; i++) {
+    t.mock.timers.tick(LISTENER_READY_RETRY_MS - 1)
+    await flush()
+    assert.equal(attempts, i + 1)
+    t.mock.timers.tick(1)
+    await flush()
+  }
+  assert.equal(attempts, LISTENER_READY_RETRY_LIMIT)
+  assert.equal(errors.mock.callCount(), 1)
+  target.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+  await flush()
+  assert.equal(attempts, LISTENER_READY_RETRY_LIMIT + 1)
+  stop()
 })

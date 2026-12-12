@@ -18,7 +18,7 @@
  * the session works in one; upstream `selectSessionDirectory`), NOT the
  * workspace root. The Files seat keeps its owner `absolutePath`.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   IconChevronDownOutlineRegular, Menu, Tooltip, type MenuItem,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -186,7 +186,7 @@ export function OpenInButton({
   iconUrl,
   platform,
 }: OpenInProps) {
-  const [model, setModel] = useState<OpenInViewModel>(() => getViewModel())
+  const model = useSyncExternalStore(subscribe, getViewModel)
   const [phase, setPhase] = useState<'idle' | 'busy' | 'error'>('idle')
   const [open, setOpen] = useState(false)
   /** Why the last launch failed, presented in the app (design-system tooltip
@@ -197,8 +197,6 @@ export function OpenInButton({
   const errorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 /** The menu’s anchor element — the wrapper the instance-view guard anchors on. */
   const groupRef = useRef<HTMLSpanElement | null>(null)
-
-  useEffect(() => subscribe(() => { setModel(getViewModel()) }), [subscribe, getViewModel])
 
   useEffect(() => () => {
     clearTimeout(busyTimer.current)

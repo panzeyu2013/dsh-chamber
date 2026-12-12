@@ -15,6 +15,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { useSourceLifecycle } from '../../src/app-hooks/use-source-lifecycle.ts'
 import {
   dispatchSource, epochOf, reincarnate, retainSourceIds,
   type SourceIncarnation,
@@ -97,6 +100,70 @@ test('retirement prunes the registry with the live-id set', () => {
 })
 
 const AGED: SourceIncarnation = { sourceId: 'ssh-a', fingerprint: 'a'.repeat(64) }
+
+function ledger() {
+  let state!: ReturnType<typeof useSourceLifecycle>
+  function Probe() {
+    state = useSourceLifecycle({ current: null })
+    return null
+  }
+  renderToStaticMarkup(createElement(Probe))
+  return state
+}
+
+test('a scheduler pass projects each ledger once and immediately sees writes and replacement generations', () => {
+  const { sourceLedgerStoreRef: store, autoPrewarmedRef: warm, prewarmSuppressedRef: paused, harvestStateRef: harvest } = ledger()
+  const ids = Array.from({ length: 32 }, (_, i) => 'source-' + String(i))
+  for (const id of ids) {
+    warm.current.add(id)
+    harvest.current[id] = { attempts: 1, mountedAt: 10, retryAt: 0, satisfied: true }
+  }
+  let enumerations = 0
+  store.current = new Proxy(store.current, {
+    ownKeys(target) { enumerations += 1; return Reflect.ownKeys(target) },
+  })
+  for (const id of ids) {
+    assert.equal(warm.current.has(id), true)
+    assert.equal(paused.current.has(id), false)
+    assert.equal(harvest.current[id]?.satisfied, true)
+  }
+  assert.ok(enumerations <= 3, 'full registry scans: ' + String(enumerations))
+  const id = 'source-0'
+  paused.current.add(id)
+  assert.equal(paused.current.has(id), true)
+  assert.equal(warm.current.delete(id), true)
+  assert.equal(warm.current.has(id), false)
+  store.current = reincarnate(store.current, { sourceId: id, fingerprint: 'replacement' })
+  assert.equal(paused.current.has(id), false)
+  assert.equal(harvest.current[id]?.satisfied, false)
+  store.current = retainSourceIds(store.current, new Set())
+  assert.deepEqual(Object.keys(harvest.current), [])
+  assert.equal(warm.current.size, 0)
+})
+
+test('ledger cache never escapes through Set callbacks, assigned records or another mounted hook', () => {
+  const first = ledger()
+  const second = ledger()
+  for (const view of [first.autoPrewarmedRef.current, first.prewarmSuppressedRef.current]) {
+    view.add('a')
+    view.add('b')
+    view.forEach((_v, _k, snapshot) => { (snapshot as Set<string>).clear() })
+    assert.deepEqual([...view], ['a', 'b'])
+    const entries = view.values()
+    view.delete('a')
+    assert.deepEqual([...entries], ['a', 'b'])
+    assert.deepEqual([...view], ['b'])
+  }
+  const record = { attempts: 1, mountedAt: 0, retryAt: 0, satisfied: true }
+  first.harvestStateRef.current.b = record
+  record.satisfied = false
+  const value = first.harvestStateRef.current.b
+  assert.equal(value?.satisfied, true)
+  Reflect.set(value, 'satisfied', false)
+  assert.equal(first.harvestStateRef.current.b?.satisfied, true)
+  assert.equal(second.autoPrewarmedRef.current.has('b'), false)
+  assert.equal(second.harvestStateRef.current.b?.satisfied, false)
+})
 
 test('retirement drops the generation so the registry keys are a subset of the live set', () => {
   const born = reincarnate({}, AGED)

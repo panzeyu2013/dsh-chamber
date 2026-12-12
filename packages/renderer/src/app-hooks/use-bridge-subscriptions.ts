@@ -4,6 +4,7 @@
  * dshVersion / 运行时上报）。判定与账本都在既有纯模块；本 hook 只做装配与订阅生命周期，
  * 依赖面显式类型化（无 any）。
  */
+import { bindDeliveryReadiness } from '../delivery-readiness.ts'
 import type { SourceLedger } from '../host/source-ledger.ts'
 import { useCallback, useEffect, type Dispatch, type SetStateAction } from 'react'
 import type { SetLedgerView } from '@dsh-chamber/dsh-stream-state'
@@ -299,8 +300,6 @@ export interface BridgeSubscriptionsDeps {
   setUnverified: (updater: (prev: readonly string[]) => readonly string[]) => void
   // 值 / 常量
   sshBridgeReady: boolean
-  LISTENER_READY_RETRY_MS: number
-  LISTENER_READY_RETRY_LIMIT: number
 }
 
 export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
@@ -319,7 +318,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     setAggregates, setHostFacts, setMountedViews, setPluginDiagnostics,
     setUnverified,
     completionObservationRef, persistCompletionLedger, bootToken, bootVerdict,
-    sshBridgeReady, LISTENER_READY_RETRY_MS, LISTENER_READY_RETRY_LIMIT,
+    sshBridgeReady,
   } = deps
 
   // Hover 只给已符合条件的后台预热对象重新排序。
@@ -475,31 +474,9 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
         })
       }
     })
-    // Listener-before-ready is the ordering contract: ready synchronously unlocks the
-    // main-process drain; retry a transient IPC failure on a bounded budget.
-    let cancelled = false
-    let readyAttempts = 0
-    let retryTimer: ReturnType<typeof setTimeout> | null = null
-    const signalReady = (): void => {
-      readyAttempts += 1
-      void Promise.resolve()
-        .then(() => deepLink.ready())
-        .then((ready) => {
-          if (ready !== true) throw new Error('deep-link ready returned false')
-        })
-        .catch((error: unknown) => {
-          if (cancelled) return
-          if (readyAttempts >= LISTENER_READY_RETRY_LIMIT) {
-            console.error('[renderer] deep-link readiness handshake exhausted its retry budget:', error)
-            return
-          }
-          retryTimer = setTimeout(signalReady, LISTENER_READY_RETRY_MS)
-        })
-    }
-    signalReady()
+    const stopDeepLinkReady = bindDeliveryReadiness(window, 'deep-link', () => deepLink.ready())
     return () => {
-      cancelled = true
-      if (retryTimer !== null) clearTimeout(retryTimer)
+      stopDeepLinkReady()
       unsubscribe()
     }
   }, [sshBridgeReady, acknowledgeDeepLink, reportDeepLinkAckFailure, selectView])

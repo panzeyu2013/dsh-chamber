@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FactsSnapshot } from '../host/facts-store.ts'
 import type { ViewStore } from '../host/view-store.ts'
-import { shouldRunBackgroundPhase } from '../background-phase.ts'
-import { subscribeShellVisibility } from '../shell-visibility.ts'
+import { shouldRunBackgroundPhase, subscribeForegroundPhase } from '../background-phase.ts'
 
 const LAYOUT_GRACE_MS = 3_000
 
@@ -24,18 +23,15 @@ export function useRecentPaintedLayout(
   useEffect(() => {
     if (recent === undefined || recent === released) return
     const release = (): void => { setReleased(recent) }
-    if (!canRetain || !idle) {
+    if (!canRetain || !idle || !shouldRunBackgroundPhase(document.visibilityState)) {
       release()
       return
     }
-    const check = (): void => { if (!shouldRunBackgroundPhase(document.visibilityState)) release() }
     const timer = window.setTimeout(release, LAYOUT_GRACE_MS)
-    const unsubscribe = subscribeShellVisibility(check)
-    document.addEventListener('visibilitychange', check)
+    const unsubscribe = subscribeForegroundPhase(visible => { if (!visible) release() })
     return () => {
       window.clearTimeout(timer)
       unsubscribe()
-      document.removeEventListener('visibilitychange', check)
     }
   }, [recent, released, canRetain, idle])
 

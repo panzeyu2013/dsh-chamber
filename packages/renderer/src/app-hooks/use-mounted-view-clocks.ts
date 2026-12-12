@@ -10,6 +10,7 @@
  * the 135s hang-abandon sweep and the backoff-expired prewarm drain.
  */
 import { useEffect } from 'react'
+import { startForegroundInterval } from '../background-phase.ts'
 
 /** Conditional watchdog cadence (the retired idle-reclaim tick's 20s; only runs while needed). */
 const WATCHDOG_TICK_MS = 20_000
@@ -51,10 +52,9 @@ export function useMountedViewClocks(inputs: MountedViewClocksInputs): void {
   // （轮询失败时后台槽会无限空转）。
   useEffect(() => {
     if (!watchdogActive) return
-    const timer = setInterval(() => {
+    return startForegroundInterval(() => {
       reclaimHiddenViewsRef.current()
       drainPrewarmRef.current()
     }, WATCHDOG_TICK_MS)
-    return () => { clearInterval(timer) }
   }, [watchdogActive, reclaimHiddenViewsRef, drainPrewarmRef])
 }
