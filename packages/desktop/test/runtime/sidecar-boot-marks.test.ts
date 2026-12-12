@@ -99,6 +99,23 @@ test('sidecar entry: the boot-account marks sit in order on the pre-listen path'
   }
 })
 
+test('sidecar entry: observe the first internal and exposed local ready before starting the plane', () => {
+  const start = source.indexOf('await controlPlane.start()')
+  assert.ok(start > 0)
+  const beforeStart = source.slice(0, start).replace(/\s+/gu, ' ')
+  assert.ok(beforeStart.includes("recovery.observeHostSpawn(child) if (observedFirstSpawn) return " +
+    "observedFirstSpawn = true perfMark('localHostSpawned')"))
+  for (const [unsubscribe, mark, subscription] of [
+    ['unsubscribeHost', "'localHostReady'", ')'],
+    ['unsubscribePublic', '`localDshReady at=${Date.now()}`', ", 'public')"],
+  ]) {
+    assert.ok(beforeStart.includes(
+      `const ${unsubscribe} = controlPlane.onLocalStateChange(({ status }) => { ` +
+      `if (status !== 'ready') return ${unsubscribe}() perfMark(${mark}) }${subscription}`),
+    `missing one-shot observation of ${mark}`)
+  }
+})
+
 test('shell ipc: pageReady is emitted once, from the renderer handshake', () => {
   const markAt = settingsSource.indexOf("perfMark('pageReady')") >= 0
     ? settingsSource.indexOf("perfMark('pageReady')")

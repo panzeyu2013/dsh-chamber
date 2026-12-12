@@ -34,13 +34,12 @@
  * manifest → loud AppWebEntry rejection).
  *
  * The chamber bundle is a plain vite entry (not referenced from index.html),
- * so its static import graph's CSS assets are linked into dist/index.html here.
+ * so link its static JS and CSS dependencies into dist/index.html here.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-const DIST = fileURLToPath(new URL('../../desktop/dist/', import.meta.url))
 const VITE_MANIFEST = fileURLToPath(new URL('../../desktop/dist/web/.vite/manifest.json', import.meta.url))
 const INDEX_HTML = fileURLToPath(new URL('../../desktop/dist/web/index.html', import.meta.url))
 const OUT_MANIFEST = fileURLToPath(new URL('../../desktop/dist/web/manifest.json', import.meta.url))
@@ -145,55 +144,25 @@ writeFileSync(OUT_MANIFEST, `${JSON.stringify(graph, null, 2)}\n`)
 console.log(`gen-boot-manifest: wrote ${OUT_MANIFEST}`)
 console.log(`  rev=${graph.rev} entry=${CHAMBER_ID} url=${entries[0].url}`)
 
-// Vite emits links for the HTML entry. A module script loaded by the boot
-// kernel also needs the CSS of its shared chunks (e.g. KaTeX's stylesheet).
+// Vite emits links for the HTML entry. Walk the other entry's static graph
+// once, in discovery order for scripts and dependency order for CSS. Dynamic
+// imports stay behind their existing deferred/interaction gates.
 const cssAssets = new Set()
 const seenChunks = new Set()
-function collectStaticCss(row) {
+function collectBootAssets(row) {
   if (seenChunks.has(row.file)) return
   seenChunks.add(row.file)
   for (const name of row.imports ?? []) {
     const imported = Object.hasOwn(viteManifest, name) ? viteManifest[name] : undefined
     if (imported === undefined) fail(`missing static import ${name} of ${row.file}`)
-    collectStaticCss(imported)
+    collectBootAssets(imported)
   }
   for (const css of row.css ?? []) cssAssets.add(css)
 }
-collectStaticCss(chamberRow)
+collectBootAssets(chamberRow)
 let html = readFileSync(INDEX_HTML, 'utf8')
 
-// Preload the chamber bundle: a <link rel="modulepreload"> in
-// <head> starts the chamber-bundle fetch during HTML parse, overlapping the
-// multi-megabyte renderer main-graph eval that precedes the boot chain. Raw
-// sizes drift per build — live totals: dist/web/perf-sizes.json
-// (check-chunk-budgets.mjs). The href
-// carries the SAME absolute address as the manifest row url (`bundleUrl` above —
-// the two are built from one value and must stay identical): URL resolution of
-// both against the document origin then yields the same resource, so the
-// boot graph's script fetch (loadModuleBundle) reuses the preloaded
-// resource — one network fetch, not two, under any mount point. The asset is
-// immutable-cached by the control plane, so a relaunch serves it from the
-// Electron HTTP cache.
-const preload = `<link rel="modulepreload" crossorigin href="${bundleUrl}" />`
-// In-place rewrite, never accumulate: drop any stale chamber preload line
-// (a relative `./` href, or a `?rev=`-carrying href in
-// either the relative or the absolute form — all diverge from the vite chunk
-// graph's bare reference) so the head holds at most one preload — the
-// canonical absolute bare href below. The dedupe guard keeps repeated runs a
-// silent no-op.
-html = html
-  .split('\n')
-  .filter((line) => !line.includes(`href="./${bundleFile}"`)
-    && !line.includes(`href="./${bundleFile}?rev=`)
-    && !line.includes(`href="/${bundleFile}?rev=`))
-  .join('\n')
-if (!html.includes(preload)) {
-  html = html.includes('</head>')
-    ? html.replace('</head>', `  ${preload}\n  </head>`)
-    : `${html}\n${preload}`
-  console.log(`gen-boot-manifest: preloaded chamber bundle ${bundleUrl}`)
-}
-
+// Link render-blocking styles first, before the additional module requests.
 const linkedCss = new Set([...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)]
   .map(([, href]) => href.replace(/^(?:\.\/|\/)/, '')))
 for (const css of cssAssets) {
@@ -205,4 +174,34 @@ for (const css of cssAssets) {
     : `${html}\n${link}`
   console.log(`gen-boot-manifest: linked chamber css ${href}`)
 }
+
+// Browser modulepreload does not guarantee transitive fetching. Make all
+// required requests discoverable during HTML parsing, without executing a
+// plugin before the page's module loader and registration hooks are ready.
+// Drop obsolete entry addresses from an older generation of the build script.
+html = html
+  .split('\n')
+  .filter((line) => !line.includes(`href="./${bundleFile}"`)
+    && !line.includes(`href="./${bundleFile}?rev=`)
+    && !line.includes(`href="/${bundleFile}?rev=`))
+  .join('\n')
+const linkedModules = new Set([...html.matchAll(/<link\b[^>]*rel="modulepreload"[^>]*href="([^"]+)"/g)]
+  .map(([, href]) => href.replace(/^(?:\.\/|\/)/, '')))
+const preloads = []
+for (const file of seenChunks) {
+  if (linkedModules.has(file)) continue
+  // Leave the shell and render-blocking styles ahead of transitive chunks.
+  const entry = file === bundleFile
+  const href = entry ? bundleUrl : `/${file}`
+  const priority = entry ? '' : ' fetchpriority="low"'
+  preloads.push(`<link rel="modulepreload" crossorigin href="${href}"${priority} />`)
+}
+if (preloads.length > 0) {
+  const links = preloads.join('\n    ')
+  html = html.includes('</head>')
+    ? html.replace('</head>', `  ${links}\n  </head>`)
+    : `${html}\n${links}`
+  console.log(`gen-boot-manifest: preloaded ${preloads.length} chamber modules`)
+}
+
 writeFileSync(INDEX_HTML, html)

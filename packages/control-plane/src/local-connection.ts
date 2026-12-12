@@ -124,6 +124,8 @@ export interface LocalConnectionDeps {
 /** A dynamic spawn fence shared by manual starts and automatic restarts. */
 export type LocalSpawnGate = () => { ok: true } | { ok: false; reason: string }
 
+type LocalPatchWriter = (assertCurrent: () => void) => Promise<string | null>
+
 /** createLocalConnection tuning options (see the function docblock). */
 export interface LocalConnectionOptions {
   failureThrottleMs?: number
@@ -149,10 +151,10 @@ export interface LocalConnectionOptions {
   onWriterQuiescenceUnknown?: (error: Error) => void
   /**
    * Optional host-graph patch overlay passed to every spawn as `--patch`. A
-   * function is resolved behind the spawn fence so every start/restart can seed the
-   * then-current profile safely.
+   * synchronous resolver may seed immediately. Async preparation can only read
+   * the runtime and returns a writer to run after the spawn fence is rechecked.
    */
-  patchPath?: string | (() => string | null)
+  patchPath?: string | ((workspace: string, signal: AbortSignal) => string | null | Promise<LocalPatchWriter>)
   /**
    * Bundled pnpm entry made reachable to every managed host whose own PATH resolves
    * no pnpm (design 02 §3.1). Static for the process lifetime: the packaged layout
@@ -448,15 +450,6 @@ export function createLocalConnection({
     return null
   }
 
-  /**
-   * Resolve the `--patch` overlay path at spawn time, lazily behind the spawn fence,
-   * so each start and restart sees (and may idempotently repair) the current profile seed.
-   */
-  function resolvePatchPath(): string | null {
-    const value = options.patchPath
-    return typeof value === 'function' ? value() : (value ?? null)
-  }
-
   function resolveDshWorkspacePath(): string {
     const value = typeof dshWorkspacePath === 'function' ? dshWorkspacePath() : dshWorkspacePath
     if (typeof value !== 'string' || value.trim() === '') {
@@ -535,22 +528,41 @@ export function createLocalConnection({
    * this controller and then awaits the owning start/restart promise; it cannot
    * report quiescence while a child is still booting or being reclaimed.
    */
-  async function spawnWithOwnership(spawnOptions: {
-    stateDir: string
-    dshHome: string
-    dshWorkspacePath: string
-    logger: Logger
-    patchPath: string | null
-    pnpmEntry: string | null
-  }): Promise<SpawnedDsh> {
+  async function spawnWithOwnership(expectedEpoch: number, onSpawn?: () => void): Promise<SpawnedDsh> {
     const controller = new AbortController()
     if (spawnAbortController !== null) {
       throw new Error('local connection invariant violated: concurrent spawn ownership')
     }
     spawnAbortController = controller
     try {
+      assertSpawnAllowed(expectedEpoch)
+      const workspace = resolveDshWorkspacePath()
+      const resolve = options.patchPath
+      const plan = typeof resolve === 'function' ? resolve(workspace, controller.signal) : (resolve ?? null)
+      let patchPath: string | null
+      if (plan !== null && typeof plan !== 'string') {
+        const apply = await plan
+        // A stop, apply/restore or runtime swap during the template read must
+        // invalidate the writer before it touches the managed profile.
+        const assertCurrent = () => {
+          assertSpawnAllowed(expectedEpoch)
+          if (workspace !== resolveDshWorkspacePath()) throw connectionBusy('local runtime changed during preparation')
+        }
+        assertCurrent()
+        patchPath = await apply(assertCurrent)
+        assertCurrent()
+      } else {
+        patchPath = plan
+        assertSpawnAllowed(expectedEpoch)
+      }
+      onSpawn?.()
       return await spawnDshFn({
-        ...spawnOptions,
+        stateDir,
+        dshHome,
+        dshWorkspacePath: workspace,
+        logger,
+        patchPath,
+        pnpmEntry,
         ...(hostEnv === undefined ? {} : { hostEnv }),
         ...(ownerInstanceId === undefined ? {} : { ownerInstanceId }),
         ...(dshPortBase === undefined ? {} : { dshPortBase }),
@@ -841,20 +853,7 @@ export function createLocalConnection({
               throw retired
             }
             await deps.beforeSpawnCheckpoint?.('restart')
-            // First fence: resolvePatchPath() may seed packages into DSH_HOME, so runtime apply/restore must still be open.
-            assertSpawnAllowed(restartEpoch)
-            const resolvedWorkspacePath = resolveDshWorkspacePath()
-            const resolvedPatchPath = resolvePatchPath()
-            // Second fence: a gate closed after the seed checkpoint must never reach the actual spawn.
-            assertSpawnAllowed(restartEpoch)
-            const spawned = await spawnWithOwnership({
-              stateDir,
-              dshHome,
-              dshWorkspacePath: resolvedWorkspacePath,
-              logger,
-              patchPath: resolvedPatchPath,
-              pnpmEntry,
-            })
+            const spawned = await spawnWithOwnership(restartEpoch)
             if (stopping || epoch !== restartEpoch) {
               // A cancelled generation must still PROVE the child it just spawned is gone.
               const cancelled = await retireSpawnedChild(spawned, 'restart-cancel')
@@ -1016,20 +1015,8 @@ export function createLocalConnection({
       let spawnAttempted = false
       try {
         await deps.beforeSpawnCheckpoint?.('start')
-        // First fence: patch resolution is the first pre-spawn operation allowed to write DSH_HOME.
-        assertSpawnAllowed(startEpoch)
-        const resolvedWorkspacePath = resolveDshWorkspacePath()
-        const resolvedPatchPath = resolvePatchPath()
-        // Second fence: re-read epoch and runtime gate at the actual spawn boundary, not only at API entry.
-        assertSpawnAllowed(startEpoch)
-        spawnAttempted = true
-        const spawned = await spawnWithOwnership({
-          stateDir,
-          dshHome,
-          dshWorkspacePath: resolvedWorkspacePath,
-          logger,
-          patchPath: resolvedPatchPath,
-          pnpmEntry,
+        const spawned = await spawnWithOwnership(startEpoch, () => {
+          spawnAttempted = true
         })
         if (stopping || epoch !== startEpoch) {
           // A cancelled generation must still PROVE the child it just spawned is gone.

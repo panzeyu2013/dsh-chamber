@@ -18,7 +18,7 @@ import { CATALOG_FILE } from '../../src/catalog.ts'
 import { DshSpawnExhaustedError, MAX_SPAWN_ATTEMPTS } from '../../src/spawn-dsh.ts'
 import type { SpawnedDsh } from '../../src/local-connection.ts'
 import { DEFAULT_DSH_START_PORT, DSH_WRITER_QUIESCENCE_UNKNOWN_CODE } from '../../src/spawn-dsh.ts'
-import { fakeWire, fetchJson } from '../support/utils.ts'
+import { fakeWire, fetchJson, waitFor } from '../support/utils.ts'
 
 const silentLogger = { log() {}, warn() {}, error() {} }
 
@@ -182,6 +182,10 @@ test('candidate quarantine hides ready/port until the activation verdict opens e
   })
   try {
     await plane.start()
+    const visible: string[] = []
+    const internal: string[] = []
+    const unsubscribe = plane.onLocalStateChange(({ status }) => visible.push(status), 'public')
+    plane.onLocalStateChange(({ status }) => internal.push(status))
     await plane.startLocal()
     const base = `http://127.0.0.1:${plane.port}`
     const quarantined = await fetchJson(base, '/api/connections')
@@ -199,8 +203,15 @@ test('candidate quarantine hides ready/port until the activation verdict opens e
     assert.equal(logsResponse.status, 503)
     assert.equal(logsResponse.body.code, 'quarantined')
 
+    assert.equal(internal.at(-1), 'ready')
+    assert.equal(visible.at(-1), 'starting')
+    assert.ok(!visible.includes('ready'))
     exposed = true
     plane.refreshLocalExposure()
+    assert.equal(visible.at(-1), 'ready')
+    unsubscribe()
+    plane.refreshLocalExposure()
+    assert.equal(visible.filter(status => status === 'ready').length, 1)
     const exposedHealth = await fetchJson(base, '/health')
     assert.equal(exposedHealth.body.dsh.status, 'ready')
     assert.equal(exposedHealth.body.dsh.port, 17510)
@@ -448,7 +459,8 @@ test('runtime gate plus stop invalidates a queued start before every DSH_HOME se
     ])
 
     assert.equal(spawns, 0)
-    assert.equal(existsSync(join(stateDir, 'dsh-home', 'settings.yaml')), false, 'default locale was not seeded')
+    assert.equal(existsSync(join(stateDir, 'dsh-home', 'settings.yaml')), false, 'legacy default was not seeded')
+    assert.equal(existsSync(join(stateDir, 'dsh-home', 'profiles', 'web', 'cordis.patch.yml')), false, 'Web locale was not seeded')
     assert.equal(
       existsSync(join(stateDir, 'dsh-home', 'profiles', 'node_modules', '@dsh-chamber', 'dsh-chamber-seed-client-graph')),
       false,
@@ -799,10 +811,11 @@ test('DELETE during an in-flight start does not resurrect the connection (2026-0
   const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-stoprace-'))
   // Object property (not a captured let): TS 7 narrows closure-mutated `let`
   // bindings to `never`, making the release call untypeable.
-  const spawnControl: { release: (() => void) | null } = { release: null }
+  const spawnControl: { release: (() => void) | null; signal?: AbortSignal } = { release: null }
   let teardownCount = 0
   const wire = {
-    spawnDsh: async (): Promise<SpawnedDsh> => {
+    spawnDsh: async ({ signal }: { signal?: AbortSignal }): Promise<SpawnedDsh> => {
+      spawnControl.signal = signal
       await new Promise<void>(resolve => { spawnControl.release = resolve })
       return {
         child: { on: () => {}, exitCode: null },
@@ -827,16 +840,15 @@ test('DELETE during an in-flight start does not resurrect the connection (2026-0
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'local' }),
     })
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await waitFor(() => spawnControl.release !== null, 5000, 'the pending spawn')
     // Stop while the spawn is still pending.
     const deleteRequest = fetch(`${base}/api/connections/local`, { method: 'DELETE' })
     // A truthful DELETE cannot acknowledge `stopped` while the owner of a
     // deliberately non-cooperative spawn may still return a detached child.
-    // Give the handler one turn and prove that it remains in flight until the
-    // cancelled generation has completed its own cleanup.
+    // Wait until DELETE actually cancels the owner before checking its barrier.
     let deleteSettled = false
     void deleteRequest.finally(() => { deleteSettled = true })
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await waitFor(() => spawnControl.signal?.aborted, 5000, 'DELETE cancelling the spawn')
     assert.equal(deleteSettled, false)
     // Let the pending spawn resolve — the guard must tear it down, not adopt;
     // DELETE may return success only after that teardown has finished.

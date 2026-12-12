@@ -48,7 +48,7 @@ import {
 } from '../../src/host-graph-seed.ts'
 import { webProfileArgs, DEFAULT_DSH_START_PORT } from '../../src/spawn-dsh.ts'
 import { createLocalConnection } from '../../src/local-connection.ts'
-import { resolveLocalHostGraphOverlay } from '../../src/local-host-seeding.ts'
+import { prepareLocalHostGraphOverlay, resolveLocalHostGraphOverlay } from '../../src/local-host-seeding.ts'
 import { WEB_APP_SKILL_OFFICE_ROW } from '../../src/bundle-row-disables.ts'
 import type { SpawnedDsh } from '../../src/local-connection.ts'
 
@@ -98,29 +98,29 @@ test('seededHostPackageDirs rejects path traversal and dot-only slugs', t => {
   }
 })
 
-test('buildPatchOverlay writes the canonical overlay once and skips in-sync rewrites', t => {
+test('buildPatchOverlay writes the canonical overlay once and skips in-sync rewrites', async t => {
   const dir = tempDir(t)
   const path = join(dir, HOST_GRAPH_PATCH_FILENAME)
-  const first = buildPatchOverlay(dir)
+  const first = await buildPatchOverlay(dir)
   assert.equal(first, path)
   assert.equal(readFileSync(path, 'utf8'), EXPECTED_OVERLAY)
   assert.equal(statSync(path).mode & 0o777, 0o600)
   const mtime = statSync(path).mtimeMs
-  const second = buildPatchOverlay(dir)
+  const second = await buildPatchOverlay(dir)
   assert.equal(second, path)
   assert.equal(statSync(path).mtimeMs, mtime, 'an in-sync overlay is not rewritten')
 })
 
-test('buildPatchOverlay self-heals a drifted overlay back to the canonical content', t => {
+test('buildPatchOverlay self-heals a drifted overlay back to the canonical content', async t => {
   const dir = tempDir(t)
-  buildPatchOverlay(dir)
+  await buildPatchOverlay(dir)
   const path = join(dir, HOST_GRAPH_PATCH_FILENAME)
   writeFileSync(path, '- insert: []\n', { mode: 0o600 })
-  buildPatchOverlay(dir)
+  await buildPatchOverlay(dir)
   assert.equal(readFileSync(path, 'utf8'), EXPECTED_OVERLAY)
 })
 
-test('buildPatchOverlay rejects a symlinked state root without writing through it', t => {
+test('buildPatchOverlay rejects a symlinked state root without writing through it', async t => {
   const anchor = tempDir(t)
   const outside = tempDir(t)
   const stateDir = join(anchor, 'state')
@@ -130,11 +130,11 @@ test('buildPatchOverlay rejects a symlinked state root without writing through i
     if (skipSymlinksUnavailable(error, t)) return
     throw error
   }
-  assert.throws(() => buildPatchOverlay(stateDir), /not a real directory/)
+  await assert.rejects(() => buildPatchOverlay(stateDir), /not a real directory/)
   assert.equal(existsSync(join(outside, HOST_GRAPH_PATCH_FILENAME)), false)
 })
 
-test('buildPatchOverlay rejects a preplanted leaf symlink and leaves its target untouched', t => {
+test('buildPatchOverlay rejects a preplanted leaf symlink and leaves its target untouched', async t => {
   const dir = tempDir(t)
   const path = join(dir, HOST_GRAPH_PATCH_FILENAME)
   const victim = join(dir, 'overlay-victim.yml')
@@ -146,15 +146,15 @@ test('buildPatchOverlay rejects a preplanted leaf symlink and leaves its target 
     if (skipSymlinksUnavailable(error, t)) return
     throw error
   }
-  assert.throws(() => buildPatchOverlay(dir), /private state leaf is unsafe/)
+  await assert.rejects(() => buildPatchOverlay(dir), /private state leaf is unsafe/)
   assert.equal(readFileSync(victim, 'utf8'), victimText)
 })
 
-test('buildPatchOverlay renders exactly the available host package rows', t => {
+test('buildPatchOverlay renders exactly the available host package rows', async t => {
   const dir = tempDir(t)
-  const path = buildPatchOverlay(dir, [HOST_GRAPH_INSERT, HOST_GIT_WORKTREE_INSERT])
+  const path = await buildPatchOverlay(dir, [HOST_GRAPH_INSERT, HOST_GIT_WORKTREE_INSERT])
   assert.equal(readFileSync(path, 'utf8'), EXPECTED_BOTH_OVERLAY)
-  buildPatchOverlay(dir, [HOST_GIT_WORKTREE_INSERT])
+  await buildPatchOverlay(dir, [HOST_GIT_WORKTREE_INSERT])
   const gitOnly = readFileSync(path, 'utf8')
   assert.ok(gitOnly.includes('id: git-worktree'))
   assert.ok(!gitOnly.includes('id: client-graph'), 'an unavailable package never leaves a dangling row')
@@ -262,10 +262,10 @@ function stageSource(t: any, distContent = 'export default {}\n') {
   return dir
 }
 
-test('ensureSeedPackage (host-graph) copies package.json + dist/index.js once, then skips in-sync copies', t => {
+test('ensureSeedPackage (host-graph) copies package.json + dist/index.js once, then skips in-sync copies', async t => {
   const dshHome = tempDir(t)
   const source = stageSource(t, 'export const v = 1\n')
-  const first = ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
+  const first = await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
   assert.equal(first, true)
   const target = seedTarget(dshHome)
   assert.equal(
@@ -275,22 +275,59 @@ test('ensureSeedPackage (host-graph) copies package.json + dist/index.js once, t
   assert.equal(readFileSync(join(target, 'dist', 'index.js'), 'utf8'), 'export const v = 1\n')
   assert.equal(statSync(join(target, 'dist', 'index.js')).mode & 0o777, 0o600)
   const mtime = statSync(join(target, 'dist', 'index.js')).mtimeMs
-  const second = ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
+  const second = await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
   assert.equal(second, false)
   assert.equal(statSync(join(target, 'dist', 'index.js')).mtimeMs, mtime, 'an in-sync seed is not rewritten')
 })
 
-test('ensureSeedPackage (host-graph) overwrites a drifted dist when the source content changes', t => {
+test('ensureSeedPackage reads a single source generation across asynchronous file writes', async t => {
   const dshHome = tempDir(t)
   const source = stageSource(t, 'export const v = 1\n')
-  ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
+  const pending = ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
   writeFileSync(join(source, 'dist', 'index.js'), 'export const v = 2\n')
-  const wrote = ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
+  assert.equal(await pending, true)
+  assert.equal(readFileSync(join(seedTarget(dshHome), 'dist', 'index.js'), 'utf8'), 'export const v = 1\n')
+})
+
+test('an invalidated seed finishes its current atomic file but never starts the next one', async t => {
+  const dshHome = tempDir(t)
+  const pending = ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, stageSource(t), undefined, () => {
+    throw new Error('runtime changed')
+  })
+  await assert.rejects(pending, /runtime changed/)
+  const target = seedTarget(dshHome)
+  assert.equal(existsSync(join(target, 'package.json')), true)
+  assert.equal(existsSync(join(target, 'dist', 'index.js')), false)
+})
+
+test('a failed seed drains other package writers before returning and never publishes an overlay', async t => {
+  const dir = tempDir(t)
+  const dshHome = join(dir, 'managed-home')
+  const sourceDir = stageSource(t)
+  const broken = stageSource(t)
+  await assert.rejects(resolveLocalHostGraphOverlay({
+    stateDir: dir,
+    dshHome,
+    entries: [
+      { insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir },
+      { insert: HOST_GIT_WORKTREE_INSERT, kind: 'host', source: 'packaged', sourceDir: broken, seedFiles: ['absent'] },
+    ],
+  }), /missing in package/)
+  assert.equal(existsSync(join(seedTarget(dshHome), 'dist', 'index.js')), true)
+  assert.equal(existsSync(join(dir, HOST_GRAPH_PATCH_FILENAME)), false)
+})
+
+test('ensureSeedPackage (host-graph) overwrites a drifted dist when the source content changes', async t => {
+  const dshHome = tempDir(t)
+  const source = stageSource(t, 'export const v = 1\n')
+  await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
+  writeFileSync(join(source, 'dist', 'index.js'), 'export const v = 2\n')
+  const wrote = await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source)
   assert.equal(wrote, true)
   assert.equal(readFileSync(join(seedTarget(dshHome), 'dist', 'index.js'), 'utf8'), 'export const v = 2\n')
 })
 
-test('ensureSeedPackage (host-graph) rejects a symlinked profile node_modules anchor without writing through it', t => {
+test('ensureSeedPackage (host-graph) rejects a symlinked profile node_modules anchor without writing through it', async t => {
   const dshHome = tempDir(t)
   const source = stageSource(t, 'export const safe = true\n')
   const outside = tempDir(t)
@@ -304,12 +341,12 @@ test('ensureSeedPackage (host-graph) rejects a symlinked profile node_modules an
     if (skipSymlinksUnavailable(error, t)) return
     throw error
   }
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source), /not a real directory/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source), /not a real directory/)
   assert.equal(readFileSync(sentinel, 'utf8'), 'DO NOT TOUCH')
   assert.equal(existsSync(join(outside, '@dsh-chamber')), false)
 })
 
-test('ensureSeedPackage (host-graph) rejects a symlinked chamber scope without creating the package outside the profile', t => {
+test('ensureSeedPackage (host-graph) rejects a symlinked chamber scope without creating the package outside the profile', async t => {
   const dshHome = tempDir(t)
   const source = stageSource(t, 'export const safe = true\n')
   const outside = tempDir(t)
@@ -323,12 +360,12 @@ test('ensureSeedPackage (host-graph) rejects a symlinked chamber scope without c
     if (skipSymlinksUnavailable(error, t)) return
     throw error
   }
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source), /not a real directory/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source), /not a real directory/)
   assert.equal(readFileSync(sentinel, 'utf8'), 'DO NOT TOUCH')
   assert.equal(existsSync(join(outside, 'dsh-chamber-seed-client-graph')), false)
 })
 
-test('ensureSeedPackage (host-graph) rejects a symlinked chamber package directory without writing outside the profile', t => {
+test('ensureSeedPackage (host-graph) rejects a symlinked chamber package directory without writing outside the profile', async t => {
   const dshHome = tempDir(t)
   const source = stageSource(t, 'export const safe = true\n')
   const outside = tempDir(t)
@@ -342,13 +379,13 @@ test('ensureSeedPackage (host-graph) rejects a symlinked chamber package directo
     if (skipSymlinksUnavailable(error, t)) return
     throw error
   }
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source), /not a real directory/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source), /not a real directory/)
   assert.equal(readFileSync(sentinel, 'utf8'), 'DO NOT TOUCH')
   assert.equal(existsSync(join(outside, 'package.json')), false)
   assert.equal(existsSync(join(outside, 'dist', 'index.js')), false)
 })
 
-test('ensureSeedPackage (host-graph) retains the ordinary source boundary for a symlinked package source', t => {
+test('ensureSeedPackage (host-graph) retains the ordinary source boundary for a symlinked package source', async t => {
   const dshHome = tempDir(t)
   const source = stageSource(t, 'export const linkedSource = true\n')
   const sourceLink = join(tempDir(t), 'source-link')
@@ -358,16 +395,16 @@ test('ensureSeedPackage (host-graph) retains the ordinary source boundary for a 
     if (skipSymlinksUnavailable(error, t)) return
     throw error
   }
-  assert.equal(ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, sourceLink), true)
+  assert.equal(await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, sourceLink), true)
   assert.equal(
     readFileSync(join(seedTarget(dshHome), 'dist', 'index.js'), 'utf8'),
     'export const linkedSource = true\n',
   )
 })
 
-test('ensureSeedPackage (host-graph) returns false without touching the profile when the source package is absent', t => {
+test('ensureSeedPackage (host-graph) returns false without touching the profile when the source package is absent', async t => {
   const dshHome = tempDir(t)
-  assert.equal(ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, join(dshHome, 'no-such-package')), false)
+  assert.equal(await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, join(dshHome, 'no-such-package')), false)
   assert.equal(existsSync(seedTarget(dshHome)), false)
 })
 
@@ -376,9 +413,9 @@ test('ensureSeedPackage (host-graph) returns false without touching the profile 
 // packages to node_modules/.ignored, which deleted the seeds and left the next in-process
 // loader reload with unresolvable --patch rows (2026-11 failure).
 
-test('ensureSeedPackage (host-graph) seeds the module-fallback level, never the pnpm-owned profile tree', t => {
+test('ensureSeedPackage (host-graph) seeds the module-fallback level, never the pnpm-owned profile tree', async t => {
   const dshHome = tempDir(t)
-  ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, stageSource(t))
+  await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, stageSource(t))
   assert.equal(existsSync(join(seedTarget(dshHome), 'dist', 'index.js')), true)
   assert.equal(
     existsSync(join(dshHome, 'profiles', 'web', 'node_modules')),
@@ -387,9 +424,9 @@ test('ensureSeedPackage (host-graph) seeds the module-fallback level, never the 
   )
 })
 
-test('a pnpm relink of the profile tree cannot prune the fallback seed (the row still resolves)', t => {
+test('a pnpm relink of the profile tree cannot prune the fallback seed (the row still resolves)', async t => {
   const dshHome = tempDir(t)
-  ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, stageSource(t))
+  await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, stageSource(t))
   // What an out-of-tree installed profile carries: pnpm's own packages and bookkeeping.
   const profileModules = join(dshHome, 'profiles', 'web', 'node_modules')
   mkdirSync(join(profileModules, 'left-pad'), { recursive: true })
@@ -452,13 +489,13 @@ test('removeLegacySeedCopy refuses a symlinked legacy scope instead of deleting 
   assert.equal(existsSync(outsidePackage), true)
 })
 
-test('ensureSeedPackage reuses the seed path for the Git worktree host package', t => {
+test('ensureSeedPackage reuses the seed path for the Git worktree host package', async t => {
   const dshHome = tempDir(t)
   const source = tempDir(t)
   mkdirSync(join(source, 'dist'), { recursive: true })
   writeFileSync(join(source, 'package.json'), JSON.stringify({ name: HOST_GIT_WORKTREE_PACKAGE_NAME }))
   writeFileSync(join(source, 'dist', 'index.js'), 'export default {}\n')
-  assert.equal(ensureSeedPackage(dshHome, HOST_GIT_WORKTREE_PACKAGE_NAME, source), true)
+  assert.equal(await ensureSeedPackage(dshHome, HOST_GIT_WORKTREE_PACKAGE_NAME, source), true)
   assert.equal(
     readFileSync(join(dshHome, 'profiles', 'node_modules', HOST_GIT_WORKTREE_PACKAGE_NAME, 'dist', 'index.js'), 'utf8'),
     'export default {}\n',
@@ -607,7 +644,7 @@ function writeBuiltSeedSource(dir: string, built: boolean): string {
   return sourceDir
 }
 
-test('resolveLocalHostGraphOverlay: a built artifact + an empty profile patch writes the overlay', t => {
+test('resolveLocalHostGraphOverlay: a built artifact + an empty profile patch writes the overlay', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   // A resolvable web-app layer: the unconditional remote-connection target is then an
@@ -615,7 +652,7 @@ test('resolveLocalHostGraphOverlay: a built artifact + an empty profile patch wr
   // stay the pure insert composition.
   enableWebAppBundle(dshHome)
   const sourceDir = writeBuiltSeedSource(dir, true)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
@@ -651,13 +688,13 @@ const EXPECTED_GRAPH_OPEN_IN_OVERLAY = `- insert:
       name: '${HOST_OPEN_IN_PACKAGE_NAME}'
 `
 
-test('resolveLocalHostGraphOverlay: a seeded chamber open-in appends the official host disable (exact row)', t => {
+test('resolveLocalHostGraphOverlay: a seeded chamber open-in appends the official host disable (exact row)', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   enableWebAppBundle(dshHome)
   const graphSource = writeBuiltSeedSource(dir, true)
   const openInSource = writeBuiltHostSource(dir, HOST_OPEN_IN_PACKAGE_NAME, 'open-in', 'export const openIn = 1\n')
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [
@@ -677,7 +714,7 @@ test('resolveLocalHostGraphOverlay: a seeded chamber open-in appends the officia
   assert.equal(OFFICIAL_OPEN_IN_DISABLE.name, '@deepseek-ai/dsh-host-open-in-app')
 })
 
-test('resolveLocalHostGraphOverlay: a user-owned open-in row still gets the official disable (disable-only overlay)', t => {
+test('resolveLocalHostGraphOverlay: a user-owned open-in row still gets the official disable (disable-only overlay)', async t => {
   const dir = tempDir(t)
   // The user's own layer already mounts both chamber rows, so there is nothing
   // to insert — but the official host half is still superseded and its disable
@@ -692,7 +729,7 @@ test('resolveLocalHostGraphOverlay: a user-owned open-in row still gets the offi
   enableWebAppBundle(dshHome)
   const graphSource = writeBuiltSeedSource(dir, true)
   const openInSource = writeBuiltHostSource(dir, HOST_OPEN_IN_PACKAGE_NAME, 'open-in', 'export const openIn = 1\n')
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [
@@ -751,7 +788,7 @@ function enableForgeBundle(dshHome: string, patch: string = FORGE_PATCH): void {
   writeFileSync(join(packageDir, 'cordis.patch.yml'), patch)
 }
 
-test('resolveLocalHostGraphOverlay: live and startup activation both leave Forge providers to the profile', t => {
+test('resolveLocalHostGraphOverlay: live and startup activation both leave Forge providers to the profile', async t => {
   const stateDir = tempDir(t)
   const dshHome = writeLocalProfileFixture(stateDir, '[]\n')
   const sourceDir = writeBuiltSeedSource(stateDir, true)
@@ -763,28 +800,28 @@ test('resolveLocalHostGraphOverlay: live and startup activation both leave Forge
     log() {},
     warn() {},
   }
-  const original = resolveLocalHostGraphOverlay(input)
+  const original = await resolveLocalHostGraphOverlay(input)
   assert.ok(original)
   assert.equal(readFileSync(original, 'utf8'), EXPECTED_OVERLAY)
 
   enableForgeBundle(dshHome)
   assert.equal(readFileSync(original, 'utf8'), EXPECTED_OVERLAY, 'live activation reuses the running overlay')
-  assert.equal(resolveLocalHostGraphOverlay(input), original)
+  assert.equal(await resolveLocalHostGraphOverlay(input), original)
   assert.equal(readFileSync(original, 'utf8'), EXPECTED_OVERLAY, 'restart leaves both providers to the bundle')
 
   const patchPath = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
   writeFileSync(patchPath, GITLAB_USER_DISABLE_ROW)
-  assert.equal(resolveLocalHostGraphOverlay(input), original)
+  assert.equal(await resolveLocalHostGraphOverlay(input), original)
   assert.equal(readFileSync(original, 'utf8'), EXPECTED_OVERLAY)
   assert.equal(readFileSync(patchPath, 'utf8'), GITLAB_USER_DISABLE_ROW, 'the profile retains its provider choice')
 })
 
-test('resolveLocalHostGraphOverlay: a RENAMED row id (same package) in an ENABLED bundle is fail-closed', t => {
+test('resolveLocalHostGraphOverlay: a RENAMED row id (same package) in an ENABLED bundle is fail-closed', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = writeBuiltSeedSource(dir, true)
   enableForgeBundle(dshHome)
-  assert.throws(
+  await assert.rejects(
     () => resolveLocalHostGraphOverlay({
       stateDir: dir,
       dshHome,
@@ -797,14 +834,14 @@ test('resolveLocalHostGraphOverlay: a RENAMED row id (same package) in an ENABLE
   )
 })
 
-test('resolveLocalHostGraphOverlay: a panel row id is addressable after the rc.2 flatten', t => {
+test('resolveLocalHostGraphOverlay: a panel row id is addressable after the rc.2 flatten', async t => {
   // rc.2 removed the optional-forge-panel group: the worktree row is top-level again,
   // so a panel row disable is addressed at that depth.
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = writeBuiltSeedSource(dir, true)
   enableForgeBundle(dshHome)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
@@ -825,7 +862,7 @@ test('resolveLocalHostGraphOverlay: a panel row id is addressable after the rc.2
   )
 })
 
-test('resolveLocalHostGraphOverlay: an enabled bundle disable rides a disable-only overlay when the user patch owns the insert', t => {
+test('resolveLocalHostGraphOverlay: an enabled bundle disable rides a disable-only overlay when the user patch owns the insert', async t => {
   const dir = tempDir(t)
   // The user's own layer mounts the chamber row already: there is nothing to insert, but the
   // bundle-row disable is not an insert identity and must still ride a --patch file.
@@ -833,7 +870,7 @@ test('resolveLocalHostGraphOverlay: an enabled bundle disable rides a disable-on
   const sourceDir = writeBuiltSeedSource(dir, true)
   enableWebAppBundle(dshHome)
   enableForgeBundle(dshHome)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
@@ -845,7 +882,7 @@ test('resolveLocalHostGraphOverlay: an enabled bundle disable rides a disable-on
   assert.equal(readFileSync(overlay as string, 'utf8'), GITLAB_USER_DISABLE_ROW)
 })
 
-test('resolveLocalHostGraphOverlay: a row already owned by the profile patch yields no overlay AND clears the leftover file', t => {
+test('resolveLocalHostGraphOverlay: a row already owned by the profile patch yields no overlay AND clears the leftover file', async t => {
   const dir = tempDir(t)
   // A previous spawn DID pass the overlay: its row is still on disk while the
   // user's own patch layer has since taken the row over (the production path
@@ -855,7 +892,7 @@ test('resolveLocalHostGraphOverlay: a row already owned by the profile patch yie
   const dshHome = writeLocalProfileFixture(dir, EXPECTED_OVERLAY)
   enableWebAppBundle(dshHome)
   const sourceDir = writeBuiltSeedSource(dir, true)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
@@ -869,7 +906,7 @@ test('resolveLocalHostGraphOverlay: a row already owned by the profile patch yie
   assert.equal(existsSync(join(seedTarget(dshHome), 'dist', 'index.js')), true)
 })
 
-test('resolveLocalHostGraphOverlay: no built artifact yields no overlay, clears the leftover file AND logs the error', t => {
+test('resolveLocalHostGraphOverlay: no built artifact yields no overlay, clears the leftover file AND logs the error', async t => {
   const dir = tempDir(t)
   const stale = join(dir, HOST_GRAPH_PATCH_FILENAME)
   writeFileSync(stale, EXPECTED_OVERLAY)
@@ -878,7 +915,7 @@ test('resolveLocalHostGraphOverlay: no built artifact yields no overlay, clears 
   const sourceDir = writeBuiltSeedSource(dir, false)
   const warns: string[] = []
   const errors: string[] = []
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
@@ -901,7 +938,7 @@ test('resolveLocalHostGraphOverlay: no built artifact yields no overlay, clears 
   assert.ok(errors[0].includes('no --patch row for it'), errors[0])
 })
 
-test('resolveLocalHostGraphOverlay: an incomplete desktop-synced residue (dist only, no manifest) is skipped and the spawn proceeds', t => {
+test('resolveLocalHostGraphOverlay: an incomplete desktop-synced residue (dist only, no manifest) is skipped and the spawn proceeds', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const graphSource = writeBuiltSeedSource(dir, true)
@@ -912,7 +949,7 @@ test('resolveLocalHostGraphOverlay: an incomplete desktop-synced residue (dist o
   writeFileSync(join(residue, 'dist', 'index.js'), 'export const residue = 1\n')
   const warns: string[] = []
   let domains: readonly string[] | null = null
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [
@@ -937,13 +974,13 @@ test('resolveLocalHostGraphOverlay: an incomplete desktop-synced residue (dist o
   assert.equal(existsSync(seedTarget(dshHome)), true, 'the healthy packaged row is still seeded')
 })
 
-test('resolveLocalHostGraphOverlay: a PACKAGED artifact without its manifest is still fatal (real packaging defect)', t => {
+test('resolveLocalHostGraphOverlay: a PACKAGED artifact without its manifest is still fatal (real packaging defect)', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = join(dir, 'packaged-without-manifest')
   mkdirSync(join(sourceDir, 'dist'), { recursive: true })
   writeFileSync(join(sourceDir, 'dist', 'index.js'), 'export const broken = 1\n')
-  assert.throws(() => resolveLocalHostGraphOverlay({
+  await assert.rejects(() => resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: ['clientGraph/graph'] }],
@@ -1221,7 +1258,7 @@ test('createControlPlane.startLocal() skips an absent extra seed entry (stub) wi
 // ensureSeedPackage (host graph): fail-loud on a source missing a declared file
 // ---------------------------------------------------------------------------
 
-test('ensureSeedPackage (host-graph) throws when the source exists but a declared file is missing', t => {
+test('ensureSeedPackage (host-graph) throws when the source exists but a declared file is missing', async t => {
   const dshHome = tempDir(t)
   // dist/index.js present but package.json missing — the caller's gate (dist
   // artifact only) passes, so this is the shipped-but-broken module A case:
@@ -1229,19 +1266,19 @@ test('ensureSeedPackage (host-graph) throws when the source exists but a declare
   const distOnly = tempDir(t)
   mkdirSync(join(distOnly, 'dist'), { recursive: true })
   writeFileSync(join(distOnly, 'dist', 'index.js'), 'export const v = 1\n')
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, distOnly), /missing in package/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, distOnly), /missing in package/)
   // package.json present but dist/index.js missing — the same fail-loud
   // contract on the other declared file.
   const manifestOnly = tempDir(t)
   writeFileSync(join(manifestOnly, 'package.json'), JSON.stringify({ name: HOST_GRAPH_PACKAGE_NAME, version: '0.0.0', main: 'dist/index.js' }) + '\n')
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, manifestOnly), /missing in package/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, manifestOnly), /missing in package/)
 })
 
 // ---------------------------------------------------------------------------
 // ensureSeedPackage: seedFiles override, deep target dirs, validation
 // ---------------------------------------------------------------------------
 
-test('ensureSeedPackage seeds a custom seedFiles set with arbitrary-depth real target dirs', t => {
+test('ensureSeedPackage seeds a custom seedFiles set with arbitrary-depth real target dirs', async t => {
   const dshHome = tempDir(t)
   const source = tempDir(t)
   mkdirSync(join(source, 'dist'), { recursive: true })
@@ -1252,7 +1289,7 @@ test('ensureSeedPackage seeds a custom seedFiles set with arbitrary-depth real t
   // Root file + dist + an arbitrary-depth asset — every non-root component
   // gets its own final-component parent (a real directory, never a symlink).
   assert.equal(
-    ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['package.json', 'dist/index.js', 'assets/css/app.css']),
+    await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['package.json', 'dist/index.js', 'assets/css/app.css']),
     true,
   )
   const target = join(dshHome, 'profiles', 'node_modules', HOST_GRAPH_PACKAGE_NAME)
@@ -1265,29 +1302,29 @@ test('ensureSeedPackage seeds a custom seedFiles set with arbitrary-depth real t
   assert.deepEqual(readdirSync(target).sort(), ['assets', 'dist', 'package.json'])
   // Idempotent second pass: no rewrite.
   assert.equal(
-    ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['package.json', 'dist/index.js', 'assets/css/app.css']),
+    await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['package.json', 'dist/index.js', 'assets/css/app.css']),
     false,
   )
 })
 
-test('ensureSeedPackage returns false for a null sourceDir without touching the profile', t => {
+test('ensureSeedPackage returns false for a null sourceDir without touching the profile', async t => {
   const dshHome = tempDir(t)
-  assert.equal(ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, null), false)
+  assert.equal(await ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, null), false)
   assert.equal(existsSync(join(dshHome, 'profiles', 'node_modules', '@dsh-chamber')), false)
 })
 
-test('ensureSeedPackage rejects malformed seedFiles entries fail-loud', t => {
+test('ensureSeedPackage rejects malformed seedFiles entries fail-loud', async t => {
   const dshHome = tempDir(t)
   const source = tempDir(t)
   mkdirSync(join(source, 'dist'), { recursive: true })
   writeFileSync(join(source, 'package.json'), JSON.stringify({ name: HOST_GRAPH_PACKAGE_NAME, version: '0.0.0', main: 'dist/index.js' }) + '\n')
   writeFileSync(join(source, 'dist', 'index.js'), 'export const v = 1\n')
   // An empty set would seed nothing yet emit an overlay row — refused.
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, []), /must not be empty/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, []), /must not be empty/)
   // Path traversal and absolute paths must never escape the package dir.
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['../package.json']), /invalid seed file path/)
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['/etc/passwd']), /invalid seed file path/)
-  assert.throws(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['']), /invalid seed file path/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['../package.json']), /invalid seed file path/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['/etc/passwd']), /invalid seed file path/)
+  await assert.rejects(() => ensureSeedPackage(dshHome, HOST_GRAPH_PACKAGE_NAME, source, ['']), /invalid seed file path/)
   assert.equal(existsSync(join(dshHome, 'profiles', 'node_modules', '@dsh-chamber')), false)
 })
 
@@ -1398,7 +1435,7 @@ test('the seed registry refuses a non-canonical host entry before any profile wr
 // 迁移：旧的 profile-tree seed 副本（pnpm 管）→ fallback 层（profiles/node_modules）
 // ---------------------------------------------------------------------------
 
-test('resolveLocalHostGraphOverlay migrates a legacy profile-tree seed copy to the fallback level', t => {
+test('resolveLocalHostGraphOverlay migrates a legacy profile-tree seed copy to the fallback level', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = writeBuiltSeedSource(dir, true)
@@ -1409,7 +1446,7 @@ test('resolveLocalHostGraphOverlay migrates a legacy profile-tree seed copy to t
   writeFileSync(join(legacy, 'dist', 'index.js'), 'export const stale = 1\n')
   mkdirSync(join(profileModules, 'left-pad'), { recursive: true })
   const logs: string[] = []
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: ['clientGraph/graph'] }],
@@ -1428,7 +1465,7 @@ test('resolveLocalHostGraphOverlay migrates a legacy profile-tree seed copy to t
 // 发空集，且 dsh profile 一个字节都不写。
 // ---------------------------------------------------------------------------
 
-test('resolveLocalHostGraphOverlay: 安全模式跳过全部 seeding、清遗留 overlay、期望集为空', t => {
+test('resolveLocalHostGraphOverlay: 安全模式跳过全部 seeding、清遗留 overlay、期望集为空', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = writeBuiltSeedSource(dir, true)
@@ -1436,7 +1473,7 @@ test('resolveLocalHostGraphOverlay: 安全模式跳过全部 seeding、清遗留
   writeFileSync(stale, EXPECTED_OVERLAY)
   const logs: string[] = []
   let domains: readonly string[] | null = null
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: ['clientGraph/graph'] }],
@@ -1453,12 +1490,12 @@ test('resolveLocalHostGraphOverlay: 安全模式跳过全部 seeding、清遗留
   assert.ok(logs.some(line => line.includes('安全模式')), '安全模式跳过必须 loud 一行')
 })
 
-test('resolveLocalHostGraphOverlay: 安全模式只认字面量 1（=0/缺省照常 seed，下次普通启动自动恢复）', t => {
+test('resolveLocalHostGraphOverlay: 安全模式只认字面量 1（=0/缺省照常 seed，下次普通启动自动恢复）', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   enableWebAppBundle(dshHome)
   const sourceDir = writeBuiltSeedSource(dir, true)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
@@ -1551,7 +1588,7 @@ function writeWebAppBundle(packageDir: string, patch: string): void {
   writeFileSync(join(packageDir, 'cordis.patch.yml'), patch)
 }
 
-test('packaged HMR defaults to a slower stat interval and honors a profile-owned rule', t => {
+test('packaged HMR defaults to a slower stat interval and honors a profile-owned rule', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '[]\n')
   const workspace = join(dir, 'builtin')
@@ -1561,23 +1598,23 @@ test('packaged HMR defaults to a slower stat interval and honors a profile-owned
     startupPluginCapabilities: { packagedDshWorkspace: workspace },
     bundleRowDisables: [],
   }
-  const overlay = resolveLocalHostGraphOverlay(input)
+  const overlay = await resolveLocalHostGraphOverlay(input)
   assert.ok(overlay)
   assert.equal(readFileSync(overlay, 'utf8'), '- id: client-hmr\n  config:\n    pollIntervalMs: 15000\n')
-  assert.equal(resolveLocalHostGraphOverlay({ ...input, dshWorkspacePath: join(dir, 'downloaded') }), null)
+  assert.equal(await resolveLocalHostGraphOverlay({ ...input, dshWorkspacePath: join(dir, 'downloaded') }), null)
   const profile = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
   const developerConfig = '- id: client-hmr\n  config:\n    pollIntervalMs: 250\n'
   writeFileSync(profile, developerConfig)
-  assert.equal(resolveLocalHostGraphOverlay(input), null)
+  assert.equal(await resolveLocalHostGraphOverlay(input), null)
   assert.equal(readFileSync(profile, 'utf8'), developerConfig)
   writeFileSync(profile, '[]\n')
   enableWebAppBundle(dshHome, "- insert:\n    - id: client-hmr\n      name: '@fixture/custom-hmr'\n")
-  assert.equal(resolveLocalHostGraphOverlay(input), null, 'the row name as well as its id identifies the packaged HMR')
+  assert.equal(await resolveLocalHostGraphOverlay(input), null, 'the row name as well as its id identifies the packaged HMR')
   enableWebAppBundle(dshHome, "- insert:\n    - id: client-hmr\n      name: '@deepseek-ai/dsh-client-hmr'\n")
   writeFileSync(join(dshHome, 'profiles', 'web', 'package.json'), JSON.stringify({
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
   }))
-  assert.equal(resolveLocalHostGraphOverlay(input), null, 'an installed but disabled web-app bundle has no HMR override')
+  assert.equal(await resolveLocalHostGraphOverlay(input), null, 'an installed but disabled web-app bundle has no HMR override')
 })
 
 /** The exact startup block the Swift planner produces for the fixture above. */
@@ -1590,40 +1627,40 @@ function expectedStartupBlock(fixture: StartupPluginFixture, dshHome: string): s
     + `        assetRoot: '${fixture.officeSkillsDir}'\n`
 }
 
-test('buildPatchOverlay: the 4th startupOverlayText appends after the chamber rows; 3-arg bytes stay canonical', t => {
+test('buildPatchOverlay: the 4th startupOverlayText appends after the chamber rows; 3-arg bytes stay canonical', async t => {
   const dir = tempDir(t)
   const path = join(dir, HOST_GRAPH_PATCH_FILENAME)
   const startup = "- insert:\n    - id: chamber-office-skills\n      name: '@deepseek-ai/dsh-skill-office'\n      config:\n        assetRoot: '/tmp/office'\n        cli: false\n"
-  buildPatchOverlay(dir, [HOST_GRAPH_INSERT], [], startup)
+  await buildPatchOverlay(dir, [HOST_GRAPH_INSERT], [], startup)
   assert.equal(readFileSync(path, 'utf8'), EXPECTED_OVERLAY + startup,
     'the startup block is the overlay array\'s second patch object')
-  buildPatchOverlay(dir)
+  await buildPatchOverlay(dir)
   assert.equal(readFileSync(path, 'utf8'), EXPECTED_OVERLAY,
     'the legacy 3-arg call keeps the canonical bytes byte-for-byte')
 })
 
-test('buildPatchOverlay: startup-only and disable+startup overlays are valid patch lists', t => {
+test('buildPatchOverlay: startup-only and disable+startup overlays are valid patch lists', async t => {
   const dir = tempDir(t)
   const path = join(dir, HOST_GRAPH_PATCH_FILENAME)
   const startup = "- insert:\n    - id: chamber-workspace-dependencies\n      name: '@deepseek-ai/dsh-tool-workspace-dependencies'\n      config:\n        source: '/tmp/runtime'\n        root: '/tmp/root'\n"
-  const startupOnly = buildPatchOverlay(dir, [], [], startup)
+  const startupOnly = await buildPatchOverlay(dir, [], [], startup)
   assert.equal(readFileSync(startupOnly, 'utf8'), startup,
     'startup-only: the chamber insert renderer is skipped, not called with an empty list')
-  buildPatchOverlay(dir, [], [OFFICIAL_OPEN_IN_DISABLE], startup)
+  await buildPatchOverlay(dir, [], [OFFICIAL_OPEN_IN_DISABLE], startup)
   assert.equal(readFileSync(path, 'utf8'), OFFICIAL_OPEN_IN_DISABLE_ROW + startup,
     'the id-targeted disable stays ahead of the startup insert object')
-  assert.throws(
+  await assert.rejects(
     () => buildPatchOverlay(dir, [], [], ''),
     /overlay requires at least one row/,
     'a wholly empty overlay still fails with the historical message',
   )
 })
 
-test('resolveLocalHostGraphOverlay: startup capabilities alone yield a startup-only overlay', t => {
+test('resolveLocalHostGraphOverlay: startup capabilities alone yield a startup-only overlay', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const fixture = writeStartupPluginFixture(dir)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1642,12 +1679,12 @@ test('resolveLocalHostGraphOverlay: startup capabilities alone yield a startup-o
     'startup-only: no chamber seed rows are invented')
 })
 
-test('resolveLocalHostGraphOverlay: startup rows append after the chamber insert bundle', t => {
+test('resolveLocalHostGraphOverlay: startup rows append after the chamber insert bundle', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const fixture = writeStartupPluginFixture(dir)
   const sourceDir = writeBuiltSeedSource(dir, true)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1663,13 +1700,13 @@ test('resolveLocalHostGraphOverlay: startup rows append after the chamber insert
   assert.ok(text.includes("id: chamber-office-skills"), text)
 })
 
-test('resolveLocalHostGraphOverlay: startup rows disappearing clear the previous overlay', t => {
+test('resolveLocalHostGraphOverlay: startup rows disappearing clear the previous overlay', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   enableWebAppBundle(dshHome)
   const fixture = writeStartupPluginFixture(dir)
   const stale = join(dir, HOST_GRAPH_PATCH_FILENAME)
-  const first = resolveLocalHostGraphOverlay({
+  const first = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1680,7 +1717,7 @@ test('resolveLocalHostGraphOverlay: startup rows disappearing clear the previous
     warn() {},
   })
   assert.equal(first, stale, 'the startup rows need a --patch file')
-  const second = resolveLocalHostGraphOverlay({
+  const second = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1693,12 +1730,12 @@ test('resolveLocalHostGraphOverlay: startup rows disappearing clear the previous
     'a leftover overlay would report rows this spawn does not mount')
 })
 
-test('resolveLocalHostGraphOverlay: the rc.2 web-app office row is disabled beside the local office row', t => {
+test('resolveLocalHostGraphOverlay: the rc.2 web-app office row is disabled beside the local office row', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const fixture = writeStartupPluginFixture(dir)
   enableWebAppBundle(dshHome)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1714,7 +1751,7 @@ test('resolveLocalHostGraphOverlay: the rc.2 web-app office row is disabled besi
   )
 })
 
-test('packaged Office assets reuse the exact bundle row and choose bundled Python', t => {
+test('packaged Office assets reuse the exact bundle row and choose bundled Python', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const fixture = writeStartupPluginFixture(dir)
@@ -1722,7 +1759,7 @@ test('packaged Office assets reuse the exact bundle row and choose bundled Pytho
   const assets = join(fixture.workspace, 'node_modules/@deepseek-ai/dsh-skill-office/assets/office')
   mkdirSync(assets, { recursive: true })
   writeFileSync(join(assets, 'SKILL.md'), '# Packaged asset')
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1737,7 +1774,7 @@ test('packaged Office assets reuse the exact bundle row and choose bundled Pytho
   assert.match(text, /chamber-workspace-dependencies/u)
 })
 
-test('a fresh web profile uses the active CLI template before planning Office and remote-connection rows', t => {
+test('a fresh web profile uses the active template before planning Office and remote-connection rows', async t => {
   const dir = tempDir(t)
   const dshHome = join(dir, 'managed-home')
   const fixture = writeStartupPluginFixture(dir)
@@ -1758,6 +1795,8 @@ mkdirSync(directory, {recursive: true})
 writeFileSync(join(directory, 'package.json'), ${JSON.stringify(profile)})
 `)
   writeWebAppBundle(join(scope, 'dsh-web-app'), `- insert:
+    - id: locale
+      name: '@deepseek-ai/dsh-client-locale'
     - id: skill-office
       name: '@deepseek-ai/dsh-skill-office'
     - id: remote-connection
@@ -1770,38 +1809,99 @@ writeFileSync(join(directory, 'package.json'), ${JSON.stringify(profile)})
     stateDir: dir, dshHome, dshWorkspacePath: fixture.workspace, entries: [],
     startupPluginCapabilities: fixture.capabilities, log() {}, warn() {},
   }
-  const overlay = () => {
-    const path = resolveLocalHostGraphOverlay(input)
+  const prepare = () => prepareLocalHostGraphOverlay(input, new AbortController().signal)
+  const overlay = async () => {
+    const apply = await prepare()
+    const path = await apply()
     assert.ok(path)
     return readFileSync(path, 'utf8')
   }
-  const fresh = overlay()
+  const fresh = await overlay()
+  const locale = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
+  assert.equal(readFileSync(locale, 'utf8'), '- id: locale\n  name: "@deepseek-ai/dsh-client-locale"\n  config:\n    preference: zh\n')
+  assert.equal(existsSync(join(dshHome, 'settings.yaml')), false, 'no migration after the loader settles')
+  if (process.platform !== 'win32') assert.equal(statSync(locale).mode & 0o777, 0o600)
+  assert.equal(existsSync(join(dshHome, 'profiles', 'web', 'package.json')), false, 'dsh owns profile initialization')
+
   assert.match(fresh, /- id: skill-office\n  name: '@deepseek-ai\/dsh-skill-office'\n  config:\n    pythonEnvironment: workspace-dependencies/u)
   assert.match(fresh, /- id: remote-connection\n  name: '@deepseek-ai\/dsh-client-remote-connection'\n  disabled: true/u)
   assert.doesNotMatch(fresh, /chamber-office-skills/u)
   const manifest = join(dshHome, 'profiles', 'web', 'package.json')
   assert.equal(existsSync(manifest), false, 'the inspection leaves the managed profile uninitialized')
 
+  // Use the catalog visible to app-boot, even if a second version is hoisted.
+  const boot = join(scope, 'dsh-app-boot')
+  const bundles = join(boot, 'node_modules', '@deepseek-ai', 'dsh-official-bundles')
+  const hoisted = join(scope, 'dsh-official-bundles')
+  mkdirSync(bundles, { recursive: true })
+  mkdirSync(hoisted, { recursive: true })
+  writeFileSync(join(cli, 'package.json'), JSON.stringify({
+    name: '@deepseek-ai/dsh', type: 'commonjs', exports: { './profile-boot': './lib/bin.js' },
+  }))
+  writeFileSync(join(boot, 'index.js'), '')
+  writeFileSync(join(hoisted, 'index.js'), 'exports.PROFILE_TEMPLATES = { web: { bundles: ["other"] } }')
+  const catalog = join(bundles, 'index.js')
+  writeFileSync(catalog, 'exports.PROFILE_TEMPLATES = { web: { bundles: [null] } }')
+  assert.equal(await overlay(), fresh, 'unrecognized templates fall back to the CLI')
+  writeFileSync(catalog, 'exports.PROFILE_TEMPLATES = { web: { bundles: ["@deepseek-ai/dsh-web-app"] } }')
+  writeFileSync(bin, 'throw new Error("a public template must bypass CLI startup")')
+  assert.equal(await overlay(), fresh)
+
   rmSync(join(assets, 'SKILL.md'))
-  const legacy = overlay()
+  const legacy = await overlay()
   assert.ok(legacy.includes(WEB_APP_SKILL_OFFICE_DISABLE_ROW), legacy)
   assert.match(legacy, /- id: chamber-office-skills/u)
 
+  const pending = await prepare()
   mkdirSync(join(dshHome, 'profiles', 'web'), { recursive: true })
   writeFileSync(manifest, '{"dsh":{"profile":{"bundles":[]}}}')
   writeFileSync(bin, 'throw new Error("existing profiles must skip the template probe")')
-  const explicit = overlay()
+  writeFileSync(catalog, 'throw new Error("existing profiles must skip template imports")')
+  const pendingPath = await pending()
+  assert.ok(pendingPath)
+  const justCreated = readFileSync(pendingPath, 'utf8')
+  const explicit = await overlay()
+  assert.equal(justCreated, explicit, 'a newly created profile overrides the template before writing')
   assert.doesNotMatch(explicit, /remote-connection|\n- id: skill-office/u)
   assert.match(explicit, /- id: chamber-office-skills/u)
+
+  const existing = await prepare()
+  rmSync(manifest)
+  await assert.rejects(existing, /profile disappeared/u)
 })
 
-test('resolveLocalHostGraphOverlay: the unconditional remote-connection disable rides every local overlay (H)', t => {
+test('stopping a first launch cancels the scratch CLI and leaves the managed home untouched', async t => {
+  const dir = tempDir(t)
+  const dshHome = join(dir, 'managed-home')
+  const cli = join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'lib')
+  const started = join(dir, 'started')
+  mkdirSync(cli, { recursive: true })
+  writeFileSync(join(cli, 'bin.js'), `
+    require('node:fs').writeFileSync(${JSON.stringify(started)}, process.env.DSH_HOME)
+    setInterval(() => {}, 1000)
+  `)
+  const controller = new AbortController()
+  const result = prepareLocalHostGraphOverlay({
+    stateDir: dir, dshHome, dshWorkspacePath: dir, entries: [],
+  }, controller.signal)
+  const cancelled = assert.rejects(result, { name: 'AbortError' })
+  try {
+    await waitFor(() => existsSync(started) && statSync(started).size > 0)
+  } finally {
+    controller.abort()
+    await cancelled
+  }
+  assert.equal(existsSync(readFileSync(started, 'utf8')), false, 'scratch directory was reclaimed')
+  assert.equal(existsSync(dshHome), false)
+})
+
+test('resolveLocalHostGraphOverlay: the unconditional remote-connection disable rides every local overlay (H)', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   enableWebAppBundle(dshHome,
     "- insert:\n    - id: remote-connection\n      name: '@deepseek-ai/dsh-client-remote-connection'\n")
   const sourceDir = writeBuiltSeedSource(dir, true)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [{ insert: HOST_GRAPH_INSERT, kind: 'host', source: 'packaged', sourceDir, probeDomains: [] }],
@@ -1819,13 +1919,13 @@ test('resolveLocalHostGraphOverlay: the unconditional remote-connection disable 
   )
 })
 
-test('resolveLocalHostGraphOverlay: an incomplete office asset tree never over-disables the bundle row', t => {
+test('resolveLocalHostGraphOverlay: an incomplete office asset tree never over-disables the bundle row', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const fixture = writeStartupPluginFixture(dir)
   rmSync(fixture.officeSkillsDir, { recursive: true, force: true })
   enableWebAppBundle(dshHome)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1841,13 +1941,13 @@ test('resolveLocalHostGraphOverlay: an incomplete office asset tree never over-d
   assert.ok(text.includes('chamber-workspace-dependencies'), 'the independent payload row still mounts')
 })
 
-test('resolveLocalHostGraphOverlay: a user-layer skill-office row is a live mount and disables the bundle duplicate', t => {
+test('resolveLocalHostGraphOverlay: a user-layer skill-office row is a live mount and disables the bundle duplicate', async t => {
   const dir = tempDir(t)
   const userPatch = "- insert:\n    - id: user-office-skills\n      name: '@deepseek-ai/dsh-skill-office'\n"
   const dshHome = writeLocalProfileFixture(dir, userPatch)
   const fixture = writeStartupPluginFixture(dir)
   enableWebAppBundle(dshHome)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1863,14 +1963,14 @@ test('resolveLocalHostGraphOverlay: a user-layer skill-office row is a live moun
     'the planner reuses the user identity instead of repeating it')
 })
 
-test('resolveLocalHostGraphOverlay: an OLDER runtime without the bundle office row still spawns (rollback safety)', t => {
+test('resolveLocalHostGraphOverlay: an OLDER runtime without the bundle office row still spawns (rollback safety)', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const fixture = writeStartupPluginFixture(dir)
   // rc.1 web-app mounts only office-to-pdf: no skill-office row to disable.
   enableWebAppBundle(dshHome, "- insert:\n    - id: office-to-pdf\n      name: '@deepseek-ai/dsh-office-to-pdf'\n")
   const logs: string[] = []
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,
@@ -1885,13 +1985,13 @@ test('resolveLocalHostGraphOverlay: an OLDER runtime without the bundle office r
   assert.ok(logs.some(message => message.includes('nothing to disable')), logs.join(' | '))
 })
 
-test('resolveLocalHostGraphOverlay: safe mode suppresses startup rows and clears the overlay', t => {
+test('resolveLocalHostGraphOverlay: safe mode suppresses startup rows and clears the overlay', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const fixture = writeStartupPluginFixture(dir)
   const stale = join(dir, HOST_GRAPH_PATCH_FILENAME)
   writeFileSync(stale, expectedStartupBlock(fixture, dshHome))
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     dshWorkspacePath: fixture.workspace,

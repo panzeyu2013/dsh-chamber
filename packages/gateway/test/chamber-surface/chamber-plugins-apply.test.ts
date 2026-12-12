@@ -61,8 +61,8 @@ async function uploadCache(stateDir: string, next: SeedFiles = files()): Promise
 }
 
 /** Seed the managed home through the REAL seeder (never a hand-written target). */
-function seedCopy(stateDir: string): void {
-  const wrote = ensureSeedPackage(dshHomeFor(stateDir), PACKAGE_NAME, syncedSourceDir(stateDir, PACKAGE_NAME))
+async function seedCopy(stateDir: string): Promise<void> {
+  const wrote = await ensureSeedPackage(dshHomeFor(stateDir), PACKAGE_NAME, syncedSourceDir(stateDir, PACKAGE_NAME))
   assert.equal(wrote, true, 'the real seeder must write the first copy')
 }
 
@@ -105,7 +105,7 @@ function writeSeedManifest(stateDir: string, manifest: string): void {
 test('the projection reads exactly the fallback copy the real seeder wrote; equal copies are not pending', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   const dirs = seededHostPackageDirs(dshHomeFor(stateDir), PACKAGE_NAME)
   assert.equal(existsSync(dirs.legacy), false, 'the seeder must never write the legacy shadow')
   assert.equal(existsSync(join(dirs.fallback, 'package.json')), true)
@@ -122,7 +122,7 @@ test('the projection reads exactly the fallback copy the real seeder wrote; equa
 test('a changed dist artifact is a pending restart (true)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   await uploadCache(stateDir, files(MANIFEST, 'export const graph = 2\n'))
   assert.equal(pending(stateDir), true)
 })
@@ -138,7 +138,7 @@ for (const [field, extra] of RESOLUTION_VARIANTS) {
   test('a changed manifest resolution field (' + field + ') is a pending restart (true)', async t => {
     const stateDir = scratch(t)
     await uploadCache(stateDir)
-    seedCopy(stateDir)
+    await seedCopy(stateDir)
     const changed = JSON.stringify({ name: PACKAGE_NAME, version: '1.0.0', main: 'dist/index.js', ...extra })
     await uploadCache(stateDir, files(changed))
     assert.equal(pending(stateDir), true)
@@ -148,7 +148,7 @@ for (const [field, extra] of RESOLUTION_VARIANTS) {
 test('metadata-only changes (version/description) are NOT a pending restart (false)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   const metadataOnly = JSON.stringify({ name: PACKAGE_NAME, version: '2.0.0', description: 'new build notes', main: 'dist/index.js' })
   await uploadCache(stateDir, files(metadataOnly))
   assert.equal(pending(stateDir), false)
@@ -163,7 +163,7 @@ test('the resolution subset compares semantically: a manifest key reorder is NOT
     exports: { '.': './dist/index.js', './extra': './dist/extra.js' },
   })
   await uploadCache(stateDir, files(cacheManifest))
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   // Same resolution semantics, different object key order in the seeded manifest.
   writeSeedManifest(stateDir, JSON.stringify({
     exports: { './extra': './dist/extra.js', '.': './dist/index.js' },
@@ -190,7 +190,7 @@ test('an empty-string cache version renders as unknown (never "v")', async t => 
 test('a cache leaf with a drifted mode is tightened and read (listing hygiene), never 500', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   const cacheManifest = join(syncedSourceDir(stateDir, PACKAGE_NAME), 'package.json')
   chmodSync(cacheManifest, 0o644)
   const result = projection(stateDir)
@@ -215,7 +215,7 @@ test('cache absent is undeterminable (null)', t => {
 test('a torn cache (dist file absent) is undeterminable (null)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   unlinkSync(join(syncedSourceDir(stateDir, PACKAGE_NAME), 'dist', 'index.js'))
   assert.equal(pending(stateDir), null)
 })
@@ -223,7 +223,7 @@ test('a torn cache (dist file absent) is undeterminable (null)', async t => {
 test('a torn cache (unparseable manifest) is undeterminable (null)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   writeFileSync(join(syncedSourceDir(stateDir, PACKAGE_NAME), 'package.json'), '{ not json')
   assert.equal(pending(stateDir), null)
   assert.equal(itemFor(projection(stateDir))?.version, null, 'an unparseable cache manifest yields no version')
@@ -232,7 +232,7 @@ test('a torn cache (unparseable manifest) is undeterminable (null)', async t => 
 test('an unreadable seeded copy (symlinked leaf) is undeterminable (null)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   const dirs = seededHostPackageDirs(dshHomeFor(stateDir), PACKAGE_NAME)
   const artifact = join(dirs.fallback, 'dist', 'index.js')
   unlinkSync(artifact)
@@ -243,7 +243,7 @@ test('an unreadable seeded copy (symlinked leaf) is undeterminable (null)', asyn
 test('a legacy copy that differs wins over an identical fallback copy (true)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   writeLegacyCopy(stateDir, files(MANIFEST, 'export const graph = 0\n'))
   assert.equal(pending(stateDir), true)
 })
@@ -251,7 +251,7 @@ test('a legacy copy that differs wins over an identical fallback copy (true)', a
 test('an identical legacy copy shadows the fallback copy (first existing candidate decides -> false)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   writeLegacyCopy(stateDir)
   // Drift the fallback copy: the legacy shadow is what a running dsh would resolve.
   writeFileSync(join(seededHostPackageDirs(dshHomeFor(stateDir), PACKAGE_NAME).fallback, 'dist', 'index.js'), 'export const graph = 9\n')
@@ -261,7 +261,7 @@ test('an identical legacy copy shadows the fallback copy (first existing candida
 test('a legacy read failure is null and does NOT fall through to the fallback copy', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   const legacy = writeLegacyCopy(stateDir)
   unlinkSync(join(legacy, 'dist', 'index.js'))
   symlinkSync(join(stateDir, 'decoy.js'), join(legacy, 'dist', 'index.js'))
@@ -271,7 +271,7 @@ test('a legacy read failure is null and does NOT fall through to the fallback co
 test('a stray legacy dir without a manifest is null and does not fall through to a valid fallback', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   // First existing candidate = the stray legacy dir; a read failure there is
   // undeterminable and must NOT fall through to the otherwise-valid fallback copy.
   mkdirSync(seededHostPackageDirs(dshHomeFor(stateDir), PACKAGE_NAME).legacy, { recursive: true })
@@ -289,7 +289,7 @@ test('spawn-order seam: the two real spawn steps (legacy removal, then fallback 
   // Drive the REAL spawn-path seeding: migrate the legacy shadow out, then seed the
   // fallback level from the cache (the order resolveLocalHostGraphOverlay uses).
   assert.equal(removeLegacySeedCopy(dshHomeFor(stateDir), PACKAGE_NAME), true)
-  assert.equal(ensureSeedPackage(dshHomeFor(stateDir), PACKAGE_NAME, syncedSourceDir(stateDir, PACKAGE_NAME)), true)
+  assert.equal(await ensureSeedPackage(dshHomeFor(stateDir), PACKAGE_NAME, syncedSourceDir(stateDir, PACKAGE_NAME)), true)
   assert.equal(existsSync(dirs.legacy), false, 'the stray legacy shadow is removed at spawn')
   assert.equal(existsSync(join(dirs.fallback, 'package.json')), true, 'the fallback copy is re-seeded at spawn')
   assert.equal(pending(stateDir), false, 'after the spawn-path reseed the reader reports a determined fact')
@@ -298,7 +298,7 @@ test('spawn-order seam: the two real spawn steps (legacy removal, then fallback 
 test('the projection never tightens a mode: a looser seeded copy is undeterminable (null) and left untouched', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   const artifact = join(seededHostPackageDirs(dshHomeFor(stateDir), PACKAGE_NAME).fallback, 'dist', 'index.js')
   chmodSync(artifact, 0o644)
   assert.equal(pending(stateDir), null)
@@ -308,7 +308,7 @@ test('the projection never tightens a mode: a looser seeded copy is undeterminab
 test('the resolved safe mode reports every pending fact as null while the cache version is still read', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   assert.equal(pending(stateDir), false, 'control: the normal path is determined')
   const safe = createChamberPluginsApply({ stateDir, hostState: () => 'ready', safeMode: true })()
   assert.equal(safe.hostState, 'ready', 'safe mode does not hide the host state fact')
@@ -321,7 +321,7 @@ test('the resolved safe mode reports every pending fact as null while the cache 
 test('the resolved safe-mode boolean is authoritative (no second env resolution path)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   assert.equal(pending(stateDir), false, 'control: the normal path is determined')
   const forcedSafe = createChamberPluginsApply({ stateDir, hostState: () => 'ready', safeMode: true })()
   for (const item of forcedSafe.items) {
@@ -382,7 +382,7 @@ test('hostState is sampled exactly once per projection call (one request = one s
 test('the disk facts are computed BEFORE hostState is sampled (read-order lock)', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   assert.equal(pending(stateDir), false, 'control: the equal copies are not pending')
   // The getter runs AFTER the per-package disk loop. It rewrites the cache artifact in
   // place: if the sample ran FIRST, the disk loop would read the mutated cache and report
@@ -450,7 +450,7 @@ test('GET with seedApply appends hostState and a per-item restartPending field',
 test('GET with the REAL projection reports hostState and the disk facts', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   const surface = surfaceWith(stateDir, createChamberPluginsApply({ stateDir, hostState: () => 'ready', safeMode: false }))
   const body = (await handleChamberSurface(surface, 'GET', '/chamber/plugins')).json()
   assert.deepEqual(body, {
@@ -496,7 +496,7 @@ test('tampered cache: the cache-listing fail-loud answers 500 with the real proj
 test('a tampered cache DIST (the listing stays readable) is a real 500 via the explicit integrity rethrow', async t => {
   const stateDir = scratch(t)
   await uploadCache(stateDir)
-  seedCopy(stateDir)
+  await seedCopy(stateDir)
   const cacheDist = join(syncedSourceDir(stateDir, PACKAGE_NAME), 'dist', 'index.js')
   unlinkSync(cacheDist)
   symlinkSync(join(stateDir, 'decoy.js'), cacheDist)

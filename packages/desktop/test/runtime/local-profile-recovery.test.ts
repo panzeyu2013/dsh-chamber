@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { fork, type ChildProcess } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -213,8 +213,8 @@ test('restart exhaustion pairs the report with the latest child rather than a pr
   assert.doesNotMatch(JSON.stringify(reports[0]), /"diagnostic"|"code":42/)
 })
 
-test('the managed launcher reports fatal runtime rejections while preserving the profile exit policy', { timeout: 10_000 }, async t => {
-  const { runtime } = fixture(t)
+function launcherFixture(t: TestContext) {
+  const { runtime, userData } = fixture(t)
   const packages = join(runtime, 'node_modules', '@deepseek-ai')
   const dsh = join(packages, 'dsh')
   const boot = join(packages, 'dsh-app-boot')
@@ -227,6 +227,52 @@ test('the managed launcher reports fatal runtime rejections while preserving the
   }))
   writeFileSync(join(boot, 'package.json'), JSON.stringify({ type: 'module', exports: './index.js' }))
   writeFileSync(join(boot, 'index.js'), 'export const loadLayeredEnv = () => ({})')
+  const launcher = fileURLToPath(new URL('../../local-host-launcher.ts', import.meta.url))
+  return { cli, dsh, launcher, home: join(userData, 'state', 'dsh-home') }
+}
+
+test('the installed launcher keeps compilation local and honors opt-outs and unsafe cache paths', { timeout: 10_000 }, async t => {
+  const { cli, dsh, launcher, home } = launcherFixture(t)
+  writeFileSync(join(dsh, 'profile.js'), `
+    import { getCompileCacheDir } from 'node:module'
+    export function runProfile() {
+      process.send({ cache: getCompileCacheDir() ?? null, inherited: process.env.NODE_COMPILE_CACHE ?? null },
+        () => process.exit(0))
+      return new Promise(() => {})
+    }
+  `)
+  const probe = async (options: NodeJS.ProcessEnv = {}) => {
+    const env: NodeJS.ProcessEnv = { ...process.env, DSH_HOME: home }
+    delete env.NODE_COMPILE_CACHE
+    delete env.NODE_DISABLE_COMPILE_CACHE
+    const child = fork(launcher, [cli, '--profile', 'web'], { execArgv: [], env: { ...env, ...options }, silent: true })
+    t.after(() => { if (child.connected) child.kill() })
+    const messages: { cache: string | null; inherited: string | null }[] = []
+    child.on('message', value => messages.push(value as typeof messages[number]))
+    const [code] = await once(child, 'close', { signal: t.signal })
+    assert.equal(code, 0)
+    assert.equal(messages.length, 1)
+    return messages[0]!
+  }
+
+  const dir = join(home, '..', 'host-compile-cache')
+  const enabled = await probe()
+  assert.ok(enabled.cache)
+  assert.ok(realpathSync(enabled.cache).startsWith(realpathSync(dir)))
+  assert.equal(enabled.inherited, null)
+  assert.equal(statSync(dir).mode & 0o777, 0o700)
+  assert.deepEqual(await probe({ NODE_DISABLE_COMPILE_CACHE: '1' }), { cache: null, inherited: null })
+  const explicit = join(home, 'user-cache')
+  const configured = await probe({ NODE_COMPILE_CACHE: explicit })
+  assert.equal(configured.inherited, explicit)
+  assert.ok(configured.cache && realpathSync(configured.cache).startsWith(realpathSync(explicit)))
+  rmSync(dir, { recursive: true })
+  symlinkSync(explicit, dir, 'dir')
+  assert.deepEqual(await probe(), { cache: null, inherited: null })
+})
+
+test('the managed launcher reports fatal runtime rejections while preserving the profile exit policy', { timeout: 10_000 }, async t => {
+  const { cli, dsh, launcher, home } = launcherFixture(t)
   writeFileSync(join(dsh, 'profile.js'), `
     export async function runProfile() {
       if (process.env.TEST_HOST_FATAL_HANDLER === '1') {
@@ -236,10 +282,9 @@ test('the managed launcher reports fatal runtime rejections while preserving the
       return { ctx: { effect() {}, on(name) { if (name === 'plugin-manager/operation') process.send({ ready: true }) } } }
     }
   `)
-  const launcher = fileURLToPath(new URL('../../local-host-launcher.ts', import.meta.url))
   for (const guarded of ['1', '0']) {
     const child = fork(launcher, [cli, '--profile', 'web'], {
-      execArgv: ['--unhandled-rejections=throw'], env: { ...process.env, TEST_HOST_FATAL_HANDLER: guarded }, silent: true,
+      execArgv: ['--unhandled-rejections=throw'], env: { ...process.env, DSH_HOME: home, TEST_HOST_FATAL_HANDLER: guarded }, silent: true,
     })
     t.after(() => { if (child.connected) child.kill() })
     const messages: unknown[] = []

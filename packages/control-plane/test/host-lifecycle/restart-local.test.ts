@@ -45,6 +45,94 @@ function controllableChild(port: number, exitHook: { fire?: (code: number | null
   }
 }
 
+for (const change of ['stop', 'runtime', 'gate'] as const) {
+  test(`a ${change} change during template lookup prevents all managed writes and spawn`, async () => {
+    let workspace = '/selected'
+    let open = true
+    let signal: AbortSignal | undefined
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    let writes = 0
+    let spawns = 0
+    const connection = absentConnection({
+      dshWorkspacePath: () => workspace,
+      options: {
+        healthIntervalMs: 0,
+        canSpawn: () => open ? { ok: true } : { ok: false, reason: 'restoring' },
+        patchPath: async (path, abort) => {
+          assert.equal(path, '/selected')
+          signal = abort
+          await pending
+          return async () => { writes++; return null }
+        },
+      },
+      deps: {
+        spawnDsh: async () => { spawns++; return controllableChild(18001, {}) },
+        probeHostIdentity: mockIdentityProbe().probeHostIdentity,
+      },
+    })
+    try {
+      const started = connection.start()
+      await waitFor(() => signal !== undefined, 2000, 'template preparation')
+      assert.ok(signal)
+      const stopping = change === 'stop' ? connection.stop() : undefined
+      if (change === 'runtime') workspace = '/replacement'
+      if (change === 'gate') open = false
+      assert.equal(signal.aborted, change === 'stop')
+      release()
+      await assert.rejects(started, { code: 'connection_busy' })
+      await stopping
+      assert.equal(writes, 0)
+      assert.equal(spawns, 0)
+      assert.equal(connection.getState(), 'stopped')
+    } finally {
+      release()
+      await connection.stop()
+    }
+  })
+}
+
+test('stop waits for a restart writer and blocks the late spawn even if the writer ignores cancellation', async () => {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let writing = false
+  let spawns = 0
+  const connection = absentConnection({
+    options: {
+      healthIntervalMs: 0,
+      patchPath: async () => async () => {
+        if (spawns > 0) {
+          writing = true
+          await pending
+          writing = false
+        }
+        return null
+      },
+    },
+    deps: {
+      spawnDsh: async () => { spawns++; return controllableChild(18001, {}) },
+      probeHostIdentity: mockIdentityProbe().probeHostIdentity,
+    },
+  })
+  try {
+    await connection.start()
+    const restart = connection.restartLocal()
+    await waitFor(() => writing, 2000, 'restart writer')
+    let stopped = false
+    const stopping = connection.stop().then(() => { stopped = true })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(stopped, false)
+    release()
+    await Promise.all([stopping, restart])
+    assert.equal(writing, false)
+    assert.equal(spawns, 1)
+    assert.equal(connection.getState(), 'stopped')
+  } finally {
+    release()
+    await connection.stop()
+  }
+})
+
 test('restartLocal merges into an in-flight automatic restart (single spawn, no stacking)', async () => {
   let spawnCalls = 0
   let announceRestart!: () => void

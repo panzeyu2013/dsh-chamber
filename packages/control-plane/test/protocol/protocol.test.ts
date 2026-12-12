@@ -522,6 +522,46 @@ test('seedDshHomeDefaults writes a zh locale default once and never touches an e
   }
 })
 
+test('the Web locale seed cannot overwrite a choice, reapply after reset or intercept legacy migration', t => {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-chamber-web-locale-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const userLayer = join(home, 'profiles', 'web', 'cordis.patch.yml')
+  assert.equal(seedDshHomeDefaults(home, 'web'), true)
+  const en = readFileSync(userLayer, 'utf8').replace('preference: zh', 'preference: en')
+  writeFileSync(userLayer, en)
+  for (const target of ['legacy', 'web'] as const) assert.equal(seedDshHomeDefaults(home, target), false)
+  assert.equal(readFileSync(userLayer, 'utf8'), en)
+  rmSync(userLayer)
+  assert.equal(seedDshHomeDefaults(home, 'web'), false)
+  assert.equal(existsSync(userLayer), false)
+  assert.equal(existsSync(join(home, 'settings.yaml')), false)
+  for (const filename of ['settings.yaml', 'settings.yaml.imported', 'cordis.patch.yml']) {
+    const prior = join(home, 'existing-' + filename)
+    mkdirSync(prior)
+    writeFileSync(join(prior, filename), 'unchanged')
+    assert.equal(seedDshHomeDefaults(prior, 'web'), false)
+    assert.equal(readFileSync(join(prior, filename), 'utf8'), 'unchanged')
+    assert.equal(existsSync(join(prior, 'profiles')), false)
+  }
+})
+
+test('the Web locale seed never follows a linked profiles directory or patch', t => {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-chamber-locale-link-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const profiles = join(home, 'profiles')
+  const other = join(home, 'outside')
+  mkdirSync(other)
+  symlinkSync(other, profiles, 'dir')
+  assert.throws(() => seedDshHomeDefaults(home, 'web'), /not a real directory/)
+  assert.equal(existsSync(join(other, 'web')), false)
+  rmSync(profiles)
+  const victim = join(other, 'victim')
+  mkdirSync(join(profiles, 'web'), { recursive: true })
+  symlinkSync(victim, join(profiles, 'web', 'cordis.patch.yml'))
+  assert.equal(seedDshHomeDefaults(home, 'web'), false)
+  assert.equal(existsSync(victim), false)
+})
+
 test('seedDshHomeDefaults refuses a symlinked home and never writes through an existing settings leaf', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-chamber-seed-link-'))
   try {

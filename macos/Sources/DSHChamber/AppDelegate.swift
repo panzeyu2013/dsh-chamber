@@ -432,10 +432,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         shellLog("[shell] control plane = \(cpURL.absoluteString)")
 
-        // 组装 B 桥：**接线先于 start**（onReady/onNotify 与 edge 应答腿
-        // bridge.edgeHostLegs 在 start 前就位——ready 帧与 edge 请求不会被
-        // loud 丢弃；控制器 setupWindow 亦先于 start 完成事件接线，消灭起动期
-        // 事件早丢窗口）。
+        // 接线先于 start。onReady、onNotify 和 edge 应答器在子进程启动前全部就位，
+        // 窗口和 WebKit 由主线程在 Process.run 返回后创建。
         let bridge = BridgeClient(nodePath: nodePath, arguments: sidecarArguments, environment: childEnv)
         bridge.bootTimings.sink = shellLog
         // sidecar stderr → <userData>/logs/sidecar.log（有界；sink 自带锁）。
@@ -499,7 +497,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         controller.sessionTodoMenu = statusMenu
         // 页面事实（语言/主题）变化 → 原生席位（菜单重建 + 外观 + 进程语言）。
         controller.pageFactsSink = self
-        shellLog(ShellPerf.bootLine("webViewReady"))
         mainWindowController = controller
         // 首个已提交内容（didCommit，含失败页）才亮主窗；装配期不无条件 makeKeyAndOrderFront。
         controller.onFirstCommittedContent = { [weak self] in
@@ -529,7 +526,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         controller.onShellVisibilityDidChange = { [weak legs] shellVisible in
             legs?.windowVisibilityDidChange(visible: shellVisible)
         }
-        legs.windowVisibilityDidChange(visible: controller.shellForegroundVisible)
+        // 关窗决策缓存失效钩子：设置页改「关闭窗口行为」后，
+        // 下一次关窗必须用**新**的 quitFacts，而不是缓存里的旧值。
+        controller.onSettingsChanged = { [weak self] in
+            // 本回调可能由 B 桥**读线程**触发（routeNotify 在读
+            // 线程上调 onSettingsChanged），而关窗决策缓存是主线程所有的状态
+            // （关窗路径同步读它，见 requestQuitFacts/closeAction 分支）——写必须
+            // 回落主线程，避免跨线程读写同一存储。日志仍在调用线程同步打印，
+            // 保持既有 debug 输出顺序不变。
+            shellLog("[shell] 设置变化 → 关窗决策缓存作废")
+            let invalidate: () -> Void = { [weak self] in
+                // 世代自增 + 清空：失效之前在途的应答落地时会因 token 失配被丢弃，
+                // 旧设置的 close 决定不得复活。
+                self?.quitFactsCache.invalidate()
+            }
+            // 主线程快路径：设置变更在主线程到达时当场失效，关窗
+            // 不会再命中旧决定；来自 B 桥读线程的调用仍回落主线程（缓存是主线程状态）。
+            if Thread.isMainThread { invalidate() } else { DispatchQueue.main.async(execute: invalidate) }
+
+            // beta 订阅意图：设置页开关落盘 chamber-settings.json 后，本钩子是唯一
+            // 运行期生效点——重读该文件并把新偏好交给 Sparkle（通道变化则后台检查 /
+            // 重置周期，见 AppUpdater.applyBetaUpdates）。Sparkle 状态与关窗缓存
+            // 同纪律：必须在主线程应用（B 桥读线程触发时回落主线程）。
+            let applyBetaPreference: () -> Void = {
+                AppUpdater.shared.applyBetaUpdates(
+                    StartupSettings.readBetaUpdates(userDataDir: stateDir).betaUpdatesValue ?? false)
+            }
+            if Thread.isMainThread {
+                applyBetaPreference()
+            } else {
+                DispatchQueue.main.async(execute: applyBetaPreference)
+            }
+        }
         self.bridge = bridge
         // Supervisor（design 25 §3.3(1)(4)）：真实 sidecar 形态
         // （sidecar.js / sidecar-entry.ts）先取目录锁再 spawn，运行中崩溃按
@@ -612,6 +640,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             shellLog("[shell] bridge 已启动（自定义 sidecar 形状：无目录锁/无守护）")
         }
 
+        controller.installWindow()
+        shellLog(ShellPerf.bootLine("webViewReady"))
+        legs.windowVisibilityDidChange(visible: controller.shellForegroundVisible)
+
         // 启动期 chamber-settings reconcile（main.ts:1428-1438 同序）——
         // <userData>/chamber-settings.json 的 keepAwake 经 settings UI 同一个
         // setKeepAwake 宿主腿应用。缺文件 = 默认 off（无日志）；损坏 = loud +
@@ -675,38 +707,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 覆盖正常壳文档与失败说明页）；页面首载若早于控制面就绪由导航退避
         // 重试兜底。Electron 的 controlPlane.start() 完成先于 createMainWindow，
         // 用户因此不会先看到一个无内容空窗。
-        // 关窗决策缓存失效钩子：设置页改「关闭窗口行为」后，
-        // 下一次关窗必须用**新**的 quitFacts，而不是缓存里的旧值。
-        controller.onSettingsChanged = { [weak self] in
-            // 本回调可能由 B 桥**读线程**触发（routeNotify 在读
-            // 线程上调 onSettingsChanged），而关窗决策缓存是主线程所有的状态
-            // （关窗路径同步读它，见 requestQuitFacts/closeAction 分支）——写必须
-            // 回落主线程，避免跨线程读写同一存储。日志仍在调用线程同步打印，
-            // 保持既有 debug 输出顺序不变。
-            shellLog("[shell] 设置变化 → 关窗决策缓存作废")
-            let invalidate: () -> Void = { [weak self] in
-                // 世代自增 + 清空：失效之前在途的应答落地时会因 token 失配被丢弃，
-                // 旧设置的 close 决定不得复活。
-                self?.quitFactsCache.invalidate()
-            }
-            // 主线程快路径：设置变更在主线程到达时当场失效，关窗
-            // 不会再命中旧决定；来自 B 桥读线程的调用仍回落主线程（缓存是主线程状态）。
-            if Thread.isMainThread { invalidate() } else { DispatchQueue.main.async(execute: invalidate) }
-
-            // beta 订阅意图：设置页开关落盘 chamber-settings.json 后，本钩子是唯一
-            // 运行期生效点——重读该文件并把新偏好交给 Sparkle（通道变化则后台检查 /
-            // 重置周期，见 AppUpdater.applyBetaUpdates）。Sparkle 状态与关窗缓存
-            // 同纪律：必须在主线程应用（B 桥读线程触发时回落主线程）。
-            let applyBetaPreference: () -> Void = {
-                AppUpdater.shared.applyBetaUpdates(
-                    StartupSettings.readBetaUpdates(userDataDir: stateDir).betaUpdatesValue ?? false)
-            }
-            if Thread.isMainThread {
-                applyBetaPreference()
-            } else {
-                DispatchQueue.main.async(execute: applyBetaPreference)
-            }
-        }
         shellLog("[shell] 装配完成（主窗口等首个已提交内容后呈现，S-42）")
 
         // 应用内更新：Sparkle 装配必须在 installMainMenu

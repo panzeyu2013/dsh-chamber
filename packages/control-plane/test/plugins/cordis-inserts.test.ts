@@ -337,30 +337,30 @@ test('insertConflict classifies duplicate identity / id-bound / name-bound', () 
 // conflict classification drives the same fail-loud decisions
 // ---------------------------------------------------------------------------
 
-test('buildPatchOverlay materializes EXACTLY renderCordisInserts output (single render source)', t => {
+test('buildPatchOverlay materializes EXACTLY renderCordisInserts output (single render source)', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-cordis-inserts-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const path = buildPatchOverlay(dir, [HOST_GRAPH_INSERT, HOST_GIT_WORKTREE_INSERT])
+  const path = await buildPatchOverlay(dir, [HOST_GRAPH_INSERT, HOST_GIT_WORKTREE_INSERT])
   const onDisk = readFileSync(path, 'utf8')
   assert.equal(onDisk, renderCordisInserts([CLIENT_GRAPH, GIT_WORKTREE]))
   assert.equal(onDisk, GOLDEN_BOTH)
   assert.equal(join(dir, HOST_GRAPH_PATCH_FILENAME), path)
 })
 
-test('buildPatchOverlay materializes the insert bundle PLUS the disable rows (single render source)', t => {
+test('buildPatchOverlay materializes the insert bundle PLUS the disable rows (single render source)', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-cordis-overlay-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const path = buildPatchOverlay(dir, [HOST_GRAPH_INSERT], [OFFICIAL_OPEN_IN_DISABLE])
+  const path = await buildPatchOverlay(dir, [HOST_GRAPH_INSERT], [OFFICIAL_OPEN_IN_DISABLE])
   const onDisk = readFileSync(path, 'utf8')
   assert.equal(onDisk, renderCordisOverlay([CLIENT_GRAPH], [OFFICIAL_OPEN_IN_DISABLE]))
   assert.equal(onDisk, GOLDEN_ONE + GOLDEN_OFFICIAL_DISABLE)
   assert.equal(join(dir, HOST_GRAPH_PATCH_FILENAME), path)
 })
 
-test('buildPatchOverlay writes a disable-only overlay (all insert rows user-owned)', t => {
+test('buildPatchOverlay writes a disable-only overlay (all insert rows user-owned)', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-cordis-disable-only-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const path = buildPatchOverlay(dir, [], [OFFICIAL_OPEN_IN_DISABLE])
+  const path = await buildPatchOverlay(dir, [], [OFFICIAL_OPEN_IN_DISABLE])
   assert.equal(readFileSync(path, 'utf8'), GOLDEN_OFFICIAL_DISABLE)
 })
 

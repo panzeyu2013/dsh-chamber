@@ -12,13 +12,44 @@ import XCTest
 
 final class StartupLoadRetryTests: XCTestCase {
 
-    private func controllerSource() throws -> String {
+    private func sourceFile(_ name: String) throws -> String {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appendingPathComponent("Sources/DSHChamber/MainWindowController.swift")
+            .appendingPathComponent("Sources/DSHChamber")
+            .appendingPathComponent(name)
         return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    @MainActor
+    func testBridgeCanBecomeReadyBeforeWindowInstallation() {
+        let bridge = BridgeClient(nodePath: "/unused", arguments: [], environment: [:])
+        let controller = MainWindowController(
+            cpURL: URL(string: "http://localhost:17599/")!, bridge: bridge, shimSource: "void 0")
+        XCTAssertNotNil(bridge.onNotify)
+        XCTAssertFalse(controller.isWindowLoaded)
+        controller.noteSidecarReady()
+        controller.noteSidecarReady(false)
+        controller.noteStartupFailure("startup failed")
+        XCTAssertFalse(controller.isWindowLoaded)
+    }
+
+    func testSidecarStartsAfterWiringAndBeforeWebKit() throws {
+        let source = try sourceFile("AppDelegate.swift").joiningSwiftLines
+        let install = try XCTUnwrap(source.range(of: "controller.installWindow()"))
+        for call in ["try supervisor.start()", "try bridge.start()"] {
+            let start = try XCTUnwrap(source.range(of: call))
+            for binding in [
+                "bridge.onReady =", "let controller = MainWindowController(",
+                "bridge.edgeHostLegs = legs", "controller.onSettingsChanged =",
+            ] {
+                XCTAssertLessThan(try XCTUnwrap(source.range(of: binding)).lowerBound, start.lowerBound)
+            }
+            XCTAssertLessThan(start.lowerBound, install.lowerBound)
+        }
+        XCTAssertLessThan(
+            install.lowerBound, try XCTUnwrap(source.range(of: #"ShellPerf.bootLine("webViewReady")"#)).lowerBound)
     }
 
     func testFirstLoadWaitsForSidecarReady() {
@@ -163,7 +194,7 @@ final class StartupLoadRetryTests: XCTestCase {
     }
 
     func testSourceWiringKeepsReadyGateProbeFirstAndBackoffRetry() throws {
-        let source = try controllerSource().joiningSwiftLines
+        let source = try sourceFile("MainWindowController.swift").joiningSwiftLines
         let gate = try XCTUnwrap(
             source.range(of: "guard Self.shouldStartFirstLoad(sidecarReady: sidecarReady"),
             "首载入口必须过 ready 门")

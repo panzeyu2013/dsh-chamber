@@ -33,7 +33,7 @@
 
 - [ ] Swift 安装态官方 bundle 清单。对 `.app` 运行 `node scripts/upstream/verify/verify-opt-in-bundles.mjs --app <App>.app`，核验 dsh 安装锚可解析的 bundle、声明的 patch 文件和可见性字段。Swift 发布和 dry-run 装配后都执行该命令。
 
-- [ ] SwiftPM Release 构建完成并准备好编译后的 control-plane 后，在本机内存盘临时目录执行 `pnpm run test:macos`（默认；需要观察真实磁盘字节时用 `DSH_PACK_TEST_RAM=0` 退回磁盘；入口先做前置快检，缺件时列出缺项与修复命令）。打包脚本套件要求零跳过，覆盖真实 DMG 往返、拷贝、签名和 dry-run 负例。用 `ls packages/desktop/*.ts | grep -v '\.test\.ts$' | wc -l` 复核 `build.files` 覆盖的非测试根模块，在所属设计登记增减。用 `node scripts/release/preflight/release-artifacts.mjs <版本> --check-dir macos/release` 核验产物清单。
+- [ ] SwiftPM Release 构建完成、准备好编译后的 control-plane 并执行 `pnpm --filter @dsh-chamber/desktop run bundle:dsh` 后，在本机内存盘临时目录执行 `pnpm run test:macos`（默认；需要观察真实磁盘字节时用 `DSH_PACK_TEST_RAM=0` 退回磁盘；入口先做前置快检，缺件时列出缺项与修复命令）。打包脚本套件要求零跳过，覆盖真实 DMG 往返、拷贝、签名、dry-run 负例和随包启动适配。核对已审核的模块摘要、兼容性重检、MCP 握手与关闭、插件管理命令和 HTML 转换。用 `ls packages/desktop/*.ts | grep -v '\.test\.ts$' | wc -l` 复核 `build.files` 覆盖的非测试根模块，在所属设计登记增减。用 `node scripts/release/preflight/release-artifacts.mjs <版本> --check-dir macos/release` 核验产物清单。
 - [ ] 针对候选 .app 执行下列命令。设置 `APP` 为待验证的 .app 绝对路径。验收要求包内 Node 可执行、`COMPILED SIDECAR SMOKE PASS` 与 N-1 至 N-7 全部通过。
 
   ```sh

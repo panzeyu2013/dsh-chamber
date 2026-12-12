@@ -19,6 +19,7 @@ test('packaging-prereqs: a bare tree reports every mandatory input with its fix'
     'control-plane 产物 dist/control-plane：未构建',
     'node_modules/typescript（sidecar tsc 闭包校验）',
     '通过 packages/renderer 解析的 esbuild',
+    '随包 dsh 运行时（启动适配回归）',
     'vendor/harness-checkout（A 桥 shortcut 协议生成器需要）',
     'vendor/harness-packages（A 桥 shortcut 协议生成器需要）',
     '/usr/bin/codesign',

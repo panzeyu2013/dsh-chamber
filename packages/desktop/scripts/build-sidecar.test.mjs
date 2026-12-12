@@ -66,6 +66,8 @@ import {
   verifyVendorDshDocs,
   verifyVendorDshRuntime,
 } from './build-sidecar.mjs'
+import { adaptPackagedProfileStartup } from './packaged-profile-startup.mjs'
+import { loadedProfile, observeLayers, parsedLayer, takeInitialInputs } from './profile-startup-inputs.mjs'
 import { tunePackagedSkillWatchers } from './packaged-skill-watch.mjs'
 // office 资产的 4 文件清单与在场判定单源 = prepare-office-assets.mjs（装配侧不另抄一份）。
 import { OFFICE_SKILL_FILES, verifyOfficeAssets } from './prepare-office-assets.mjs'
@@ -292,6 +294,75 @@ test('③c dry-run 真校验输入源（显式缺失即抛 / 默认缺失 warn�
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('Web startup proof requires the exact parsed layers and can be consumed only once', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-profile-inputs-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const files = ['profile', 'home', 'overlay'].map(file => path.join(dir, file))
+  const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
+  const manifest = { name: 'dsh-profile-web', private: true, dependencies: {}, dsh: { profile: { bundles } } }
+  const seen = (user = 'locale', home = null, overlay = 'desktop') =>
+    JSON.stringify([JSON.stringify(bundles), user, home, overlay])
+  function boot({ profileManifest = manifest, skippedBundles = [], parsed = true, paths = files } = {}) {
+    const context = { name: 'web', dir, startedBundles: bundles }
+    const patches = parsed ? parsedLayer([], files[0], 'locale') : []
+    loadedProfile(patches, profileManifest)
+    const record = observeLayers(context, { patches, skippedBundles })
+    assert.equal(record(patches), patches)
+    assert.deepEqual(record(undefined), [])
+    record(parsedLayer([], files[2], 'desktop'))
+    const first = takeInitialInputs(context, paths)
+    assert.equal(takeInitialInputs(context, paths), undefined, 'a restarted watcher must reconcile')
+    return first
+  }
+  assert.equal(boot()(manifest, seen()), true)
+  for (const changed of [seen('edited'), seen('locale', '[]'), seen('locale', null, 'new')]) {
+    assert.equal(boot()(manifest, changed), false)
+  }
+  const installed = { ...manifest, dependencies: { plugin: '1' } }
+  assert.equal(boot()(installed, seen()), false)
+  assert.equal(boot({ profileManifest: installed }), undefined)
+  assert.equal(boot({ skippedBundles: ['unavailable'] }), undefined)
+  assert.equal(boot({ parsed: false }), undefined)
+  assert.equal(boot({ paths: files.slice(0, 2) }), undefined)
+  assert.equal(boot({ paths: [...files].reverse() }), undefined)
+  mkdirSync(path.join(dir, 'node_modules'))
+  assert.equal(boot()(manifest, seen()), false, 'local plugin discovery still runs')
+})
+
+test('packaged profile adaptation is confined to a reviewed, complete pair of staged modules', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-watcher-assembly-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const entry = name => path.join('node_modules', '@deepseek-ai', name, 'lib', 'index.js')
+  const boot = entry('dsh-app-boot')
+  const hmr = entry('dsh-hmr')
+  const staged = file => path.join(root, file)
+  const original = file => path.join(desktopDir, 'vendor', 'dsh', file)
+  for (const file of [boot, hmr]) {
+    mkdirSync(path.dirname(staged(file)), { recursive: true })
+    writeFileSync(staged(file), 'unreviewed')
+  }
+  const helper = staged('profile-startup-inputs.mjs')
+  assert.equal(adaptPackagedProfileStartup(root), false)
+  assert.equal(existsSync(helper), false)
+  if (![boot, hmr].every(file => existsSync(original(file)))) return
+  cpSync(original(boot), staged(boot))
+  assert.equal(adaptPackagedProfileStartup(root), false)
+  assert.deepEqual(readFileSync(staged(boot)), readFileSync(original(boot)))
+  rmSync(staged(hmr))
+  symlinkSync(original(hmr), staged(hmr))
+  assert.equal(adaptPackagedProfileStartup(root), false)
+  rmSync(staged(hmr))
+  cpSync(original(hmr), staged(hmr))
+  assert.equal(adaptPackagedProfileStartup(root), true, 're-evaluate the adaptation at a dsh pin change')
+  assert.equal(adaptPackagedProfileStartup(root), false)
+  for (const file of [staged(boot), staged(hmr), helper]) execFileSync(process.execPath, ['--check', file])
+  assert.match(readFileSync(staged(boot), 'utf8'), /capture\(loadOverlayPatches\(binName, path\)\)/u)
+  const watcher = readFileSync(staged(hmr), 'utf8')
+  assert.match(watcher, /initial\?\.\(manifest, inputs\)/u)
+  assert.ok(watcher.includes('await this.reconcileProfile()'))
+  assert.ok(watcher.includes('this.watchConfig(manifestPath'))
 })
 
 test('copied skill preset defaults preserve provider roots and explicit intervals', t => {

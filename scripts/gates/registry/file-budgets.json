@@ -283,7 +283,7 @@
     },
     {
       "path": "packages/control-plane/src/index.ts",
-      "lines": 1630,
+      "lines": 1621,
       "target": 1537,
       "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only. +2 (alpha.4 identity chain wiring; review-justified raise)."
     },
@@ -373,7 +373,7 @@
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3273,
+      "lines": 3271,
       "target": 3272,
       "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first."
     },

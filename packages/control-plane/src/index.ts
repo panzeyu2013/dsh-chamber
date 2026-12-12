@@ -58,7 +58,7 @@ import {
   HOST_OPEN_IN_INSERT,
   type SeedEntry,
 } from './host-graph-seed.ts'
-import { resolveLocalHostGraphOverlay, seedDshHomeDefaults } from './local-host-seeding.ts'
+import { prepareLocalHostGraphOverlay } from './local-host-seeding.ts'
 import type { StartupPluginCapabilities } from './startup-plugin-rows.ts'
 import { withControlLogFile } from './log-file.ts'
 import type { Logger } from './types.ts'
@@ -322,10 +322,11 @@ export interface PlaneHandle {
    * connection_busy (with detail) when a live writer remains.
    */
   reclaimLocal?(): Promise<{ reclaimed: number[]; connection: ConnectionRowView | null; spawned: boolean }>
-  /** Subscribe to authoritative local-host lifecycle transitions (gateway attaches
-   *  only while ready; the desktop uses it for delayed rollback policy). */
+  /** Defaults to the internal host lifecycle used by rollback. Public subscribers
+   * see the same activation-gated status as /health, including exposure changes. */
   onLocalStateChange(
     listener: (snapshot: { status: string; port: number | null; error: string | null }) => void,
+    visibility?: 'internal' | 'public',
   ): () => void
 }
 
@@ -585,32 +586,35 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
    * leftover overlay is removed so the file's presence keeps meaning "this spawn
    * passes it"). A seed throw lands the instance in error state on initial spawn, and in restart-exhausted after bounded retries.
    */
-  function resolveHostGraphPatch(): string | null {
-    return resolveLocalHostGraphOverlay({
-      stateDir,
-      dshHome,
-      // The installation anchor for resolving an ENABLED profile bundle's patch (the
-      // profile anchor is probed too) — P5b-0's id-targeted disable verification.
-      dshWorkspacePath: getDshWorkspacePath(),
-      entries: seedEntries(),
-      log: message => logger.log(message),
-      warn: message => logger.warn(message),
-      error: message => logger.error(message),
-      // The opt-in host-log bridge switch is read from the plane's own environment at
-      // each spawn (the managed host inherits it); the resolver's default stays "off".
-      env: process.env,
-      // C4 安全模式：显式传本 plane 解析出的开关（选项优先于 env，两个读点不分叉）。
-      safeMode,
-      // 宿主期望集必须跟随本次实际 seed 的条目，否则 host 包缺失时 exact-set 裁决会误判激活失败。
-      onSeededProbeDomains: domains => {
-        seededProbeDomains = domains
+  function prepareHostGraphPatch(workspace: string, signal: AbortSignal) {
+    return prepareLocalHostGraphOverlay(
+      {
+        stateDir,
+        dshHome,
+        // The installation anchor for resolving an ENABLED profile bundle's patch (the
+        // profile anchor is probed too) — P5b-0's id-targeted disable verification.
+        dshWorkspacePath: workspace,
+        entries: seedEntries(),
+        log: message => logger.log(message),
+        warn: message => logger.warn(message),
+        error: message => logger.error(message),
+        // The opt-in host-log bridge switch is read from the plane's own environment at
+        // each spawn (the managed host inherits it); the resolver's default stays "off".
+        env: process.env,
+        // C4 安全模式：显式传本 plane 解析出的开关（选项优先于 env，两个读点不分叉）。
+        safeMode,
+        // 宿主期望集必须跟随本次实际 seed 的条目，否则 host 包缺失时 exact-set 裁决会误判激活失败。
+        onSeededProbeDomains: domains => {
+          seededProbeDomains = domains
+        },
+        // Swift 本地启动装配：payload + office-skills 能力根；每 spawn 重新门控（缺资源
+        // 只诊断跳过，不阻塞 spawn）。缺省 = 不挂任何上游行。
+        ...(options.startupPluginCapabilities === undefined
+          ? {}
+          : { startupPluginCapabilities: options.startupPluginCapabilities }),
       },
-      // Swift 本地启动装配：payload + office-skills 能力根；每 spawn 重新门控（缺资源
-      // 只诊断跳过，不阻塞 spawn）。缺省 = 不挂任何上游行。
-      ...(options.startupPluginCapabilities === undefined
-        ? {}
-        : { startupPluginCapabilities: options.startupPluginCapabilities }),
-    })
+      signal,
+    )
   }
 
   // The managed local connection adapter: spawn/health/reaper owner; readiness =
@@ -659,14 +663,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
           `local writer quiescence became unknown; further starts are blocked until an app restart re-proves it: ${writerError.message}`,
         )
       },
-      patchPath: () => {
-        // Reached only after local-connection's spawn fence; keeping every DSH_HOME
-        // seed here prevents snapshot/restore from racing a start that passed an earlier check.
-        if (seedDshHomeDefaults(dshHome)) {
-          logger.log('dsh-home: seeded default settings.yaml (locale: zh)')
-        }
-        return resolveHostGraphPatch()
-      },
+      patchPath: prepareHostGraphPatch,
     },
     deps: options.localConnectionDeps,
   })
@@ -691,15 +688,10 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       port: local.getDshPort(),
       error: local.getError(),
     })
-  const publishPublicLocalSnapshot = () => {
-    const snapshot = currentPublicLocalSnapshot()
+  const publishPublicLocalSnapshot = (snapshot = currentPublicLocalSnapshot()) => {
     for (const listener of healthListeners) listener(snapshot)
   }
-  // Health-events push fan-out reaches every SSE client through the same quarantine view.
-  local.onStateChange(snapshot => {
-    const projected = publicLocalSnapshot(snapshot)
-    for (const listener of healthListeners) listener(projected)
-  })
+  local.onStateChange(snapshot => publishPublicLocalSnapshot(publicLocalSnapshot(snapshot)))
 
   // Managed-host rolling logs: the read side of the per-port JSONL files. While the
   // activation verdict is pending, the 'local' alias resolves to the most recent
@@ -1336,9 +1328,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       return seededProbeDomains
     },
 
-    /** Subscribe to the authoritative local-host lifecycle stream. */
-    onLocalStateChange(listener) {
-      return local.onStateChange(listener)
+    onLocalStateChange(listener, visibility = 'internal') {
+      return visibility === 'public' ? subscribeHealthEvents(listener) : local.onStateChange(listener)
     },
   } satisfies PlaneHandle
 }

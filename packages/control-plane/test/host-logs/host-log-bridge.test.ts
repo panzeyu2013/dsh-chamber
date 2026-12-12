@@ -224,7 +224,7 @@ test('source: an enabled source dir is exactly what ensureSeedPackage consumes',
 // resolveLocalHostGraphOverlay — off is byte-identical, on adds exactly one row
 // ---------------------------------------------------------------------------
 
-test('overlay: the switch is off by default even when the AMBIENT environment sets it', t => {
+test('overlay: the switch is off by default even when the AMBIENT environment sets it', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = writeBuiltSeedSource(dir)
@@ -232,7 +232,7 @@ test('overlay: the switch is off by default even when the AMBIENT environment se
   process.env[HOST_LOG_BRIDGE_ENV] = 'debug'
   try {
     // No `env` input: a synthetic caller can never pick up the ambient shell.
-    const overlay = resolveLocalHostGraphOverlay({
+    const overlay = await resolveLocalHostGraphOverlay({
       stateDir: dir,
       dshHome,
       entries: [graphEntry(sourceDir)],
@@ -249,11 +249,11 @@ test('overlay: the switch is off by default even when the AMBIENT environment se
   }
 })
 
-test('overlay: an enabled switch appends the bridge row and seeds the package, leaving the other rows alone', t => {
+test('overlay: an enabled switch appends the bridge row and seeds the package, leaving the other rows alone', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = writeBuiltSeedSource(dir)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [graphEntry(sourceDir)],
@@ -273,10 +273,10 @@ test('overlay: an enabled switch appends the bridge row and seeds the package, l
   assert.equal(seededManifest.name, HOST_LOG_BRIDGE_PACKAGE_NAME)
 })
 
-test('overlay: the bridge alone still yields an overlay when no other seed is available', t => {
+test('overlay: the bridge alone still yields an overlay when no other seed is available', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [],
@@ -291,7 +291,7 @@ test('overlay: the bridge alone still yields an overlay when no other seed is av
 `)
 })
 
-test('overlay: a user-owned bridge row is reused (no duplicate id) and the package is still seeded', t => {
+test('overlay: a user-owned bridge row is reused (no duplicate id) and the package is still seeded', async t => {
   const dir = tempDir(t)
   const userPatch = `- insert:
     - id: client-graph
@@ -303,7 +303,7 @@ test('overlay: a user-owned bridge row is reused (no duplicate id) and the packa
   const sourceDir = writeBuiltSeedSource(dir)
   const stale = join(dir, HOST_GRAPH_PATCH_FILENAME)
   writeFileSync(stale, EXPECTED_BRIDGE_OVERLAY)
-  const overlay = resolveLocalHostGraphOverlay({
+  const overlay = await resolveLocalHostGraphOverlay({
     stateDir: dir,
     dshHome,
     entries: [graphEntry(sourceDir)],
@@ -317,16 +317,16 @@ test('overlay: a user-owned bridge row is reused (no duplicate id) and the packa
     'the user-owned row still needs its package on disk')
 })
 
-test('overlay: turning the switch back off removes the row and restores the previous overlay bytes', t => {
+test('overlay: turning the switch back off removes the row and restores the previous overlay bytes', async t => {
   const dir = tempDir(t)
   const dshHome = writeLocalProfileFixture(dir, '# user layer\n[]\n')
   const sourceDir = writeBuiltSeedSource(dir)
-  const on = resolveLocalHostGraphOverlay({
+  const on = await resolveLocalHostGraphOverlay({
     stateDir: dir, dshHome, entries: [graphEntry(sourceDir)], log() {}, warn() {},
     env: { [HOST_LOG_BRIDGE_ENV]: 'warn' },
   })
   assert.equal(readFileSync(on as string, 'utf8'), EXPECTED_BRIDGE_OVERLAY)
-  const off = resolveLocalHostGraphOverlay({
+  const off = await resolveLocalHostGraphOverlay({
     stateDir: dir, dshHome, entries: [graphEntry(sourceDir)], log() {}, warn() {},
     env: {},
   })

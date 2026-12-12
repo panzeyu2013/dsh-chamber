@@ -32,7 +32,7 @@ import {
   type CordisDisablePatch,
 } from './cordis-inserts.ts'
 import {
-  atomicWritePrivateFileNoFollow,
+  atomicWritePrivateFileNoFollowAsync,
   ensurePrivateDirectoryNoFollow,
   readPrivateFileNoFollow,
 } from './private-file.ts'
@@ -386,12 +386,12 @@ function ensureSeedTargetParent(packageDir: string, relative: string): string {
  * byte-for-byte; a disable/startup-only overlay is valid, so the array renderer is only
  * consulted when it owns at least one row.
  */
-export function buildPatchOverlay(
+export async function buildPatchOverlay(
   stateDir: string,
   inserts: readonly HostPackageInsert[] = [HOST_GRAPH_INSERT],
   disables: readonly CordisDisablePatch[] = [],
   startupOverlayText = '',
-): string {
+): Promise<string> {
   const path = join(stateDir, HOST_GRAPH_PATCH_FILENAME)
   const content =
     (inserts.length > 0 || disables.length > 0 ? renderCordisOverlay(inserts, disables) : '') + startupOverlayText
@@ -400,7 +400,7 @@ export function buildPatchOverlay(
   if (content === '') throw new Error('cordis overlay render: overlay requires at least one row')
   ensurePrivateDirectoryNoFollow(stateDir, 0o700, { existingMode: 'preserve' })
   if (readSeedTarget(path) === content) return path
-  atomicWritePrivateFileNoFollow(path, content, { mode: 0o600 })
+  await atomicWritePrivateFileNoFollowAsync(path, content, { mode: 0o600 })
   return path
 }
 
@@ -417,12 +417,13 @@ export function buildPatchOverlay(
  * and the plane surfaces it as a start error instead of booting a host whose --patch row
  * cannot resolve.
  */
-export function ensureSeedPackage(
+export async function ensureSeedPackage(
   dshHome: string,
   packageName: string,
   sourceDir: string | null,
   seedFiles?: readonly string[],
-): boolean {
+  assertCurrent?: () => void,
+): Promise<boolean> {
   if (sourceDir === null || !existsSync(sourceDir)) return false
   // Canonical name validation + the single-source target roots: a malformed package
   // name fails loud before any file is touched.
@@ -433,8 +434,9 @@ export function ensureSeedPackage(
       'chamber seed: seedFiles must not be empty (an empty set would seed nothing yet emit an overlay row)',
     )
   }
-  let wrote = false
-  for (const relative of files) {
+  // Read one source generation before yielding. A desktop upload can replace
+  // the synced cache while fsync is in flight.
+  const snapshot = files.map(relative => {
     // Seed file paths are caller-trusted, but a malformed entry must fail loud instead of
     // escaping the package dir or silently seeding nothing.
     if (
@@ -454,11 +456,15 @@ export function ensureSeedPackage(
     // Source packages may live in the development tree or a packaged resource VFS, so their
     // read boundary stays unchanged. The chamber-owned target parent must be a real final
     // component: a redirected (symlinked) component must never receive the seed write.
-    const sourceBytes = readFileSync(source)
+    return { relative, sourceBytes: readFileSync(source) }
+  })
+  let wrote = false
+  for (const { relative, sourceBytes } of snapshot) {
     const target = ensureSeedTargetParent(packageDir, relative)
     const current = readSeedTarget(target, Math.max(MAX_SEED_TARGET_BYTES, sourceBytes.length))
     if (current !== null && sourceBytes.equals(Buffer.from(current))) continue
-    atomicWritePrivateFileNoFollow(target, sourceBytes, { mode: 0o600 })
+    await atomicWritePrivateFileNoFollowAsync(target, sourceBytes, { mode: 0o600 })
+    assertCurrent?.()
     wrote = true
   }
   return wrote

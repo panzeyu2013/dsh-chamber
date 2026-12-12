@@ -1,7 +1,7 @@
 /**
  * Preflight the mandatory inputs of the `test:macos` packaging suites.
  *
- * Read-only: it runs before the RAM supervisor and the five packaging files so a
+ * Read-only: it runs before the RAM supervisor and the packaging suites so a
  * missing Swift build / control-plane bundle / dependency fails in the first
  * second with the commands that fix it, instead of after the RAM volume and
  * a cold artifact bootstrap.  The checks are exactly the inputs the suites spawn
@@ -87,6 +87,9 @@ export function missingPackagingPrerequisites({
   }
   if (esbuild(repoRoot) === undefined) {
     missing.push({ label: '通过 packages/renderer 解析的 esbuild', fix: 'pnpm install --frozen-lockfile' })
+  }
+  if (!exists(path.join(desktopDir, 'vendor/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js'))) {
+    missing.push({ label: '随包 dsh 运行时（启动适配回归）', fix: 'pnpm --filter @dsh-chamber/desktop run bundle:dsh' })
   }
   const harnessPaths = ['vendor/harness-checkout', 'vendor/harness-packages']
   const harnessMissing = harnessPaths.filter((relative) => !exists(path.join(repoRoot, relative)))

@@ -337,6 +337,7 @@ export const MACOS_FILES = [
   'scripts/build-swift-app-signing.test.mjs',
   'scripts/build-swift-app.test.mjs',
   'scripts/build-sidecar.test.mjs',
+  'scripts/packaged-startup.test.mjs',
 ]
 
 /**
@@ -374,7 +375,7 @@ async function main() {
   }
   // Packaging suites spawn tsc/esbuild, assemble the real Swift shell and run the
   // shortcut-protocol generator; a missing input must fail before the RAM volume
-  // and the five child files exist, with the command that fixes it. The check
+  // and the child processes exist, with the command that fixes it. The check
   // lives after the --frozen early return on purpose (frozen tests never need it).
   if (process.argv.includes('--macos')) {
     const { missingPackagingPrerequisites } = await import('./packaging-prereqs.mjs')

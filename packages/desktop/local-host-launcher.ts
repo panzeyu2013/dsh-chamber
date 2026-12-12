@@ -1,8 +1,31 @@
 // Swift's installed managed Web host. The pinned dsh profile entry still owns boot and shutdown.
-import { createRequire } from 'node:module'
+import { lstatSync, mkdirSync } from 'node:fs'
+import { createRequire, enableCompileCache } from 'node:module'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { describeLocalHostFailure, LOCAL_HOST_DIAGNOSTIC } from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
+
+// Keep this process-local. Setting NODE_COMPILE_CACHE on the spawn environment
+// would also redirect every Node command started by a user's terminal or jobs.
+function enableHostCompileCache(): void {
+  const { DSH_HOME: home, NODE_COMPILE_CACHE, NODE_DISABLE_COMPILE_CACHE } = process.env
+  if (NODE_COMPILE_CACHE !== undefined || NODE_DISABLE_COMPILE_CACHE !== undefined) return
+  if (!home || !isAbsolute(home) || basename(home) !== 'dsh-home') return
+  try {
+    // Runtime snapshots copy the entire home. Keep disposable bytecode beside it.
+    const stateDir = dirname(home)
+    const root = lstatSync(stateDir)
+    if (!root.isDirectory() || root.uid !== process.getuid?.() || (root.mode & 0o077) !== 0) return
+    const path = join(stateDir, 'host-compile-cache')
+    const existing = lstatSync(path, { throwIfNoEntry: false })
+    if (existing === undefined) mkdirSync(path, { mode: 0o700 })
+    else if (!existing.isDirectory() || existing.uid !== process.getuid?.() || (existing.mode & 0o077) !== 0) return
+    enableCompileCache(path)
+  } catch {
+    // Read-only home, concurrent cleanup, etc. A cache miss cannot stop Web boot.
+  }
+}
 
 function sendFailure(error: unknown): Promise<void> {
   try {
@@ -37,6 +60,7 @@ async function launch() {
     if (file === undefined) throw new Error('invalid managed profile overlay')
     patchFiles.push(file)
   }
+  enableHostCompileCache()
   const resolve = createRequire(installedCli).resolve
   const [{ runProfile }, { loadLayeredEnv }] = await Promise.all([
     import(pathToFileURL(resolve('@deepseek-ai/dsh/profile-boot')).href),

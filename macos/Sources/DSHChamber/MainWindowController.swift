@@ -223,8 +223,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 不存在，同一批并发下载因此必须相互避让；完成/失败即释放）。
     private let webDownloads = WebDownloads()
     private var navRetries = 0
-    /// The sidecar can answer `/health` while its asynchronously-started managed dsh is still
-    /// starting. Keep the first document behind that second readiness fact.
+    /// Navigation needs a readable status. The renderer waits for a serving dsh.
     private var localReadinessProbeAttempts = 0
     private var localReadinessProbeStartedAt: Date?
     private var lastLocalReadinessLogAt: Date?
@@ -289,15 +288,20 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             shellLog("[shell] 警告：控制面 URL 无合法 origin，导航护栏将一律拦截 http(s)")
         }
         super.init(window: nil)
+        // Wire pipe delivery before Process.run. Window and WebKit creation can
+        // then overlap Node startup. UI work in routeNotify stays on the main queue.
+        bridge.onNotify = { [weak self, pagePushDelivery] event, payload in
+            self?.routeNotify(event: event, payload: payload, via: pagePushDelivery)
+        }
+    }
+
+    /// Called once on the main thread after the supervisor has started the bridge.
+    func installWindow() {
+        guard webView == nil else { return }
         setupWindow()
-        // windowDidLoad 在纯代码（非 nib）窗口下不保证被调用，这里兜底触发一次
-        // 首次加载（与 windowDidLoad 的调用共用 didStartLoading 去重）
+        // Programmatic windows do not always receive windowDidLoad.
+        if let message = startupFailureMessage { return noteStartupFailure(message) }
         startLoadingIfNeeded()
-        // S-A：创建后推送一次主窗/web 内容存活事实。此刻 WKWebView 进程全新
-        // 未崩 → 与 electron-edges 折算（窗口存在 + 内容未 crashed）同值；
-        // 与 sidecar-entry hostFacts 种子（mainWindowAlive/webViewContentAlive
-        // 均 true）一致，幂等无害。推送先于任何导航回调（WKWebView 回调在
-        // 本 init 返回后的主线程派发），加载完成时 didFinish 会再推 true 收敛。
         pushHostFacts(["mainWindowAlive": true, "webViewContentAlive": true])
     }
 
@@ -643,16 +647,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             shellLog("[shell] DSH_CHAMBER_SHELL_DEBUG=1：已安装 shellConsole 回传（\(Self.consoleMessageName)）+ 帧率观测")
         }
 
-        // sidecar 出站 **notify 帧**（{"notify":event,"payload":…}——
-        // node-edges 的 sendNotify 族：rendererPush/setBadge/
-        // showItemInFolder/retireNotifications）→ 本控制器 notify 路由消费。
-        // event 帧族已整体退役（BridgeClient 只余 request/response/notify/edge
-        // 四族），页面下行唯一入口 = 本 onNotify 路由（双写纪律「乙」）。
-        // 线程契约：管道读取线程回调，消费在 routeNotify 内收敛主线程。
-        bridge.onNotify = { [weak self, pagePushDelivery] event, payload in
-            self?.routeNotify(event: event, payload: payload, via: pagePushDelivery)
-        }
-
         // WebView
         let webView = FirstMouseWebView(
             frame: NSRect(origin: .zero, size: Self.windowSize),
@@ -993,13 +987,14 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     // MARK: - 页面加载
 
-    /// 首次加载控制面（幂等：windowDidLoad / init / noteSidecarReady 都可能触发）。
+    /// 首次加载控制面（幂等：windowDidLoad / installWindow / noteSidecarReady 都可能触发）。
     /// sidecar ready 前**绝不**发起首载——打包态冷启动时控制面还没监听，抢跑只会
     /// 拿到「连接被拒」的 WebKit/ATS 文案并停在失败页。判定抽成纯函数
     /// （shouldStartFirstLoad，单测直测）。
     /// ready 帧表示 sidecar 协议就绪。`/health` 可达且能解读 dsh 状态时加载页面。
     /// dsh 启动期间显示页面骨架，由 renderer 等待来源可服务；终态显示恢复入口。
     private func startLoadingIfNeeded() {
+        guard isWindowLoaded, webView != nil, startupFailureMessage == nil else { return }
         guard
             Self.shouldStartFirstLoad(
                 sidecarReady: sidecarReady,
@@ -1846,7 +1841,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 channel == BrowserGuestSourceRetirement.instancesChangedChannel
                 && BrowserGuestSourceRetirement.needsReconciliation(payload)
             DispatchQueue.main.async { [weak self] in
-                guard let self, let push = delivery.direct(item) else { return }
+                guard let self, self.webView != nil, let push = delivery.direct(item) else { return }
                 if reconcile { self.browserGuests?.reconcileSources(bridge: self.bridge) }
                 if let retiredSources {
                     for source in retiredSources {
@@ -2572,6 +2567,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 就绪只由 ready 帧开启；形状未识别的自定义 DSH_CHAMBER_SHELL_SIDECAR 自负 ready 协议。
     func noteSidecarReady(_ ready: Bool = true) {
         sidecarReady = ready
+        // If AppKit re-enters during construction, installWindow consumes this state.
+        guard webView != nil else { return }
         if !ready {
             artifactTransfer?.invalidateOfficePreview()
             sessionTodoMenu?.clear()
@@ -3099,6 +3096,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         navRetryWorkItem = nil
         healthProbeTask?.cancel()
         healthProbeTask = nil
+        guard isWindowLoaded, webView != nil else { return }
         shellLog("[shell] sidecar 启动失败 → 停止首载重试并显示失败页：\(message)")
         showLoadFailurePage(
             in: webView,

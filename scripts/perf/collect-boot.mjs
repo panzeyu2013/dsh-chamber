@@ -5,11 +5,13 @@
  * Marks: the shell's `[perf] boot <stage> +Nms` lines and the sidecar's
  * `[perf] sidecar <stage> +Nms` lines. `firstFrame` is the shell's document
  * commit (window presented) and shell `pageReady` is the first accepted
- * renderer notification handshake. Sidecar marks retain the sidecar clock.
+ * renderer notification handshake. Sidecar stages retain the sidecar clock.
+ * launchToLocalDshReady measures /usr/bin/open to the first public ready event.
+ * It never depends on navigation or a renderer notification.
  *
  * Per run: quit the app (graceful request, wait for the process to exit, then
  * SIGTERM, and SIGKILL only with --force-quit), record each log's identity, relaunch,
- * wait for a FRESH sidecar mark plus firstFrame and pageReady, then slice that run.
+ * wait for fresh local readiness and page marks, then slice that run.
  *
  * THIS RESTARTS THE RUNNING APP — pass --yes. Never run it from inside a session
  * the app hosts (the session dies with the app).
@@ -19,8 +21,9 @@
  *   node scripts/perf/collect-boot.mjs --runs 1 --yes --app /Applications/dsh-chamber.app
  *   node scripts/perf/collect-boot.mjs --runs 5 --yes --logs "<userData>/logs"
  *
- * Output: one JSON object per run on stdout (keys = stages, values = ms since
- * that process's start), then a p50/p95 summary on stderr.
+ * Output: one JSON object per run on stdout, then a p50/p95 summary on stderr.
+ * Stages are process-relative ms. localDshReadyEpochMs is a wall timestamp.
+ * launchToLocalDshReady is elapsed ms from open, or null if unavailable.
  */
 import { execFileSync } from 'node:child_process'
 import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -57,12 +60,14 @@ function preflight() {
   const executable = realpathSync(join(macOS, name))
   if (!executable.startsWith(macOS + '/')) throw new Error('bundle executable resolves outside the selected app')
   const sidecar = join(path, 'Contents', 'Resources', 'sidecar')
-  if (!readFileSync(join(sidecar, 'sidecar.js'), 'utf8').includes('[perf] sidecar ')) {
+  const source = readFileSync(join(sidecar, 'sidecar.js'), 'utf8')
+  if (!source.includes('[perf] sidecar ')) {
     throw new Error('the selected sidecar has no startup timing marks')
   }
   const node = join(sidecar, 'primary-runtime', 'dependencies', 'node', 'bin', 'node')
   const nodeExecutable = existsSync(node) ? realpathSync(node) : null
-  return { path, executable, node: nodeExecutable?.startsWith(sidecar + '/') ? nodeExecutable : null }
+  const measuresLocalDsh = source.includes('localDshReady at=')
+  return { path, executable, measuresLocalDsh, node: nodeExecutable?.startsWith(sidecar + '/') ? nodeExecutable : null }
 }
 
 function parseProcessTable(output) {
@@ -157,6 +162,12 @@ function parseBootMarks(shell, sidecar) {
   for (const line of sidecar.split('\n')) {
     const m = line.match(/^(?:\[[^\]]+\] )?(?:\[sidecar\] console: )?\[perf\] sidecar (.+?) \+(\d+)ms$/u)
     if (m === null) continue
+    const ready = m[1].match(/^localDshReady at=(\d+)$/u)
+    if (ready) {
+      out.localDshReadyEpochMs ??= Number(ready[1])
+      out['sidecar:localDshReady'] ??= Number(m[2])
+      continue
+    }
     // `loginShellEnv-settled(651ms)` carries its own duration: keep the stage
     // aggregatable and record the parenthesised span separately.
     const stage = m[1].replace(/\(.*\)$/u, '')
@@ -176,6 +187,17 @@ function hasPageReady(marks) {
 
 function isUsableRun(marks) {
   return marks.firstFrame !== undefined && marks.sidecarRestarted === undefined && hasPageReady(marks)
+}
+
+// The external launcher and sidecar have unrelated monotonic clock origins.
+// Use epoch timestamps only for this span. Reject stale records, restarts,
+// clock changes and observations preceding the child they belong to.
+function launchToLocalDshReady(marks, start, now = Date.now(), monotonic = performance.now()) {
+  const duration = marks.localDshReadyEpochMs - start.epoch
+  if (marks.sidecarRestarted !== undefined || marks.sidecarSpawned === undefined) return NaN
+  if (Math.abs(now - start.epoch - (monotonic - start.monotonic)) > 100) return NaN
+  if (!Number.isSafeInteger(duration) || marks.localDshReadyEpochMs > now) return NaN
+  return duration >= marks['sidecar:localDshReady'] ? duration : NaN
 }
 
 function bootSpan(marks, start, end) {
@@ -263,6 +285,27 @@ if (SELF_TEST) {
       throw new Error('failed to measure child output seen before Process.run returned')
     }
     if (isUsableRun({ ...modern, sidecarRestarted: 14 })) throw new Error('counted a restarted child')
+    const timing = parseBootMarks('', [
+      '[sidecar] console: [perf] sidecar localHostSpawned +90ms',
+      '[sidecar] console: [perf] sidecar localHostReady +480ms',
+      '[2026-12-12T10:10:10Z] [sidecar] console: [perf] sidecar localDshReady at=1720 +560ms',
+      '[perf] sidecar localDshReady at=1810 +650ms',
+    ].join('\n'))
+    const start = { epoch: 1000, monotonic: 300 }
+    const raw = { sidecarSpawned: 40, ...timing }
+    const measured = marks => launchToLocalDshReady(marks, start, 1900, 1200)
+    if (measured(raw) !== 720 || raw['sidecar:localDshReady'] !== 560) throw new Error('wrong launch span')
+    if (bootSpan(raw, 'sidecar:localHostSpawned', 'sidecar:localHostReady') !== 390 ||
+      bootSpan(raw, 'sidecar:localHostReady', 'sidecar:localDshReady') !== 80) throw new Error('wrong host spans')
+    if (!Number.isNaN(measured({ ...modern, 'sidecar:localHostReady': 480 }))) {
+      throw new Error('counted a quarantined host')
+    }
+    if (!Number.isNaN(measured(modern)) || !Number.isNaN(measured({ ...raw, sidecarRestarted: 500 }))) {
+      throw new Error('mistook page readiness or a restart for a usable local host')
+    }
+    if (!Number.isNaN(measured({ ...raw, localDshReadyEpochMs: 940 })) ||
+      !Number.isNaN(measured({ ...raw, localDshReadyEpochMs: 2100 })) ||
+      !Number.isNaN(launchToLocalDshReady(raw, start, 1900, 700))) throw new Error('misaligned clocks')
     const oneRotation = join(dir, 'rotated.log')
     writeFileSync(oneRotation, before)
     const rotatedState = logState(oneRotation)
@@ -326,36 +369,59 @@ for (let run = 1; run <= RUNS; run += 1) {
   await quitApp(app)
   // Rotation-safe: capture the identity AFTER the old process is gone.
   const offsets = { shell: logState(SHELL_LOG), sidecar: logState(SIDECAR_LOG) }
+  const start = { epoch: Date.now(), monotonic: performance.now() }
   execFileSync('/usr/bin/open', ['-n', '-a', app.path], { stdio: 'ignore' })
   await waitFor('run ' + String(run) + ' to spawn its sidecar', () => {
     const marks = marksSince(offsets)
     return 'sidecarSpawned' in marks || 'sidecar:boot-begin' in marks
   }, 60_000)
-  await waitFor('firstFrame of run ' + String(run), async () => 'firstFrame' in marksSince(offsets), 90_000)
-  // The renderer handshake follows document commit; wait for the receipt on its own budget.
-  try {
-    await waitFor('pageReady of run ' + String(run), () => hasPageReady(marksSince(offsets)), 30_000)
-  } catch {
-    console.error('run ' + String(run) + ': pageReady did not arrive within 30s (that run is reported without it)')
+  // Page and host milestones can arrive in either order. Preserve the
+  // independent host reading even if the window fails its handshake.
+  const waitForStage = async (label, predicate, ms) => {
+    try {
+      await waitFor(label, () => {
+        const marks = marksSince(offsets)
+        return marks.sidecarRestarted !== undefined || predicate(marks)
+      }, ms)
+    } catch (error) {
+      console.error('run ' + String(run) + ': ' + error.message)
+    }
   }
+  const local = app.measuresLocalDsh
+    ? waitForStage('local dsh ready', marks => marks.localDshReadyEpochMs !== undefined, 120_000)
+    : Promise.resolve()
+  await waitForStage('firstFrame', marks => marks.firstFrame !== undefined, 90_000)
+  await Promise.all([local, waitForStage('pageReady', hasPageReady, 30_000)])
   await sleep(300)
   const marks = marksSince(offsets)
-  // A failure page also commits (firstFrame), so a run without pageReady is not a usable
-  // cold-start sample: keep the row, exclude it from the aggregates.
-  const valid = isUsableRun(marks) && appProcesses(processTable(), app).length > 0
-  runs.push({ ...marks, valid })
-  if (!valid) console.error('run ' + String(run) + ': incomplete or restarted startup — excluded from the aggregates')
-  console.log(JSON.stringify({ ...marks, run, valid }))
+  const running = appProcesses(processTable(), app).length > 0
+  const valid = running && isUsableRun(marks)
+  const elapsed = running ? launchToLocalDshReady(marks, start) : NaN
+  const row = { ...marks, run, valid, launchToLocalDshReady: Number.isFinite(elapsed) ? elapsed : null }
+  runs.push(row)
+  if (!valid) console.error('run ' + String(run) + ': incomplete page or restarted sidecar, excluded from page timings')
+  if (app.measuresLocalDsh && row.launchToLocalDshReady === null) console.error('run ' + String(run) + ': no valid local dsh timing')
+  console.log(JSON.stringify(row))
 }
-
 const validRuns = runs.filter(r => r.valid === true)
-function reportTiming(label, sample) {
-  const values = validRuns.map(sample).filter(Number.isFinite)
+const localRuns = runs.filter(row => row.launchToLocalDshReady !== null)
+function reportTiming(label, sample, rows = validRuns) {
+  const values = rows.map(sample).filter(Number.isFinite)
   if (values.length > 0) {
     console.error(label + '  p50=' + percentile(values, 0.5) + '  p95=' + percentile(values, 0.95) + '  n=' + values.length)
   }
 }
 console.error('')
+if (app.measuresLocalDsh) {
+  reportTiming('app open → local dsh ready (public /health)', r => r.launchToLocalDshReady, localRuns)
+  reportTiming('sidecar start → local dsh ready', r => r['sidecar:localDshReady'], localRuns)
+  reportTiming('sidecar start → first host spawn', r => r['sidecar:localHostSpawned'], localRuns)
+  reportTiming('first host spawn → first host identity', r => bootSpan(r, 'sidecar:localHostSpawned', 'sidecar:localHostReady'), localRuns)
+  reportTiming('first host identity → public ready', r => bootSpan(r, 'sidecar:localHostReady', 'sidecar:localDshReady'), localRuns)
+  if (localRuns.length === 0) process.exitCode = 1
+} else {
+  console.error('This build predates local dsh startup marks. Only page timings are available.')
+}
 reportTiming('firstFrame (shell, document commit)', r => r.firstFrame)
 reportTiming('pageReady (shell, accepted notification handshake)', r => r.pageReady)
 reportTiming('Process.run call (shell)', r => bootSpan(r, 'sidecarProcessRunBegin', 'sidecarProcessRunEnd'))

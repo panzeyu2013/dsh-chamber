@@ -538,12 +538,18 @@ async function boot(): Promise<void> {
     moduleDir,
     isPackagedSidecarRuntime() ? 'local-host-launcher.js' : 'local-host-launcher.ts',
   )
+  let observedFirstSpawn = false
   const controlPlane = createControlPlane({
     port: args.port ?? 17500,
     localConnectionOptions: {
       parentIpc: true,
       installedHostArgs: argv => installedDiagnosticHostArgs(hostLauncher, argv),
-      observeHostSpawn: recovery.observeHostSpawn,
+      observeHostSpawn: child => {
+        recovery.observeHostSpawn(child)
+        if (observedFirstSpawn) return
+        observedFirstSpawn = true
+        perfMark('localHostSpawned')
+      },
     },
     stateDir: stateRootDir(args.userDataDir),
     // 宿主 PATH 无 pnpm 时供给随包 launcher（design 02 §3.1）；与 main.ts 同参。
@@ -577,6 +583,19 @@ async function boot(): Promise<void> {
     canExposeLocal: () => spawnGates.canExposeLocal(),
   })
 
+  // The ready frame only advertises the listening port. Record the first
+  // usable local host separately, after the runtime probes open /health.
+  const unsubscribeHost = controlPlane.onLocalStateChange(({ status }) => {
+    if (status !== 'ready') return
+    unsubscribeHost()
+    perfMark('localHostReady')
+  })
+  const unsubscribePublic = controlPlane.onLocalStateChange(({ status }) => {
+    if (status !== 'ready') return
+    unsubscribePublic()
+    // The external launch collector shares this epoch clock, unlike process.uptime().
+    perfMark(`localDshReady at=${Date.now()}`)
+  }, 'public')
   perfMark('planeStart-begin')
   try {
     await controlPlane.start()

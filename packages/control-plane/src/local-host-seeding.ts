@@ -4,9 +4,7 @@
  * package entry, and keeping them here keeps the entry a wiring surface.
  */
 
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { parsePluginManifest } from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'
 import {
@@ -31,7 +29,7 @@ import {
 import { parsePatchRows } from './cordis-inserts.ts'
 import { planHostLogBridge } from './host-log-bridge.ts'
 import { isSafeModeEnabled } from './safe-mode.ts'
-import { resolveDshEntry, resolveNodeExecutable, resolveSpawnCwd, sanitizeManagedDshEnv } from './spawn-dsh.ts'
+import { readDefaultWebBundles } from './web-profile-template.ts'
 import {
   STARTUP_PLUGIN_ROWS,
   hasInstalledOfficeSkills,
@@ -43,20 +41,31 @@ import {
 } from './startup-plugin-rows.ts'
 import { createPrivateFileExclusiveNoFollow, ensurePrivateDirectoryNoFollow } from './private-file.ts'
 
-/**
- * Seed first-run defaults into the managed dsh home. The dsh web UI derives its locale from
- * the settings document and otherwise falls back to the browser/OS language — seed `zh` so
- * the local instance defaults to Chinese. Only an uninitialized home is seeded: dsh 0.1.7
- * renames the legacy file to `.imported` after moving its value into the active profile.
- */
-export function seedDshHomeDefaults(dshHome: string): boolean {
-  const documentPath = join(dshHome, 'settings.yaml')
+const localePlugin = '@deepseek-ai/dsh-client-locale'
+const profileLocale = `- id: locale\n  name: "${localePlugin}"\n  config:\n    preference: zh\n`
+
+/** initProfile keeps a pre-existing user layer. Seeding it directly avoids a
+ * post-boot settings migration and leaves later edits entirely to dsh. */
+export function seedDshHomeDefaults(dshHome: string, target: 'legacy' | 'web' = 'legacy'): boolean {
   ensurePrivateDirectoryNoFollow(dshHome, 0o700)
-  // dsh >= 0.1.7 imports this legacy document into the profile and renames it.
-  // Recreating it on every spawn would reapply the default over a user's choice.
-  if (existsSync(join(dshHome, 'settings.yaml.imported'))) return false
+  const present = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined
+  if (present(join(dshHome, 'settings.yaml.imported')) || present(join(dshHome, 'settings.yaml'))) return false
+  const profiles = join(dshHome, 'profiles')
+  const web = join(profiles, 'web')
+  // Also covers the second launch after a direct seed, including a user who
+  // deliberately removed the profile patch. Never fall back over an existing profile.
+  if (present(join(dshHome, 'cordis.patch.yml'))) return false
+  if (target === 'web' || present(profiles)) {
+    ensurePrivateDirectoryNoFollow(profiles, 0o700, { existingMode: 'preserve' })
+    if (present(web)) return false
+  }
   try {
-    createPrivateFileExclusiveNoFollow(documentPath, 'locale:\n  preference: zh\n', { mode: 0o600 })
+    if (target === 'web') {
+      ensurePrivateDirectoryNoFollow(web, 0o700)
+      createPrivateFileExclusiveNoFollow(join(web, 'cordis.patch.yml'), profileLocale, { mode: 0o600 })
+    } else {
+      createPrivateFileExclusiveNoFollow(join(dshHome, 'settings.yaml'), 'locale:\n  preference: zh\n', { mode: 0o600 })
+    }
     return true
   } catch (error) {
     // O_EXCL refuses every existing leaf, including a symlink, without opening or modifying
@@ -64,6 +73,14 @@ export function seedDshHomeDefaults(dshHome: string): boolean {
     if ((error as { code?: unknown } | null)?.code === 'EEXIST') return false
     throw error
   }
+}
+
+function supportsProfileLocale(input: LocalHostGraphOverlayInput, template: readonly string[] | null): boolean {
+  if (!template?.includes(WEB_APP_BUNDLE_PACKAGE_NAME)) return false
+  const bundle = profileBundlePatchReader(input)(WEB_APP_BUNDLE_PACKAGE_NAME)
+  if (!bundle.ok) return false
+  const rows = bundle.patches.flatMap(parsePatchRows).filter(row => row.id === 'locale')
+  return rows.length === 1 && rows[0]?.names.length === 1 && rows[0].names[0] === localePlugin
 }
 
 /**
@@ -130,6 +147,10 @@ export interface LocalHostGraphOverlayInput {
   readonly onSeededProbeDomains?: (domains: readonly string[]) => void
 }
 
+function webManifest(dshHome: string): string {
+  return join(dshHome, 'profiles', 'web', 'package.json')
+}
+
 /**
  * The managed web profile's `dsh.profile.bundles` layer — the enabled bundle list the local
  * overlay resolves bundle-mounted rows against (null until the profile exists).
@@ -139,7 +160,7 @@ export interface LocalHostGraphOverlayInput {
  * so the first start can resolve the packaged defaults.
  */
 function profileBundleLayer(dshHome: string): string[] | null {
-  const manifestPath = join(dshHome, 'profiles', 'web', 'package.json')
+  const manifestPath = webManifest(dshHome)
   let text: string
   try {
     text = readFileSync(manifestPath, 'utf8')
@@ -158,32 +179,22 @@ function profileBundleLayer(dshHome: string): string[] | null {
   return parsed.bundles
 }
 
-/**
- * Ask the selected CLI to initialize its web template in a private scratch home.
- * Config dumps exit before mounting plugins. The real profile remains dsh-owned.
- */
-function readDefaultWebBundles(dshWorkspacePath: LocalHostGraphOverlayInput['dshWorkspacePath']): string[] {
-  if (!dshWorkspacePath) return []
-  const entry = resolveDshEntry(dshWorkspacePath, ['--profile', 'web', '--dump-config'])
-  if (entry === null) return []
-  const dshHome = mkdtempSync(join(tmpdir(), 'chamber-web-template-'))
-  try {
-    const node = resolveNodeExecutable()
-    const { status, error } = spawnSync(node.file, [...node.args, ...entry.args], {
-      cwd: resolveSpawnCwd({ layout: entry.layout, dshWorkspacePath, dshHome }),
-      env: sanitizeManagedDshEnv({ ...process.env, ...node.env, DSH_HOME: dshHome, DSH_TELEMETRY_DISABLED: '1' }),
-      stdio: 'ignore',
-      timeout: 10_000,
-      killSignal: 'SIGKILL',
-      windowsHide: true,
-    })
-    if (status !== 0)
-      throw new Error(`cannot resolve the selected dsh web template (${error?.message ?? `exit ${status}`})`)
-    const bundles = profileBundleLayer(dshHome)
-    if (bundles === null) throw new Error('the selected dsh CLI did not initialize its web template')
-    return bundles
-  } finally {
-    rmSync(dshHome, { recursive: true, force: true })
+/** Inspect a missing template off the serving thread. No managed writes until
+ * the lifecycle owner has rechecked the epoch, runtime and writer gate. */
+export async function prepareLocalHostGraphOverlay(
+  input: LocalHostGraphOverlayInput,
+  signal: AbortSignal,
+): Promise<(assertCurrent?: () => void) => Promise<string | null>> {
+  const safeMode = input.safeMode ?? isSafeModeEnabled(input.env ?? {})
+  let template: string[] | null = null
+  if (!safeMode && input.dshWorkspacePath && !lstatSync(webManifest(input.dshHome), { throwIfNoEntry: false })) {
+    template = await readDefaultWebBundles(input.dshWorkspacePath, signal)
+  }
+  return (assertCurrent = () => signal.throwIfAborted()) => {
+    signal.throwIfAborted()
+    const target = supportsProfileLocale(input, template) ? 'web' : 'legacy'
+    if (seedDshHomeDefaults(input.dshHome, target)) input.log?.(`dsh-home: seeded ${target} locale default (zh)`)
+    return resolveLocalHostGraphOverlay(input, template, assertCurrent)
   }
 }
 
@@ -232,7 +243,11 @@ function packagedHmrOverlay(
  * The no-overlay paths REMOVE a leftover overlay file, keeping the desktop probe's invariant:
  * the file exists exactly when the spawn about to run passes it.
  */
-export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput): string | null {
+export async function resolveLocalHostGraphOverlay(
+  input: LocalHostGraphOverlayInput,
+  template: string[] | null = [],
+  assertCurrent?: () => void,
+): Promise<string | null> {
   const { stateDir, dshHome, entries: baseEntries } = input
   const log = input.log ?? (() => {})
   const warn = input.warn ?? (() => {})
@@ -247,6 +262,9 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
     log(`安全模式：跳过 chamber 宿主包 seeding（${baseEntries.length} 条 seed 条目）；下次普通启动自动恢复`)
     return null
   }
+  // The profile can appear while the scratch probe runs. Its choices win.
+  const enabledBundles = profileBundleLayer(dshHome) ?? template
+  if (enabledBundles === null) throw new Error('bundle enablement: web profile disappeared during preparation')
   // Opt-in host-log bridge: ONE extra seed entry while DSH_CHAMBER_HOST_LOG_LEVEL is set for
   // this spawn. With the switch absent the entry list (and every overlay byte below) carries none.
   const bridgeEntry = planHostLogBridge({ stateDir, env: input.env ?? {}, warn })
@@ -355,7 +373,6 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
     (startupRows.some(row => row.id === STARTUP_PLUGIN_ROWS.officeSkills.id) ||
       profileOwnsStartupRow(profilePatch, STARTUP_PLUGIN_ROWS.officeSkills))
   // Resolve and validate bundle-row policy even when this start mounts no seed packages.
-  const enabledBundles = profileBundleLayer(dshHome) ?? readDefaultWebBundles(input.dshWorkspacePath)
   const readBundlePatches = profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath })
   const hmrOverlay = packagedHmrOverlay(input, profilePatch, enabledBundles, readBundlePatches)
   const bundleDisables = resolveBundleRowDisables({
@@ -408,10 +425,19 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
           profilePatch,
           available.map(entry => entry.insert),
         )
-  for (const entry of available) {
-    if (ensureSeedPackage(dshHome, entry.packageName, entry.sourceDir, entry.seedFiles)) {
-      log(`${entry.label}: seeded ${entry.packageName} into the profile module fallback`)
-    }
+  // The validated package names are unique. Keep each package's file order,
+  // but overlap independent fsync calls. Drain every writer even on failure:
+  // stop/restore must never inherit a still-running write.
+  const seeded = await Promise.allSettled(
+    available.map(entry =>
+      ensureSeedPackage(dshHome, entry.packageName, entry.sourceDir, entry.seedFiles, assertCurrent),
+    ),
+  )
+  assertCurrent?.()
+  for (const [index, result] of seeded.entries()) {
+    if (result.status === 'rejected') throw result.reason
+    const entry = available[index]!
+    if (result.value) log(`${entry.label}: seeded ${entry.packageName} into the profile module fallback`)
   }
   // The official web bundle's open-in HOST row is superseded exactly when chamber's own
   // open-in host package is actually seeded (the renderer page-own-skips the official CLIENT

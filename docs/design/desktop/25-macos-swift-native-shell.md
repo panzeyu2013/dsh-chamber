@@ -78,7 +78,7 @@ dsh web profile 实例（Node）×N ── 远程宿主（ssh/gateway）
 
 ### 3.3 启动序列（状态机）
 
-1. Swift `applicationDidFinishLaunching`：解析 argv/深链 → 计算 userData dir（§6.1）→ **目录锁**（§6.3）→ 启动 SidecarSupervisor；启动链 reconcile `<userData>/chamber-settings.json` 的 `keepAwake`（缺文件 = off 且无日志、损坏 = loud + off、合法 = 经与 settings UI 同一个 `setKeepAwake` 宿主腿应用；`AppDelegate.swift#=literal:StartupSettings.apply(StartupSettings.readKeepAwake` / `StartupSettings.swift`）。同一处按持久值 reconcile `debug.enabled`（§5.1.1：缺文件 = 不动作且无日志；文件级损坏 = loud + 不动作；合法文件——含缺 debug 键的——按文件值经同一个 `setDebugMode` 腿应用），回读暂存，等 sidecar ready 帧后再上报。
+1. Swift `applicationDidFinishLaunching`：解析 argv/深链 → 计算 userData dir（§6.1）→ 校验 shim、创建主窗控制器并接好 B 桥回调和宿主应答 → SidecarSupervisor 取**目录锁**（§6.3）并启动子进程 → 主线程创建窗口和 WKWebView，与 Node 启动并行。若 ready 或失败先到，控制器保留状态，在窗口装配后处理。启动链 reconcile `<userData>/chamber-settings.json` 的 `keepAwake`（缺文件 = off 且无日志、损坏 = loud + off、合法 = 经与 settings UI 同一个 `setKeepAwake` 宿主腿应用；`AppDelegate.swift#=literal:StartupSettings.apply(StartupSettings.readKeepAwake` / `StartupSettings.swift`）。同一处按持久值 reconcile `debug.enabled`（§5.1.1：缺文件 = 不动作且无日志；文件级损坏 = loud + 不动作；合法文件——含缺 debug 键的——按文件值经同一个 `setDebugMode` 腿应用），回读暂存，等 sidecar ready 帧后再上报。
 2. Supervisor：spawn `<sidecar>/primary-runtime/dependencies/node/bin/node <sidecar>/sidecar.js`；sidecar 完成 Electron 版 main.ts 的启动职责（目录锁在 sidecar 内复验但不二次 flock）→ `createControlPlane`（**端口由 Swift 解析后以 `--port` 注入**：打包态固定 17500、无退避，EADDRINUSE 即 loud 失败；dev 态按 `DSH_CHAMBER_SHELL_PORT` > `DSH_CHAMBER_CP_PORT` > 17520 起 bind 探测首个空闲端口（200 个候选；`ControlPlanePort.swift`）；**dsh 实例端口从 17510 起 +1 ≤5 次**——[design 02](../runtime/02-host-management-deployment.md) §2.2 端口占用重试注）→ 输出 **ready 帧最小化 {port, shellVersion}**（其余身份字段走既有 `dsh-chamber:info`，保留其 10×50ms 重试与 null 兜底，防双源漂移）→ 异步启动尾部 `runStartupTail` 内 pre-spawn 本地实例（**绝不使 ready 帧延迟**；与 main.ts 同序——`controlPlane.start()` → 建窗/ready → `runStartupTail()`）。**两 flavor 都重叠**：main.ts 不等本地 dsh，spawn 与页面加载重叠；Swift 腿在 (3) 改为「2xx 即导航」后，首次冷启的页面加载与本地 spawn 并行（此前被就绪门串行化，首帧因此多等宿主冷启动的整段）。等待期深链不丢：`DeepLinkBuffer`（RendererRecovery.swift）有界暂存到 ready，`handleSidecarReady` 的 `markReady()` 按序补发；也没有 host 侧 ready 超时会被这段等待耗尽（门只消费控制面相位、深链缓冲只有容量上界，两者都无期限）。
 3. Swift 收到 ready → 以 `/health` 做首载门：**HTTP 2xx 即导航**（`ready` 与在途的 `starting`/`restarting` 一律开载，status 原样进日志而非伪装成 ready），由页面画骨架；本地实例的取图交给渲染端的每实例服务门（`waitForServing` 等到 `ready`，预算 `SERVING_WAIT_MS = BOOT_TIMEOUT_MS`；`host-graph` 另有 70s 自愈预算兜底），不再把窗口压在宿主冷启动上。**事实缺失**（2xx 但 `dsh.status` 缺失/不可解析/为空）按「还没到」等待、绝不读成终态，按有界退避节拍持续探测（0.5→5s、×2 递增、单步封顶 5s，独立计数、**不消耗 `navRetries`**）；**静止相位中的 `ready` 已随上句开载**；`stopped`/`error`/`degraded`/`restart-exhausted` 与词表外的未知词同样立即载入控制面，以开放诊断与恢复入口。壳不设等待总期限：在途相位在开载之后由控制面状态机与页面健康流呈现，壳只消费 `/health` 的即时相位，时间只有一个所有者。**已知代价（首次安装/极慢冷启）**：本地实例的 boot 图取数受 `waitForServing` 预算约束（该门只认 `ready`；宿主处于 `degraded` 时按 [design 02 §3.5](../runtime/02-host-management-deployment.md) 仍是可服务态，但服务门会继续等到预算耗尽）；宿主冷启超过约 65s（5s REST 预算 + `SERVING_WAIT_MS` 服务门）时该次 boot 以无图形态收尾并上报 `graph-unreachable`，宿主转 `ready` 后由 degraded self-heal 重挂一次。事实缺失分支只在 2xx 来自非控制面时才可达：控制面 `/health` 恒带 `dsh.status`（`getHealth`），端口由 sidecar 独占、EADDRINUSE 即 loud fatal，故它是对陌生 2xx 的防御性等待，正常路径不经过。A 桥注入时机见 §4.4.1 D1。
 4. 运行时故障分级：
@@ -91,9 +91,11 @@ dsh web profile 实例（Node）×N ── 远程宿主（ssh/gateway）
 
 **Rejected alternatives（首屏就绪门）**：① 只等 sidecar ready 帧——会把「控制面开始监听」误当成「本地 dsh 已 ready」，因为 `runStartupTail()` 有意异步启动本地实例；② 对所有状态无限等待——会把终态错误的诊断/恢复 UI 一并藏掉（`stopped`/`restart-exhausted` 正是「重试已停止、需手动启动」的终态）；③ **在途相位（`starting`/`restarting`）继续等到 ready 再导航**（曾按 0.5→5s 退避实施）——实测首帧因此多等宿主冷启动的整段（3.7s），而「半初始化 UI」的风险已由渲染端每实例服务门承接（`waitForServing` 在 `starting` 期等待、`error` 期判不可服务），故不再成立；④ 也给等待加第二个时间所有者（壳侧总期限）——会把控制面已经在管的事再管一遍，并让「超时之后显示什么」变成新的兜底。
 
-启动耗时以 Swift 入口为零点。`Process.run` 调用首尾、首次读到管道字节、sidecar ready、文档提交和首次成功通知握手共享 Swift 单调时钟。侧车日志保留进程内分段。首次管道读取可能先于 `Process.run` 返回，因此从调用开始计算到首字节的间隔。 [启动采集](../../../scripts/perf/README.md)
+[启动采集](../../../scripts/perf/README.md)以外部发出打开应用请求为起点，以本地 dsh 首次通过激活检查、对外可用为终点。sidecar 订阅[公开状态](../runtime/02-host-management-deployment.md)，在状态改变时写入事件发生时间。采集器只在这段跨进程计时使用系统时间，以单调时钟检查时钟跳变。窗口加载和本地就绪的样本独立判定。
 
-**Rejected alternatives（启动计时）**　按日志墙钟对齐两个进程的相对时间会把日志传递延迟和进程计时零点差异算进启动阶段。桌面端跨度以 Swift 实际观察时间计算。
+Swift 进程内用单调时钟记录 `Process.run` 调用首尾、首次读到管道字节、sidecar ready、文档提交和首次成功通知握手。首次管道读取可能先于 `Process.run` 返回，因此从调用开始计算到首字节的间隔。sidecar 按进程运行时间分别记录首次创建宿主、首次通过身份探测和首次对外就绪。
+
+**Rejected alternatives（启动顺序与计时）**　等 WebKit 建好再启动子进程会推迟本地 dsh 的整个启动过程。先启动再接线会漏掉早到的桥消息。以端口监听或窗口显示为终点会遗漏宿主初始化和激活检查，按日志落盘时间计算又会引入管道和写盘延迟。
 
 #### 3.3.1 应用会话身份（AppSessionId）
 
